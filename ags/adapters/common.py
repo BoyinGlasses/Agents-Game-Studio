@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -129,6 +132,69 @@ class RoleSpec:
     body: str
     category: str  # "core" | "engine" | "lens"
     meta: dict[str, Any]
+
+
+def resolve_python_command(for_windows: bool | None = None) -> str:
+    """Resolve a runnable Python CLI command across Windows (python/py) and POSIX (python3/python)."""
+    win = (os.name == "nt") if for_windows is None else for_windows
+    if not win:
+        if os.name != "nt":
+            for cand in ("python3", "python"):
+                if shutil.which(cand):
+                    return cand
+        return "python3"
+
+    if os.name == "nt":
+        for cand in ("python", "py", "python3"):
+            resolved = shutil.which(cand)
+            if not resolved:
+                continue
+            if "windowsapps" in resolved.lower():
+                try:
+                    probe = subprocess.run(
+                        [cand, "-c", "import sys"],
+                        capture_output=True,
+                        timeout=3,
+                        check=False,
+                    )
+                    if probe.returncode != 0:
+                        continue
+                except OSError:
+                    continue
+            return cand
+        if sys.executable:
+            return f'"{sys.executable}"' if " " in sys.executable else sys.executable
+    return "python"
+
+
+def build_hook_command(
+    python_bin: str,
+    harness: str,
+    event: str,
+    fallback_expr: str | None = None,
+    env_root_var: str | None = None,
+) -> str:
+    """Build a CWD-preserving one-line Python hook command invoking `.ags/cli.py` with `--root`."""
+    imports = "import json,os,runpy,sys;from pathlib import Path;" if fallback_expr else "import os,runpy,sys;from pathlib import Path;"
+    if env_root_var:
+        cands_stmt = (
+            f"r=os.environ.get('{env_root_var}');"
+            "cands=([Path(r)] if r else [])+[Path.cwd(),*Path.cwd().parents];"
+            "p=next((d/'.ags/cli.py' for d in cands if (d/'.ags/cli.py').is_file()),None);"
+        )
+    else:
+        cands_stmt = (
+            "p=next((d/'.ags/cli.py' for d in (Path.cwd(),*Path.cwd().parents) if (d/'.ags/cli.py').is_file()),None);"
+        )
+    exec_tuple = (
+        f"(setattr(sys,'argv',[str(p),'hook','--harness','{harness}','--root',str(p.parent.parent),'{event}']),"
+        "runpy.run_path(str(p),run_name='__main__'))"
+    )
+    if fallback_expr:
+        tail = f"sys.stdout.write(json.dumps({fallback_expr})) if p is None else {exec_tuple}"
+    else:
+        tail = f"p and {exec_tuple}"
+    return f'{python_bin} -c "{imports}{cands_stmt}{tail}"'
 
 
 def collect_ags_sources() -> dict[str, str]:
