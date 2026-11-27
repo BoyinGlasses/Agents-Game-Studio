@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 from pathlib import Path
 
-from ags.adapters.common import RoleSpec
+from ags.adapters.common import RoleSpec, build_hook_command, resolve_python_command
 
 _CLAUDE_MD = """\
 # Agents Game Studio — Claude Code Entry
@@ -16,7 +15,7 @@ _CLAUDE_MD = """\
 
 ## Claude Adapter Notes
 - Use `.ags/roles/*.md` definitions matching `.claude/agents/*.md`.
-- Hooks in `.claude/settings.json` run via `python .ags/cli.py hook --harness claude <event>`.
+- Hooks in `.claude/settings.json` run via `.ags/cli.py hook --harness claude <event>`.
 """
 
 _EFFORT_TO_CLAUDE_MODEL = {
@@ -30,16 +29,8 @@ def _yaml_quote(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
 
 
-def _claude_hook_cmd(event: str) -> str:
-    py = "python" if os.name == "nt" else "python3"
-    return (
-        f'{py} -c "import os,runpy,sys;from pathlib import Path;'
-        "r=os.environ.get('CLAUDE_PROJECT_DIR');"
-        "cands=([Path(r)] if r else [])+[Path.cwd(),*Path.cwd().parents];"
-        "p=next((d/'.ags/cli.py' for d in cands if (d/'.ags/cli.py').is_file()),None);"
-        f"p and (os.chdir(p.parent.parent),setattr(sys,'argv',[str(p),'hook','--harness','claude','{event}']),"
-        "runpy.run_path(str(p),run_name='__main__'))\""
-    )
+def _claude_hook_cmd(python_bin: str, event: str) -> str:
+    return build_hook_command(python_bin, "claude", event, env_root_var="CLAUDE_PROJECT_DIR")
 
 
 def apply_claude(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
@@ -73,13 +64,15 @@ def apply_claude(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
         agent_path.write_text(md_text, encoding="utf-8")
         written.append(agent_path)
 
+    py_bin = resolve_python_command()
+
     def _entry(matcher: str, event: str, timeout: int = 15) -> dict:
         return {
             "matcher": matcher,
             "hooks": [
                 {
                     "type": "command",
-                    "command": _claude_hook_cmd(event),
+                    "command": _claude_hook_cmd(py_bin, event),
                     "timeout": timeout,
                 }
             ],
@@ -94,6 +87,8 @@ def apply_claude(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
                 "Bash(git diff*)",
                 "Bash(git log*)",
                 "Bash(python .ags/cli.py*)",
+                "Bash(python3 .ags/cli.py*)",
+                "Bash(py .ags/cli.py*)",
             ],
             "deny": [
                 "Bash(rm -rf *)",
