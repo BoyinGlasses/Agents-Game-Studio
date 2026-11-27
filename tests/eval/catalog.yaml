@@ -1,6 +1,6 @@
 version: 3
 framework: agents-game-studio-v2
-last_updated: "2026-11-24"
+last_updated: "2026-11-27"
 
 skills:
   - name: ags-gate
@@ -10,12 +10,12 @@ skills:
       - tests/eval/skills/gate/gate-check.md
     priority: critical
     category: gate
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-design-review
     skill_path: core/skills/ags-design-review/SKILL.md
@@ -29,12 +29,12 @@ skills:
       - tests/eval/skills/pipeline/propagate-design-change.md
     priority: critical
     category: review
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-dev
     skill_path: core/skills/ags-dev/SKILL.md
@@ -44,12 +44,12 @@ skills:
       - tests/eval/skills/pipeline/dev-story.md
     priority: critical
     category: story-harness
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-verify
     skill_path: core/skills/ags-verify/SKILL.md
@@ -60,12 +60,12 @@ skills:
       - tests/eval/skills/analysis/test-evidence-review.md
     priority: critical
     category: story-harness
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-arch-review
     skill_path: core/skills/ags-arch-review/SKILL.md
@@ -76,12 +76,12 @@ skills:
       - tests/eval/skills/analysis/scope-check.md
     priority: critical
     category: review
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-architect
     skill_path: core/skills/ags-architect/SKILL.md
@@ -92,12 +92,12 @@ skills:
       - tests/eval/skills/pipeline/create-control-manifest.md
     priority: high
     category: authoring
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-gdd
     skill_path: core/skills/ags-gdd/SKILL.md
@@ -108,12 +108,12 @@ skills:
       - tests/eval/skills/authoring/quick-design.md
     priority: high
     category: authoring
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-art-ux
     skill_path: core/skills/ags-art-ux/SKILL.md
@@ -126,12 +126,12 @@ skills:
       - tests/eval/skills/authoring/ux-review.md
     priority: high
     category: authoring
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-plan
     skill_path: core/skills/ags-plan/SKILL.md
@@ -146,12 +146,12 @@ skills:
       - tests/eval/skills/sprint/retrospective.md
     priority: high
     category: pipeline
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-ideate
     skill_path: core/skills/ags-ideate/SKILL.md
@@ -161,12 +161,12 @@ skills:
       - tests/eval/skills/utility/prototype.md
     priority: high
     category: authoring
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-team
     skill_path: core/skills/ags-team/SKILL.md
@@ -183,12 +183,12 @@ skills:
       - tests/eval/skills/team/team-ui.md
     priority: medium
     category: team
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-qa
     skill_path: core/skills/ags-qa/SKILL.md
@@ -204,12 +204,12 @@ skills:
       - tests/eval/skills/utility/playtest-report.md
     priority: medium
     category: utility
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-bugs
     skill_path: core/skills/ags-bugs/SKILL.md
@@ -219,12 +219,12 @@ skills:
       - tests/eval/skills/utility/bug-triage.md
     priority: medium
     category: analysis
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-diagnose
     skill_path: core/skills/ags-diagnose/SKILL.md
@@ -234,12 +234,12 @@ skills:
       - tests/eval/skills/analysis/security-audit.md
     priority: medium
     category: analysis
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-start
     skill_path: core/skills/ags-start/SKILL.md
@@ -251,12 +251,12 @@ skills:
       - tests/eval/skills/utility/onboard.md
     priority: medium
     category: utility
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-settings
     skill_path: core/skills/ags-settings/SKILL.md
@@ -265,12 +265,12 @@ skills:
       - tests/eval/skills/utility/setup-engine.md
     priority: medium
     category: utility
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-adopt
     skill_path: core/skills/ags-adopt/SKILL.md
@@ -280,12 +280,12 @@ skills:
       - tests/eval/skills/utility/reverse-document.md
     priority: medium
     category: utility
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-release
     skill_path: core/skills/ags-release/SKILL.md
@@ -299,12 +299,12 @@ skills:
       - tests/eval/skills/utility/hotfix.md
     priority: medium
     category: sprint
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-localize
     skill_path: core/skills/ags-localize/SKILL.md
@@ -313,12 +313,12 @@ skills:
       - tests/eval/skills/utility/localize.md
     priority: low
     category: utility
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-skill-ops
     skill_path: core/skills/ags-skill-ops/SKILL.md
@@ -328,25 +328,26 @@ skills:
       - tests/eval/skills/utility/skill-improve.md
     priority: medium
     category: utility
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
   - name: ags-new-game
     skill_path: core/skills/ags-new-game/SKILL.md
-    spec: ""
-    legacy_specs: []
+    spec: tests/eval/skills/utility/new-game.md
+    legacy_specs:
+      - tests/eval/skills/utility/new-game.md
     priority: medium
     category: utility
-    last_static: ""
-    last_static_result: ""
-    last_spec: ""
-    last_spec_result: ""
-    last_category: ""
-    last_category_result: ""
+    last_static: "2026-11-27"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-11-27"
+    last_spec_result: "PASS"
+    last_category: "2026-11-27"
+    last_category_result: "PASS"
 
 agents:
   # Core Read-Only Roles (5)
