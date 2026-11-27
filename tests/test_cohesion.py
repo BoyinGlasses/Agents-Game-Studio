@@ -130,41 +130,18 @@ STOPWORDS = frozenset({
 })
 
 
+from ags.config import parse_frontmatter as _shared_parse_frontmatter
+
+
 def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    """Extract top-level YAML key/value pairs from markdown frontmatter."""
+    """Validate opening/closing YAML frontmatter fences and parse via shared ags.config parser."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         raise ValueError("Missing opening '---' frontmatter fence")
-    end_idx = None
-    for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
-            end_idx = idx
-            break
-    if end_idx is None:
+    if not any(ln.strip() == "---" for ln in lines[1:]):
         raise ValueError("Missing closing '---' frontmatter fence")
-
-    fm_lines = lines[1:end_idx]
-    body = "\n".join(lines[end_idx + 1 :])
-    data: dict[str, str] = {}
-    current_key: str | None = None
-    for raw in fm_lines:
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        if raw[0] in (" ", "\t") and current_key is not None:
-            data[current_key] = (data[current_key] + " " + raw.strip()).strip()
-            continue
-        m = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", raw)
-        if not m:
-            raise ValueError(f"Invalid frontmatter line: {raw!r}")
-        key = m.group(1)
-        val = m.group(2).strip()
-        if val in ("|", ">", "|-", ">-"):
-            val = ""
-        elif len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-            val = val[1:-1]
-        data[key] = val
-        current_key = key
-    return data, body
+    meta, body = _shared_parse_frontmatter(text)
+    return {str(k): ("" if v is None else str(v)) for k, v in meta.items()}, body
 
 
 def _all_role_stems() -> set[str]:
@@ -370,12 +347,12 @@ class TestCohesion(unittest.TestCase):
         templates = list(TEMPLATES_DIR.rglob("*.md"))
         self.assertEqual(len(templates), 46, f"Expected 46 templates, got {len(templates)}")
 
-        # Engine reference: 46 files
+        # Engine reference: 48 files
         engine_refs = [p for p in ENGINE_REF_DIR.rglob("*") if p.is_file()]
         self.assertEqual(
             len(engine_refs),
-            46,
-            f"Expected 46 engine reference files, got {len(engine_refs)}",
+            48,
+            f"Expected 48 engine reference files, got {len(engine_refs)}",
         )
 
         # Gates: 28 gates + INDEX.md
