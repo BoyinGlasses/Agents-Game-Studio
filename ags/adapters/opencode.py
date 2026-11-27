@@ -13,6 +13,26 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+let cachedPythonBin: string | null | undefined;
+
+function resolvePythonBin(): string | null {
+  if (cachedPythonBin !== undefined) return cachedPythonBin;
+  const candidates = process.platform === "win32" ? ["python", "py", "python3"] : ["python3", "python"];
+  for (const bin of candidates) {
+    try {
+      execFileSync(bin, ["-c", "import sys"], { stdio: "ignore", timeout: 3000 });
+      cachedPythonBin = bin;
+      return bin;
+    } catch {
+      // try next interpreter candidate
+    }
+  }
+  cachedPythonBin = null;
+  console.warn("[AGS] No Python 3.10+ interpreter found on PATH; AGS hooks cannot execute.");
+  return null;
+}
+
+/** Walk upward from startDir to locate the bundled .ags/cli.py launcher. */
 function findAgsCli(startDir: string): string | null {
   let dir = resolve(startDir);
   while (true) {
@@ -28,15 +48,18 @@ function runAgsHook(event: string, payload: Record<string, any>): Record<string,
   const startDir = typeof payload?.directory === "string" && payload.directory ? payload.directory : process.cwd();
   const cliPath = findAgsCli(startDir);
   if (!cliPath) return { allow: true, noop: true };
+  const pyBin = resolvePythonBin();
+  if (!pyBin) return { allow: true, noop: true };
   const rootDir = dirname(dirname(cliPath));
   try {
-    const out = execFileSync("python", [".ags/cli.py", "hook", "--harness", "opencode", event], {
-      cwd: rootDir,
+    const out = execFileSync(pyBin, [cliPath, "hook", "--harness", "opencode", "--root", rootDir, event], {
+      cwd: startDir,
       input: JSON.stringify(payload ?? {}),
       encoding: "utf-8",
     }).trim();
     return out ? JSON.parse(out) : { allow: true };
-  } catch {
+  } catch (err: any) {
+    console.warn(`[AGS] Hook '${event}' failed:`, err?.message ?? err);
     return { allow: true, noop: true };
   }
 }
@@ -127,7 +150,13 @@ def apply_opencode(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
         "instructions": ["AGENTS.md"],
         "permission": {
             "bash": {
-                "*": "allow",
+                "*": "ask",
+                "git status*": "allow",
+                "git diff*": "allow",
+                "git log*": "allow",
+                "python .ags/cli.py*": "allow",
+                "python3 .ags/cli.py*": "allow",
+                "py .ags/cli.py*": "allow",
                 "rm -rf *": "deny",
                 "git push --force*": "deny",
                 "git reset --hard*": "deny",
