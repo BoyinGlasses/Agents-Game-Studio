@@ -50,9 +50,11 @@ version-qualified claim** — `NOT DETERMINED` means the gap is unknown, not abs
 - **Animation Improvements**: Better rigging, blending, procedural animation
 - **AI Assistant**: In-editor AI help (experimental)
 
-### Deprecated Systems
-- **Legacy Material System**: Migrate to Substrate for new projects
-- **Old PCG API**: Use new production-ready PCG API (5.7+)
+### Deprecated & Superseded Systems
+- **Material System (Selection Note)**: Standard UE materials remain supported; Substrate is production-ready in 5.7 for advanced layered materials (verify shader permutation and memory budgets on mobile/handheld targets before enabling project-wide)
+- **Old PCG API (<5.7)**: Migrate to the production-ready 5.7 PCG API
+- **Legacy Input Axis/Action Mappings**: Deprecated — use Enhanced Input (`UInputAction`, `UInputMappingContext`)
+- **Cascade Particles**: Superseded by Niagara
 
 ## Verified Sources
 
