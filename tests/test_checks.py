@@ -406,12 +406,21 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual(receipt["verdict"], "FAIL")
             checks = {c["name"]: c for c in receipt["checks"]}
             self.assertEqual(checks["unity_meta_pairs"]["status"], "FAIL")
-            meta_txt = "\n".join(checks["unity_meta_pairs"]["errors"])
-            self.assertIn("missing .meta for directory Assets/Scripts", meta_txt)
-            self.assertIn("missing .meta for file Assets/Scripts/Player.cs", meta_txt)
-            self.assertIn("orphaned .meta file Assets/Scripts/Ghost.cs.meta", meta_txt)
+            meta_err_txt = "\n".join(checks["unity_meta_pairs"]["errors"])
+            meta_warn_txt = "\n".join(checks["unity_meta_pairs"]["warnings"])
+            self.assertIn("orphaned .meta file Assets/Scripts/Ghost.cs.meta", meta_err_txt)
+            self.assertIn("missing .meta for directory Assets/Scripts", meta_warn_txt)
+            self.assertIn("missing .meta for file Assets/Scripts/Player.cs", meta_warn_txt)
             self.assertEqual(checks["unity_update_antipatterns"]["status"], "WARN")
             self.assertEqual(len(checks["unity_update_antipatterns"]["warnings"]), 2)
+
+            # Removing orphaned .meta allows CLI-created C# scripts to PASS with WARN before Unity Editor import
+            (scripts / "Ghost.cs.meta").unlink()
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                clean_receipt = verify_project(root=root, write_receipt=True)
+            self.assertEqual(clean_receipt["verdict"], "PASS")
+            clean_checks = {c["name"]: c for c in clean_receipt["checks"]}
+            self.assertEqual(clean_checks["unity_meta_pairs"]["status"], "WARN")
 
     def test_unreal_generated_h_order_pass_and_fail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
