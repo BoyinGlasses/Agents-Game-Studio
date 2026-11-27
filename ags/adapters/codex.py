@@ -7,7 +7,7 @@ import os
 import shutil
 from pathlib import Path
 
-from ags.adapters.common import RoleSpec
+from ags.adapters.common import RoleSpec, build_hook_command, resolve_python_command
 
 
 def _toml_escape_basic(value: str) -> str:
@@ -21,12 +21,7 @@ def _toml_escape_multiline(value: str) -> str:
 
 
 def _codex_hook_cmd(python_bin: str, event: str) -> str:
-    return (
-        f'{python_bin} -c "import os,runpy,sys;from pathlib import Path;'
-        f"p=next((d/'.ags/cli.py' for d in (Path.cwd(),*Path.cwd().parents) if (d/'.ags/cli.py').is_file()),None);"
-        f"p and (os.chdir(p.parent.parent),setattr(sys,'argv',[str(p),'hook','--harness','codex','{event}']),"
-        f"runpy.run_path(str(p),run_name='__main__'))\""
-    )
+    return build_hook_command(python_bin, "codex", event)
 
 
 def apply_codex(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
@@ -79,15 +74,17 @@ def apply_codex(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
     config_path.write_text("\n".join(config_lines), encoding="utf-8")
     written.append(config_path)
 
+    default_py = resolve_python_command()
+    win_py = resolve_python_command(for_windows=True) if os.name == "nt" else "py"
+
     def _entry(matcher: str, event: str, timeout: int = 15) -> dict:
-        default_py = "python" if os.name == "nt" else "python3"
         return {
             "matcher": matcher,
             "hooks": [
                 {
                     "type": "command",
                     "command": _codex_hook_cmd(default_py, event),
-                    "commandWindows": _codex_hook_cmd("python", event),
+                    "commandWindows": _codex_hook_cmd(win_py, event),
                     "timeout": timeout,
                 }
             ],
