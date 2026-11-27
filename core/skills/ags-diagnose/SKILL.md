@@ -9,7 +9,7 @@ Static diagnostics across performance budgets and game security surfaces, with s
 
 ## Contract
 
-- **Inputs**: `project.yaml`, `project.local.yaml`, resolved code root (`src/`, `Assets/`, `Source/<Module>/`), `assets/data/`, `addons/` / `plugins/` / `third_party/` / `vendor/`, `docs/engine-reference/<engine>/{VERSION.md,breaking-changes.md,deprecated-apis.md,modules/{networking,input}.md}`, profiler/test outputs, design docs
+- **Inputs**: `project.yaml`, `project.local.yaml`, resolved code root (`src/`, `Assets/`, `Source/<Module>/`), `assets/data/`, `addons/` / `plugins/` / `third_party/` / `vendor/`, `docs/engine-reference/<engine>/{VERSION.md,breaking-changes.md,deprecated-apis.md,modules/{serialization,networking,input}.md}`, profiler/test outputs, design docs
 - **Roles**: `test-engineer` (applying `.ags/roles/performance-analyst.md` lens for CPU/memory/render/IO profiling), `code-reviewer` (applying `.ags/roles/security-engineer.md` lens for security auditing), `technical-director` (architectural escalation), `scout` (optional file/addon discovery)
 - **Outputs**: `production/polish/[scope]-report-[date].md` (`perf`), `production/security/security-audit-[date].md` (`security`), preserving every `NOT ASSESSED` and `NOT SOURCEABLE` gap verbatim
 - **Verification**: `python .ags/cli.py verify`, explicit `FOUND`/`ABSENT` input inventory, engine reference provenance verification before pattern scans, and mandatory `NOT ASSESSED` gating when engine, code root, budgets, or sourced patterns are missing
@@ -44,7 +44,7 @@ Route to `perf`, `security`, or both in sequence:
 2. **Security Audit (`security [full|network|save|input|quick]`)** -> [references/security-audit.md](references/security-audit.md)
    - Verify `engine.name`, `engine.language`, code root, and `platform.multiplayer` scope. Delegate to `code-reviewer` with `.ags/roles/security-engineer.md` (or perform directly using `.ags/roles/security-engineer.md` if delegation is unavailable).
    - Consult `docs/engine-reference/<engine>/` before scanning Categories 1–6:
-     - **Category 1 (Save/Serialization)**: Godot uses verified version-pinned file/serialization patterns; Unity and Unreal are **`NOT SOURCEABLE`** (neither reference tree covers save/serialization APIs -> MUST emit **`NOT ASSESSED`** and make `CLEAR TO SHIP` unreachable — never invent APIs from training data).
+     - **Category 1 (Save/Serialization)**: Godot, Unity, and Unreal pattern sets sourced from `docs/engine-reference/<engine>/` (`modules/serialization.md` for Unity/Unreal; Godot `FileAccess` / serialization reference). If the active engine's save/serialization reference is absent on disk, emit **`NOT ASSESSED`** (`NOT SOURCEABLE`) rather than inventing APIs from training data.
      - **Category 2 (Network/Multiplayer)**: Godot/Unity/Unreal pattern sets sourced from `docs/engine-reference/<engine>/modules/networking.md`; skipped only when single-player is explicitly confirmed (`platform.multiplayer: false`).
      - **Category 3 (Input)**: Godot/Unity/Unreal pattern sets sourced from `docs/engine-reference/<engine>/modules/input.md`.
      - **Categories 4–6**: Data Exposure, Cheat/Anti-Tamper, and Dependency/Supply Chain (`addons/`, `plugins/`, `third_party/`, `vendor/`).
@@ -55,5 +55,5 @@ Route to `perf`, `security`, or both in sequence:
 Verdict precedence (first match wins; **`NOT ASSESSED` strictly outranks `COMPLETE` / `CLEAR TO SHIP` and ranks below `FAIL` / `DO NOT SHIP` / `BLOCKED`**):
 
 1. **`DO NOT SHIP` / `FIX CRITICALS FIRST` / `BLOCKED`**: Open `CRITICAL` or `HIGH` security vulnerabilities, over-budget performance metrics under `performance.enforce: block`, or declined write approval.
-2. **`NOT ASSESSED`**: Missing `engine.name`, unresolved code root, insufficient implemented surface (e.g., stub repo), unconfirmed `platform.multiplayer`, any `NOT SOURCEABLE` category for the active engine (e.g., Unity/Unreal Category 1 Save/Serialization), unconfirmed version-pinned API names, missing profiler/code inputs, or unset performance budgets. **`CLEAR TO SHIP` is strictly unreachable while any category or budget is `NOT ASSESSED`.**
+2. **`NOT ASSESSED`**: Missing `engine.name`, unresolved code root, insufficient implemented surface (e.g., stub repo), unconfirmed `platform.multiplayer`, any `NOT SOURCEABLE` category where `docs/engine-reference/<engine>/` lacks the required module doc, unconfirmed version-pinned API names, missing profiler/code inputs, or unset performance budgets. **`CLEAR TO SHIP` is strictly unreachable while any category or budget is `NOT ASSESSED`.**
 3. **`COMPLETE` / `CLEAR TO SHIP`**: All applicable categories and committed budgets evaluated with zero `CRITICAL`/`HIGH` security findings, zero blocking budget breaches, and reports written cleanly.
