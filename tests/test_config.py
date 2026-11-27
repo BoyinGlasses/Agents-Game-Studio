@@ -97,6 +97,29 @@ class TestYamlParser(unittest.TestCase):
         self.assertEqual(data["notes"], "First line\n\n# Heading inside block\nSecond line")
         self.assertEqual(data["next_key"], "ok")
 
+    def test_malformed_yaml_quoted_colons_and_chomping_indicators(self) -> None:
+        valid = (
+            '"http:port": 8080\n'
+            "keep_block: |+\n"
+            "  kept line\n"
+            "indented_block: |-2\n"
+            "  trimmed line\n"
+        )
+        ok_diag = parse_yaml_with_diagnostics(valid)
+        self.assertEqual(ok_diag.errors, [])
+        self.assertEqual(ok_diag.data["http:port"], 8080)
+        self.assertEqual(ok_diag.data["keep_block"], "kept line\n")
+        self.assertEqual(ok_diag.data["indented_block"], "trimmed line")
+
+        broken_map = "modes:\n  :::invalid_no_key\n"
+        self.assertTrue(parse_yaml_with_diagnostics(broken_map).errors)
+
+        unclosed_list = "items: [one, two\n"
+        self.assertTrue(parse_yaml_with_diagnostics(unclosed_list).errors)
+
+        unclosed_quote = 'name: "unterminated\n'
+        self.assertTrue(parse_yaml_with_diagnostics(unclosed_quote).errors)
+
 
 class TestConfigResolution(unittest.TestCase):
     """Test resolution precedence, rigor expansion, overrides, and null handling."""
@@ -276,6 +299,9 @@ class TestConfigResolution(unittest.TestCase):
             self.assertEqual(pf["session_state"]["lines"], 2)
             self.assertTrue(pf["receipt"]["exists"])
             self.assertEqual(pf["receipt"]["verdict"], "PASS")
+            self.assertIn("accessibility.target", pf["reserved_keys"])
+            self.assertIn("modes.review_mode", pf["locally_overridable"])
+            self.assertIn("modes.rigor", pf["enums"])
 
 
 if __name__ == "__main__":
