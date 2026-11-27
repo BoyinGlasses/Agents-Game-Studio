@@ -10,6 +10,8 @@ Prompt, Verdicts, and Special Handling notes) lives in its own file under
 and all key domain leads/lenses. Any skill, orchestrator, or workflow may invoke
 these gates.
 
+**Gate Read-Only Invariant (Mandatory):** Every gate dispatch is strictly **read-only**, even when the persona (`producer`, `art-ux-director`, `game-designer`) holds `workspace-write` for authoring tasks. Dispatch gate evaluations using read-only subagent sandboxes where supported (e.g., `research` subagent in Antigravity, read-only permission override, or `creative-director`/`technical-director` read-only hosts) and instruct the gate reviewer never to edit files or run mutating commands during gate evaluation. Any gate run that mutates files under inspection is invalid.
+
 **When a skill dispatches a director role for a gate, it must NOT read the gate
 definition file itself. Include the gate definition file path in the dispatch
 prompt and instruct the role to read it first, then pass only the context fields
