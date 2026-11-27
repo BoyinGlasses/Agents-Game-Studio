@@ -74,9 +74,20 @@ phases:
 
   systems-design:
     label: "Systems Design"
-    description: "Author a GDD for each system in the systems index"
+    description: "Validate core gameplay loop via greybox toy, then author GDDs for each system in the systems index"
     next_phase: technical-setup
     steps:
+      - id: core-loop-prototype
+        name: "Core Loop Greybox Prototype (Find the Fun)"
+        skill: ags-ideate
+        mode: prototype
+        required: false
+        artifact:
+          any_of:
+            - glob: "prototypes/*-concept/REPORT.md"
+            - glob: "prototypes/**/SPIKE-NOTE.md"
+        description: "Recommended before locking numeric GDD Formulas/Tuning Knobs and Technical Setup ADRs — validate 3Cs (character, camera, controls) and core feel first."
+
       - id: design-system
         name: "System GDDs"
         skill: ags-gdd
