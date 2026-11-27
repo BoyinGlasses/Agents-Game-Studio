@@ -4,9 +4,9 @@
 |-------|-------|
 | **Engine Version** | Unity 6.3 LTS |
 | **Installed at pin time** | NOT DETERMINED — `ags-settings` §3 probes the installed editor and records the result here. |
-| **Release Date** | December 2025 |
+| **Release Date** | December 4, 2025 |
 | **Project Pinned** | 2026-02-13 |
-| **Last Docs Verified** | 2026-02-13 |
+| **Last Docs Verified** | 2026-11-27 |
 | **LLM Knowledge Cutoff** | May 2025 |
 
 ## Knowledge Gap Warning
@@ -27,39 +27,14 @@ version-qualified claim** — `NOT DETERMINED` means the gap is unknown, not abs
 
 ## Post-Cutoff Version Timeline
 
-<!-- timeline-unverified -->
-
-> **⚠ THIS TABLE IS INTERNALLY INCONSISTENT AND MUST NOT BE TRUSTED FOR RISK
-> JUDGEMENTS UNTIL RE-VERIFIED (flagged 2026-08-10).** It is titled
-> *Post-Cutoff* and the stated cutoff above is **May 2025**, yet three of its four
-> rows are dated **Oct, Nov and Dec 2024** — before that cutoff — followed by a
-> twelve-month gap to 6.3 in Dec 2025. Both cannot be right. The sibling files
-> `godot/VERSION.md` and `unreal/VERSION.md` list only genuinely post-cutoff
-> versions, so this is a defect in this file, not in the format.
->
-> **Why it matters more than a wrong date.** This table's entire job is to tell an
-> agent what it does *not* already know. Rows that predate the cutoff invert that
-> signal: take an installed `6000.1.0f1` (**Unity 6.1**) — this
-> table dates it to Nov 2024 and labels it post-cutoff MEDIUM risk, while by its own
-> cutoff a Nov 2024 release would be *inside* training data. An agent reading this
-> either over-trusts the reference or mis-scopes what is new, and the `6.2+`
-> boundaries cited elsewhere in this directory are anchored to these rows.
->
-> **The dates are NOT corrected here, deliberately.** Real Unity release dates
-> cannot be sourced from this repo — this directory *is* the source — and writing
-> them from training data is the failure this whole directory exists to prevent
-> (`ags-diagnose` makes the same call). Re-verify against Unity's
-> published release notes and update the row dates, the `Release Date` field, and
-> `Last Docs Verified` together. Until then, treat every version-qualified claim in
-> `docs/engine-reference/unity/` as **unconfirmed**, and prefer APIs that are not
-> version-boundary-dependent.
+Unity 6 (`6000.x` internal numbering) combines Long-Term Support (LTS) releases (`6.0`, `6.3`) with Supported Update releases (`6.1`, `6.2`). `6.0` (Oct 17, 2024) and `6.1` (Apr 24, 2025) predate the May 2025 cutoff as baseline context; `6.2` and `6.3 LTS` are post-cutoff releases requiring explicit reference checks:
 
 | Version | Release | Risk Level | Key Theme |
 |---------|---------|------------|-----------|
-| 6.0 | Oct 2024 | HIGH | Unity 6 rebrand, new rendering features, Entities 1.3, DOTS improvements |
-| 6.1 | Nov 2024 | MEDIUM | Bug fixes, stability improvements |
-| 6.2 | Dec 2024 | MEDIUM | Performance optimizations, new input system improvements |
-| 6.3 LTS | Dec 2025 | HIGH | First LTS since 6.0, production-ready DOTS, enhanced graphics features |
+| 6.0 LTS (`6000.0`) | Oct 17, 2024 *(pre-cutoff baseline)* | MEDIUM | Unity 6 rebrand, GPU Resident Drawer, Render Graph in URP, Entities 1.3 |
+| 6.1 (`6000.1`) | Apr 24, 2025 *(pre-cutoff baseline)* | MEDIUM | Deferred+ rendering, Variable Rate Shading, stability & build profile refinements |
+| 6.2 (`6000.2`) | Aug 12, 2025 *(post-cutoff)* | MEDIUM | Mesh LODs, Sprite Atlas & Input System refinements, diagnostics upgrades |
+| 6.3 LTS (`6000.3`) | Dec 4, 2025 *(post-cutoff)* | HIGH | Second Unity 6 LTS (supported through Dec 2027), production-ready DOTS, platform/URP updates |
 
 ## Major Changes from 2022 LTS to Unity 6.3 LTS
 
@@ -78,11 +53,13 @@ version-qualified claim** — `NOT DETERMINED` means the gap is unknown, not abs
 - **Async Asset Loading**: Improved Addressables performance
 - **Web**: WebGPU support
 
-### Deprecated Systems
-- **Legacy Input Manager**: Use new Input System package
-- **Legacy Particle System**: Use Visual Effect Graph
-- **UGUI**: Still supported, but UI Toolkit recommended for new projects
-- **Old ECS (GameObjectEntity)**: Replaced by modern DOTS/Entities
+### Deprecated & Superseded Systems
+- **Legacy Input Manager (`UnityEngine.Input`)**: Superseded by Input System package (`com.unity.inputsystem`) for new projects
+- **Built-in Render Pipeline & URP Compatibility Mode**: Use URP (Render Graph) or HDRP for new Unity 6 projects
+- **Particle Systems (Selection Note)**: Shuriken (`ParticleSystem`) is **not** deprecated and remains standard for CPU-driven/mobile/collision particles; use Visual Effect Graph for high-count GPU compute-shader effects
+- **UGUI vs UI Toolkit**: Both remain supported; UI Toolkit recommended for scalable screen/HUD UI, UGUI for world-space canvases
+- **Old ECS (`GameObjectEntity`) & UNet**: Replaced by Entities 1.3+ (DOTS) and Netcode for GameObjects
+- **`BinaryFormatter` Save Serialization**: Unsafe (RCE risk); use `JsonUtility` or `System.Text.Json` (see `modules/serialization.md`)
 
 ## Verified Sources
 
