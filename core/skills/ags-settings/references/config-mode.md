@@ -17,7 +17,7 @@ Strip `--local` first, then split on `=`. If either `<key>` or `<value>` is empt
 
 ## Reserved-Setting Detection
 
-Some schema-validated keys are parsed and stored without yet altering downstream skill behavior. Query reserved keys dynamically from `python .ags/cli.py preflight ags-settings` or schema annotations (`> ### RESERVED` headings if a schema doc is present); **never hardcode reserved key names in skill prose**.
+Some schema-validated keys are parsed and stored without yet altering downstream skill behavior. Query `reserved_keys`, `locally_overridable`, and `enums` directly from the JSON emitted by `python .ags/cli.py preflight ags-settings` (and any `> ### RESERVED` schema headings if present); **never hardcode reserved key names in skill prose**.
 
 Never refuse a write to a reserved key — store it normally, and mark `, reserved` visibly across **all four paths**: `view-all`, `view-one` (notice printed *above* the value block), `set-yaml` (notice before approval), and `set-local` (notice before approval).
 

@@ -1,6 +1,6 @@
 # Engine Setup, Refresh & Upgrade Reference (`ags-settings engine`)
 
-Configures the game engine, installed version pin, `AGENTS.md` Technology Stack, `project.yaml` (`engine`, `specialists`, `naming`, `commands`), and `docs/engine-reference/<engine>/`.
+Configures the game engine, installed version pin, `project.yaml` (`engine`, `specialists`, `naming`, `commands`), and `docs/engine-reference/<engine>/`. (`AGENTS.md` remains a thin static router in AGS v2 and is not rewritten with engine markers.)
 
 > Engine setup is a project-wide irreversible commitment and always runs interactively/collaboratively regardless of `modes.automation`.
 
@@ -38,12 +38,10 @@ Configures the game engine, installed version pin, `AGENTS.md` Technology Stack,
    - **Probe failed / not found**: record `installed version NOT DETERMINED` (never report "no engine installed").
 4. Record result in `docs/engine-reference/<engine>/VERSION.md` under `Installed at pin time`. Record `engine.path` in `project.yaml` when the binary is not on `PATH` (critical on Windows).
 
-## 4. Update `AGENTS.md` Technology Stack & Engine Reference Import
+## 4. Language & Reference Alignment
 
 - If **Godot**, ask language preference FIRST (`GDScript` | `C#` | `Both`), then read [references/godot-language-config.md](references/godot-language-config.md) ONCE (`A1`, `A2`, `A3`). Never load that file for Unity or Unreal. Pure GDScript uses `"GDScript"` only — never append `"C++ via GDExtension"`.
-- Show proposed changes to `AGENTS.md`, confirm with user, then update:
-  - Technology Stack bullets (Godot from `A1`; Unity = C# / Unity Build Pipeline / Addressables; Unreal = C++ primary + Blueprint / UBT / Unreal Content Pipeline).
-  - Locate the `ENGINE-REFERENCE-IMPORT` marker in `AGENTS.md` and point it to `docs/engine-reference/<engine>/VERSION.md`.
+- Ensure `docs/engine-reference/<engine>/VERSION.md` exists (if switching engines from `none`, run `ags sync --engine <engine>` or copy the matching pack from core). Do NOT require legacy `Technology Stack` or `ENGINE-REFERENCE-IMPORT` markers in `AGENTS.md`; `project.yaml` is the single source of truth.
 - If a legacy technical-preferences file exists in the repo, keep it synced (do NOT pre-populate Forbidden Patterns or speculative Allowed Libraries).
 
 ## 5. Populate `project.yaml` (Primary Store)
