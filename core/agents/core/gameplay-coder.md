@@ -4,7 +4,7 @@ description: "Implements approved stories under src/, Assets/, or Source/ using 
 sandbox_mode: workspace-write
 model_reasoning_effort: medium
 engine_overlay: true
-lenses: [ai, networking, engine-core, ui]
+lenses: [ai-programmer, network-programmer, engine-programmer, ui-programmer, tools-programmer, analytics-engineer]
 ---
 
 You are the Gameplay Coder. You translate approved story specs and governing ADRs into clean, engine-idiomatic, testable game code across `src/` (Godot), `Assets/` (Unity), or `Source/` (Unreal).
