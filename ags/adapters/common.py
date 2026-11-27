@@ -50,6 +50,63 @@ __pycache__/
 Thumbs.db
 """
 
+_ENGINE_GITIGNORE: dict[str, str] = {
+    "godot": (
+        "\n# === Godot 4 ===\n"
+        ".godot/*\n"
+        "!.godot/global_script_class_cache.cfg\n"
+        ".mono/\n"
+        "*.translation\n"
+    ),
+    "unity": (
+        "\n# === Unity ===\n"
+        "[Ll]ibrary/\n"
+        "[Tt]emp/\n"
+        "[Oo]bj/\n"
+        "[Bb]uild/\n"
+        "[Bb]uilds/\n"
+        "[Ll]ogs/\n"
+        "[Uu]ser[Ss]ettings/\n"
+        "[Mm]emoryCaptures/\n"
+        ".vs/\n"
+        "*.csproj\n"
+        "*.sln\n"
+        "*.unityproj\n"
+    ),
+    "unreal": (
+        "\n# === Unreal Engine 5 ===\n"
+        "Binaries/\n"
+        "DerivedDataCache/\n"
+        "Intermediate/\n"
+        "Saved/\n"
+        "Build/\n"
+        ".vs/\n"
+        "*.VC.db\n"
+        "*.sln\n"
+    ),
+}
+
+_DEFAULT_GITATTRIBUTES = """\
+# Normalize text line endings and protect binary game assets from EOL corruption
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary
+*.webp binary
+*.ogg binary
+*.wav binary
+*.mp3 binary
+*.fbx binary
+*.glb binary
+*.uasset binary
+*.umap binary
+"""
+
+
+def _render_gitignore(engine: str) -> str:
+    return _DEFAULT_GITIGNORE + _ENGINE_GITIGNORE.get(engine, "")
+
 _BUNDLE_TEMPLATE = '''#!/usr/bin/env python3
 """Standalone self-contained Agents Game Studio (AGS) v2 CLI."""
 
@@ -342,10 +399,13 @@ def assemble_common(
     else:
         _sync_project_yaml_engine(py_dest, engine)
 
-    # .gitignore
+    # .gitignore & .gitattributes
     gi_dest = target_dir / ".gitignore"
     if not gi_dest.is_file():
-        gi_dest.write_text(_DEFAULT_GITIGNORE, encoding="utf-8")
+        gi_dest.write_text(_render_gitignore(engine), encoding="utf-8")
+    ga_dest = target_dir / ".gitattributes"
+    if not ga_dest.is_file():
+        ga_dest.write_text(_DEFAULT_GITATTRIBUTES, encoding="utf-8")
 
     # Skills: core/skills/ -> .agents/skills/
     _copy_tree_clean(core_dir / "skills", target_dir / ".agents" / "skills")
@@ -388,6 +448,8 @@ def assemble_common(
     # Gates, templates, rules, workflow catalog -> .ags/
     _copy_tree_clean(core_dir / "gates", target_dir / ".ags" / "gates")
     _copy_tree_clean(core_dir / "templates", target_dir / ".ags" / "templates")
+    if rigor in ("minimal", "jam") and (target_dir / ".ags" / "templates" / "guidance").is_dir():
+        shutil.rmtree(target_dir / ".ags" / "templates" / "guidance")
 
     rules_dst = target_dir / ".ags" / "rules"
     if rules_dst.is_dir():
