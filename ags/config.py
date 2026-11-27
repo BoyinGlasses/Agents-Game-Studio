@@ -112,7 +112,89 @@ ENUMS: dict[str, tuple[str, ...]] = {
 
 _LOCAL_SCOPE_EXEMPT_EXACT = frozenset({"schema_version"})
 _LOCAL_SCOPE_EXEMPT_PREFIX = ("framework.",)
-_KEY_VALUE_RE = re.compile(r"^([^:#\s][^:]*?)\s*:\s*(.*)$")
+_BLOCK_SCALAR_RE = re.compile(r"^[|>](?:[+-]?[1-9]?|[1-9][+-])?$")
+
+RESERVED_KEYS: tuple[str, ...] = (
+    "accessibility.target",
+    "features.token_budget_warn_at",
+)
+
+
+def _split_key_value(text: str) -> tuple[str, str] | None:
+    """Split a YAML `key: value` line respecting quoted keys containing colons."""
+    s = text.lstrip()
+    if not s or s.startswith("#"):
+        return None
+    if s[0] in ('"', "'"):
+        q = s[0]
+        i = 1
+        escaped = False
+        while i < len(s):
+            ch = s[i]
+            if escaped:
+                escaped = False
+            elif q == '"' and ch == "\\":
+                escaped = True
+            elif ch == q:
+                if q == "'" and i + 1 < len(s) and s[i + 1] == "'":
+                    i += 2
+                    continue
+                rest = s[i + 1 :].lstrip()
+                if rest.startswith(":") and (len(rest) == 1 or rest[1].isspace()):
+                    return s[: i + 1], rest[1:].strip()
+                return None
+            i += 1
+        return None
+
+    for idx, ch in enumerate(s):
+        if ch == "#" and (idx == 0 or s[idx - 1].isspace()):
+            return None
+        if ch == ":" and (idx + 1 == len(s) or s[idx + 1].isspace()):
+            key_part = s[:idx].strip()
+            if not key_part:
+                return None
+            return key_part, s[idx + 1 :].strip()
+    return None
+
+
+def _check_scalar_syntax(lineno: int, raw: str) -> str | None:
+    """Detect unclosed quotes or unbalanced inline brackets/braces in a single-line scalar."""
+    cleaned = _strip_inline_comment(raw).strip()
+    if not cleaned:
+        return None
+    quote: str | None = None
+    escaped = False
+    stack: list[str] = []
+    pairs = {"[": "]", "{": "}"}
+    closers = {"]": "[", "}": "{"}
+    for idx, ch in enumerate(cleaned):
+        if escaped:
+            escaped = False
+            continue
+        if quote == '"' and ch == "\\":
+            escaped = True
+            continue
+        if quote is not None:
+            if ch == quote:
+                if quote == "'" and idx + 1 < len(cleaned) and cleaned[idx + 1] == "'":
+                    continue
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            if idx == 0 or cleaned[0] in ("[", "{"):
+                quote = ch
+        elif cleaned[0] in ("[", "{"):
+            if ch in pairs:
+                stack.append(ch)
+            elif ch in closers:
+                if not stack or stack[-1] != closers[ch]:
+                    return f"line {lineno}: mismatched '{ch}' in inline YAML collection"
+                stack.pop()
+    if quote is not None:
+        return f"line {lineno}: unclosed quote ({quote}) in YAML scalar"
+    if stack:
+        return f"line {lineno}: unclosed '{stack[-1]}' in inline YAML collection"
+    return None
 
 
 def is_unset(value: Any) -> bool:
@@ -300,13 +382,14 @@ def _parse_block(
     start: int,
     min_indent: int,
     raw_lines: list[str] | None = None,
+    errors: list[str] | None = None,
 ) -> tuple[Any, int]:
     if start >= len(lines):
         return {}, start
     _, first_indent, first_text = lines[start]
     if first_text == "-" or first_text.startswith("- "):
-        return _parse_sequence(lines, start, first_indent, raw_lines)
-    return _parse_mapping(lines, start, min_indent, raw_lines)
+        return _parse_sequence(lines, start, first_indent, raw_lines, errors)
+    return _parse_mapping(lines, start, min_indent, raw_lines, errors)
 
 
 def _parse_sequence(
@@ -314,51 +397,62 @@ def _parse_sequence(
     start: int,
     seq_indent: int,
     raw_lines: list[str] | None = None,
+    errors: list[str] | None = None,
 ) -> tuple[list[Any], int]:
     items: list[Any] = []
     idx = start
     n = len(lines)
     while idx < n:
-        _, ind, text = lines[idx]
+        lineno, ind, text = lines[idx]
         if ind < seq_indent:
             break
         if not (text == "-" or text.startswith("- ")):
             if ind == seq_indent:
                 break
+            if errors is not None:
+                errors.append(f"line {lineno}: unexpected sequence continuation line")
             idx += 1
             continue
         after_dash = text[1:].strip() if text == "-" else text[2:].strip()
         after_dash_nc = _strip_inline_comment(after_dash).strip()
         if not after_dash_nc:
             if idx + 1 < n and lines[idx + 1][1] > ind:
-                child, idx = _parse_block(lines, idx + 1, lines[idx + 1][1], raw_lines)
+                child, idx = _parse_block(lines, idx + 1, lines[idx + 1][1], raw_lines, errors)
                 items.append(child)
             else:
                 items.append(None)
                 idx += 1
             continue
 
-        kv = _KEY_VALUE_RE.match(after_dash)
-        if kv and not (after_dash_nc.startswith('"') or after_dash_nc.startswith("'")):
-            key = _unquote(kv.group(1).strip())[0]
-            val_raw = kv.group(2).strip()
+        kv = _split_key_value(after_dash)
+        if kv is not None:
+            key = _unquote(kv[0].strip())[0]
+            val_raw = kv[1].strip()
             item_map: dict[str, Any] = {}
             val_nc = _strip_inline_comment(val_raw).strip()
             if val_nc == "":
                 if idx + 1 < n and lines[idx + 1][1] > ind + 1:
-                    child, idx = _parse_block(lines, idx + 1, lines[idx + 1][1], raw_lines)
+                    child, idx = _parse_block(lines, idx + 1, lines[idx + 1][1], raw_lines, errors)
                     item_map[key] = child
                 else:
                     item_map[key] = None
                     idx += 1
             else:
+                if errors is not None:
+                    syn_err = _check_scalar_syntax(lineno, val_raw)
+                    if syn_err:
+                        errors.append(syn_err)
                 item_map[key] = _parse_scalar(val_raw)
                 idx += 1
             if idx < n and lines[idx][1] > ind and not (lines[idx][2] == "-" or lines[idx][2].startswith("- ")):
-                extra, idx = _parse_mapping(lines, idx, lines[idx][1], raw_lines)
+                extra, idx = _parse_mapping(lines, idx, lines[idx][1], raw_lines, errors)
                 item_map.update(extra)
             items.append(item_map)
         else:
+            if errors is not None:
+                syn_err = _check_scalar_syntax(lineno, after_dash)
+                if syn_err:
+                    errors.append(syn_err)
             items.append(_parse_scalar(after_dash))
             idx += 1
     return items, idx
@@ -417,8 +511,10 @@ def _parse_mapping(
     start: int,
     map_indent: int,
     raw_lines: list[str] | None = None,
+    errors: list[str] | None = None,
 ) -> tuple[dict[str, Any], int]:
     mapping: dict[str, Any] = {}
+    last_scalar_key: str | None = None
     idx = start
     n = len(lines)
     while idx < n:
@@ -427,16 +523,24 @@ def _parse_mapping(
             break
         if text == "-" or text.startswith("- "):
             break
-        kv = _KEY_VALUE_RE.match(text)
-        if not kv:
+        kv = _split_key_value(text)
+        if kv is None:
+            if ind > map_indent and last_scalar_key is not None and isinstance(mapping.get(last_scalar_key), str):
+                mapping[last_scalar_key] = f"{mapping[last_scalar_key]} {_strip_inline_comment(text).strip()}".strip()
+            elif errors is not None:
+                errors.append(f"line {lineno}: invalid YAML syntax (expected 'key: value')")
             idx += 1
             continue
-        key = _unquote(kv.group(1).strip())[0]
-        val_raw = kv.group(2).strip()
+        key = _unquote(kv[0].strip())[0]
+        val_raw = kv[1].strip()
         val_nc = _strip_inline_comment(val_raw).strip()
-        if val_nc in ("|", ">", "|-", ">-"):
+        if _BLOCK_SCALAR_RE.match(val_nc):
+            last_scalar_key = None
+            keep_trailing = "+" in val_nc
             if raw_lines is not None:
                 scalar_val, last_lineno = _consume_block_scalar(raw_lines, lineno, ind, val_nc)
+                if keep_trailing and scalar_val is not None:
+                    scalar_val = scalar_val + "\n"
                 mapping[key] = scalar_val
                 idx += 1
                 while idx < n and lines[idx][0] <= last_lineno:
@@ -455,20 +559,27 @@ def _parse_mapping(
                 mapping[key] = joiner.join(block_lines) if block_lines else None
             continue
         if val_nc == "":
+            last_scalar_key = None
             if idx + 1 < n and lines[idx + 1][1] > ind:
-                child, idx = _parse_block(lines, idx + 1, lines[idx + 1][1], raw_lines)
+                child, idx = _parse_block(lines, idx + 1, lines[idx + 1][1], raw_lines, errors)
                 mapping[key] = child
             else:
                 mapping[key] = None
                 idx += 1
         else:
-            mapping[key] = _parse_scalar(val_raw)
+            if errors is not None:
+                syn_err = _check_scalar_syntax(lineno, val_raw)
+                if syn_err:
+                    errors.append(syn_err)
+            parsed_val = _parse_scalar(val_raw)
+            mapping[key] = parsed_val
+            last_scalar_key = key if isinstance(parsed_val, str) else None
             idx += 1
     return mapping, idx
 
 
 def parse_yaml_with_diagnostics(text: str) -> YamlDiagnostics:
-    """Parse a YAML string into a dictionary while capturing tab diagnostics."""
+    """Parse a YAML string into a dictionary while capturing tab and syntax diagnostics."""
     diag = YamlDiagnostics()
     clean_text = text.lstrip("\ufeff")
     raw_lines = clean_text.splitlines()
@@ -484,8 +595,15 @@ def parse_yaml_with_diagnostics(text: str) -> YamlDiagnostics:
         )
     if not lines:
         return diag
-    first_indent = lines[0][1]
-    parsed, _ = _parse_block(lines, 0, first_indent, raw_lines)
+    first_lineno, first_indent, first_text = lines[0]
+    if first_text.startswith(("{", "[")):
+        syn_err = _check_scalar_syntax(first_lineno, first_text)
+        if syn_err:
+            diag.errors.append(syn_err)
+        if first_text.startswith("{") and first_text.endswith("}"):
+            diag.data = _parse_inline_map(first_text)
+        return diag
+    parsed, _ = _parse_block(lines, 0, first_indent, raw_lines, diag.errors)
     if isinstance(parsed, dict):
         diag.data = parsed
     return diag
@@ -926,6 +1044,9 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
         "target": target,
         "system": system,
         **cfg,
+        "reserved_keys": list(RESERVED_KEYS),
+        "locally_overridable": sorted(LOCALLY_OVERRIDABLE),
+        "enums": {k: list(v) for k, v in ENUMS.items()},
         "session_state": {
             "enabled": session_state_enabled(resolved_root),
             "path": "production/session-state/active.md",
