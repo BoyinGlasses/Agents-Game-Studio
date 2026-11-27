@@ -42,6 +42,8 @@ _GENERATED_COMMIT_PREFIXES = (
     "Library/",
     "Temp/",
     "Obj/",
+    "Logs/",
+    "UserSettings/",
     "Binaries/",
     "DerivedDataCache/",
     "Intermediate/",
@@ -50,7 +52,10 @@ _GENERATED_COMMIT_PREFIXES = (
     "__pycache__/",
 )
 
-_STORY_PATH_RE = re.compile(r"(?:^|/)(?:production/(?:epics|stories)/.*\.md|story-[^/]*\.md)$", re.I)
+_STORY_PATH_RE = re.compile(
+    r"(?:^|/)(?:production/stories/[^/]+\.md|production/epics/.+/story-[^/]+\.md|story-[^/]*\.md)$",
+    re.I,
+)
 _STATUS_COMPLETE_RE = re.compile(
     r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Status(?:\*\*)?\s*:\s*(?:\*\*)?Complete(?:\*\*)?\b",
     re.I,
@@ -74,6 +79,11 @@ _GIT_ADD_SEGMENT_RE = re.compile(
 )
 _RECEIPT_TAMPER_RE = re.compile(
     r"(?:>|>>|\btee\b|\brm\b|\bmv\b|\bcp\b|\bsed\s+-i\b|\btouch\b|\btruncate\b)[^\n]*\.ags/state/(?:receipt\.json)?",
+    re.I,
+)
+_STORY_SHELL_COMPLETE_RE = re.compile(
+    r"Status(?:\*\*)?\s*:\s*(?:\*\*)?Complete\b[^\n]*(?:story-[^\s'\"/]*\.md|production/stories/)"
+    r"|(?:story-[^\s'\"/]*\.md|production/stories/)[^\n]*Status(?:\*\*)?\s*:\s*(?:\*\*)?Complete\b",
     re.I,
 )
 _FORCE_GENERATED_ADD_RE = re.compile(
@@ -330,6 +340,15 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
             ),
         )
 
+    if _STORY_SHELL_COMPLETE_RE.search(cmd):
+        return HookOutcome(
+            blocked=True,
+            message=(
+                "BLOCKED: Direct shell modification of story Status: Complete is prohibited. "
+                "Use file edit tools after running 'python .ags/cli.py verify' so story_gate validates the receipt."
+            ),
+        )
+
     if _FORCE_GENERATED_ADD_RE.search(cmd):
         return HookOutcome(
             blocked=True,
@@ -376,7 +395,7 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
                 blockers.append(f"BLOCKED: {rel} is in a generated/ephemeral directory and cannot be committed.")
             if rel.startswith(".godot/") and rel != ".godot/global_script_class_cache.cfg":
                 blockers.append(f"BLOCKED: {rel} is generated .godot cache (only global_script_class_cache.cfg is tracked).")
-            if re.match(r"^assets/data/.*\.json$", rel):
+            if re.match(r"^(?:assets/data|content/data)/.*\.json$", rel, re.I):
                 fpath = root / rel
                 if fpath.is_file():
                     try:
@@ -442,11 +461,20 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
 def _rel_path_for_root(root: Path, raw_path: str) -> str:
     norm = _norm_path(raw_path)
     p = Path(norm)
+    root_res = root.resolve()
     if p.is_absolute():
         try:
-            return _norm_path(str(p.resolve().relative_to(root.resolve())))
+            return _norm_path(str(p.resolve().relative_to(root_res)))
         except ValueError:
             return norm
+    if not (root_res / norm).exists():
+        cwd_cand = (Path.cwd() / norm).resolve()
+        try:
+            rel_from_cwd = _norm_path(str(cwd_cand.relative_to(root_res)))
+            if cwd_cand.exists() or cwd_cand.parent.exists():
+                return rel_from_cwd
+        except ValueError:
+            pass
     return norm
 
 
@@ -467,10 +495,10 @@ def _extract_completion_notes(text: str) -> str:
 
 
 def _has_valid_not_verified_rationale(proposed_text: str, disk_text: str) -> bool:
-    """Require an explicit non-placeholder NOT VERIFIED rationale in the proposed edit or Completion Notes."""
+    """Require an explicit non-placeholder NOT VERIFIED rationale in the proposed edit or fresh Completion Notes."""
     candidates = [proposed_text] if proposed_text else []
     completion_notes = _extract_completion_notes(disk_text)
-    if completion_notes:
+    if completion_notes and not _STATUS_COMPLETE_RE.search(disk_text):
         candidates.append(completion_notes)
     elif not proposed_text and disk_text:
         candidates.append(disk_text)
@@ -482,8 +510,36 @@ def _has_valid_not_verified_rationale(proposed_text: str, disk_text: str) -> boo
     return False
 
 
-def hook_pre_edit(root: Path, tool_name: str, edits: list[tuple[str, str]]) -> HookOutcome:
-    """Gate Story Status: Complete and block invalid full-file writes (JSON/YAML/TOML/engine) before disk write."""
+def _simulate_patched_text(disk_text: str, proposed_text: str, tool_input: dict[str, Any] | None) -> str | None:
+    """Reconstruct post-edit file content when target/old_string is available in tool_input."""
+    if not tool_input or not disk_text:
+        return None
+    for key in ("old_string", "oldString", "Target", "TargetContent", "targetContent"):
+        old_val = tool_input.get(key)
+        if isinstance(old_val, str) and old_val and old_val in disk_text:
+            return disk_text.replace(old_val, proposed_text)
+    if isinstance(tool_input.get("ReplacementChunks"), list):
+        merged = disk_text
+        applied = False
+        for chunk in tool_input["ReplacementChunks"]:
+            if isinstance(chunk, dict):
+                tgt = chunk.get("TargetContent")
+                rep = chunk.get("ReplacementContent", "")
+                if isinstance(tgt, str) and tgt and tgt in merged and isinstance(rep, str):
+                    merged = merged.replace(tgt, rep, 1)
+                    applied = True
+        if applied:
+            return merged
+    return None
+
+
+def hook_pre_edit(
+    root: Path,
+    tool_name: str,
+    edits: list[tuple[str, str]],
+    tool_input: dict[str, Any] | None = None,
+) -> HookOutcome:
+    """Gate Story Status: Complete and block invalid writes/edits (JSON/YAML/TOML/engine) before disk write."""
     gate_out = hook_story_gate(root, edits)
     if gate_out.blocked:
         return gate_out
@@ -498,11 +554,32 @@ def hook_pre_edit(root: Path, tool_name: str, edits: list[tuple[str, str]]) -> H
             continue
         rel = _rel_path_for_root(root, raw_path)
         ext = Path(rel).suffix.lower()
-        should_validate = is_full_write or (
-            ext == ".json" and proposed_text.lstrip().startswith(("{", "["))
-        )
-        if should_validate and ext in (".json", ".yaml", ".yml", ".toml", ".gd", ".tscn", ".tres", ".h", ".hpp"):
-            file_errs, file_warns = validate_file_content(rel, proposed_text, root)
+        if ext not in (".json", ".yaml", ".yml", ".toml", ".gd", ".tscn", ".tres", ".h", ".hpp"):
+            continue
+
+        disk_path = Path(raw_path) if Path(raw_path).is_absolute() else (root / rel)
+        disk_text = ""
+        if not is_full_write and disk_path.is_file():
+            try:
+                disk_text = disk_path.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                disk_text = ""
+
+        candidate_text: str | None = None
+        if is_full_write:
+            candidate_text = proposed_text
+        else:
+            merged = _simulate_patched_text(disk_text, proposed_text, tool_input)
+            if merged is not None:
+                candidate_text = merged
+            elif ext in (".gd", ".tscn", ".tres"):
+                # Line-oriented Godot checks are safe on incremental patch snippets too.
+                candidate_text = proposed_text
+            elif ext == ".json" and proposed_text.lstrip().startswith(("{", "[")) and not disk_text:
+                candidate_text = proposed_text
+
+        if candidate_text is not None:
+            file_errs, file_warns = validate_file_content(rel, candidate_text, root)
             errors.extend(file_errs)
             warnings.extend(file_warns)
 
@@ -730,7 +807,7 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
     if ev_low in ("pre_command", "pretooluse"):
         edits = _extract_edits(tool_input)
         if t_low in _EDIT_TOOL_NAMES or (edits and not _extract_command(tool_input)):
-            return hook_pre_edit(proj_root, tool_name, edits), canon_event
+            return hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input), canon_event
         cmd = _extract_command(tool_input)
         return hook_pre_command(proj_root, cmd), canon_event
 
