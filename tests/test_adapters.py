@@ -65,9 +65,18 @@ class TestAdaptersInit(unittest.TestCase):
                     # Core common files present
                     self.assertTrue((proj / "AGENTS.md").is_file())
                     self.assertTrue((proj / "project.yaml").is_file())
+                    self.assertTrue((proj / ".gitignore").is_file())
+                    self.assertTrue((proj / ".gitattributes").is_file())
                     self.assertTrue((proj / ".ags" / "cli.py").is_file())
                     self.assertTrue((proj / ".ags" / "workflow-catalog.yaml").is_file())
                     self.assertEqual(len(list((proj / ".agents" / "skills").glob("*/SKILL.md"))), 21)
+                    gi_text = (proj / ".gitignore").read_text(encoding="utf-8")
+                    if engine == "godot":
+                        self.assertIn(".godot/*", gi_text)
+                    elif engine == "unity":
+                        self.assertIn("[Ll]ibrary/", gi_text)
+                    elif engine == "unreal":
+                        self.assertIn("DerivedDataCache/", gi_text)
 
                     # tests/eval/ MUST NOT be copied into user game projects
                     self.assertFalse((proj / "tests" / "eval").exists())
@@ -249,6 +258,30 @@ class TestAdaptersInit(unittest.TestCase):
             )
             self.assertEqual(help_proc.returncode, 0)
             self.assertNotIn("build", help_proc.stdout.split("positional arguments:")[0])
+
+            # Jam/minimal rigor omits heavy templates/guidance directory
+            jam_proj = Path(tmp) / "jam_proj"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(CLI_PATH),
+                    "init",
+                    str(jam_proj),
+                    "--engine",
+                    "godot",
+                    "--rigor",
+                    "jam",
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=30,
+            )
+            self.assertFalse((jam_proj / ".ags" / "templates" / "guidance").exists())
+            self.assertTrue((jam_proj / ".ags" / "templates" / "story.md").is_file())
 
 
 if __name__ == "__main__":
