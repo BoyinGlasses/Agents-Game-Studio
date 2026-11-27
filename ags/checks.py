@@ -55,6 +55,8 @@ IGNORED_DIRS = frozenset(
         "Library",
         "Temp",
         "Obj",
+        "Logs",
+        "UserSettings",
         "Binaries",
         "DerivedDataCache",
         "Intermediate",
@@ -584,61 +586,117 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             )
 
     godot_file = proj_root / "project.godot"
-    if engine_lc != "godot":
-        skip(f"project-file checks — implemented for Godot only; {engine} has no single equivalent file")
-    elif not godot_file.is_file():
-        skip("project-file checks — no project.godot in this repo")
-    else:
-        gtext = godot_file.read_text(encoding="utf-8-sig", errors="replace")
-        rm_match = re.search(r'^renderer/rendering_method\s*=\s*"?([a-z_]+)"?', gtext, re.M)
-        method = rm_match.group(1) if rm_match else ""
-        if not method:
-            skip("rendering — project.godot sets no renderer/rendering_method")
-        elif not rendering:
-            skip("rendering — project.yaml has no engine.rendering")
+    if engine_lc == "godot":
+        if not godot_file.is_file():
+            skip("project-file checks — no project.godot in this repo")
         else:
-            rend_map = {
-                "compatibility": "gl_compatibility",
-                "gl compatibility": "gl_compatibility",
-                "forward+": "forward_plus",
-                "forward_plus": "forward_plus",
-                "forward plus": "forward_plus",
-                "mobile": "mobile",
-            }
-            want_m_str = rend_map.get(rendering.lower(), "")
-            if not want_m_str:
-                skip(f"rendering — engine.rendering '{rendering}' is not mapped to a Godot rendering_method")
-            elif want_m_str == method:
-                match(f"engine.rendering ({rendering}) agrees with project.godot ({method})")
+            gtext = godot_file.read_text(encoding="utf-8-sig", errors="replace")
+            rm_match = re.search(r'^renderer/rendering_method\s*=\s*"?([a-z_]+)"?', gtext, re.M)
+            method = rm_match.group(1) if rm_match else ""
+            if not method:
+                skip("rendering — project.godot sets no renderer/rendering_method")
+            elif not rendering:
+                skip("rendering — project.yaml has no engine.rendering")
             else:
-                diff(
-                    f"engine.rendering is '{rendering}' (expects {want_m_str}) but project.godot runs '{method}'."
-                )
+                rend_map = {
+                    "compatibility": "gl_compatibility",
+                    "gl compatibility": "gl_compatibility",
+                    "forward+": "forward_plus",
+                    "forward_plus": "forward_plus",
+                    "forward plus": "forward_plus",
+                    "mobile": "mobile",
+                }
+                want_m_str = rend_map.get(rendering.lower(), "")
+                if not want_m_str:
+                    skip(f"rendering — engine.rendering '{rendering}' is not mapped to a Godot rendering_method")
+                elif want_m_str == method:
+                    match(f"engine.rendering ({rendering}) agrees with project.godot ({method})")
+                else:
+                    diff(
+                        f"engine.rendering is '{rendering}' (expects {want_m_str}) but project.godot runs '{method}'."
+                    )
 
-        if not physics:
-            skip("physics — project.yaml has no engine.physics")
-        elif "jolt" in physics.lower():
-            node2d_re = re.compile(r"\b(Node2D|CharacterBody2D|RigidBody2D|Area2D|StaticBody2D)\b")
-            found_2d = False
-            src_dir = proj_root / "src"
-            if src_dir.is_dir():
-                for p in src_dir.rglob("*"):
-                    if p.is_file() and p.suffix in (".gd", ".tscn"):
-                        try:
-                            if node2d_re.search(p.read_text(encoding="utf-8-sig", errors="replace")):
-                                found_2d = True
-                                break
-                        except OSError:
-                            pass
-            if found_2d:
-                diff(
-                    "engine.physics is 'Jolt', but 2D nodes were found under src/. "
-                    "Jolt is Godot's 3D engine; 2D uses Godot Physics 2D."
-                )
+            if not physics:
+                skip("physics — project.yaml has no engine.physics")
+            elif "jolt" in physics.lower():
+                node2d_re = re.compile(r"\b(Node2D|CharacterBody2D|RigidBody2D|Area2D|StaticBody2D)\b")
+                found_2d = False
+                src_dir = proj_root / "src"
+                if src_dir.is_dir():
+                    for p in src_dir.rglob("*"):
+                        if p.is_file() and p.suffix in (".gd", ".tscn"):
+                            try:
+                                if node2d_re.search(p.read_text(encoding="utf-8-sig", errors="replace")):
+                                    found_2d = True
+                                    break
+                            except OSError:
+                                pass
+                if found_2d:
+                    diff(
+                        "engine.physics is 'Jolt', but 2D nodes were found under src/. "
+                        "Jolt is Godot's 3D engine; 2D uses Godot Physics 2D."
+                    )
+                else:
+                    match(f"engine.physics ({physics}) — no 2D nodes found under src/ to contradict it")
             else:
-                match(f"engine.physics ({physics}) — no 2D nodes found under src/ to contradict it")
+                match(f"engine.physics ({physics})")
+    elif engine_lc == "unity":
+        pv_file = proj_root / "ProjectSettings" / "ProjectVersion.txt"
+        manifest_file = proj_root / "Packages" / "manifest.json"
+        if not pv_file.is_file() and not manifest_file.is_file():
+            skip("project-file checks — no ProjectSettings/ProjectVersion.txt or Packages/manifest.json in this repo")
         else:
-            match(f"engine.physics ({physics})")
+            if pv_file.is_file() and version:
+                pv_text = pv_file.read_text(encoding="utf-8-sig", errors="replace")
+                m_ver = re.search(r"^m_EditorVersion:\s*(\S+)", pv_text, re.M)
+                editor_ver = m_ver.group(1) if m_ver else ""
+                if editor_ver:
+                    norm_decl = re.sub(r"^6\.([0-9]+)", r"6000.\1", version.strip())
+                    decl_mm = re.match(r"^([0-9]+\.[0-9]+)", norm_decl)
+                    ed_mm = re.match(r"^([0-9]+\.[0-9]+)", editor_ver)
+                    if decl_mm and ed_mm and decl_mm.group(1) == ed_mm.group(1):
+                        match(f"engine.version ({version}) agrees with ProjectVersion.txt ({editor_ver})")
+                    else:
+                        diff(f"engine.version is '{version}' but ProjectVersion.txt sets '{editor_ver}'.")
+            if manifest_file.is_file() and rendering:
+                try:
+                    deps = json.loads(manifest_file.read_text(encoding="utf-8-sig")).get("dependencies", {})
+                except Exception:
+                    deps = {}
+                r_low = rendering.lower()
+                if r_low == "urp":
+                    if "com.unity.render-pipelines.universal" in deps:
+                        match("engine.rendering (URP) agrees with Packages/manifest.json")
+                    else:
+                        diff("engine.rendering is 'URP' but com.unity.render-pipelines.universal is absent from manifest.json.")
+                elif r_low == "hdrp":
+                    if "com.unity.render-pipelines.high-definition" in deps:
+                        match("engine.rendering (HDRP) agrees with Packages/manifest.json")
+                    else:
+                        diff("engine.rendering is 'HDRP' but com.unity.render-pipelines.high-definition is absent from manifest.json.")
+    elif engine_lc == "unreal":
+        uprojects = sorted(proj_root.glob("*.uproject"))
+        if not uprojects:
+            skip("project-file checks — no *.uproject in this repo")
+        elif version:
+            try:
+                uproj_data = json.loads(uprojects[0].read_text(encoding="utf-8-sig"))
+                assoc = str(uproj_data.get("EngineAssociation") or "").strip()
+            except Exception:
+                assoc = ""
+            if not assoc:
+                skip(f"project-file checks — {uprojects[0].name} has no EngineAssociation")
+            else:
+                decl_mm = re.search(r"([0-9]+\.[0-9]+)", version)
+                assoc_mm = re.search(r"([0-9]+\.[0-9]+)", assoc)
+                if decl_mm and assoc_mm and decl_mm.group(1) == assoc_mm.group(1):
+                    match(f"engine.version ({version}) agrees with {uprojects[0].name} ({assoc})")
+                elif assoc.startswith("{"):
+                    skip(f"project-file checks — {uprojects[0].name} uses source-build GUID EngineAssociation")
+                else:
+                    diff(f"engine.version is '{version}' but {uprojects[0].name} EngineAssociation is '{assoc}'.")
+    else:
+        skip(f"project-file checks — unsupported engine '{engine}'")
 
     build_cmd = get_yaml_key(data, "commands.build") or ""
     test_cmd = get_yaml_key(data, "commands.test") or ""
@@ -1713,6 +1771,77 @@ def _detect_engine(proj_root: Path, engine_override: str | None = None) -> str:
     return "none"
 
 
+_GODOT3_LEGACY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("legacy Godot 3 yield()", re.compile(r"\byield\s*\(")),
+    ("legacy Godot 3 export var (use @export)", re.compile(r"^\s*export\s*(?:\([^)]*\))?\s*var\b")),
+    ("legacy Godot 3 onready var (use @onready)", re.compile(r"^\s*onready\s+var\b")),
+    ("legacy Godot 3 .instance() (use .instantiate())", re.compile(r"\.instance\s*\(")),
+    ("legacy Godot 3 3-arg string connect()", re.compile(r"(?:\.|\b)connect\s*\(\s*[\"'][^\"']+[\"']\s*,[^,]+,")),
+)
+_GODOT_EXT_RESOURCE_RE = re.compile(r'\[ext_resource\b[^\]]*\bpath\s*=\s*"res://([^"]+)"')
+_UNREAL_UMACRO_RE = re.compile(r"\bU(?:CLASS|STRUCT|INTERFACE)\s*\(")
+_CPP_INCLUDE_RE = re.compile(r'^\s*#\s*include\s+[<"]([^">]+)[">]')
+
+
+def _scan_gdscript_legacy(rel: str, text: str, prefix: str = "") -> list[str]:
+    errs: list[str] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        code = line.split("#", 1)[0]
+        if not code.strip():
+            continue
+        for msg, pat in _GODOT3_LEGACY_PATTERNS:
+            if pat.search(code):
+                errs.append(f"{prefix}{rel}:{lineno}: {msg}")
+    return errs
+
+
+def _scan_godot_ext_resources(rel: str, text: str, godot_root: Path, prefix: str = "") -> list[str]:
+    errs: list[str] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        for m in _GODOT_EXT_RESOURCE_RE.finditer(line):
+            res_rel = m.group(1)
+            if not (godot_root / res_rel).exists():
+                errs.append(f"{prefix}{rel}:{lineno}: broken ext_resource path res://{res_rel}")
+    return errs
+
+
+def _scan_unreal_header(rel: str, text: str, prefix: str = "") -> tuple[bool, list[str]]:
+    """Return `(has_umacro, errors)` for an Unreal C++ header."""
+    if not _UNREAL_UMACRO_RE.search(text):
+        return False, []
+    includes: list[tuple[int, str]] = []
+    in_block = False
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw
+        if in_block:
+            if "*/" in line:
+                line = line.split("*/", 1)[1]
+                in_block = False
+            else:
+                continue
+        while "/*" in line:
+            before, after = line.split("/*", 1)
+            if "*/" in after:
+                line = before + " " + after.split("*/", 1)[1]
+            else:
+                line = before
+                in_block = True
+                break
+        m = _CPP_INCLUDE_RE.match(line.split("//", 1)[0])
+        if m:
+            includes.append((lineno, m.group(1)))
+
+    gen_indices = [idx for idx, (_, inc) in enumerate(includes) if inc.endswith(".generated.h")]
+    if not gen_indices:
+        return True, [f"{prefix}{rel}: UCLASS/USTRUCT header is missing .generated.h #include"]
+    if gen_indices[-1] != len(includes) - 1:
+        last_line, last_inc = includes[-1]
+        return True, [
+            f"{prefix}{rel}:{last_line}: .generated.h must be the last #include (found '{last_inc}' after it)"
+        ]
+    return True, []
+
+
 def _validate_godot(proj_root: Path) -> list[dict[str, Any]]:
     checks: list[dict[str, Any]] = []
     gd_errors: list[str] = []
@@ -1725,17 +1854,8 @@ def _validate_godot(proj_root: Path) -> list[dict[str, Any]]:
             godot_root = fpath.parent
             break
 
-    legacy_patterns = (
-        ("legacy Godot 3 yield()", re.compile(r"\byield\s*\(")),
-        ("legacy Godot 3 export var (use @export)", re.compile(r"^\s*export\s*(?:\([^)]*\))?\s*var\b")),
-        ("legacy Godot 3 onready var (use @onready)", re.compile(r"^\s*onready\s+var\b")),
-        ("legacy Godot 3 .instance() (use .instantiate())", re.compile(r"\.instance\s*\(")),
-        ("legacy Godot 3 3-arg string connect()", re.compile(r"(?:\.|\b)connect\s*\(\s*[\"'][^\"']+[\"']\s*,[^,]+,")),
-    )
-
     gd_count = 0
     scene_count = 0
-    ext_re = re.compile(r'\[ext_resource\b[^\]]*\bpath\s*=\s*"res://([^"]+)"')
 
     for fpath in godot_files:
         rel = _norm_path(fpath.relative_to(proj_root))
@@ -1743,21 +1863,11 @@ def _validate_godot(proj_root: Path) -> list[dict[str, Any]]:
         if ext == ".gd":
             gd_count += 1
             text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            for lineno, line in enumerate(text.splitlines(), 1):
-                code = line.split("#", 1)[0]
-                if not code.strip():
-                    continue
-                for msg, pat in legacy_patterns:
-                    if pat.search(code):
-                        gd_errors.append(f"{rel}:{lineno}: {msg}")
+            gd_errors.extend(_scan_gdscript_legacy(rel, text))
         elif ext in (".tscn", ".tres"):
             scene_count += 1
             text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            for lineno, line in enumerate(text.splitlines(), 1):
-                for m in ext_re.finditer(line):
-                    res_rel = m.group(1)
-                    if not (godot_root / res_rel).exists():
-                        res_errors.append(f"{rel}:{lineno}: broken ext_resource path res://{res_rel}")
+            res_errors.extend(_scan_godot_ext_resources(rel, text, godot_root))
 
     checks.append(
         {
@@ -1805,6 +1915,7 @@ def _validate_godot(proj_root: Path) -> list[dict[str, Any]]:
 def _validate_unity(proj_root: Path) -> list[dict[str, Any]]:
     checks: list[dict[str, Any]] = []
     meta_errors: list[str] = []
+    meta_warnings: list[str] = []
     update_warnings: list[str] = []
 
     assets_dir = proj_root / "Assets"
@@ -1815,7 +1926,10 @@ def _validate_unity(proj_root: Path) -> list[dict[str, Any]]:
             for d in dirnames:
                 dpath = cur / d
                 if not (cur / f"{d}.meta").is_file():
-                    meta_errors.append(f"missing .meta for directory {_norm_path(dpath.relative_to(proj_root))}")
+                    meta_warnings.append(
+                        f"missing .meta for directory {_norm_path(dpath.relative_to(proj_root))} "
+                        "(open Unity Editor to generate GUID before committing)"
+                    )
             for fname in sorted(filenames):
                 if fname.startswith(".") or fname.endswith("~"):
                     continue
@@ -1827,7 +1941,9 @@ def _validate_unity(proj_root: Path) -> list[dict[str, Any]]:
                         meta_errors.append(f"orphaned .meta file {rel}")
                 else:
                     if not (cur / f"{fname}.meta").is_file():
-                        meta_errors.append(f"missing .meta for file {rel}")
+                        meta_warnings.append(
+                            f"missing .meta for file {rel} (open Unity Editor to generate GUID before committing)"
+                        )
 
     update_sig_re = re.compile(r"\bvoid\s+(?:Update|FixedUpdate|LateUpdate)\s*\([^)]*\)")
     hot_call_re = re.compile(
@@ -1864,8 +1980,9 @@ def _validate_unity(proj_root: Path) -> list[dict[str, Any]]:
     checks.append(
         {
             "name": "unity_meta_pairs",
-            "status": "FAIL" if meta_errors else "PASS",
+            "status": "FAIL" if meta_errors else ("WARN" if meta_warnings else "PASS"),
             "errors": meta_errors,
+            "warnings": meta_warnings,
         }
     )
     checks.append(
@@ -1908,48 +2025,16 @@ def _validate_unity(proj_root: Path) -> list[dict[str, Any]]:
 def _validate_unreal(proj_root: Path) -> list[dict[str, Any]]:
     errors: list[str] = []
     checked = 0
-    u_macro_re = re.compile(r"\bU(?:CLASS|STRUCT|INTERFACE)\s*\(")
-    inc_re = re.compile(r'^\s*#\s*include\s+[<"]([^">]+)[">]')
 
     for fpath in _walk_project_files(proj_root):
         if fpath.suffix.lower() not in (".h", ".hpp"):
             continue
         text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-        if not u_macro_re.search(text):
-            continue
-        checked += 1
-        includes: list[tuple[int, str]] = []
-        in_block_comment = False
-        for lineno, raw in enumerate(text.splitlines(), 1):
-            line = raw
-            if in_block_comment:
-                if "*/" in line:
-                    line = line.split("*/", 1)[1]
-                    in_block_comment = False
-                else:
-                    continue
-            while "/*" in line:
-                before, after = line.split("/*", 1)
-                if "*/" in after:
-                    line = before + " " + after.split("*/", 1)[1]
-                else:
-                    line = before
-                    in_block_comment = True
-                    break
-            code = line.split("//", 1)[0]
-            m = inc_re.match(code)
-            if m:
-                includes.append((lineno, m.group(1)))
-
-        gen_indices = [idx for idx, (_, inc) in enumerate(includes) if inc.endswith(".generated.h")]
         rel = _norm_path(fpath.relative_to(proj_root))
-        if not gen_indices:
-            errors.append(f"{rel}: UCLASS/USTRUCT header is missing .generated.h #include")
-        elif gen_indices[-1] != len(includes) - 1:
-            last_line, last_inc = includes[-1]
-            errors.append(
-                f"{rel}:{last_line}: .generated.h must be the last #include (found '{last_inc}' after it)"
-            )
+        has_macro, hdr_errs = _scan_unreal_header(rel, text)
+        if has_macro:
+            checked += 1
+            errors.extend(hdr_errs)
 
     return [
         {
@@ -2002,65 +2087,16 @@ def validate_file_content(
         return errors, warnings
 
     if ext == ".gd" and eng in ("godot", "none"):
-        legacy_patterns = (
-            ("legacy Godot 3 yield()", re.compile(r"\byield\s*\(")),
-            ("legacy Godot 3 export var (use @export)", re.compile(r"^\s*export\s*(?:\([^)]*\))?\s*var\b")),
-            ("legacy Godot 3 onready var (use @onready)", re.compile(r"^\s*onready\s+var\b")),
-            ("legacy Godot 3 .instance() (use .instantiate())", re.compile(r"\.instance\s*\(")),
-            ("legacy Godot 3 3-arg string connect()", re.compile(r"(?:\.|\b)connect\s*\(\s*[\"'][^\"']+[\"']\s*,[^,]+,")),
-        )
-        for lineno, line in enumerate(clean.splitlines(), 1):
-            code = line.split("#", 1)[0]
-            if not code.strip():
-                continue
-            for msg, pat in legacy_patterns:
-                if pat.search(code):
-                    errors.append(f"GODOT: {norm_rel}:{lineno}: {msg}")
+        errors.extend(_scan_gdscript_legacy(norm_rel, clean, prefix="GODOT: "))
         return errors, warnings
 
     if ext in (".tscn", ".tres") and eng in ("godot", "none"):
-        ext_re = re.compile(r'\[ext_resource\b[^\]]*\bpath\s*=\s*"res://([^"]+)"')
-        godot_root = root
-        for lineno, line in enumerate(clean.splitlines(), 1):
-            for m in ext_re.finditer(line):
-                res_rel = m.group(1)
-                if not (godot_root / res_rel).exists():
-                    errors.append(f"GODOT: {norm_rel}:{lineno}: broken ext_resource path res://{res_rel}")
+        errors.extend(_scan_godot_ext_resources(norm_rel, clean, root, prefix="GODOT: "))
         return errors, warnings
 
     if ext in (".h", ".hpp") and eng in ("unreal", "none"):
-        u_macro_re = re.compile(r"\bU(?:CLASS|STRUCT|INTERFACE)\s*\(")
-        if u_macro_re.search(clean):
-            inc_re = re.compile(r'^\s*#\s*include\s+[<"]([^">]+)[">]')
-            includes: list[tuple[int, str]] = []
-            in_block = False
-            for lineno, raw in enumerate(clean.splitlines(), 1):
-                line = raw
-                if in_block:
-                    if "*/" in line:
-                        line = line.split("*/", 1)[1]
-                        in_block = False
-                    else:
-                        continue
-                while "/*" in line:
-                    before, after = line.split("/*", 1)
-                    if "*/" in after:
-                        line = before + " " + after.split("*/", 1)[1]
-                    else:
-                        line = before
-                        in_block = True
-                        break
-                m = inc_re.match(line.split("//", 1)[0])
-                if m:
-                    includes.append((lineno, m.group(1)))
-            gen_indices = [idx for idx, (_, inc) in enumerate(includes) if inc.endswith(".generated.h")]
-            if not gen_indices:
-                errors.append(f"UNREAL: {norm_rel}: UCLASS/USTRUCT header is missing .generated.h #include")
-            elif gen_indices[-1] != len(includes) - 1:
-                last_line, last_inc = includes[-1]
-                errors.append(
-                    f"UNREAL: {norm_rel}:{last_line}: .generated.h must be the last #include (found '{last_inc}' after it)"
-                )
+        _, hdr_errs = _scan_unreal_header(norm_rel, clean, prefix="UNREAL: ")
+        errors.extend(hdr_errs)
         return errors, warnings
 
     return errors, warnings
