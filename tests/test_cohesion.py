@@ -343,9 +343,9 @@ class TestCohesion(unittest.TestCase):
                 f"Legacy agent {agent_name} missing from PARITY-LEDGER.md",
             )
 
-        # Templates: 46 .md files
+        # Templates: 48 .md files (including epic.md and story.md)
         templates = list(TEMPLATES_DIR.rglob("*.md"))
-        self.assertEqual(len(templates), 46, f"Expected 46 templates, got {len(templates)}")
+        self.assertEqual(len(templates), 48, f"Expected 48 templates, got {len(templates)}")
 
         # Engine reference: 48 files
         engine_refs = [p for p in ENGINE_REF_DIR.rglob("*") if p.is_file()]
