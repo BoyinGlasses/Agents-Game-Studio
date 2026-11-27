@@ -41,8 +41,8 @@ Receipts (.ags/state/receipt.json) ◄── Core + Engine + Lens Roles (.ags/ro
 | Domain lenses | 25 | [`core/agents/lenses/`](core/agents/lenses/) | Preserves 100% of specialized checklists (AI, networking, audio, narrative, economy, security, l10n, etc.) |
 | Director & lead gates | 28 | [`core/gates/`](core/gates/) | Structured gate prompts indexed in [`core/gates/INDEX.md`](core/gates/INDEX.md) |
 | Path-scoped rules & router | 14 | [`core/rules/`](core/rules/) | `<110`-line `AGENTS.md` routing table + 13 Game-Native rules across `src/`, `Assets/`, `Source/` |
-| Document templates | 46 + `project.yaml` | [`core/templates/`](core/templates/) | GDDs, ADRs, art/audio bibles, UX guides, epics/stories, test plans, session state |
-| Version-pinned engine docs | 46 | [`core/engine-reference/`](core/engine-reference/) | Godot 4.6, Unity 6.3 LTS, Unreal Engine 5.7 post-cutoff API references |
+| Document templates | 48 + `project.yaml` | [`core/templates/`](core/templates/) | GDDs, ADRs, art/audio bibles, UX guides, epics/stories, test plans, session state |
+| Version-pinned engine docs | 48 | [`core/engine-reference/`](core/engine-reference/) | Godot 4.6, Unity 6.3 LTS, Unreal Engine 5.7 post-cutoff API references |
 | Pure-Python CLI & hooks | 1 runtime | [`ags/`](ags/) | `init`, `sync`, `doctor`, `verify`, `preflight`, `check`, `hook`, `build` |
 
 ---

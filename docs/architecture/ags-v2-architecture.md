@@ -58,7 +58,7 @@ Every game session operates as a five-stage deterministic loop that keeps memory
 | `core/agents/engines/<engine>/` | 3 engine packs x 5 specialists (`godot`, `unity`, `unreal`) | `.ags/roles/*.md` (only selected `--engine` pack!) |
 | `core/agents/lenses/` | 25 domain lenses preserving specialized studio checklists | `.ags/roles/*.md` |
 | `core/gates/` | 28 director/lead gate definitions + `INDEX.md` | `.ags/gates/*.md` |
-| `core/templates/` | 46 Markdown document templates (`guidance/` included) + `project.yaml` | `.ags/templates/` (`project.yaml` at root) |
+| `core/templates/` | 48 Markdown document templates (`epic.md`, `story.md`, `guidance/` included) + `project.yaml` | `.ags/templates/` (`project.yaml` at root) |
 | `core/rules/` | `AGENTS.md` master routing table + 13 path-scoped Game-Native rules | `AGENTS.md` (root) + `.ags/rules/*.md` |
 | `core/engine-reference/<engine>/` | Version-pinned API references (`VERSION.md`, `breaking-changes.md`, `deprecated-apis.md`, `modules/`, `plugins/`) | `docs/engine-reference/<engine>/` (only selected `--engine`!) |
 | `core/workflow-catalog.yaml` | Deterministic phase/step/artifact catalog across all 7 stages | `.ags/workflow-catalog.yaml` |
