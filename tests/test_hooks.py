@@ -338,6 +338,50 @@ class TestHooksUnified(unittest.TestCase):
             self.assertEqual(rc, 0, err)
             self.assertIn("NOT VERIFIED", out)
 
+            # 6) EPIC.md is not treated as a story file, and production/ updates do not stale tree_hash
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                verify_project(root=root, write_receipt=True)
+            (root / "production" / "sprint-status.yaml").write_text("status: in_progress\n", encoding="utf-8")
+            epic_file = root / "production" / "epics" / "combat" / "EPIC.md"
+            epic_file.parent.mkdir(parents=True, exist_ok=True)
+            epic_payload = json.dumps({
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"TargetFile": str(epic_file), "CodeContent": "# Epic\n- S-01 Status: Complete\n"},
+                }
+            })
+            rc, out, _ = run_hook_cli("antigravity", "PreToolUse", epic_payload, root=root)
+            self.assertEqual(json.loads(out)["decision"], "allow")
+
+            # Story closure still succeeds after sprint-status.yaml update because production/ is excluded from tree_hash
+            rc, out, _ = run_hook_cli("antigravity", "PreToolUse", json.dumps(harness_payloads["antigravity"]), root=root)
+            self.assertEqual(json.loads(out)["decision"], "allow")
+
+            # 7) Direct shell bypass attempting to write Status: Complete into story file is blocked
+            shell_bypass = json.dumps({
+                "toolCall": {
+                    "name": "run_command",
+                    "args": {"CommandLine": "echo 'Status: Complete' >> production/stories/S-01.md"},
+                }
+            })
+            rc, out, _ = run_hook_cli("antigravity", "PreToolUse", shell_bypass, root=root)
+            self.assertEqual(json.loads(out)["decision"], "deny")
+
+            # 8) Incremental edit_file in Antigravity PreToolUse blocks legacy Godot 3 syntax before disk write
+            inc_gd = json.dumps({
+                "toolCall": {
+                    "name": "edit_file",
+                    "args": {
+                        "Path": str(root / "src" / "main.gd"),
+                        "Target": "extends Node2D",
+                        "Replacement": "extends Node2D\nonready var hp = 10",
+                    },
+                }
+            })
+            rc, out, _ = run_hook_cli("antigravity", "PreToolUse", inc_gd, root=root)
+            self.assertEqual(json.loads(out)["decision"], "deny")
+            self.assertIn("legacy Godot 3", json.loads(out)["reason"])
+
     def test_checkpoint_sync_precompact_stop_dedup_and_off(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
