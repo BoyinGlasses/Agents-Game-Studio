@@ -178,6 +178,41 @@ class TestPortedChecks(unittest.TestCase):
             self.assertIn("2D nodes were found under src/", res.stdout)
             self.assertIn("no export_presets.cfg", res.stdout)
 
+    def test_project_coherence_unity_and_unreal_project_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Unity 6.3 <-> 6000.3.0f1 + URP manifest check
+            u_root = Path(tmp) / "unity_proj"
+            (u_root / "ProjectSettings").mkdir(parents=True)
+            (u_root / "Packages").mkdir(parents=True)
+            (u_root / "ProjectSettings" / "ProjectVersion.txt").write_text(
+                "m_EditorVersion: 6000.3.0f1\n",
+                encoding="utf-8",
+            )
+            (u_root / "Packages" / "manifest.json").write_text(
+                '{"dependencies": {"com.unity.render-pipelines.universal": "17.0.3"}}',
+                encoding="utf-8",
+            )
+            (u_root / "project.yaml").write_text(
+                "engine:\n  name: Unity\n  version: '6.3'\n  rendering: URP\n",
+                encoding="utf-8",
+            )
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                u_res = project_coherence(root=u_root)
+            self.assertIn("[MATCH]       engine.version (6.3) agrees with ProjectVersion.txt (6000.3.0f1)", u_res.stdout)
+            self.assertIn("[MATCH]       engine.rendering (URP) agrees with Packages/manifest.json", u_res.stdout)
+
+            # Unreal 5.7 .uproject EngineAssociation check
+            ue_root = Path(tmp) / "ue_proj"
+            ue_root.mkdir(parents=True)
+            (ue_root / "MyGame.uproject").write_text('{"FileVersion": 3, "EngineAssociation": "5.7"}', encoding="utf-8")
+            (ue_root / "project.yaml").write_text(
+                "engine:\n  name: Unreal\n  version: '5.7'\n",
+                encoding="utf-8",
+            )
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                ue_res = project_coherence(root=ue_root)
+            self.assertIn("[MATCH]       engine.version (5.7) agrees with MyGame.uproject (5.7)", ue_res.stdout)
+
     def test_review_receipts_content_and_section_delta(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
