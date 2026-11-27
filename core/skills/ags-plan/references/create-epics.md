@@ -61,7 +61,7 @@ Present each epic summary (`Layer`, `GDD`, `Architecture Module`, `Governing ADR
 
 ## Phase 5: Write `EPIC.md` & Update `index.md`
 
-Confirm writes per `modes.automation`, then write:
+Confirm writes per `modes.automation`, then write (following `.ags/templates/epic.md`):
 - **`production/epics/[epic-slug]/EPIC.md`**: `# Epic: [System Name]`, header (`Layer`, `GDD`, `Architecture Module`, `Status: Ready`, `Stories: Not yet created — run ags-plan stories [epic-slug]`), `## Overview`, `## Governing ADRs`, `## GDD Requirements`, `## Definition of Done` (links `ags-verify` + `tests/` + `production/qa/evidence/`), `## Next Step` (`ags-plan stories [epic-slug]`).
 - **`production/epics/index.md`**: Create or append row (`Epic | Layer | System | GDD | Stories | Status`).
 

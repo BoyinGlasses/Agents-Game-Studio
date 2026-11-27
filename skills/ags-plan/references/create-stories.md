@@ -78,7 +78,7 @@ Report actual loaded counts and manifest/ADR status accurately (never claim "all
 ## Phase 4: Present, Confirm & Write
 
 Present the full story summary (Title, Type, ADR, TR-IDs, `Handoff Class`, `Verification Method`, required evidence) and confirm writing `production/epics/[epic-slug]/story-[NNN]-[slug].md` (check existing `NNN` numbers first so none collide). Then:
-1. Write each story file using the canonical story schema (`# Story [NNN]: [title]`, header metadata including `Handoff Class`, `Manifest Version`, `Last Updated`, `## Context` with `ADR Version` and `Engine | Risk`, `## Acceptance Criteria`, `## Implementation Notes`, `## Out of Scope`, `## QA Test Cases`, `## Test Evidence` with `Verification Method`, `## Dependencies`).
+1. Write each story file using `.ags/templates/story.md` (`# Story [NNN]: [title]`, header metadata including `Handoff Class`, `Manifest Version`, `Last Updated`, `## Context` with `ADR Version` and `Engine | Risk`, `## Acceptance Criteria`, `## Implementation Notes`, `## Out of Scope`, `## QA Test Cases`, `## Test Evidence` with `Verification Method`, `## Dependencies`).
 2. Update `production/epics/[epic-slug]/EPIC.md`: replace `"Stories: Not yet created"` with the `## Stories` table (`# | Story | Type | Status | ADR`).
 3. Update `production/epics/index.md` matching row (`Stories` -> `[N] stories`). If `production/epics/index.md` does not exist, report `"Epics index not updated: production/epics/index.md absent"` and continue.
 
