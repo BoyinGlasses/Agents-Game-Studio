@@ -130,7 +130,7 @@ STOPWORDS = frozenset({
 })
 
 
-from ags.config import parse_frontmatter as _shared_parse_frontmatter
+from ags.config import load_yaml, parse_frontmatter as _shared_parse_frontmatter
 
 
 def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
@@ -386,6 +386,29 @@ class TestCohesion(unittest.TestCase):
 
         # Workflow catalog
         self.assertTrue((CORE / "workflow-catalog.yaml").is_file())
+
+        # Core role lenses frontmatter must resolve to actual lens files
+        lens_stems = {p.stem for p in (AGENTS_DIR / "lenses").glob("*.md")}
+        for core_md in sorted((AGENTS_DIR / "core").glob("*.md")):
+            meta, _ = _shared_parse_frontmatter(core_md.read_text(encoding="utf-8"))
+            for lens_name in meta.get("lenses") or []:
+                self.assertIn(
+                    lens_name,
+                    lens_stems,
+                    f"{core_md.name} frontmatter references unknown lens {lens_name!r}",
+                )
+
+        # Eval catalog must cover all 21 skills with existing spec files on disk
+        eval_cat = load_yaml(ROOT / "tests" / "eval" / "catalog.yaml").data
+        cat_skills = eval_cat.get("skills") or []
+        self.assertEqual(len(cat_skills), 21)
+        for entry in cat_skills:
+            spec_rel = entry.get("spec")
+            self.assertTrue(spec_rel, f"Skill {entry.get('name')} has empty spec in catalog.yaml")
+            self.assertTrue(
+                (ROOT / spec_rel).is_file(),
+                f"Skill {entry.get('name')} spec missing on disk: {spec_rel}",
+            )
 
     def test_all_core_markdown_files_clean_and_linked(self) -> None:
         """Scan ALL core/**/*.md (including references/, CONTRACT.md, agents/, gates/, rules/, templates/)."""
