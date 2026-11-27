@@ -48,8 +48,8 @@ Revise upward if gaps appear (`PASS -> CONCERNS`, `CONCERNS -> FAIL`, or inferre
 1. Ask confirmation before writing `production/gate-checks/gate-[phase]-[date].md`.
 2. **Only on `PASS` + explicit user confirmation**:
    - Update `project.stage: <new-stage>` in `project.yaml` (if no `project:` block, insert before `modes:`; if no `project.yaml`, initialize minimal AGS v2 `project.yaml` without seeding `modes.review_mode` so `modes.rigor` still expands).
-   - Dual-write single-line `<new-stage>` (no trailing newline) to `production/stage.txt`.
-   - Re-read both files and verify they match; report immediately if they diverge.
+   - If `production/stage.txt` already exists (unfinalized v1 project), update it to `<new-stage>` (no trailing newline) and recommend `python .ags/cli.py check migrate-v1 --finalize`; never create `production/stage.txt` in v2 projects.
+   - Re-read `project.yaml` (and `production/stage.txt` if present) to verify consistency.
 3. **Rigor-fit check (advisory)**: When advancing into `Production` or later while resolved `workflow` is `minimal`, emit once: `"Entering [stage] on rigor: minimal — most projects this size run standard. Revisit with ags-settings modes.rigor=standard?"`
 4. **Tailored next steps**:
    - `systems-design` PASS -> `ags-architect` (master architecture blueprint + ADR plan before individual ADRs).

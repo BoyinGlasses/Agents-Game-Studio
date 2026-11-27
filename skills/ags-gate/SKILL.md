@@ -10,7 +10,7 @@ Validates whether the project is ready to advance to the next development stage 
 ## Contract
 - **Inputs**: `project.yaml` (`project.stage`, `modes.workflow`, `modes.qa.level`, `modes.review_mode`, `modes.team.size`, `workflow_overrides.*`, `performance.*`, `testing.strict.*`), `project.local.yaml`, `production/stage.txt` (legacy fallback), `docs/consistency-failures.md`, `docs/engine-reference/<engine>/VERSION.md`, `docs/engine-reference/<engine>/deprecated-apis.md`, stage-specific artifacts in `design/`, `docs/architecture/`, `prototypes/`, `production/`, `tests/`, and code root
 - **Roles**: `producer`, `technical-director`, `creative-director`, `art-ux-director` (with `art-director` lens), `qa-lead`
-- **Outputs**: Gate report (optional `production/gate-checks/gate-[phase]-[date].md` with user approval), updated `project.stage` in `project.yaml` + `production/stage.txt` (ONLY on confirmed `PASS` + explicit user confirmation)
+- **Outputs**: Gate report (optional `production/gate-checks/gate-[phase]-[date].md` with user approval), updated `project.stage` in `project.yaml` (ONLY on confirmed `PASS` + explicit user confirmation; sync `production/stage.txt` only if that legacy mirror already exists)
 - **Verification**: `python .ags/cli.py check artifacts --phase <source-phase>`, `python .ags/cli.py check gdd`, `python .ags/cli.py check adr-graph`, test runner execution, smoke-report repo cross-check, 5-question Chain-of-Verification (`>=2` tool actions)
 - **Next Skill**: `ags-gdd` (after Concept), `ags-architect` / `ags-settings` (after Systems Design), `ags-ideate` / `ags-plan` (after Technical Setup), `ags-dev` / `ags-plan` (after Pre-Production), `ags-diagnose` / `ags-qa` (after Production), `ags-release` (after Polish)
 
@@ -60,7 +60,7 @@ python .ags/cli.py preflight ags-gate [target-phase]
 2. Run the 5-question **Chain-of-Verification** (`>=2` `[TOOL ACTION]` file/command re-checks) in [references/gate-procedure.md](references/gate-procedure.md). Never downgrade `NOT ASSESSED` to `PASS` without obtaining the missing input.
 
 ### Phase 4: Verdict, Stage Write & Next-Step Routing
-Present the full gate report, confirm report persistence before writing `production/gate-checks/gate-[phase]-[date].md`, and ONLY on `PASS` + explicit user confirmation dual-write `project.stage` in `project.yaml` and `production/stage.txt` (verify both match). Run the one-line `rigor: minimal` advisory when entering Production+ on `workflow: minimal`, then present tailored next steps. Never auto-create missing artifacts to manufacture a `PASS`.
+Present the full gate report, confirm report persistence before writing `production/gate-checks/gate-[phase]-[date].md`, and ONLY on `PASS` + explicit user confirmation update `project.stage` in `project.yaml` (syncing `production/stage.txt` only if already present on disk so legacy mirrors do not diverge). Run the one-line `rigor: minimal` advisory when entering Production+ on `workflow: minimal`, then present tailored next steps. Never auto-create missing artifacts to manufacture a `PASS`.
 
 ## Gate & Verdict
 

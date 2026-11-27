@@ -1,6 +1,6 @@
 # Guided Onboarding Flow (`ags-start`)
 
-Entry workflow for new projects or unconfigured repositories. Configures `project.yaml` (`project.stage`, `modes.rigor`, `modes.automation`) and `production/stage.txt`, then routes to the next skill.
+Entry workflow for new projects or unconfigured repositories. Configures `project.yaml` (`project.stage`, `modes.rigor`, `modes.automation`), then routes to the next skill.
 
 > **Never write `modes.review_mode` or `production/review-mode.txt` during onboarding.** `modes.rigor` supplies review depth via expansion; writing an explicit `modes.review_mode` shadows the rigor expansion permanently. Likewise, omit `modes.rigor` from the initial template so Phase 3d always prompts unless already configured.
 
@@ -51,7 +51,7 @@ Wait for response.
 
 ## Phase 3c: Write Initial Stage Anchor
 
-Write the initial stage to BOTH `project.yaml` and `production/stage.txt` (no trailing newline in `stage.txt`, creating `production/` if needed):
+Write the initial stage to `project.yaml` (single source of truth in AGS v2; only mirror to `production/stage.txt` if that legacy v1 file already exists on disk):
 
 - **Paths A, B, C, or D (early)**: `Concept`
 - **Path D with GDDs, no architecture docs**: `Systems Design`
@@ -70,7 +70,7 @@ project:
   stage: <value>
 ```
 
-Confirm: "Set `project.stage` to `<stage>` (and updated `production/stage.txt`)."
+Confirm: "Set `project.stage` to `<stage>` in `project.yaml`."
 
 ## Phase 3d: Set Rigor
 
