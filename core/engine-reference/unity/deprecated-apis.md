@@ -18,7 +18,7 @@
 | `Rigidbody.velocity` | `Rigidbody.linearVelocity` | Renamed in Unity 6 (`6000.0+`) for clarity alongside `angularVelocity` |
 | `Rigidbody2D.velocity` | `Rigidbody2D.linearVelocity` | Renamed in Unity 6 (`6000.0+`) |
 | `Rigidbody.drag` / `angularDrag` | `Rigidbody.linearDamping` / `angularDamping` | Renamed in Unity 6 |
-| `Physics.RaycastAll()` (hot loop) | `Physics.RaycastNonAlloc()` / `RaycastCommand` | Zero GC allocations |
+| `Physics.RaycastAll()` / `Physics.RaycastNonAlloc()` | `Physics.Raycast(..., out hit, ...)` (single) / `RaycastCommand.ScheduleBatch()` (multi/batch) | `RaycastAll` allocates GC; `*NonAlloc` is `[Obsolete]` in Unity 6 |
 
 ## Input, UI, Particles & Rendering
 | Legacy / Superseded | Unity 6.3 Replacement | Notes |
