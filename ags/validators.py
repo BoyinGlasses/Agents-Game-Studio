@@ -48,7 +48,8 @@ def _find_nearest_godot_root(proj_root: Path, file_rel: str | None = None) -> Pa
     if (proj_root / "project.godot").is_file():
         return proj_root
     for sub in sorted(proj_root.rglob("project.godot")):
-        if ".ags" not in sub.parts and ".git" not in sub.parts:
+        rel_parts = sub.relative_to(proj_root).parts
+        if ".ags" not in rel_parts and ".git" not in rel_parts:
             return sub.parent
     return proj_root
 
