@@ -137,8 +137,8 @@ Structure the report with: Date, Engine, GDDs/ADRs Reviewed, Receipts, Traceabil
 ## Phase 9: Pre-Gate Handoff
 
 Present top 3 needed ADRs (Foundation first) and check existence of pre-gate files:
-- `tests/unit/` and `tests/integration/` (missing -> `ags-qa setup`)
-- CI test workflow `.github/workflows/tests.yml` (missing -> `ags-qa setup`)
+- `tests/unit/` and `tests/integration/` (missing -> `ags-qa test-setup`)
+- CI test workflow `.github/workflows/tests.yml` (missing -> `ags-qa test-setup`)
 - `design/accessibility-requirements.md` and `design/ux/interaction-patterns.md` (missing -> `ags-art-ux`)
 
 Do NOT offer `ags-gate` as a next option while any pre-gate item is missing; route to a fresh session for missing ADRs (`ags-architect adr`) or missing pre-gate setups (`ags-qa`, `ags-art-ux`).
