@@ -1,7 +1,8 @@
-"""Common project assembly and standalone .ags/cli.py bundler."""
+"""Common project assembly, manifest-tracked non-destructive sync, and `.ags/cli.py` bundler."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -12,29 +13,47 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ags.config import parse_frontmatter
+from ags import __version__
+from ags.adapters import ENGINE_PACK_MAP
+from ags.config import normalize_genre, parse_frontmatter
 
 _ENGINE_DISPLAY = {
     "godot": "Godot",
     "unity": "Unity",
     "unreal": "Unreal",
+    "web": "Web",
+    "bevy": "Bevy",
+    "love2d": "Love2D",
+    "defold": "Defold",
+    "gamemaker": "GameMaker",
+    "custom": "Custom",
+    "roblox": "Roblox",
+    "uefn": "UEFN",
 }
 
 _ENGINE_CODE_ROOT = {
     "godot": "src",
     "unity": "Assets",
     "unreal": "Source",
+    "web": "src",
+    "bevy": "src",
+    "love2d": "src",
+    "defold": "main",
+    "gamemaker": "scripts",
+    "custom": "src",
+    "roblox": "src",
+    "uefn": "Content",
 }
 
 _DEFAULT_PROJECT_YAML = """\
-# Agents Game Studio (AGS v2) project configuration — single source of truth.
+# Agents Game Studio (AGS v3) project configuration — single source of truth.
 # Local personal overrides belong in `project.local.yaml` (gitignored).
 # Run `python .ags/cli.py preflight ags-start` or `ags-settings` to inspect resolved config.
 
-schema_version: 1
+schema_version: 2
 
 framework:
-  version: 2.0.0
+  version: 3.0.0
 """
 
 _DEFAULT_GITIGNORE = """\
@@ -84,6 +103,14 @@ _ENGINE_GITIGNORE: dict[str, str] = {
         "*.VC.db\n"
         "*.sln\n"
     ),
+    "web": "\n# === Web / TypeScript ===\nnode_modules/\ndist/\n.vite/\n",
+    "bevy": "\n# === Bevy / Rust ===\ntarget/\n",
+    "love2d": "\n# === Love2D ===\n*.love\nbuild/\n",
+    "defold": "\n# === Defold ===\nbuild/\n.internal/\n",
+    "gamemaker": "\n# === GameMaker ===\n*.yyz\nCache/\n",
+    "custom": "\n# === C/C++ CMake ===\nbuild/\ncmake-build-*/\nout/\n",
+    "roblox": "\n# === Roblox Rojo ===\nsourcemap.json\n*.rbxlx.lock\n",
+    "uefn": "\n# === UEFN Verse ===\n.urc/\nIntermediate/\n",
 }
 
 _DEFAULT_GITATTRIBUTES = """\
@@ -103,12 +130,33 @@ _DEFAULT_GITATTRIBUTES = """\
 *.umap binary
 """
 
+_LFS_GITATTRIBUTES = """\
+# Git LFS rules enabled via `ags init --lfs`
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png filter=lfs diff=lfs merge=lfs -text
+*.jpg filter=lfs diff=lfs merge=lfs -text
+*.webp filter=lfs diff=lfs merge=lfs -text
+*.psd filter=lfs diff=lfs merge=lfs -text
+*.blend filter=lfs diff=lfs merge=lfs -text
+*.ogg filter=lfs diff=lfs merge=lfs -text
+*.wav filter=lfs diff=lfs merge=lfs -text
+*.mp3 filter=lfs diff=lfs merge=lfs -text
+*.mp4 filter=lfs diff=lfs merge=lfs -text
+*.fbx filter=lfs diff=lfs merge=lfs -text
+*.glb filter=lfs diff=lfs merge=lfs -text
+*.uasset filter=lfs diff=lfs merge=lfs -text
+*.umap filter=lfs diff=lfs merge=lfs -text
+"""
+
 
 def _render_gitignore(engine: str) -> str:
     return _DEFAULT_GITIGNORE + _ENGINE_GITIGNORE.get(engine, "")
 
+
 _BUNDLE_TEMPLATE = '''#!/usr/bin/env python3
-"""Standalone self-contained Agents Game Studio (AGS) v2 CLI."""
+"""Standalone self-contained Agents Game Studio (AGS) v3 CLI."""
 
 from __future__ import annotations
 
@@ -180,7 +228,7 @@ if __name__ == "__main__":
 
 @dataclass
 class RoleSpec:
-    """Normalized agent/lens definition loaded from core/agents/."""
+    """Normalized agent/lens definition loaded from core/agents/ or .ags/roles/."""
 
     name: str
     description: str
@@ -189,6 +237,10 @@ class RoleSpec:
     body: str
     category: str  # "core" | "engine" | "lens"
     meta: dict[str, Any]
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def resolve_python_command(for_windows: bool | None = None) -> str:
@@ -280,6 +332,27 @@ def bundle_standalone_cli(dest_cli: Path) -> None:
     dest_cli.write_text(rendered, encoding="utf-8")
 
 
+def _parse_role_file(md_path: Path, default_category: str = "lens") -> RoleSpec:
+    text = md_path.read_text(encoding="utf-8-sig", errors="replace")
+    meta, body = parse_frontmatter(text)
+    name = str(meta.get("name") or md_path.stem)
+    desc = str(meta.get("description") or f"{name} specialist role")
+    kind = str(meta.get("role_kind") or default_category)
+    if kind not in ("core", "engine", "lens"):
+        kind = default_category
+    sandbox = "read-only" if kind == "lens" else str(meta.get("sandbox_mode") or "workspace-write")
+    effort = str(meta.get("model_reasoning_effort") or "medium")
+    return RoleSpec(
+        name=name,
+        description=desc,
+        sandbox_mode=sandbox,
+        model_reasoning_effort=effort,
+        body=body.strip(),
+        category=kind,
+        meta=meta,
+    )
+
+
 def load_roles(core_dir: Path, engine: str) -> list[RoleSpec]:
     """Load core agents, selected engine pack agents, and domain lenses."""
     agents_dir = core_dir / "agents"
@@ -289,8 +362,9 @@ def load_roles(core_dir: Path, engine: str) -> list[RoleSpec]:
     if core_agents.is_dir():
         sources.extend(("core", p) for p in sorted(core_agents.glob("*.md")))
 
-    if engine and engine != "none":
-        eng_agents = agents_dir / "engines" / engine
+    pack = ENGINE_PACK_MAP.get(engine, engine)
+    if pack and pack != "none":
+        eng_agents = agents_dir / "engines" / pack
         if eng_agents.is_dir():
             sources.extend(("engine", p) for p in sorted(eng_agents.glob("*.md")))
 
@@ -298,38 +372,32 @@ def load_roles(core_dir: Path, engine: str) -> list[RoleSpec]:
     if lens_agents.is_dir():
         sources.extend(("lens", p) for p in sorted(lens_agents.glob("*.md")))
 
+    return [_parse_role_file(md_path, default_category=cat) for cat, md_path in sources]
+
+
+def load_roles_from_mounted(target_dir: Path) -> list[RoleSpec]:
+    """Load RoleSpecs directly from already-mounted `.ags/roles/*.md` for offline sync."""
+    roles_dir = target_dir / ".ags" / "roles"
+    if not roles_dir.is_dir():
+        return []
+    core_names = {
+        "scout", "creative-director", "technical-director", "qa-lead", "code-reviewer",
+        "producer", "game-designer", "art-ux-director", "prototyper", "gameplay-coder",
+        "tech-artist", "test-engineer",
+    }
     roles: list[RoleSpec] = []
-    for category, md_path in sources:
-        text = md_path.read_text(encoding="utf-8-sig", errors="replace")
-        meta, body = parse_frontmatter(text)
-        name = str(meta.get("name") or md_path.stem)
-        desc = str(meta.get("description") or f"{name} specialist role")
-        sandbox = str(meta.get("sandbox_mode") or "workspace-write")
-        effort = str(meta.get("model_reasoning_effort") or "medium")
-        roles.append(
-            RoleSpec(
-                name=name,
-                description=desc,
-                sandbox_mode=sandbox,
-                model_reasoning_effort=effort,
-                body=body.strip(),
-                category=category,
-                meta=meta,
-            )
-        )
+    for md_path in sorted(roles_dir.glob("*.md")):
+        meta, _ = parse_frontmatter(md_path.read_text(encoding="utf-8-sig", errors="replace"))
+        rkind = str(meta.get("role_kind") or "")
+        if not rkind:
+            if md_path.stem in core_names:
+                rkind = "core"
+            elif "core_parent" in meta or "core_parents" in meta:
+                rkind = "lens"
+            else:
+                rkind = "engine"
+        roles.append(_parse_role_file(md_path, default_category=rkind))
     return roles
-
-
-def _copy_tree_clean(src: Path, dst: Path) -> None:
-    if not src.is_dir():
-        return
-    if dst.exists():
-        shutil.rmtree(dst)
-    shutil.copytree(
-        src,
-        dst,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", "Thumbs.db"),
-    )
 
 
 def _render_project_yaml(
@@ -337,6 +405,7 @@ def _render_project_yaml(
     engine: str,
     rigor: str | None = None,
     project_name: str | None = None,
+    genres: list[str] | None = None,
 ) -> str:
     template_candidates = [
         core_dir / "project.yaml",
@@ -351,6 +420,8 @@ def _render_project_yaml(
     lines = [base_text.rstrip()]
     if project_name:
         lines.extend(["", "project:", f'  name: "{project_name}"'])
+    if genres:
+        lines.extend(["", f"genres: [{', '.join(genres)}]"])
     if engine and engine != "none":
         eng_disp = _ENGINE_DISPLAY.get(engine, engine.capitalize())
         lines.extend(["", "engine:", f"  name: {eng_disp}"])
@@ -359,18 +430,119 @@ def _render_project_yaml(
     return "\n".join(lines) + "\n"
 
 
-def _sync_project_yaml_engine(py_path: Path, engine: str) -> None:
-    if not engine or engine == "none" or not py_path.is_file():
+def _sync_project_yaml_fields(py_path: Path, engine: str, genres: list[str] | None = None) -> None:
+    if not py_path.is_file():
         return
-    eng_disp = _ENGINE_DISPLAY.get(engine, engine.capitalize())
     text = py_path.read_text(encoding="utf-8-sig", errors="replace")
-    if re.search(r"^engine:\s*$", text, re.M):
-        updated = re.sub(r"(^engine:\s*\n(?:\s+[^\n]+\n)*?\s+name:\s*).*$", rf"\1{eng_disp}", text, flags=re.M)
-        if updated != text:
-            py_path.write_text(updated, encoding="utf-8")
+    updated = text
+    if engine and engine != "none":
+        eng_disp = _ENGINE_DISPLAY.get(engine, engine.capitalize())
+        if re.search(r"^engine:\s*$", updated, re.M):
+            updated = re.sub(
+                r"(^engine:\s*\n(?:\s+[^\n]+\n)*?\s+name:\s*).*$",
+                rf"\1{eng_disp}",
+                updated,
+                flags=re.M,
+            )
+        elif "engine:" not in updated:
+            updated = updated.rstrip() + f"\n\nengine:\n  name: {eng_disp}\n"
+    if genres is not None:
+        g_line = f"genres: [{', '.join(genres)}]"
+        if re.search(r"^genres:\s*.*$", updated, re.M):
+            updated = re.sub(r"^genres:\s*.*$", g_line, updated, count=1, flags=re.M)
+        else:
+            updated = updated.rstrip() + f"\n\n{g_line}\n"
+    if updated != text:
+        py_path.write_text(updated, encoding="utf-8")
+
+
+def _read_manifest(target_dir: Path) -> dict[str, Any]:
+    mpath = target_dir / ".ags" / "manifest.json"
+    if not mpath.is_file():
+        return {}
+    try:
+        data = json.loads(mpath.read_text(encoding="utf-8-sig"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _sync_managed_bytes(
+    target_dir: Path,
+    rel_path: str,
+    new_bytes: bytes,
+    prev_managed: dict[str, str],
+    new_managed: dict[str, str],
+    preserved: list[str],
+    sync_only: bool,
+    force: bool,
+) -> None:
+    dst = target_dir / rel_path
+    new_sha = _sha256_bytes(new_bytes)
+    if dst.is_file() and sync_only and not force:
+        disk_sha = _sha256_bytes(dst.read_bytes())
+        if disk_sha == new_sha:
+            new_managed[rel_path] = new_sha
             return
-    if "engine:" not in text:
-        py_path.write_text(text.rstrip() + f"\n\nengine:\n  name: {eng_disp}\n", encoding="utf-8")
+        if rel_path in prev_managed:
+            if disk_sha != prev_managed[rel_path]:
+                preserved.append(rel_path)
+                new_managed[rel_path] = prev_managed[rel_path]
+                return
+        elif prev_managed:
+            preserved.append(rel_path)
+            return
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(new_bytes)
+    new_managed[rel_path] = new_sha
+
+
+def _sync_dir_files(
+    src_dir: Path,
+    target_dir: Path,
+    dst_rel_prefix: str,
+    prev_managed: dict[str, str],
+    new_managed: dict[str, str],
+    preserved: list[str],
+    sync_only: bool,
+    force: bool,
+    skip_dirs: frozenset[str] = frozenset(),
+) -> None:
+    if not src_dir.is_dir():
+        return
+    for p in sorted(src_dir.rglob("*")):
+        if not p.is_file():
+            continue
+        if "__pycache__" in p.parts or p.name in (".DS_Store", "Thumbs.db") or p.suffix == ".pyc":
+            continue
+        rel_sub = p.relative_to(src_dir)
+        if any(part in skip_dirs for part in rel_sub.parts):
+            continue
+        rel_path = f"{dst_rel_prefix.rstrip('/')}/{str(rel_sub).replace(chr(92), '/')}"
+        _sync_managed_bytes(
+            target_dir,
+            rel_path,
+            p.read_bytes(),
+            prev_managed,
+            new_managed,
+            preserved,
+            sync_only,
+            force,
+        )
+
+
+def _prune_empty_parents(path: Path, stop_at: Path) -> None:
+    cur = path.parent
+    stop_res = stop_at.resolve()
+    while cur.resolve() != stop_res and cur.is_dir():
+        try:
+            if any(cur.iterdir()):
+                break
+            cur.rmdir()
+        except OSError:
+            break
+        cur = cur.parent
 
 
 def assemble_common(
@@ -379,97 +551,219 @@ def assemble_common(
     engine: str,
     rigor: str | None = None,
     project_name: str | None = None,
+    genres: list[str] | None = None,
+    lfs: bool = False,
     sync_only: bool = False,
+    force: bool = False,
+    preserved_out: list[str] | None = None,
 ) -> list[RoleSpec]:
-    """Assemble engine-filtered common AGS files into `target_dir` and return loaded roles."""
+    """Assemble engine- and genre-filtered AGS files into `target_dir` non-destructively."""
     target_dir.mkdir(parents=True, exist_ok=True)
+    norm_genres: list[str] = []
+    for g in genres or []:
+        ng = normalize_genre(g)
+        if ng and ng not in norm_genres:
+            norm_genres.append(ng)
 
-    # Root AGENTS.md
+    prev_manifest = _read_manifest(target_dir)
+    prev_managed: dict[str, str] = {
+        str(k): str(v) for k, v in (prev_manifest.get("managed_files") or {}).items()
+    }
+    new_managed: dict[str, str] = {}
+    preserved: list[str] = []
+
     agents_md_src = core_dir / "rules" / "AGENTS.md"
     if agents_md_src.is_file():
-        shutil.copy2(agents_md_src, target_dir / "AGENTS.md")
+        _sync_managed_bytes(
+            target_dir,
+            "AGENTS.md",
+            agents_md_src.read_bytes(),
+            prev_managed,
+            new_managed,
+            preserved,
+            sync_only,
+            force,
+        )
 
-    # project.yaml
     py_dest = target_dir / "project.yaml"
     if not sync_only or not py_dest.is_file():
         py_dest.write_text(
-            _render_project_yaml(core_dir, engine, rigor=rigor, project_name=project_name),
+            _render_project_yaml(
+                core_dir,
+                engine,
+                rigor=rigor,
+                project_name=project_name,
+                genres=norm_genres or None,
+            ),
             encoding="utf-8",
         )
     else:
-        _sync_project_yaml_engine(py_dest, engine)
+        _sync_project_yaml_fields(py_dest, engine, genres=norm_genres if genres is not None else None)
 
-    # .gitignore & .gitattributes
     gi_dest = target_dir / ".gitignore"
     if not gi_dest.is_file():
         gi_dest.write_text(_render_gitignore(engine), encoding="utf-8")
     ga_dest = target_dir / ".gitattributes"
-    if not ga_dest.is_file():
-        ga_dest.write_text(_DEFAULT_GITATTRIBUTES, encoding="utf-8")
+    if not ga_dest.is_file() or lfs:
+        ga_dest.write_text(_LFS_GITATTRIBUTES if lfs else _DEFAULT_GITATTRIBUTES, encoding="utf-8")
 
-    # Skills: core/skills/ -> .agents/skills/
-    _copy_tree_clean(core_dir / "skills", target_dir / ".agents" / "skills")
+    _sync_dir_files(
+        core_dir / "skills",
+        target_dir,
+        ".agents/skills",
+        prev_managed,
+        new_managed,
+        preserved,
+        sync_only,
+        force,
+    )
 
-    # Selected engine reference ONLY: core/engine-reference/<engine>/ -> docs/engine-reference/<engine>/
-    ref_dst_root = target_dir / "docs" / "engine-reference"
+    pack = ENGINE_PACK_MAP.get(engine, engine)
     if engine and engine != "none":
-        ref_src = core_dir / "engine-reference" / engine
-        if ref_dst_root.is_dir():
-            for other in ("godot", "unity", "unreal"):
-                if other != engine and (ref_dst_root / other).is_dir():
-                    shutil.rmtree(ref_dst_root / other)
-        ref_dst_root.mkdir(parents=True, exist_ok=True)
         readme_src = core_dir / "engine-reference" / "README.md"
         if readme_src.is_file():
-            shutil.copy2(readme_src, ref_dst_root / "README.md")
+            _sync_managed_bytes(
+                target_dir,
+                "docs/engine-reference/README.md",
+                readme_src.read_bytes(),
+                prev_managed,
+                new_managed,
+                preserved,
+                sync_only,
+                force,
+            )
+        ref_src = core_dir / "engine-reference" / pack
         if ref_src.is_dir():
-            _copy_tree_clean(ref_src, ref_dst_root / engine)
-    elif ref_dst_root.is_dir() and sync_only:
-        for other in ("godot", "unity", "unreal"):
-            if (ref_dst_root / other).is_dir():
-                shutil.rmtree(ref_dst_root / other)
+            _sync_dir_files(
+                ref_src,
+                target_dir,
+                f"docs/engine-reference/{engine}",
+                prev_managed,
+                new_managed,
+                preserved,
+                sync_only,
+                force,
+            )
 
-    # Roles: core + selected engine + lenses -> .ags/roles/
     roles = load_roles(core_dir, engine)
-    roles_dst = target_dir / ".ags" / "roles"
-    if roles_dst.is_dir():
-        shutil.rmtree(roles_dst)
-    roles_dst.mkdir(parents=True, exist_ok=True)
-
-    # Copy raw source role files into flat .ags/roles/
+    (target_dir / ".ags" / "roles").mkdir(parents=True, exist_ok=True)
     agents_src = core_dir / "agents"
-    for src_dir in [agents_src / "core", agents_src / "lenses"] + (
-        [agents_src / "engines" / engine] if engine and engine != "none" else []
-    ):
+    role_dirs = [agents_src / "core", agents_src / "lenses"]
+    if pack and pack != "none":
+        role_dirs.append(agents_src / "engines" / pack)
+    for src_dir in role_dirs:
         if src_dir.is_dir():
             for md_file in sorted(src_dir.glob("*.md")):
-                shutil.copy2(md_file, roles_dst / md_file.name)
+                _sync_managed_bytes(
+                    target_dir,
+                    f".ags/roles/{md_file.name}",
+                    md_file.read_bytes(),
+                    prev_managed,
+                    new_managed,
+                    preserved,
+                    sync_only,
+                    force,
+                )
 
-    # Gates, templates, rules, workflow catalog -> .ags/
-    _copy_tree_clean(core_dir / "gates", target_dir / ".ags" / "gates")
-    _copy_tree_clean(core_dir / "templates", target_dir / ".ags" / "templates")
-    if rigor in ("minimal", "jam") and (target_dir / ".ags" / "templates" / "guidance").is_dir():
-        shutil.rmtree(target_dir / ".ags" / "templates" / "guidance")
+    genres_src = core_dir / "genres"
+    if norm_genres and genres_src.is_dir():
+        (target_dir / ".ags" / "genres").mkdir(parents=True, exist_ok=True)
+        for gslug in norm_genres:
+            gfile = genres_src / f"{gslug}.md"
+            if gfile.is_file():
+                _sync_managed_bytes(
+                    target_dir,
+                    f".ags/genres/{gfile.name}",
+                    gfile.read_bytes(),
+                    prev_managed,
+                    new_managed,
+                    preserved,
+                    sync_only,
+                    force,
+                )
 
-    rules_dst = target_dir / ".ags" / "rules"
-    if rules_dst.is_dir():
-        shutil.rmtree(rules_dst)
-    rules_dst.mkdir(parents=True, exist_ok=True)
+    _sync_dir_files(
+        core_dir / "gates",
+        target_dir,
+        ".ags/gates",
+        prev_managed,
+        new_managed,
+        preserved,
+        sync_only,
+        force,
+    )
+    skip_tpl = frozenset({"guidance"}) if rigor in ("minimal", "jam") else frozenset()
+    _sync_dir_files(
+        core_dir / "templates",
+        target_dir,
+        ".ags/templates",
+        prev_managed,
+        new_managed,
+        preserved,
+        sync_only,
+        force,
+        skip_dirs=skip_tpl,
+    )
+
     rules_src = core_dir / "rules"
     if rules_src.is_dir():
+        (target_dir / ".ags" / "rules").mkdir(parents=True, exist_ok=True)
         for rule_file in sorted(rules_src.glob("*.md")):
             if rule_file.name == "AGENTS.md":
                 continue
-            shutil.copy2(rule_file, rules_dst / rule_file.name)
+            _sync_managed_bytes(
+                target_dir,
+                f".ags/rules/{rule_file.name}",
+                rule_file.read_bytes(),
+                prev_managed,
+                new_managed,
+                preserved,
+                sync_only,
+                force,
+            )
 
     catalog_src = core_dir / "workflow-catalog.yaml"
     if catalog_src.is_file():
-        shutil.copy2(catalog_src, target_dir / ".ags" / "workflow-catalog.yaml")
+        _sync_managed_bytes(
+            target_dir,
+            ".ags/workflow-catalog.yaml",
+            catalog_src.read_bytes(),
+            prev_managed,
+            new_managed,
+            preserved,
+            sync_only,
+            force,
+        )
 
-    # Standalone .ags/cli.py
+    for old_rel, old_sha in sorted(prev_managed.items()):
+        if old_rel in new_managed:
+            continue
+        old_path = target_dir / old_rel
+        if not old_path.is_file():
+            continue
+        disk_sha = _sha256_bytes(old_path.read_bytes())
+        if force or disk_sha == old_sha:
+            old_path.unlink()
+            _prune_empty_parents(old_path, target_dir)
+        else:
+            preserved.append(old_rel)
+            new_managed[old_rel] = prev_managed[old_rel]
+
+    manifest_path = target_dir / ".ags" / "manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_payload = {
+        "framework_version": __version__,
+        "engine": engine,
+        "genres": norm_genres,
+        "managed_files": dict(sorted(new_managed.items())),
+    }
+    manifest_path.write_text(json.dumps(manifest_payload, indent=2) + "\n", encoding="utf-8")
+
+    if preserved_out is not None:
+        preserved_out.extend(preserved)
+
     bundle_standalone_cli(target_dir / ".ags" / "cli.py")
 
-    # Scaffold basic workspace directories if fresh init
     if not sync_only:
         (target_dir / "design" / "gdd").mkdir(parents=True, exist_ok=True)
         (target_dir / "docs" / "architecture").mkdir(parents=True, exist_ok=True)
@@ -477,7 +771,6 @@ def assemble_common(
         code_root = _ENGINE_CODE_ROOT.get(engine)
         if code_root:
             (target_dir / code_root).mkdir(parents=True, exist_ok=True)
-        # Skip assets/data on Unity to avoid colliding with Assets/ on case-insensitive filesystems.
         if engine == "unreal":
             (target_dir / "Content" / "Data").mkdir(parents=True, exist_ok=True)
         elif engine != "unity":
