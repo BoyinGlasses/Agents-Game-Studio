@@ -84,7 +84,12 @@ IGNORED_DIRS = frozenset(
         "DerivedDataCache",
         "Intermediate",
         "Saved",
+        "Cache",
         "node_modules",
+        "target",
+        "dist",
+        ".vite",
+        ".urc",
         "__pycache__",
         ".venv",
         "venv",
@@ -293,7 +298,19 @@ def adr_dep_graph(adr_dir: Path | str | None = None, root: Path | None = None) -
 # 2. gdd-structure-check
 # ---------------------------------------------------------------------------
 
+_GDD_SUMMARY_RE = re.compile(r"^##+\s+(?:[0-9]+[.)]?\s*)?Summary\b", re.I | re.M)
 _GDD_PLACEHOLDER_RE = re.compile(r"\[To be designed\]|\bTODO\b|\bTBD\b", re.I)
+_GDD_STANDARD_REQUIRED = ("Overview", "Detailed Rules", "Edge Cases", "Dependencies", "Acceptance Criteria")
+_GDD_FULL_REQUIRED = (
+    "Overview",
+    "Player Fantasy",
+    "Detailed Rules",
+    "Formulas",
+    "Edge Cases",
+    "Dependencies",
+    "Tuning Knobs",
+    "Acceptance Criteria",
+)
 
 
 def _load_genre_gdd_extensions(proj_root: Path, genres: list[str]) -> dict[str, list[str]]:
@@ -324,7 +341,12 @@ def _load_genre_gdd_extensions(proj_root: Path, genres: list[str]) -> dict[str, 
     return ext_map
 
 
-def _check_single_gdd(fpath: Path, genre_exts: dict[str, list[str]] | None = None) -> list[str]:
+def _check_single_gdd(
+    fpath: Path,
+    genre_exts: dict[str, list[str]] | None = None,
+    proj_root: Path | None = None,
+    project_configured: bool = False,
+) -> list[str]:
     try:
         content = fpath.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
@@ -340,6 +362,19 @@ def _check_single_gdd(fpath: Path, genre_exts: dict[str, list[str]] | None = Non
     lines = [f"{fpath.name} PRESENT: {','.join(present)}"]
     if absent:
         lines.append(f"{fpath.name} ABSENT:  {','.join(absent)}")
+
+    if project_configured and proj_root is not None:
+        eff_wf = resolve_config(proj_root, system=fpath.stem).get("effective_workflow") or "minimal"
+        if eff_wf != "minimal" and not _GDD_SUMMARY_RE.search(body):
+            lines.append(f"{fpath.name} SUMMARY_ABSENT: missing ## Summary section")
+        req_for_tier = (
+            _GDD_FULL_REQUIRED
+            if eff_wf == "full"
+            else (_GDD_STANDARD_REQUIRED if eff_wf == "standard" else ())
+        )
+        tier_missing = [sec for sec in req_for_tier if sec in absent]
+        if tier_missing:
+            lines.append(f"{fpath.name} TIER_MISSING ({eff_wf}): {','.join(tier_missing)}")
 
     stype = str(meta.get("system_type") or "").strip().lower()
     if stype and genre_exts and stype in genre_exts:
@@ -362,17 +397,18 @@ def _check_single_gdd(fpath: Path, genre_exts: dict[str, list[str]] | None = Non
 
 
 def gdd_structure_check(target: Path | str | None = None, root: Path | None = None) -> CheckResult:
-    """Report canonical GDD sections, system_type-scoped genre extensions, and placeholders."""
-    proj_root = find_project_root(root)
+    """Report canonical GDD sections, workflow tier requirements, system_type genre extensions, and placeholders."""
+    proj_root = find_project_root(root if root is not None else target)
     cfg = resolve_config(proj_root)
+    is_cfg = bool(cfg.get("project_configured"))
     genre_exts = _load_genre_gdd_extensions(proj_root, list(cfg.get("genres") or []))
 
     if target is not None:
         tpath = Path(target)
         if not tpath.is_absolute():
-            tpath = proj_root / tpath
+            tpath = (Path.cwd() / tpath) if (Path.cwd() / tpath).exists() else (proj_root / tpath)
         if tpath.is_file():
-            return CheckResult(0, "\n".join(_check_single_gdd(tpath, genre_exts)) + "\n")
+            return CheckResult(0, "\n".join(_check_single_gdd(tpath, genre_exts, proj_root, is_cfg)) + "\n")
         if not tpath.is_dir():
             return CheckResult(1, "", f"Not found: {target}\n")
         gdd_dir = tpath
@@ -391,7 +427,7 @@ def gdd_structure_check(target: Path | str | None = None, root: Path | None = No
 
     lines: list[str] = []
     for fpath in files:
-        lines.extend(_check_single_gdd(fpath, genre_exts))
+        lines.extend(_check_single_gdd(fpath, genre_exts, proj_root, is_cfg))
     return CheckResult(0, "\n".join(lines) + "\n")
 
 
@@ -1718,7 +1754,12 @@ _HASH_EXCLUDE_PREFIXES = (
     "DerivedDataCache/",
     "Intermediate/",
     "Saved/",
+    "Cache/",
     "node_modules/",
+    "target/",
+    "dist/",
+    ".vite/",
+    ".urc/",
     "__pycache__/",
 )
 
@@ -1791,6 +1832,51 @@ def _validate_toml_fallback(text: str) -> str | None:
     return None
 
 
+def _is_jsonc_filename(name: str) -> bool:
+    low = name.lower()
+    return (low.startswith("tsconfig") or low.startswith("jsconfig")) and low.endswith(".json")
+
+
+def _strip_jsonc(text: str) -> str:
+    """Strip // and /* */ comments and trailing commas outside JSON strings for tsconfig/jsconfig."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_str = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    no_comments = "".join(out)
+    return re.sub(r",(\s*[}\]])", r"\1", no_comments)
+
+
 def _validate_universal_syntax(proj_root: Path) -> tuple[list[str], int]:
     errors: list[str] = []
     checked = 0
@@ -1800,7 +1886,8 @@ def _validate_universal_syntax(proj_root: Path) -> tuple[list[str], int]:
         if ext == ".json":
             checked += 1
             try:
-                json.loads(fpath.read_text(encoding="utf-8-sig"))
+                raw_json = fpath.read_text(encoding="utf-8-sig")
+                json.loads(_strip_jsonc(raw_json) if _is_jsonc_filename(fpath.name) else raw_json)
             except Exception as exc:
                 errors.append(f"{rel}: invalid JSON ({exc})")
         elif ext in (".yaml", ".yml"):
@@ -1871,7 +1958,7 @@ def validate_file_content(
 
     if ext == ".json":
         try:
-            json.loads(clean)
+            json.loads(_strip_jsonc(clean) if _is_jsonc_filename(Path(norm_rel).name) else clean)
         except Exception as exc:
             errors.append(
                 f"FORMAT: {norm_rel} is not valid JSON — fix syntax errors before continuing ({exc})"
