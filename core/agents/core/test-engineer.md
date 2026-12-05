@@ -1,6 +1,7 @@
 ---
 name: test-engineer
 description: "Writes deterministic automated unit/integration/smoke tests, targeted regression checklists, bug reports, and performance profiling runs."
+role_kind: core
 sandbox_mode: workspace-write
 model_reasoning_effort: medium
 engine_overlay: true

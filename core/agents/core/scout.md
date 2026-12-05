@@ -1,6 +1,7 @@
 ---
 name: scout
 description: "Fast read-only codebase, GDD, ADR, and session-state investigator returning exact file:line citations and missing-artifact gaps."
+role_kind: core
 sandbox_mode: read-only
 model_reasoning_effort: low
 engine_overlay: false

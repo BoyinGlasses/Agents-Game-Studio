@@ -1,6 +1,7 @@
 ---
 name: code-reviewer
 description: "Read-only architectural, Game-Native rubric, ADR compliance, testability, and security reviewer with strict verified-evidence discipline."
+role_kind: core
 sandbox_mode: read-only
 model_reasoning_effort: high
 engine_overlay: true
