@@ -90,5 +90,5 @@ Group outstanding ADRs by priority:
 2. Output the exact structured handoff:
    - `## Architecture Complete` (`docs/architecture/architecture.md` v1.0 — verdict + 1-sentence summary)
    - `## Run These ADRs Next` (top 3 priority ADRs using `ags-architect adr "[Title]"`)
-   - `## Gate-Check Readiness` (Accept ADRs, Write ADRs, `ags-qa setup`, `ags-art-ux ux-design`, then `ags-gate [stage]`; or `No blockers — run ags-gate [stage] now.`)
+   - `## Gate-Check Readiness` (Accept ADRs, Write ADRs, `ags-qa test-setup`, `ags-art-ux ux-design`, then `ags-gate [stage]`; or `No blockers — run ags-gate [stage] now.`)
    - `## Open Questions to Watch` (`ID | Summary | Priority | Resolution Path` — omit if none)
