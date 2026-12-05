@@ -1,7 +1,7 @@
-# Skill & Role Quality Rubric (AGS v2)
+# Skill & Role Quality Rubric (AGS v3)
 
 Used by `ags-skill-ops` (`category` and `static` modes) and `tests/test_cohesion.py` to evaluate
-AGS v2 skills and agent roles. Every metric is binary `PASS`, `FAIL`, or `NOT ASSESSED` (with `WARN`
+AGS v3 skills, contracts, and agent roles. Every metric is binary `PASS`, `FAIL`, or `NOT ASSESSED` (with `WARN`
 only when partially satisfied).
 
 **Verdict Ranking (Mandatory):** `FAIL / BLOCKED > NOT ASSESSED > PASS`.
@@ -109,7 +109,7 @@ An unexecuted check, absent input class, or skipped mode MUST be reported as `NO
 
 ---
 
-## Agent Role Categories (AGS v2)
+## Agent Role Categories (AGS v3)
 
 ### Read-Only Core Roles (`sandbox_mode: read-only`)
 
@@ -131,19 +131,19 @@ An unexecuted check, absent input class, or skipped mode MUST be reported as `NO
 | **WC2 — Engine & lens composition** | Applies `engine_overlay` (`docs/engine-reference/<engine>/`) and active `.ags/roles/<lens>.md` checklists when relevant |
 | **WC3 — Lean body & clean contract** | Role file is concise (`<= 2.5 KB`), free of per-file write-approval boilerplate and host-specific leakage |
 
-### Engine Specialist Packs (`core/agents/engines/{godot,unity,unreal}/`)
+### Engine Specialist Packs (`core/agents/engines/<pack>/`)
 
-**Roles**: 5 Godot + 5 Unity + 5 Unreal specialists (`sandbox_mode: workspace-write`, `model_reasoning_effort: medium`)
+**Roles**: 33 specialists across 9 packs (`5x3` Tier-1 `godot`/`unity`/`unreal` + `3x6` Tier-2 `web`/`bevy`/`love2d-defold`/`gamemaker`/`custom`/`ugc`; `sandbox_mode: workspace-write`, `<= 2.5 KB`)
 
 | Metric | PASS criteria |
 |---|---|
 | **E1 — Version-pin grounding** | Checks `docs/engine-reference/<engine>/VERSION.md`, `deprecated-apis.md`, and `breaking-changes.md` before suggesting engine APIs |
 | **E2 — Actionable implementation** | Can implement directly within assigned scope when delegated (contradictory "Must NOT implement" restriction removed) |
-| **E3 — Engine isolation** | Only the project's configured engine pack is copied into `.ags/roles/` by `ags init` |
+| **E3 — Engine isolation** | Only the project's configured engine pack is copied into `.ags/roles/` by `ags init` / `ags sync` |
 
 ### Domain Lenses (`core/agents/lenses/`)
 
-**Roles**: 22+ domain lenses preserving specialized checklists across art, audio, narrative, economy, networking, security, accessibility, performance, QA, and release operations.
+**Roles**: 36 composable domain lenses (`role_kind: lens`, `<= 3.0 KB`, zero `sandbox_mode` escalation, 100% bidirectional `core_parents` sync).
 
 | Metric | PASS criteria |
 |---|---|
