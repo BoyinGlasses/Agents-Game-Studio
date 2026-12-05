@@ -678,6 +678,125 @@ class TestHooksUnified(unittest.TestCase):
             self.assertEqual(parsed_two["decision"], "deny")
             self.assertIn("story-02.md", parsed_two["reason"])
 
+    def test_v3_empty_replacement_deletions_and_lazy_apply_edits_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            (root / "project.yaml").write_text(
+                "schema_version: 2\nengine:\n  name: Unreal\nmodes:\n  rigor: standard\n",
+                encoding="utf-8",
+            )
+            items_json = root / "assets" / "data" / "items.json"
+            items_json.parent.mkdir(parents=True, exist_ok=True)
+            items_json.write_text('{\n  "sword": 10\n}\n', encoding="utf-8")
+
+            # 1) Antigravity single-target empty Replacement deleting closing '}'
+            del_single = json.dumps({
+                "toolCall": {
+                    "name": "edit_file",
+                    "args": {"Path": str(items_json), "Target": "}", "Replacement": ""},
+                }
+            })
+            rc, out1, _ = run_hook_cli("antigravity", "PreToolUse", del_single, root=root)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out1)["decision"], "deny")
+
+            # 2) Claude Edit new_string="" deleting .generated.h from UCLASS header
+            hero_h = root / "Source" / "Game" / "Hero.h"
+            hero_h.parent.mkdir(parents=True, exist_ok=True)
+            hero_h.write_text(
+                '#pragma once\n#include "CoreMinimal.h"\n#include "Hero.generated.h"\nUCLASS()\nclass AHero : public AActor {};\n',
+                encoding="utf-8",
+            )
+            del_gen_h = json.dumps({
+                "tool_name": "Edit",
+                "tool_input": {
+                    "file_path": "Source/Game/Hero.h",
+                    "old_string": '#include "Hero.generated.h"',
+                    "new_string": "",
+                },
+            })
+            rc, _, err2 = run_hook_cli("claude", "PreToolUse", del_gen_h, root=root)
+            self.assertEqual(rc, 2)
+            self.assertIn(".generated.h", err2)
+
+            # 3) Antigravity Edits list with Replacement=""
+            del_edits = json.dumps({
+                "toolCall": {
+                    "name": "edit_file",
+                    "args": {"Path": str(items_json), "Edits": [{"Target": "}", "Replacement": ""}]},
+                }
+            })
+            rc, out3, _ = run_hook_cli("antigravity", "PreToolUse", del_edits, root=root)
+            self.assertEqual(json.loads(out3)["decision"], "deny")
+
+            # 4) Claude MultiEdit deleting shader_type from .gdshader
+            gdshader = root / "src" / "fx.gdshader"
+            gdshader.write_text("shader_type canvas_item;\nvoid fragment() {}\n", encoding="utf-8")
+            del_multiedit = json.dumps({
+                "tool_name": "MultiEdit",
+                "tool_input": {
+                    "file_path": "src/fx.gdshader",
+                    "edits": [{"old_string": "shader_type canvas_item;", "new_string": ""}],
+                },
+            })
+            rc, _, err4 = run_hook_cli("claude", "PreToolUse", del_multiedit, root=root)
+            self.assertEqual(rc, 2)
+            self.assertIn("shader_type", err4)
+
+            # 5) Codex apply_patch deletion-only hunk on TOML and full-content JSON deletion
+            cargo_toml = root / "Cargo.toml"
+            cargo_toml.write_text('[package]\nname = "demo"\ntags = [\n  "a"\n]\n', encoding="utf-8")
+            del_patch = json.dumps({
+                "tool_name": "apply_patch",
+                "tool_input": {"patch": "*** Update File: Cargo.toml\n@@\n-]\n"},
+            })
+            rc, out5, _ = run_hook_cli("codex", "PreToolUse", del_patch, root=root)
+            self.assertEqual(json.loads(out5)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+            one_line_json = root / "assets" / "data" / "mini.json"
+            one_line_json.write_text("{}", encoding="utf-8")
+            wipe_patch = json.dumps({
+                "tool_name": "apply_patch",
+                "tool_input": {"patch": "*** Update File: assets/data/mini.json\n@@\n-{}\n"},
+            })
+            rc, out5b, _ = run_hook_cli("codex", "PreToolUse", wipe_patch, root=root)
+            self.assertEqual(json.loads(out5b)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+            # 6) mcp_.*apply_edits with replacement="" (wiping JSON) and lazy JSON-string edits payload
+            ae_wipe = json.dumps({
+                "tool_name": "mcp_agy-fast_fast_apply_edits",
+                "tool_input": {
+                    "edits": [{"path": "assets/data/mini.json", "hunks": [{"target": "{}", "replacement": ""}]}]
+                },
+            })
+            rc, out6a, _ = run_hook_cli("antigravity", "PreToolUse", ae_wipe, root=root)
+            self.assertEqual(json.loads(out6a)["decision"], "deny")
+
+            lazy_edits_str = json.dumps([
+                {"path": "project.yaml", "hunks": [{"target": "  name: Unreal", "replacement": "  broken_yaml_line"}]}
+            ])
+            ae_lazy_yaml = json.dumps({
+                "tool_name": "mcp_agy-fast_fast_apply_edits",
+                "tool_input": {"edits": lazy_edits_str},
+            })
+            rc, out6b, _ = run_hook_cli("antigravity", "PreToolUse", ae_lazy_yaml, root=root)
+            self.assertEqual(json.loads(out6b)["decision"], "deny")
+
+            story = root / "production" / "stories" / "story-99.md"
+            story.parent.mkdir(parents=True, exist_ok=True)
+            story.write_text("# Story 99\nStatus: In Progress\n", encoding="utf-8")
+            ae_lazy_story = json.dumps({
+                "tool_name": "mcp_agy-fast_fast_apply_edits",
+                "tool_input": {
+                    "edits": json.dumps([
+                        {"path": "production/stories/story-99.md", "hunks": [{"target": "In Progress", "replacement": "Complete"}]}
+                    ])
+                },
+            })
+            rc, out6c, _ = run_hook_cli("antigravity", "PreToolUse", ae_lazy_story, root=root)
+            self.assertEqual(json.loads(out6c)["decision"], "deny")
+
 
 if __name__ == "__main__":
     unittest.main()
