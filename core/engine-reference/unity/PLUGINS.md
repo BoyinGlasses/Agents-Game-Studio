@@ -197,23 +197,23 @@ These are NOT part of the core engine but are commonly used for specific game ty
 
 ---
 
-## Deprecated Packages (Avoid for New Projects)
+## Legacy & Superseded Components (Selection Notes)
 
-### ❌ UGUI (Canvas UI)
-- **Deprecated:** Still supported, but UI Toolkit recommended
-- **Use Instead:** UI Toolkit
-
----
-
-### ❌ Legacy Particle System
-- **Deprecated:** Use Visual Effect Graph (VFX Graph)
-- **Use Instead:** VFX Graph
+### ⚠️ UGUI (`Canvas` + `TextMeshProUGUI`) vs UI Toolkit
+- **Status:** Actively supported (**NOT** deprecated)
+- **Guidance:** Prefer **UI Toolkit** for responsive screen/HUD menus; use **UGUI (`Canvas` + `TextMeshProUGUI`)** for 3D world-space/diegetic canvases and shader-driven UI. Avoid legacy `UnityEngine.UI.Text`.
 
 ---
 
-### ❌ Legacy Animation
-- **Deprecated:** Use Animator (Mecanim)
-- **Use Instead:** Animator Controller
+### ⚠️ Shuriken (`ParticleSystem`) vs Visual Effect Graph
+- **Status:** Actively supported (**NOT** deprecated)
+- **Guidance:** Use **Visual Effect Graph (VFX Graph)** for massive GPU compute particles; use **Shuriken (`ParticleSystem`)** for CPU/mobile/collision-driven particles.
+
+---
+
+### ❌ Legacy `Animation` Component
+- **Deprecated:** Superseded for character/state animation
+- **Use Instead:** Animator Controller (Mecanim) or Playables API
 
 ---
 
