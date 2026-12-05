@@ -11,7 +11,7 @@
 - [ ] All `Must Have` story test evidence present (`tests/` passes; `production/qa/evidence/` docs + retained screenshots signed off)
 - [ ] Smoke check passes cleanly (`PASS`) on release candidate build *(build-health floor — NOT waived by `qa.level: minimal`)*
 - [ ] Full regression suite passes with zero regressions (`ags-qa`)
-- [ ] Balance data reviewed (`ags-design-review` balance-check mode)
+- [ ] Balance data reviewed (`ags-design-review` `balance` mode)
 - [ ] Release & launch readiness checked (`ags-release`)
 - [ ] Store metadata prepared (if applicable) and changelog / patch notes drafted (`ags-release`)
 
