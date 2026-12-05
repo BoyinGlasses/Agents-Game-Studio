@@ -502,7 +502,7 @@ class TestCohesion(unittest.TestCase):
             rmeta, _ = _shared_parse_frontmatter(rtext)
             self.assertTrue(rmeta.get("paths"), f"{rfile.name} missing paths frontmatter")
 
-        # Eval catalog must cover all 24 skills and 81 roles
+        # Eval catalog must cover all 24 skills and 81 roles with verified static status
         eval_cat = load_yaml(ROOT / "tests" / "eval" / "catalog.yaml").data
         cat_skills = eval_cat.get("skills") or []
         self.assertEqual(len(cat_skills), 24)
@@ -510,11 +510,35 @@ class TestCohesion(unittest.TestCase):
             spec_rel = entry.get("spec")
             self.assertTrue(spec_rel, f"Skill {entry.get('name')} has empty spec in catalog.yaml")
             self.assertTrue((ROOT / spec_rel).is_file(), f"Missing spec: {spec_rel}")
+            self.assertTrue(entry.get("last_static"), f"Skill {entry.get('name')} missing last_static")
+            self.assertEqual(entry.get("last_static_result"), "COMPLIANT", f"Skill {entry.get('name')} not COMPLIANT")
         cat_agents = eval_cat.get("agents") or []
         self.assertEqual(len(cat_agents), 81)
+        read_only_cores = {"scout", "creative-director", "technical-director", "qa-lead", "code-reviewer"}
         for aentry in cat_agents:
+            aname = aentry.get("name")
             rpath = aentry.get("role_path")
             self.assertTrue((ROOT / rpath).is_file(), f"Missing role_path: {rpath}")
+            if aentry.get("spec"):
+                self.assertTrue((ROOT / aentry["spec"]).is_file(), f"Missing agent spec: {aentry['spec']}")
+            rtxt = (ROOT / rpath).read_text(encoding="utf-8")
+            rmeta, _ = _shared_parse_frontmatter(rtxt)
+            self.assertEqual(rmeta.get("name"), aname)
+            self.assertTrue(rmeta.get("description"), f"Agent {aname} missing description")
+            if aentry.get("role_kind") == "core":
+                if aname in read_only_cores:
+                    self.assertEqual(rmeta.get("sandbox_mode"), "read-only", f"{aname} must be read-only")
+                else:
+                    self.assertEqual(rmeta.get("sandbox_mode"), "workspace-write", f"{aname} must be workspace-write")
+                    self.assertIn("BLOCKED_ON_DECISION", rtxt, f"{aname} missing BLOCKED_ON_DECISION escalation")
+            elif aentry.get("role_kind") == "engine":
+                self.assertEqual(rmeta.get("sandbox_mode"), "workspace-write", f"{aname} must be workspace-write")
+            self.assertTrue(aentry.get("last_static"), f"Agent {aname} has null/missing last_static in catalog.yaml")
+            self.assertEqual(
+                aentry.get("last_static_result"),
+                "COMPLIANT",
+                f"Agent {aname} has non-COMPLIANT last_static_result in catalog.yaml",
+            )
 
     def test_workflow_catalog_skills_and_modes_match_skill_specs(self) -> None:
         wf_cat = load_yaml(CORE / "workflow-catalog.yaml").data
