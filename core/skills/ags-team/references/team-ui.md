@@ -32,7 +32,7 @@ Announce the active roster, unspawned roles, and engine UI status before Phase 1
 
 Read and **explicitly report status (`present` or `ABSENT`) for every one of these five documents** before designing anything:
 1. `design/gdd/game-concept.md` — platform targets and audience
-2. `design/player-journey.md` — player state/context reaching this screen
+2. `design/ux/player-journey.md` (fallback `design/player-journey.md`) — player state/context reaching this screen
 3. Relevant GDD UI Requirements sections
 4. `design/ux/interaction-patterns.md` — existing patterns to reuse
 5. `design/accessibility-requirements.md` — committed accessibility tier (e.g., Basic, Enhanced, Full)
@@ -65,18 +65,22 @@ Delegate to `art-director` to:
 - Verify contrast ratios and ensure color is never the sole state indicator (reinforce with shape, text, or icon).
 - Specify exact asset deliverables (icon dimensions, textures, fonts, decorative elements, formats) and ensure consistency with existing UI screens.
 
-### Phase 3: Engine Validation & Implementation
+### Phase 3: Engine Validation & Story-Gated Implementation
 
 1. **Engine UI Specialist** (from `specialists.ui` or `engine.name` in `project.yaml`, referencing `docs/engine-reference/<engine>/`):
-   - Recommend engine UI framework (Unity UI Toolkit vs UGUI, Godot Control/CanvasLayer, Unreal UMG vs CommonUI), widget/node structure, and layout/input gotchas.
+   - Recommend engine UI framework (Unity UI Toolkit vs UGUI, Godot Control/CanvasLayer, Unreal UMG vs CommonUI), widget/node structure, and layout/input gotchas (`docs/architecture/ui-[feature-name]-notes.md`).
    - If `engine.name` is unset or `specialists.ui` is `null` with no engine fallback, skip spawn and record:
      `Engine validation: NOT ASSESSED — no engine configured (engine.name unset in project.yaml)`
-2. **Implementation (`ui-programmer`)**:
-   - Implement from UX spec + visual spec.
-   - Reuse patterns from `design/ux/interaction-patterns.md`; flag any necessary deviations for `ux-designer` review, and add newly invented patterns to `design/ux/interaction-patterns.md` before finishing.
-   - Enforce separation: **UI never owns or modifies game state** — display only, emit events/signals for player actions.
-   - Route all player-facing text through the localization system (zero hardcoded strings).
-   - Support both keyboard/mouse and gamepad inputs; implement the committed (or declared assumed) accessibility tier.
+2. **Planning vs Execution Gate (Checkpoint #1 Required Before `code_root` Edits)**:
+   - Check `production/` for an approved `Status: In Progress` UI story (`**Story Approval**` via `ags-dev`) or `.ags/state/hotfix.lock`.
+   - **Planning Mode (no active `In Progress` story)**: Stop before mutating `code_root`; deliver the approved `design/ux/[feature-name].md`, visual asset spec, and `docs/architecture/ui-[feature-name]-notes.md`, then route to `ags-plan stories` -> `ags-dev implement` for Story Checkpoint #1.
+   - **Execution Mode (active `In Progress` story)**: Delegate to `ui-programmer` within approved story scope:
+     - Implement from UX spec + visual spec under `code_root`.
+     - Reuse patterns from `design/ux/interaction-patterns.md`; flag any necessary deviations for `ux-designer` review, and confirm adding newly invented patterns to `design/ux/interaction-patterns.md` before finishing.
+     - Enforce separation: **UI never owns or modifies game state** — display only, emit events/signals for player actions.
+     - Route all player-facing text through the localization system (zero hardcoded strings).
+     - Support both keyboard/mouse and gamepad inputs; implement the committed (or declared assumed) accessibility tier.
+     - Run `python .ags/cli.py verify` and route story closure through `ags-verify` Checkpoint #2 (never set `Status: Complete` directly in `ags-team`).
 
 ### Phase 4: Multi-Stream Review (Parallel)
 
