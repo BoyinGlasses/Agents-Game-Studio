@@ -47,4 +47,4 @@ Spawn `art-ux-director` (`art-director`) with Sections 1-8 for 3-5 additive refe
 
 1. Apply `modes.review_mode`: skip with announcement in `solo`/`lean`; in `full`, spawn `art-ux-director` (`art-director`) reading `.ags/gates/ad-art-bible.md` (pass art bible path, pillars, visual identity anchor). Record header line:
    `> **Art Director Sign-Off (AD-ART-BIBLE)**: APPROVED [date] / CONCERNS (accepted) [date] / REVISED [date]`.
-2. Check project state (`systems-index.md`, configured `engine.name`, `design/gdd/*.md`, `gdd-cross-review-*.md`) and build dynamic next-step prompt showing only uncompleted steps plus always `ags-architect` (`create-architecture`) and `Stop here`.
+2. Check project state (`systems-index.md`, configured `engine.name`, `design/gdd/*.md`, `gdd-cross-review-*.md`) and build dynamic next-step prompt showing only uncompleted steps plus always `ags-architect` (`architecture`) and `Stop here`.
