@@ -72,7 +72,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--rigor", default=None, choices=["minimal", "standard", "full", "jam", "indie", "studio"])
     p_init.add_argument("--name", default=None, help="Game project name.")
     p_init.add_argument("--lfs", action="store_true", help="Enable Git LFS filter=lfs rules in .gitattributes.")
-    p_init.add_argument("--mcp", action="store_true", help="Register ags-studio MCP server in harness configs.")
+    p_init.add_argument(
+        "--mcp",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable/disable ags-studio MCP server registration (default: enabled for indie/studio rigor).",
+    )
     p_init.add_argument("--core", default=None, help="Explicit path to AGS core/ directory.")
     p_init.add_argument("--force", action="store_true", help="Allow initializing into a non-empty directory.")
 
@@ -82,7 +87,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--engine", default=None, choices=list(ENGINE_CHOICES))
     p_sync.add_argument("--genre", action="append", default=None, help="Update mounted genre cartridges.")
     p_sync.add_argument("--harness", action="append", default=None, help="Harnesses to regenerate.")
-    p_sync.add_argument("--mcp", action="store_true", help="Register ags-studio MCP server in harness configs.")
+    p_sync.add_argument(
+        "--mcp",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable/disable ags-studio MCP server registration in harness configs.",
+    )
     p_sync.add_argument("--force", action="store_true", help="Overwrite locally modified framework-managed files.")
     p_sync.add_argument("--core", default=None, help="Explicit path to AGS core/ directory.")
 
