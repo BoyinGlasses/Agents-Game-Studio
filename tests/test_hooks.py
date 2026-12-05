@@ -414,6 +414,190 @@ class TestHooksUnified(unittest.TestCase):
             rc, out, _ = run_hook_cli("claude", "PreCompact", "{}", root=root)
             self.assertEqual((rc, out), (0, ""))
 
+    def test_v3_multi_hunk_edits_and_apply_patch_reconstruction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            data_file = root / "assets" / "data" / "items.json"
+            data_file.parent.mkdir(parents=True)
+            data_file.write_text('{\n  "sword": 10,\n  "shield": 20\n}\n', encoding="utf-8")
+
+            # Antigravity multi-hunk Edits where second hunk corrupts JSON
+            multi_hunk = json.dumps({
+                "toolCall": {
+                    "name": "edit_file",
+                    "args": {
+                        "Path": str(data_file),
+                        "Edits": [
+                            {"Target": '"sword": 10', "Replacement": '"sword": 15'},
+                            {"Target": '"shield": 20', "Replacement": '"shield": }'},
+                        ],
+                    },
+                }
+            })
+            rc, out, _ = run_hook_cli("antigravity", "PreToolUse", multi_hunk, root=root)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out)["decision"], "deny")
+            self.assertIn("not valid JSON", json.loads(out)["reason"])
+
+            # Codex apply_patch Update File context-diff reconstruction catching broken JSON
+            codex_patch = json.dumps({
+                "tool_name": "apply_patch",
+                "tool_input": {
+                    "command": (
+                        "*** Begin Patch\n"
+                        "*** Update File: assets/data/items.json\n"
+                        "@@\n"
+                        ' {\n'
+                        '   "sword": 10,\n'
+                        '-  "shield": 20\n'
+                        '+  "shield": [\n'
+                        ' }\n'
+                        "*** End Patch"
+                    )
+                },
+            })
+            rc, out, _ = run_hook_cli("codex", "PreToolUse", codex_patch, root=root)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_v3_rigor_full_code_root_guard_exemptions_and_hotfix_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            (root / "project.yaml").write_text(
+                "schema_version: 2\nengine:\n  name: Godot\n  version: '4.6'\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+
+            # 1) Editing src/ under rigor=full without In Progress story is BLOCKED
+            prod_edit = json.dumps({
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": str(root / "src" / "combat.gd"), "Content": "extends Node\n"},
+                }
+            })
+            rc, out, _ = run_hook_cli("antigravity", "PreToolUse", prod_edit, root=root)
+            self.assertEqual(json.loads(out)["decision"], "deny")
+            self.assertIn("code_root guard", json.loads(out)["reason"])
+
+            # 2) prototypes/ and tests/ are EXEMPT under rigor=full
+            for exempt_rel in ("prototypes/toy.gd", "tests/test_combat.gd"):
+                ex_payload = json.dumps({
+                    "toolCall": {
+                        "name": "write_file",
+                        "args": {"Path": str(root / exempt_rel), "Content": "extends Node\n"},
+                    }
+                })
+                rc, out, _ = run_hook_cli("antigravity", "PreToolUse", ex_payload, root=root)
+                self.assertEqual(json.loads(out)["decision"], "allow")
+
+            # 3) .ags/state/hotfix.lock unlocks emergency src/ edits
+            hotfix = root / ".ags" / "state" / "hotfix.lock"
+            hotfix.parent.mkdir(parents=True, exist_ok=True)
+            hotfix.write_text("S1 hotfix\n", encoding="utf-8")
+            rc, out, _ = run_hook_cli("antigravity", "PreToolUse", prod_edit, root=root)
+            self.assertEqual(json.loads(out)["decision"], "allow")
+
+            # 4) Remove hotfix.lock, add In Progress story -> src/ allowed
+            hotfix.unlink()
+            story = root / "production" / "stories" / "S-01.md"
+            story.parent.mkdir(parents=True, exist_ok=True)
+            story.write_text("# S-01\nStatus: In Progress\n", encoding="utf-8")
+            rc, out, _ = run_hook_cli("antigravity", "PreToolUse", prod_edit, root=root)
+            self.assertEqual(json.loads(out)["decision"], "allow")
+
+    def test_v3_two_tier_story_gate_static_only_vs_full_in_rigor_full(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            (root / "project.yaml").write_text(
+                "schema_version: 2\nengine:\n  name: Godot\n  version: '4.6'\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            story = root / "production" / "stories" / "S-01.md"
+            story.parent.mkdir(parents=True)
+            story.write_text("# Story S-01\nStatus: In Progress\n", encoding="utf-8")
+
+            # Generate STATIC_ONLY receipt (Godot binary missing)
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                receipt = verify_project(root=root, write_receipt=True)
+            self.assertEqual(receipt["verdict"], "PASS")
+            self.assertEqual(receipt["verification_tier"], "STATIC_ONLY")
+
+            # Under rigor=full, STATIC_ONLY receipt blocks Status: Complete without explicit rationale
+            close_payload = json.dumps({
+                "tool_name": "Edit",
+                "tool_input": {
+                    "file_path": "production/stories/S-01.md",
+                    "old_string": "Status: In Progress",
+                    "new_string": "Status: Complete",
+                },
+            })
+            rc, _, err = run_hook_cli("claude", "PreToolUse", close_payload, root=root)
+            self.assertEqual(rc, 2)
+            self.assertIn("STATIC_ONLY", err)
+
+            # Upgrading receipt to FULL (e.g., commands.test passed) allows Status: Complete
+            (root / "project.yaml").write_text(
+                "schema_version: 2\nengine:\n  name: Godot\n  version: '4.6'\nmodes:\n  rigor: full\n"
+                'commands:\n  test: "python -c \\"raise SystemExit(0)\\""\n',
+                encoding="utf-8",
+            )
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                full_receipt = verify_project(root=root, write_receipt=True)
+            self.assertEqual(full_receipt["verification_tier"], "FULL")
+            rc, _, err = run_hook_cli("claude", "PreToolUse", close_payload, root=root)
+            self.assertEqual((rc, err), (0, ""))
+
+    def test_v3_git_commit_all_lfs_guard_and_one_time_rule_reminder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
+
+            # 1) Unstaged >5MB binary + `git add . && git commit -m art` blocked without LFS rule
+            tex_dir = root / "assets" / "textures"
+            tex_dir.mkdir(parents=True)
+            big_psd = tex_dir / "hero.psd"
+            big_psd.write_bytes(b"\x00" * (5 * 1024 * 1024 + 64))
+
+            commit_all = json.dumps({
+                "tool_name": "Bash",
+                "tool_input": {"command": "git add . && git commit -m art"},
+            })
+            rc, _, err = run_hook_cli("claude", "pre_command", commit_all, root=root)
+            self.assertEqual(rc, 2)
+            self.assertIn("hero.psd", err)
+            self.assertIn("LFS", err)
+
+            # Adding filter=lfs in .gitattributes unblocks the >5MB binary
+            (root / ".gitattributes").write_text("*.psd filter=lfs diff=lfs merge=lfs -text\n", encoding="utf-8")
+            rc, _, err = run_hook_cli("claude", "pre_command", commit_all, root=root)
+            self.assertEqual(rc, 0, err)
+
+            # 2) One-time rule reminder on Codex PreToolUse via .ags/rules/*.md
+            rules_dir = root / ".ags" / "rules"
+            rules_dir.mkdir(parents=True)
+            (rules_dir / "audio-code.md").write_text(
+                '---\npaths:\n  - "src/audio/**"\n---\n# Audio Rule\n',
+                encoding="utf-8",
+            )
+            codex_edit = json.dumps({
+                "tool_name": "apply_patch",
+                "tool_input": {
+                    "command": "*** Begin Patch\n*** Add File: src/audio/bus.gd\n+extends Node\n*** End Patch"
+                },
+            })
+            rc, out1, _ = run_hook_cli("codex", "PreToolUse", codex_edit, root=root)
+            self.assertEqual(rc, 0)
+            self.assertIn("audio-code.md", out1)
+
+            # Second edit in same session deduplicates audio-code.md reminder
+            rc, out2, _ = run_hook_cli("codex", "PreToolUse", codex_edit, root=root)
+            self.assertEqual(rc, 0)
+            self.assertNotIn("audio-code.md", out2)
+
 
 if __name__ == "__main__":
     unittest.main()
