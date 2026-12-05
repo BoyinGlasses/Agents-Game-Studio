@@ -598,6 +598,86 @@ class TestHooksUnified(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertNotIn("audio-code.md", out2)
 
+    def test_v3_apply_patch_move_to_apply_edits_syntax_and_mixed_story_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            (root / "project.yaml").write_text(
+                "schema_version: 2\nengine:\n  name: Godot\nmodes:\n  rigor: full\n"
+                'commands:\n  test: "python -c \\"raise SystemExit(0)\\""\n',
+                encoding="utf-8",
+            )
+            (root / "prototypes").mkdir(exist_ok=True)
+            (root / "prototypes" / "spike.gd").write_text("extends Node\n", encoding="utf-8")
+
+            # 1) `*** Move to: src/rogue.gd` from exempt prototypes/ must be blocked by rigor=full code_root guard
+            mv_payload = json.dumps({
+                "tool_name": "apply_patch",
+                "tool_input": {
+                    "patch": "*** Update File: prototypes/spike.gd\n*** Move to: src/rogue.gd\n@@\n extends Node\n+var x := 1\n"
+                },
+            })
+            rc, out_mv, _ = run_hook_cli("codex", "PreToolUse", mv_payload, root=root)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out_mv)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+            # 2) `mcp_agy-fast_fast_apply_edits` corrupting existing JSON must be blocked pre-write
+            items_json = root / "assets" / "data" / "items.json"
+            items_json.parent.mkdir(parents=True, exist_ok=True)
+            items_json.write_text('{"sword": 10}\n', encoding="utf-8")
+            ae_bad_json = json.dumps({
+                "tool_name": "mcp_agy-fast_fast_apply_edits",
+                "tool_input": {
+                    "edits": [{"path": "assets/data/items.json", "hunks": [{"target": "10", "replacement": "BROKEN"}]}]
+                },
+            })
+            rc, out_ae, _ = run_hook_cli("antigravity", "PreToolUse", ae_bad_json, root=root)
+            self.assertEqual(json.loads(out_ae)["decision"], "deny")
+
+            # 3) Simultaneous source edit + story `Status: Complete` in one tool call must be blocked (dirties tree_hash)
+            s1 = root / "production" / "stories" / "story-01.md"
+            s2 = root / "production" / "stories" / "story-02.md"
+            s1.parent.mkdir(parents=True, exist_ok=True)
+            s1.write_text("# Story 1\nStatus: In Progress\n", encoding="utf-8")
+            s2.write_text("# Story 2\nStatus: In Progress\n", encoding="utf-8")
+            (root / "src" / "hero.gd").write_text("extends Node\n", encoding="utf-8")
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                verify_project(root=root, write_receipt=True)
+
+            mixed_batch = json.dumps({
+                "tool_name": "mcp_agy-fast_fast_apply_edits",
+                "tool_input": {
+                    "edits": [
+                        {"path": "src/hero.gd", "hunks": [{"target": "extends Node", "replacement": "extends Node\nvar sneaky := 1"}]},
+                        {"path": "production/stories/story-01.md", "hunks": [{"target": "Status: In Progress", "replacement": "Status: Complete"}]},
+                    ]
+                },
+            })
+            rc, out_mix, _ = run_hook_cli("antigravity", "PreToolUse", mixed_batch, root=root)
+            self.assertEqual(json.loads(out_mix)["decision"], "deny")
+
+            # 4) Multi-story batch where story-01 has NOT VERIFIED rationale and story-02 lacks rationale still blocks story-02
+            (root / ".ags" / "state" / "receipt.json").unlink()
+            two_stories = json.dumps({
+                "tool_name": "mcp_agy-fast_fast_apply_edits",
+                "tool_input": {
+                    "edits": [
+                        {
+                            "path": "production/stories/story-01.md",
+                            "hunks": [{"target": "Status: In Progress", "replacement": "Status: Complete\n\n## Completion Notes\nNOT VERIFIED: design-only spike"}],
+                        },
+                        {
+                            "path": "production/stories/story-02.md",
+                            "hunks": [{"target": "Status: In Progress", "replacement": "Status: Complete"}],
+                        },
+                    ]
+                },
+            })
+            rc, out_two, _ = run_hook_cli("antigravity", "PreToolUse", two_stories, root=root)
+            parsed_two = json.loads(out_two)
+            self.assertEqual(parsed_two["decision"], "deny")
+            self.assertIn("story-02.md", parsed_two["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()
