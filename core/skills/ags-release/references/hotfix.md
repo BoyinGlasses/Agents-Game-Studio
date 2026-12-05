@@ -53,5 +53,5 @@ Verify git repo (`git rev-parse --is-inside-work-tree`):
 ## Phase 7: Post-Deploy Verification & Post-Mortem
 
 - Run `ags-bugs` (`verify` then `close`) after deploy; if defect persists, re-open immediately, assess rollback, and escalate.
-- Schedule a post-incident review within 48 hours via `ags-plan retrospective` (using `.ags/templates/post-mortem.md` / `.ags/templates/incident-response.md`).
+- Schedule a post-incident review within 48 hours via `ags-plan retro` (using `.ags/templates/post-mortem.md` / `.ags/templates/incident-response.md`).
 - Offer user next step: `ags-qa smoke-check`, `ags-release patch-notes`, or stop.
