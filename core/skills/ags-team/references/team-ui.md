@@ -82,14 +82,14 @@ Delegate to `art-director` to:
      - Support both keyboard/mouse and gamepad inputs; implement the committed (or declared assumed) accessibility tier.
      - Run `python .ags/cli.py verify` and route story closure through `ags-verify` Checkpoint #2 (never set `Status: Complete` directly in `ags-team`).
 
-### Phase 4: Multi-Stream Review (Parallel)
+### Phase 4: Multi-Stream Review (Parallel — Execution Mode Only)
 
 Delegate simultaneously and wait for all three:
 - **`ux-designer`**: Verify implementation matches wireframes/interaction spec, keyboard-only and gamepad-only navigation, and accessibility features.
 - **`art-director`**: Verify art-bible visual fidelity across minimum and maximum supported resolutions.
 - **`accessibility-specialist`**: Audit against `design/accessibility-requirements.md` and flag violations as blockers. If `design/accessibility-requirements.md` is absent, report `Accessibility: NOT ASSESSED — no committed tier (design/accessibility-requirements.md absent)` and do NOT mark the gate as passed (explicitly cite the assumed tier from Phase 1a).
 
-### Phase 5: Polish
+### Phase 5: Polish (Execution Mode Only)
 
 - Address review feedback; ensure animations are skippable and respect reduced-motion preferences.
 - Route UI sound triggers through the audio event system (no direct audio calls).
@@ -99,7 +99,7 @@ Delegate simultaneously and wait for all three:
 
 ## Verdicts & Next Steps
 
-- **COMPLETE**: UX spec approved, visual spec delivered, UI implemented and verified across UX, art, accessibility, and engine checks.
+- **COMPLETE**: UX spec approved and Planning Mode artifacts delivered on disk, or UI implemented, verified across UX/art/accessibility/engine checks, and ready for `ags-verify` Checkpoint #2 (Execution Mode).
 - **NOT ASSESSED**: `design/accessibility-requirements.md` absent or engine validation skipped (`engine.name` unset) — surfaced explicitly; accessibility/engine gates never marked passed.
 - **BLOCKED**: Unapproved UX review without risk acceptance, `BLOCKING` accessibility violation, `Proposed` ADR, or missing GDD prerequisite.
 - **Next Skills**: `ags-art-ux ux-review` (if spec changed), `ags-verify` (UI story code/evidence review), `ags-team polish` (polish pass).

@@ -22,7 +22,7 @@ Report `"Validating [N] story files."` before checking.
 
 **Zero-scope guard**:
 - If the scope resolves to zero story files, STOP immediately and report `NOT ASSESSED — no stories in scope`.
-- Name the exact searched path/glob and route: `ags-plan` (create epics -> create stories).
+- Name the exact searched path/glob and route: `ags-plan` (`epics` -> `stories`).
 - Distinguish `"no sprint file found in production/sprints/"` (missing plan) from `"sprint plan lists zero stories"` (empty list). Never render `Ready: 0 / Needs Work: 0 / Blocked: 0` over an empty set.
 
 ## 3. Single-Pass Supporting Context Load
@@ -31,7 +31,7 @@ Load shared references once before evaluating stories (never re-scan per story):
 1. `design/gdd/systems-index.md` — check approved GDDs.
 2. `docs/architecture/control-manifest.md` — extract only the header `Manifest Version:` date (do not read full rule bodies). Note once if missing.
 3. `docs/architecture/tr-registry.yaml` — index entries by `id`. Note once if missing (TR-ID checks auto-pass if registry predates stories).
-4. **ADR statuses in one scan**: Count `docs/architecture/adr-*.md` (`N`) first, then scan `^## Status` lines across all ADRs. If `N > 0` and 0 status matches appear, report malformed ADRs (`ags-architect` retrofit) rather than failing every story's ADR check. Cache the map.
+4. **ADR statuses in one scan**: Count `docs/architecture/adr-*.md` (`N`) first, then scan `^## Status` lines across all ADRs. If `N > 0` and 0 status matches appear, report malformed ADRs (`ags-architect adr retrofit`) rather than failing every story's ADR check. Cache the map.
 5. Current sprint file (if `sprint` scope) — extract `Must Have` / `Should Have` priority tiers for sprint escalation.
 
 Resolve `workflow` **per story** using the GDD filename stem of its `GDD:` path (`TR-[system]-NNN` `[system]` is fallback alias only) against `workflow_overrides.system_overrides.<stem>`, else project `workflow`, else `modes.rigor`.

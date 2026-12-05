@@ -70,7 +70,7 @@ On user confirmation:
 
 ## Phase 3 & 4: Prioritize & Build Migration Plan
 
-Group gaps into `BLOCKING` -> `HIGH` (infra before GDD/ADR content) -> `MEDIUM` (GDD -> ADR -> story) -> `LOW`. Include for each gap: problem statement, exact remediation command (`ags-gdd retrofit <path>`, `ags-architect retrofit <path>`, etc.) or manual edit, rough estimate, and `- [ ]` checkbox. Preserve the exact bootstrap sequence:
+Group gaps into `BLOCKING` -> `HIGH` (infra before GDD/ADR content) -> `MEDIUM` (GDD -> ADR -> story) -> `LOW`. Include for each gap: problem statement, exact remediation command (`ags-gdd design-system retrofit <path>`, `ags-architect adr retrofit <path>`, etc.) or manual edit, rough estimate, and `- [ ]` checkbox. Preserve the exact bootstrap sequence:
 1. Fix ADR formats -> 2. `ags-arch-review` (bootstraps `tr-registry.yaml`) -> 3. `ags-architect manifest` -> 4. `ags-plan sprint update` -> 5. `ags-gate`.
 
 ## Phase 5–7: Confirm, Write, Review Mode & First Action
