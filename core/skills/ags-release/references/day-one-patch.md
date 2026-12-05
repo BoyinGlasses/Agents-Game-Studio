@@ -65,4 +65,4 @@ Compile `production/releases/day-one-patch-[version].md` (Bugs Fixed table, Defe
 
 **S1 Escalation**: If any `S1` bugs remain unpatched, warn and document them directly in the rollback trigger conditions.
 
-**Next Skills**: `ags-release patch-notes` (mandatory player comms), `ags-bugs` (`verify` / `close` post-deploy), `ags-plan retrospective` (48-72h post-launch review).
+**Next Skills**: `ags-release patch-notes` (mandatory player comms), `ags-bugs` (`verify` / `close` post-deploy), `ags-plan retro` (48-72h post-launch review).
