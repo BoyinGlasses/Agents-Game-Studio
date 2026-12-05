@@ -113,8 +113,6 @@ def apply_opencode(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = F
     agents_dir = opencode_dir / "agents"
     plugins_dir = opencode_dir / "plugins"
 
-    if agents_dir.is_dir():
-        shutil.rmtree(agents_dir)
     agents_dir.mkdir(parents=True, exist_ok=True)
     plugins_dir.mkdir(parents=True, exist_ok=True)
 

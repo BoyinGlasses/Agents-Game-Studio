@@ -24,6 +24,44 @@ _ADAPTERS = {
 }
 
 
+_HARNESS_PREFIXES = {
+    "codex": (".codex/",),
+    "antigravity": (".agents/hooks.json", ".agents/rules/"),
+    "opencode": (".opencode/", "opencode.json"),
+    "claude": (".claude/", "CLAUDE.md", ".mcp.json"),
+}
+
+
+def _update_manifest_harness_files(
+    target_path: Path,
+    selected_harnesses: list[str],
+    written_rels: list[str],
+    prev_harness_files: list[str],
+) -> None:
+    manifest_path = target_path / ".ags" / "manifest.json"
+    if not manifest_path.is_file():
+        return
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except ValueError:
+        return
+    active_prefixes = tuple(
+        pref for h in selected_harnesses for pref in _HARNESS_PREFIXES.get(h, ())
+    )
+    written_set = set(written_rels)
+    kept_other: list[str] = []
+    for old_rel in prev_harness_files:
+        if any(old_rel == p or old_rel.startswith(p) for p in active_prefixes):
+            if old_rel not in written_set:
+                stale = target_path / old_rel
+                if stale.is_file():
+                    stale.unlink()
+        else:
+            kept_other.append(old_rel)
+    manifest["harness_files"] = sorted(written_set | set(kept_other))
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
 def find_core_dir(explicit_core: Path | str | None = None) -> Path:
     """Locate the AGS `core/` template source tree."""
     if explicit_core is not None:
@@ -155,6 +193,7 @@ def run_init(
         adapter_fn = _ADAPTERS[h]
         for wpath in adapter_fn(target_path, roles, enable_mcp=enable_mcp):
             written.append(str(wpath.relative_to(target_path)).replace("\\", "/"))
+    _update_manifest_harness_files(target_path, selected_harnesses, written, [])
 
     return {
         "target": str(target_path).replace("\\", "/"),
@@ -201,6 +240,16 @@ def run_sync(
         selected_harnesses = detected or ["universal"]
 
     preserved: list[str] = []
+    prev_manifest_path = target_path / ".ags" / "manifest.json"
+    prev_harness_files: list[str] = []
+    if prev_manifest_path.is_file():
+        try:
+            prev_harness_files = list(
+                json.loads(prev_manifest_path.read_text(encoding="utf-8-sig")).get("harness_files") or []
+            )
+        except ValueError:
+            prev_harness_files = []
+
     try:
         core_path: Path | None = find_core_dir(core_dir)
     except FileNotFoundError:
@@ -249,9 +298,11 @@ def run_sync(
         adapter_fn = _ADAPTERS[h]
         for wpath in adapter_fn(target_path, roles, enable_mcp=mcp_active):
             written.append(str(wpath.relative_to(target_path)).replace("\\", "/"))
+    _update_manifest_harness_files(target_path, selected_harnesses, written, prev_harness_files)
 
     return {
         "target": str(target_path).replace("\\", "/"),
+        "mode": "core" if core_path is not None else "offline",
         "engine": eng,
         "genres": selected_genres,
         "harnesses": selected_harnesses,

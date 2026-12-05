@@ -39,8 +39,6 @@ def apply_claude(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = Fal
     claude_dir = target_dir / ".claude"
     agents_dir = claude_dir / "agents"
     rules_dir = claude_dir / "rules"
-    if agents_dir.is_dir():
-        shutil.rmtree(agents_dir)
     agents_dir.mkdir(parents=True, exist_ok=True)
     rules_dir.mkdir(parents=True, exist_ok=True)
 

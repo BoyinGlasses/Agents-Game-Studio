@@ -29,8 +29,6 @@ def apply_codex(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = Fals
     written: list[Path] = []
     codex_dir = target_dir / ".codex"
     agents_dir = codex_dir / "agents"
-    if agents_dir.is_dir():
-        shutil.rmtree(agents_dir)
     agents_dir.mkdir(parents=True, exist_ok=True)
 
     config_lines = [
