@@ -279,6 +279,8 @@ def _split_key_value(text: str) -> tuple[str, str] | None:
     s = text.lstrip()
     if not s or s.startswith("#"):
         return None
+    if s[0] in ("{", "["):
+        return None
     if s[0] in ('"', "'"):
         q = s[0]
         i = 1
@@ -335,7 +337,9 @@ def _check_scalar_syntax(lineno: int, raw: str) -> str | None:
                 quote = None
             continue
         if ch in ('"', "'"):
-            if idx == 0 or cleaned[0] in ("[", "{"):
+            if idx == 0 or (
+                cleaned[0] in ("[", "{") and cleaned[idx - 1] in (" ", "\t", "[", "{", ",", ":")
+            ):
                 quote = ch
         elif cleaned[0] in ("[", "{"):
             if ch in pairs:
@@ -548,10 +552,14 @@ def _parse_inline_map(raw: str) -> dict[str, Any]:
         return {}
     result: dict[str, Any] = {}
     for part in _split_top_level(inner):
-        if ":" not in part:
+        kv = _split_key_value(part)
+        if kv is not None:
+            k_raw, v = kv
+        elif ":" in part:
+            k_raw, _, v = part.partition(":")
+        else:
             continue
-        k, _, v = part.partition(":")
-        key, _ = _unquote(k.strip())
+        key, _ = _unquote(k_raw.strip())
         if key:
             result[key] = _parse_scalar(v, key=key)
     return result
@@ -635,7 +643,21 @@ def _parse_sequence(
             val_raw = kv[1].strip()
             item_map: dict[str, Any] = {}
             val_nc = _strip_inline_comment(val_raw).strip()
-            if val_nc == "":
+            if _BLOCK_SCALAR_RE.match(val_nc):
+                keep_trailing = "+" in val_nc
+                key_indent = ind + (2 if text.startswith("- ") else 1)
+                if raw_lines is not None:
+                    scalar_val, last_lineno = _consume_block_scalar(raw_lines, lineno, key_indent, val_nc)
+                    if keep_trailing and scalar_val is not None:
+                        scalar_val = scalar_val + "\n"
+                    item_map[key] = scalar_val
+                    idx += 1
+                    while idx < n and lines[idx][0] <= last_lineno:
+                        idx += 1
+                else:
+                    item_map[key] = None
+                    idx += 1
+            elif val_nc == "":
                 if idx + 1 < n and lines[idx + 1][1] > ind + 1:
                     child, idx = _parse_block(lines, idx + 1, lines[idx + 1][1], raw_lines, errors)
                     item_map[key] = child
