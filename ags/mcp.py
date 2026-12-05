@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -150,7 +151,12 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
         sub = str(args.get("subcommand") or "")
         tgt = args.get("target")
         if sub == "adr-graph":
-            res = adr_dep_graph(adr_dir=tgt or (root / "docs" / "architecture"))
+            adr_target = (
+                (Path(tgt) if Path(tgt).is_absolute() else (root / str(tgt)))
+                if tgt
+                else (root / "docs" / "architecture")
+            )
+            res = adr_dep_graph(adr_dir=adr_target)
         elif sub == "gdd":
             res = gdd_structure_check(target=tgt, root=root)
         elif sub == "artifacts":
@@ -275,14 +281,31 @@ def serve_mcp_stdio(default_root: Path | None = None) -> int:
             continue
 
         use_framing = False
-        if stripped.lower().startswith(b"content-length:"):
-            use_framing = True
-            length = int(stripped.split(b":", 1)[1].strip())
+        if not stripped.startswith((b"{", b"[")) and re.match(rb"^[A-Za-z][A-Za-z0-9-]*\s*:", stripped):
+            headers: dict[bytes, bytes] = {}
+            k0, _, v0 = stripped.partition(b":")
+            headers[k0.strip().lower()] = v0.strip()
             while True:
                 hdr = stdin.readline()
                 if not hdr or hdr in (b"\r\n", b"\n"):
                     break
-            body = stdin.read(length)
+                if b":" in hdr:
+                    hk, _, hv = hdr.strip().partition(b":")
+                    headers[hk.strip().lower()] = hv.strip()
+            if b"content-length" in headers:
+                use_framing = True
+                length = int(headers[b"content-length"])
+                chunks: list[bytes] = []
+                rem = length
+                while rem > 0:
+                    piece = stdin.read(rem)
+                    if not piece:
+                        break
+                    chunks.append(piece)
+                    rem -= len(piece)
+                body = b"".join(chunks)
+            else:
+                body = stripped
         else:
             body = stripped
 
