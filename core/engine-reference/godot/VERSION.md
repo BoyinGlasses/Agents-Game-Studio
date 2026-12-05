@@ -28,9 +28,9 @@ version-qualified claim** — `NOT DETERMINED` means the gap is unknown, not abs
 
 | Version | Release | Risk Level | Key Theme |
 |---------|---------|------------|-----------|
-| 4.4 | ~Mid 2025 | MEDIUM | Jolt physics option, FileAccess return types, shader texture type changes |
-| 4.5 | ~Late 2025 | HIGH | Accessibility (AccessKit), variadic args, @abstract, shader baker, SMAA |
-| 4.6 | Jan 2026 | HIGH | Jolt default, glow rework, D3D12 default on Windows, IK restored |
+| 4.4 | Mar 2025 | MEDIUM | `.uid` sidecar files, typed `Dictionary[K, V]`, Jolt 3D integration, `FileAccess` updates |
+| 4.5 | Sep 2025 | HIGH | Accessibility (`AccessKit`), variadic args, `@abstract`, shader baker PSO warmup, SMAA |
+| 4.6 | Jan 2026 | HIGH | Jolt 3D default on new projects, D3D12 default on Windows, IK (`SkeletonModifier3D`) rework |
 
 ## Verified Sources
 

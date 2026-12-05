@@ -6,10 +6,7 @@ has a cutoff date** and game engines update frequently.
 
 ## Why This Exists
 
-LLM training data has a knowledge cutoff (currently May 2025). Game engines
-like Godot, Unity, and Unreal ship updates that introduce breaking API changes,
-new features, and deprecated patterns. Without these reference files, agents will
-suggest outdated code.
+Game engines across all 9 AGS v3 engine packs (`godot`, `unity`, `unreal`, `web`, `bevy`, `love2d-defold`, `gamemaker`, `custom`, `ugc`) ship updates after LLM training cutoffs. Without pinned reference files, agents suggest deprecated or non-compiling APIs.
 
 ## Structure
 
@@ -21,7 +18,7 @@ Each engine gets its own directory:
 ├── breaking-changes.md     # API changes between versions, organized by risk level
 ├── deprecated-apis.md      # "Don't use X → Use Y" lookup tables
 ├── current-best-practices.md  # New practices not in model training data
-└── modules/                # Per-subsystem quick references (~150 lines max each)
+└── modules/                # Per-subsystem quick references (<= 180 lines max each)
     ├── rendering.md
     ├── physics.md
     └── ...
@@ -57,7 +54,7 @@ Engine-specialist agents are instructed to:
 ### Quality Rules
 
 - Every file must have a "Last verified: YYYY-MM-DD" date
-- Keep module files under 150 lines (context budget)
+- Keep module files (`modules/*.md`) <= 180 lines (strict context budget enforced in `tests/test_cohesion.py`)
 - Include code examples showing correct/incorrect patterns
 - Link to official documentation URLs for verification
 - Only document things that differ from the model's training data
