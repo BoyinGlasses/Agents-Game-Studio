@@ -1,4 +1,4 @@
-"""Integration tests for ags init adapters across godot, unity, unreal and all 4 harnesses."""
+"""Integration tests for ags init & sync adapters across all 11 engines and 4 harnesses."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
+from ags.adapters import ENGINE_PACK_MAP
 from ags.config import parse_frontmatter
 
 
@@ -21,29 +22,44 @@ ENGINE_PREFIXES = {
     "godot": ("godot-",),
     "unity": ("unity-",),
     "unreal": ("unreal-", "ue-"),
+    "web": ("web-",),
+    "bevy": ("bevy-",),
+    "love2d-defold": ("love2d-", "defold-"),
+    "gamemaker": ("gamemaker-", "gml-"),
+    "custom": ("custom-", "sdl-"),
+    "ugc": ("roblox-", "uefn-"),
 }
 
 
 class TestAdaptersInit(unittest.TestCase):
-    """Test `ags init` engine isolation, harness configs, and standalone `.ags/cli.py`."""
+    """Test `ags init` & `ags sync` engine isolation, harness configs, MCP, genres, and `.ags/cli.py`."""
 
-    def _run_init(self, target: Path, engine: str, harness: str) -> dict:
+    def _run_init(
+        self,
+        target: Path,
+        engine: str,
+        harness: str,
+        extra_args: list[str] | None = None,
+    ) -> dict:
+        cmd = [
+            sys.executable,
+            "-B",
+            str(CLI_PATH),
+            "init",
+            str(target),
+            "--engine",
+            engine,
+            "--harness",
+            harness,
+            "--rigor",
+            "standard",
+            "--name",
+            f"Test-{engine}",
+        ]
+        if extra_args:
+            cmd.extend(extra_args)
         proc = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                str(CLI_PATH),
-                "init",
-                str(target),
-                "--engine",
-                engine,
-                "--harness",
-                harness,
-                "--rigor",
-                "standard",
-                "--name",
-                f"Test-{engine}",
-            ],
+            cmd,
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -68,8 +84,9 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertTrue((proj / ".gitignore").is_file())
                     self.assertTrue((proj / ".gitattributes").is_file())
                     self.assertTrue((proj / ".ags" / "cli.py").is_file())
+                    self.assertTrue((proj / ".ags" / "manifest.json").is_file())
                     self.assertTrue((proj / ".ags" / "workflow-catalog.yaml").is_file())
-                    self.assertEqual(len(list((proj / ".agents" / "skills").glob("*/SKILL.md"))), 21)
+                    self.assertEqual(len(list((proj / ".agents" / "skills").glob("*/SKILL.md"))), 24)
                     gi_text = (proj / ".gitignore").read_text(encoding="utf-8")
                     if engine == "godot":
                         self.assertIn(".godot/*", gi_text)
@@ -85,11 +102,11 @@ class TestAdaptersInit(unittest.TestCase):
                     # ONLY selected engine reference installed
                     ref_root = proj / "docs" / "engine-reference"
                     self.assertTrue((ref_root / engine).is_dir())
-                    for other in ("godot", "unity", "unreal"):
-                        if other != engine:
+                    for other_pack in set(ENGINE_PACK_MAP.values()) - {engine}:
+                        if other_pack:
                             self.assertFalse(
-                                (ref_root / other).exists(),
-                                f"{other} engine-reference leaked into {engine} project",
+                                (ref_root / other_pack).exists(),
+                                f"{other_pack} engine-reference leaked into {engine} project",
                             )
 
                     # ONLY selected engine roles installed in .ags/roles and harness agent dirs
@@ -106,10 +123,9 @@ class TestAdaptersInit(unittest.TestCase):
                             leaked = [s for s in role_stems if s.startswith(op)]
                             self.assertEqual(leaked, [], f"{other} roles leaked into {engine}: {leaked}")
 
-                    # Codex adapter validation (.codex/config.toml, .codex/agents/*.toml, .codex/hooks.json)
-                    # Only core (12) + engine (5) = 17 subagents mounted; lenses stay in .ags/roles/
+                    # Codex adapter validation: core (12) + Tier-1 engine (5) = 17 subagents; + 36 lenses = 53 roles
                     expected_subagent_count = 17
-                    self.assertEqual(len(role_stems), 42)
+                    self.assertEqual(len(role_stems), 53)
                     cfg_toml = tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))
                     self.assertTrue(cfg_toml["features"]["multi_agent"])
                     codex_agents = list((proj / ".codex" / "agents").glob("*.toml"))
@@ -125,14 +141,27 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertIn("SessionStart", codex_hooks["hooks"])
                     self.assertIn("PreToolUse", codex_hooks["hooks"])
 
-                    # Antigravity adapter validation (.agents/hooks.json camelCase + rules)
+                    # Antigravity adapter validation (.agents/hooks.json camelCase + 20 glob rules)
                     ag_hooks_raw = json.loads((proj / ".agents" / "hooks.json").read_text(encoding="utf-8"))
                     ag_hooks = ag_hooks_raw["ags-hooks"]
                     self.assertIsInstance(ag_hooks["SessionStart"], list)
                     self.assertIsInstance(ag_hooks["Stop"], list)
-                    self.assertEqual(ag_hooks["PreToolUse"][0]["matcher"], "run_command|edit_file|write_file")
-                    self.assertEqual(ag_hooks["PostToolUse"][0]["matcher"], "edit_file|write_file")
+                    self.assertEqual(
+                        ag_hooks["PreToolUse"][0]["matcher"],
+                        "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|mcp_.*apply_edits",
+                    )
+                    self.assertEqual(
+                        ag_hooks["PostToolUse"][0]["matcher"],
+                        "edit_file|write_file|replace_file_content|multi_replace_file_content|mcp_.*apply_edits",
+                    )
                     self.assertTrue((proj / ".agents" / "rules" / "ags-rules.md").is_file())
+                    agy_glob_rules = [
+                        p for p in (proj / ".agents" / "rules").glob("ags-*.md") if p.name != "ags-rules.md"
+                    ]
+                    self.assertEqual(len(agy_glob_rules), 20)
+                    sample_meta, _ = parse_frontmatter(agy_glob_rules[0].read_text(encoding="utf-8"))
+                    self.assertEqual(sample_meta.get("trigger"), "glob")
+                    self.assertTrue(sample_meta.get("globs"))
 
                     # OpenCode adapter validation
                     oc_cfg = json.loads((proj / "opencode.json").read_text(encoding="utf-8"))
@@ -153,12 +182,14 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertIn("experimental.chat.system.transform", ts_plugin)
                     self.assertIn("[AGS PostToolUse]", ts_plugin)
 
-                    # Claude adapter validation
+                    # Claude adapter validation + 20 path-scoped rules
                     self.assertIn("@AGENTS.md", (proj / "CLAUDE.md").read_text(encoding="utf-8"))
                     claude_settings = json.loads((proj / ".claude" / "settings.json").read_text(encoding="utf-8"))
                     self.assertIn("SessionStart", claude_settings["hooks"])
                     claude_agents = list((proj / ".claude" / "agents").glob("*.md"))
                     self.assertEqual(len(claude_agents), expected_subagent_count)
+                    claude_rules = list((proj / ".claude" / "rules").glob("ags-*.md"))
+                    self.assertEqual(len(claude_rules), 20)
                     rev_meta, _ = parse_frontmatter((proj / ".claude" / "agents" / "code-reviewer.md").read_text(encoding="utf-8"))
                     self.assertEqual(rev_meta["model"], "inherit")
 
@@ -190,6 +221,7 @@ class TestAdaptersInit(unittest.TestCase):
                     ver_data = json.loads(ver_proc.stdout)
                     self.assertEqual(ver_data["verdict"], "PASS")
                     self.assertEqual(ver_data["engine"], engine)
+                    self.assertIn(ver_data["verification_tier"], ("FULL", "STATIC_ONLY"))
                     self.assertTrue((proj / ".ags" / "state" / "receipt.json").is_file())
 
                     # Verify emitted Codex & Antigravity hook commands execute cleanly inside proj
@@ -227,11 +259,120 @@ class TestAdaptersInit(unittest.TestCase):
                         json.loads(a_hook.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"],
                     )
 
+    def test_init_tier2_engines_genres_lfs_and_mcp(self) -> None:
+        tier2_engines = ("web", "bevy", "love2d", "defold", "gamemaker", "custom", "roblox", "uefn")
+        with tempfile.TemporaryDirectory() as tmp:
+            for engine in tier2_engines:
+                proj = Path(tmp) / f"t2_{engine}"
+                with self.subTest(engine=engine):
+                    res = self._run_init(
+                        proj,
+                        engine=engine,
+                        harness="codex,opencode,claude",
+                        extra_args=["--genre", "fps,roguelite", "--mcp", "--lfs"],
+                    )
+                    self.assertEqual(res["engine"], engine)
+                    self.assertEqual(res["genres"], ["shooter", "roguelike-arpg"])
+                    self.assertTrue((proj / "docs" / "engine-reference" / engine / "VERSION.md").is_file())
+                    # 12 core + 3 Tier-2 specialists = 15 subagents; + 36 lenses = 51 roles
+                    self.assertEqual(len(list((proj / ".ags" / "roles").glob("*.md"))), 51)
+                    self.assertEqual(len(list((proj / ".codex" / "agents").glob("*.toml"))), 15)
+                    # Genre cartridges mounted in .ags/genres/
+                    mounted_genres = sorted(p.stem for p in (proj / ".ags" / "genres").glob("*.md"))
+                    self.assertEqual(mounted_genres, ["roguelike-arpg", "shooter"])
+                    # MCP server mounted across Claude (.mcp.json), Codex (.codex/config.toml), OpenCode (opencode.json)
+                    self.assertIn("ags-studio", json.loads((proj / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"])
+                    codex_toml = tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))
+                    self.assertIn("ags-studio", codex_toml["mcp_servers"])
+                    oc_json = json.loads((proj / "opencode.json").read_text(encoding="utf-8"))
+                    self.assertIn("ags-studio", oc_json["mcp"])
+
+    def test_non_destructive_sync_preserves_user_files_local_edits_and_offline_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "sync_proj"
+            self._run_init(proj, engine="godot", harness="codex,claude", extra_args=["--genre", "fighting"])
+
+            # 1) User adds custom skill and custom Claude agent
+            custom_skill = proj / ".agents" / "skills" / "studio-custom" / "SKILL.md"
+            custom_skill.parent.mkdir(parents=True)
+            custom_skill.write_text("# Custom Studio Skill\n", encoding="utf-8")
+            custom_agent = proj / ".claude" / "agents" / "custom-bot.md"
+            custom_agent.write_text("# Custom Bot\n", encoding="utf-8")
+
+            # 2) User locally customizes an AGS-managed gate file
+            managed_gate = proj / ".ags" / "gates" / "cd-pillars.md"
+            managed_gate.write_text("# Locally Customized Gate\n", encoding="utf-8")
+
+            # 3) Run `ags sync` -> custom files stay intact AND local edit on managed gate is preserved!
+            sync_proc = subprocess.run(
+                [sys.executable, "-B", str(CLI_PATH), "sync", str(proj)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(sync_proc.returncode, 0, sync_proc.stderr)
+            sync_data = json.loads(sync_proc.stdout)
+            self.assertTrue(custom_skill.is_file(), "Custom user skill was wiped by ags sync!")
+            self.assertTrue(custom_agent.is_file(), "Custom Claude agent was wiped by ags sync!")
+            self.assertEqual(managed_gate.read_text(encoding="utf-8"), "# Locally Customized Gate\n")
+            self.assertIn(".ags/gates/cd-pillars.md", sync_data["preserved_local_edits"])
+
+            # 4) Run `ags sync --force` -> managed file refreshed, custom files STILL intact!
+            force_proc = subprocess.run(
+                [sys.executable, "-B", str(CLI_PATH), "sync", str(proj), "--force"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(force_proc.returncode, 0, force_proc.stderr)
+            self.assertNotEqual(managed_gate.read_text(encoding="utf-8"), "# Locally Customized Gate\n")
+            self.assertTrue(custom_skill.is_file())
+            self.assertTrue(custom_agent.is_file())
+
+            # 5) Offline `python .ags/cli.py sync` inside standalone project with NO core/ or home plugin works!
+            fake_home = Path(tmp) / "empty_home"
+            fake_home.mkdir()
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            env["HOME"] = str(fake_home)
+            env["USERPROFILE"] = str(fake_home)
+            offline_proc = subprocess.run(
+                [sys.executable, "-B", ".ags/cli.py", "sync", "."],
+                cwd=proj,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(offline_proc.returncode, 0, f"Offline sync failed:\n{offline_proc.stderr}")
+            offline_data = json.loads(offline_proc.stdout)
+            self.assertEqual(offline_data["mode"], "offline")
+            self.assertTrue(custom_skill.is_file())
+            self.assertTrue(custom_agent.is_file())
+
+            # 6) Engine switch via `ags sync --engine unity` removes stale godot-specialist.md while keeping custom-bot.md!
+            switch_proc = subprocess.run(
+                [sys.executable, "-B", str(CLI_PATH), "sync", str(proj), "--engine", "unity"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(switch_proc.returncode, 0, switch_proc.stderr)
+            self.assertFalse((proj / ".claude" / "agents" / "godot-specialist.md").exists())
+            self.assertTrue((proj / ".claude" / "agents" / "unity-specialist.md").is_file())
+            self.assertTrue(custom_agent.is_file())
+
     def test_init_overwrite_guard_and_bundled_cli_hides_build(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "guarded"
             self._run_init(proj, engine="godot", harness="codex")
-            custom_yaml = 'schema_version: 1\nproject:\n  name: "DoNotWipe"\n'
+            custom_yaml = 'schema_version: 2\nproject:\n  name: "DoNotWipe"\n'
             (proj / "project.yaml").write_text(custom_yaml, encoding="utf-8")
 
             # Second init without --force must fail and preserve project.yaml
