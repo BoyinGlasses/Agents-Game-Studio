@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from ags.config import GENRE_CHOICES, load_yaml, parse_frontmatter as _shared_parse_frontmatter
+from ags.sim import SIM_ENGINES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -179,28 +180,61 @@ def _extract_contract_field(text: str, label: str) -> str:
 
 
 def _extract_skill_submodes(skill_text: str) -> set[str]:
-    """Extract canonical sub-mode tokens declared in a skill's Preflight/Phases routing."""
+    """Extract canonical sub-mode tokens declared in a skill's Preflight/Phase-1 routing."""
+    m_pre = re.search(r"(?ms)^## Preflight\s*\n(.*?)(?=^## Phases\b)", skill_text)
+    preflight_block = m_pre.group(1) if m_pre else ""
+    m_ph = re.search(r"(?ms)^## Phases\s*\n(.*?)(?=^## Gate & Verdict\b|\Z)", skill_text)
+    phases_block = m_ph.group(1) if m_ph else ""
+    m_ph1 = re.split(r"(?m)^###\s+(?:Phase\s+[2-9]|[2-9]\.)\b", phases_block, maxsplit=1)
+    phase1_block = m_ph1[0] if m_ph1 else phases_block
+
     modes: set[str] = set()
-    # 1) Markdown routing table first column: `| `mode ...` |`
-    for m in re.finditer(r"(?m)^\|\s*`([a-z][a-z0-9-]*)(?:[\s`\[|<]|$)", skill_text):
-        modes.add(m.group(1))
+    # 1) Routing markdown tables in Preflight or Phase 1 (first column backticked tokens, excluding quoted phrases)
+    for tbl_src in (preflight_block, phase1_block):
+        for row in tbl_src.splitlines():
+            if not row.lstrip().startswith("|") or re.match(r"^\|\s*[-:]+", row.lstrip()):
+                continue
+            col1 = row.strip().strip("|").split("|", 1)[0]
+            for m in re.finditer(r'`([a-z][a-z0-9-]*)(?:[\s`\[|<]|$)', col1):
+                tok = m.group(1)
+                if not tok.startswith("ags-"):
+                    modes.add(tok)
     if modes:
         return modes
-    # 2) Indented sub-mode bullet items under Preflight (`  - `mode ...` — ...` or `  - `m1` / `m2``)
-    for line in skill_text.splitlines():
+
+    # 2) Preflight bullets / **Modes** / **Target phase** declarations
+    for line in preflight_block.splitlines():
         if re.match(r"^\s{2,}-\s+`[a-z][a-z0-9-]*", line):
-            for tok in re.findall(r"`([a-z][a-z0-9-]*)(?:[\s`\[|]|$)", line.split(":", 1)[0]):
-                modes.add(tok)
-        elif re.match(r"^-\s+\*\*Modes\*\*:", line):
-            for tok in re.findall(r"`([a-z][a-z0-9-]*)(?:\s+\[|`)", line):
-                modes.add(tok)
-        elif re.match(r"^\s*(?:\d+\.|-)\s+\*\*(?:`([a-z][a-z0-9-]*)(?:[\s`\[]|$)[^`]*`|[^*]*\(`([a-z][a-z0-9-]*)(?:[\s`\[]|$)[^`]*`\))\*\*", line):
+            bullet_body = re.sub(r"^\s*-\s+", "", line)
+            head = re.split(r"\s+[—–-]\s+|:", bullet_body, maxsplit=1)[0]
+            for tok in re.findall(r"`([a-z][a-z0-9-]*)(?:[\s`\[|]|$)", head):
+                if not tok.startswith("ags-"):
+                    modes.add(tok)
+        elif re.match(r"^-\s+\*\*(?:Modes|Target phase)\*\*:", line):
+            cleaned = re.sub(r"\([^)]*\)", "", line)
+            for tok in re.findall(r"`([a-z][a-z0-9-]*)(?:\s+\[|`)", cleaned):
+                if not tok.startswith("ags-"):
+                    modes.add(tok)
+    if modes:
+        return modes
+
+    # 3) Fallback to Phases sub-mode bullets / bold numbered headings (e.g. ags-bugs)
+    for line in phases_block.splitlines():
+        if re.match(r"^\s{2,}-\s+`[a-z][a-z0-9-]*", line):
+            bullet_body = re.sub(r"^\s*-\s+", "", line)
+            head = re.split(r"\s+[—–-]\s+|:", bullet_body, maxsplit=1)[0]
+            for tok in re.findall(r"`([a-z][a-z0-9-]*)(?:[\s`\[|]|$)", head):
+                if not tok.startswith("ags-"):
+                    modes.add(tok)
+        else:
             m_head = re.match(
                 r"^\s*(?:\d+\.|-)\s+\*\*(?:`([a-z][a-z0-9-]*)(?:[\s`\[]|$)[^`]*`|[^*]*\(`([a-z][a-z0-9-]*)(?:[\s`\[]|$)[^`]*`\))\*\*",
                 line,
             )
             if m_head:
-                modes.add(m_head.group(1) or m_head.group(2))
+                tok = m_head.group(1) or m_head.group(2)
+                if tok and not tok.startswith("ags-"):
+                    modes.add(tok)
     return modes
 
 
@@ -551,6 +585,14 @@ class TestCohesion(unittest.TestCase):
             sname: _extract_skill_submodes((SKILLS_DIR / sname / "SKILL.md").read_text(encoding="utf-8"))
             for sname in EXPECTED_SKILLS
         }
+        self.assertEqual(skill_modes["ags-simulate"], set(SIM_ENGINES))
+        self.assertEqual(skill_modes["ags-dev"], {"readiness", "implement"})
+        self.assertEqual(
+            skill_modes["ags-gate"],
+            {"systems-design", "technical-setup", "pre-production", "production", "polish", "release"},
+        )
+        self.assertEqual(skill_modes["ags-start"], {"start", "help", "stage", "contributor"})
+        self.assertEqual(skill_modes["ags-gtm"], {"hook-store", "playtest-demo", "press-trailer", "compliance"})
         invalid_pairs: list[str] = []
         prod_step_ids: set[str] = set()
         for phase_id, pdata in phases.items():
@@ -581,9 +623,32 @@ class TestCohesion(unittest.TestCase):
         all_core_mds = sorted(CORE.rglob("*.md"))
         self.assertGreaterEqual(len(all_core_mds), 350)
 
+        stale_v1_invocation_re = re.compile(
+            r"`?ags-architect`?\s+\(?`?(?:create-architecture|architecture-decision|create-control-manifest)\b"
+            r"|`?ags-plan`?\s+\(?`?(?:create-epics|create-stories|sprint-plan|sprint-status|milestone-review|retrospective)\b"
+            r"|`?ags-dev`?\s+\(?`?(?:dev-story|story-readiness)\b"
+            r"|`?ags-verify`?\s+\(?`?(?:story-done|test-evidence-review)\b"
+            r"|`?ags-design-review`?\s+\(?`?(?:balance-check|consistency-check|propagate-design-change|review-all-gdds)\b"
+            r"|`?ags-diagnose`?\s+\(?`?(?:perf-profile|security-audit)\b"
+            r"|`?ags-arch-review`?\s+\(?`?(?:architecture-review|scope-check)\b"
+            r"|`?ags-qa`?\s+(?:`|(?!\())(?:setup|plan|playtest|smoke|sprint)\b(?![-a-z])"
+            r"|`?ags-qa`?\s+\(`(?:setup|plan|playtest|smoke|sprint)\b(?![-a-z])"
+            r"|`?ags-team`?\s+(?:`|(?!\())(?:feature|sprint)\b"
+            r"|`?ags-team`?\s+\(`(?:feature|sprint)\b"
+        )
+        stale_schema_v1_re = re.compile(r"(?m)^schema_version:\s*1\b")
+
         for md_path in all_core_mds:
             rel = str(md_path.relative_to(ROOT)).replace("\\", "/")
             text = md_path.read_text(encoding="utf-8")
+            self.assertIsNone(
+                stale_v1_invocation_re.search(text),
+                f"{rel} contains stale v1 sub-mode invocation: {stale_v1_invocation_re.search(text).group(0) if stale_v1_invocation_re.search(text) else ''}",
+            )
+            self.assertIsNone(
+                stale_schema_v1_re.search(text),
+                f"{rel} contains stale schema_version: 1 snippet",
+            )
             for label, pattern in FORBIDDEN_SKILL_PATTERNS:
                 m = pattern.search(text)
                 self.assertIsNone(
