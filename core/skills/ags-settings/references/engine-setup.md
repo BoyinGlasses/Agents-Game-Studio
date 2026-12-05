@@ -1,6 +1,6 @@
 # Engine Setup, Refresh & Upgrade Reference (`ags-settings engine`)
 
-Configures the game engine, installed version pin, `project.yaml` (`engine`, `specialists`, `naming`, `commands`), and `docs/engine-reference/<engine>/`. (`AGENTS.md` remains a thin static router in AGS v2 and is not rewritten with engine markers.)
+Configures the game engine, installed version pin, `project.yaml` (`engine`, `specialists`, `naming`, `commands`), and `docs/engine-reference/<engine>/`. (`AGENTS.md` remains a thin static router in AGS v3 and is not rewritten with engine markers.)
 
 > Engine setup is a project-wide irreversible commitment and always runs interactively/collaboratively regardless of `modes.automation`.
 
