@@ -136,6 +136,9 @@ class HookOutcome:
     noop: bool = False
 
 
+_DELETED_FILE_SENTINEL = "\x00__AGS_DELETED_FILE__\x00"
+
+
 def _norm_path(path: str) -> str:
     return path.replace("\\\\", "/").replace("\\", "/")
 
@@ -270,7 +273,7 @@ def _parse_apply_patch(patch_text: str, root: Path | None = None) -> list[tuple[
     for line in patch_text.splitlines():
         m_file = re.match(r"^\*\*\* (Add|Update|Delete) File: (.+)$", line)
         if m_file:
-            if cur_src is not None and cur_mode != "Delete":
+            if cur_src is not None:
                 blocks.append((cur_mode, cur_src, cur_dst or cur_src, cur_lines))
             cur_mode = m_file.group(1)
             cur_src = _norm_path(m_file.group(2).strip())
@@ -283,11 +286,14 @@ def _parse_apply_patch(patch_text: str, root: Path | None = None) -> list[tuple[
                 cur_dst = _norm_path(m_move.group(1).strip())
                 continue
             cur_lines.append(line)
-    if cur_src is not None and cur_mode != "Delete":
+    if cur_src is not None:
         blocks.append((cur_mode, cur_src, cur_dst or cur_src, cur_lines))
 
     results: list[tuple[str, str]] = []
     for mode, src_str, dst_str, raw_lines in blocks:
+        if mode == "Delete":
+            results.append((src_str, _DELETED_FILE_SENTINEL))
+            continue
         disk_txt = ""
         if root is not None and mode == "Update":
             cand = Path(src_str) if Path(src_str).is_absolute() else (root / src_str)
@@ -296,6 +302,8 @@ def _parse_apply_patch(patch_text: str, root: Path | None = None) -> list[tuple[
                     disk_txt = cand.read_text(encoding="utf-8-sig", errors="replace")
                 except OSError:
                     disk_txt = ""
+        if mode == "Update" and dst_str != src_str:
+            results.append((src_str, _DELETED_FILE_SENTINEL))
         results.append((dst_str, _reconstruct_apply_patch_hunks(disk_txt, raw_lines, mode)))
     return results
 
@@ -319,7 +327,9 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
     patch_str = ""
     for k in ("command", "patch", "input"):
         v = tool_input.get(k)
-        if isinstance(v, str) and "*** " in v and ("Add File:" in v or "Update File:" in v):
+        if isinstance(v, str) and "*** " in v and (
+            "Add File:" in v or "Update File:" in v or "Delete File:" in v
+        ):
             patch_str = v
             break
     if patch_str:
@@ -940,6 +950,9 @@ def hook_pre_edit(
                         )
                     warnings.append(f"ADVISORY: editing code_root ({rel}) without an In Progress story")
 
+        if proposed_text == _DELETED_FILE_SENTINEL:
+            continue
+
         ext = Path(rel).suffix.lower()
         if ext not in _VALIDATED_EDIT_EXTS:
             continue
@@ -1050,6 +1063,10 @@ def _batch_mutates_tree_hash(root: Path, edits: list[tuple[str, str]]) -> bool:
         if any(rel == p.rstrip("/") or rel.startswith(p) for p in exclude_prefixes):
             continue
         disk_path = Path(raw_path) if Path(raw_path).is_absolute() else (root / rel)
+        if proposed_text == _DELETED_FILE_SENTINEL:
+            if disk_path.is_file():
+                return True
+            continue
         if not disk_path.is_file():
             return True
         try:
@@ -1073,6 +1090,8 @@ def hook_story_gate(
     batch_dirties_hash = _batch_mutates_tree_hash(root, edits) if (pre_write and len(edits) > 1) else False
 
     for raw_path, proposed_text in edits:
+        if proposed_text == _DELETED_FILE_SENTINEL:
+            continue
         rel = _rel_path_for_root(root, raw_path)
         if not _STORY_PATH_RE.search(rel):
             continue
