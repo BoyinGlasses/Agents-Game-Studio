@@ -12,7 +12,7 @@ Audits existing project artifacts for format compliance (`full`, `gdds`, `adrs`,
 - **Inputs**: `project.yaml`, legacy v1 files (`production/stage.txt`, `production/review-mode.txt`), design docs (`design/`), ADRs (`docs/architecture/adr-*.md`), stories (`production/epics/**/story-*.md`), infra artifacts, `docs/engine-reference/`, templates under `.ags/templates/`, and resolved code root or `prototypes/` (`reverse` mode).
 - **Roles**: `scout`, `game-designer`, `technical-director` (optional assistance when tracing complex legacy code or clarifying intent).
 - **Outputs**: `docs/adoption-plan-[date].md` (`audit`), migrated `project.yaml` + `production/migration-report.md` (`migrate-v1`), optional `modes.review_mode` + `production/review-mode.txt`, or provenance-stamped reverse-documented GDD / game brief / ADR / concept doc (`reverse`).
-- **Verification**: Run `python .ags/cli.py preflight ags-adopt`, `python .ags/cli.py check gdd <path>` one file at a time (audit), and `python .ags/cli.py check migrate-v1 --dry-run` before v1 migration (`--finalize` only after inspecting `production/migration-report.md`); enforce the Sufficiency Check before drafting in `reverse` mode.
+- **Verification**: Run `python .ags/cli.py preflight ags-adopt`, `python .ags/cli.py check gdd <path>` one file at a time (audit), and `python .ags/cli.py check migrate-v1 --dry-run` / `python .ags/cli.py check migrate-v2 --dry-run` before config migration (`--finalize` only after inspecting `production/migration-report.md`); enforce the Sufficiency Check before drafting in `reverse` mode.
 - **Next Skill**: `ags-gdd`, `ags-architect`, `ags-arch-review`, `ags-design-review`, or `ags-start`
 
 ## Preflight
