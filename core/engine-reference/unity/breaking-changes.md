@@ -152,3 +152,9 @@ When upgrading from 2022 LTS to Unity 6.3 LTS:
 **Sources:**
 - https://docs.unity3d.com/6000.0/Documentation/Manual/upgrade-guides.html
 - https://docs.unity3d.com/Packages/com.unity.entities@1.3/manual/upgrade-guide.html
+
+## Unity 6 (`6000.x`) Core Runtime API Shifts
+- **`Rigidbody.linearVelocity` & `linearDamping`**: Replaces `.velocity` and `.drag` across 3D `Rigidbody` and `Rigidbody2D`.
+- **Native `Awaitable` Async**: Built-in allocation-pooled async return type (`NextFrameAsync`, `FixedUpdateAsync`, `WaitForSecondsAsync`, `BackgroundThreadAsync`, `MainThreadAsync`) replacing boilerplate coroutines.
+- **URP `RenderGraph` Default**: Custom render passes implement `RecordRenderGraph(RenderGraph, ContextContainer)`; Compatibility Mode is legacy fallback only.
+- **GPU Resident Drawer & STP**: Batch rendering requires `SRP Batcher`-compatible shaders (`UnityPerMaterial` CBUFFER).

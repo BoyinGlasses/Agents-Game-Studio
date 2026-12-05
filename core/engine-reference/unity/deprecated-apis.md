@@ -1,156 +1,49 @@
-# Unity 6.3 LTS — Deprecated APIs
+# Unity 6.3 LTS (`6000.3`) — Deprecated & Superseded APIs
 
-**Last verified:** 2026-02-13
+**Last verified:** 2026-12-05
 
-Quick lookup table for deprecated APIs and their replacements.
-Format: **Don't use X** → **Use Y instead**
+## Core Scripting & Object Lookup
+| Deprecated / Legacy | Unity 6.3 Replacement | Notes |
+|---|---|---|
+| `Object.FindObjectOfType<T>()` | `Object.FindFirstObjectByType<T>()` / `FindAnyObjectByType<T>()` | Explicit deterministic vs fastest lookup; never call in `Update()` |
+| `Object.FindObjectsOfType<T>()` | `Object.FindObjectsByType<T>(FindObjectsSortMode.None)` | Avoids expensive instance-ID sorting |
+| Heavy `IEnumerator` async chains | `async Awaitable` (`Awaitable.NextFrameAsync()`, `FixedUpdateAsync()`) | Native zero-alloc Unity 6 async/await |
+| `WWW` | `UnityWebRequest` | Modern async HTTP/download handler |
+| `Application.LoadLevel()` | `SceneManager.LoadSceneAsync()` | Async scene loading |
+| `.NET BinaryFormatter` | `JsonUtility` / `System.Text.Json` / `MemoryPack` | `BinaryFormatter` is an RCE security vulnerability |
 
----
+## Physics (3D & 2D)
+| Deprecated | Unity 6.3 Replacement | Notes |
+|---|---|---|
+| `Rigidbody.velocity` | `Rigidbody.linearVelocity` | Renamed in Unity 6 (`6000.0+`) for clarity alongside `angularVelocity` |
+| `Rigidbody2D.velocity` | `Rigidbody2D.linearVelocity` | Renamed in Unity 6 (`6000.0+`) |
+| `Rigidbody.drag` / `angularDrag` | `Rigidbody.linearDamping` / `angularDamping` | Renamed in Unity 6 |
+| `Physics.RaycastAll()` (hot loop) | `Physics.RaycastNonAlloc()` / `RaycastCommand` | Zero GC allocations |
 
-## Input
+## Input, UI, Particles & Rendering
+| Legacy / Superseded | Unity 6.3 Replacement | Notes |
+|---|---|---|
+| `UnityEngine.Input.GetKey/GetAxis` | `UnityEngine.InputSystem` (`InputAction`) | Action-map rebinding + multi-device hot-swap |
+| `UnityEngine.UI.Text` (legacy font) | `TextMeshProUGUI` (uGUI) or UI Toolkit `Label` | **Note**: `Canvas` (uGUI) and `ParticleSystem` (Shuriken) are **NOT** deprecated — both remain fully supported alongside UI Toolkit and VFX Graph |
+| URP `ScriptableRenderPass.Execute()` | `ScriptableRenderPass.RecordRenderGraph()` | RenderGraph is the default URP 17+ pipeline in Unity 6 |
+| `ComponentSystem` / `Entities.ForEach` | Unmanaged `ISystem` + `IJobEntity` (`[BurstCompile]`) | Entities 1.3+ DOTS standard |
+| `Resources.Load()` in production | `Addressables.LoadAssetAsync<T>()` | Explicit memory lifecycle & bundle streaming |
 
-| Deprecated | Replacement | Notes |
-|------------|-------------|-------|
-| `Input.GetKey()` | `Keyboard.current[Key.X].isPressed` | New Input System |
-| `Input.GetKeyDown()` | `Keyboard.current[Key.X].wasPressedThisFrame` | New Input System |
-| `Input.GetMouseButton()` | `Mouse.current.leftButton.isPressed` | New Input System |
-| `Input.GetAxis()` | `InputAction` callbacks | New Input System |
-| `Input.mousePosition` | `Mouse.current.position.ReadValue()` | New Input System |
-
-**Migration:** Install `com.unity.inputsystem` package.
-
----
-
-## UI
-
-| Deprecated | Replacement | Notes |
-|------------|-------------|-------|
-| `Canvas` (UGUI) | `UIDocument` (UI Toolkit) | UI Toolkit is now production-ready |
-| `Text` component | `TextMeshPro` or UI Toolkit `Label` | Better rendering, fewer draw calls |
-| `Image` component | UI Toolkit `VisualElement` with background | More flexible styling |
-
-**Migration:** UGUI still works, but UI Toolkit is recommended for new projects.
-
----
-
-## DOTS/Entities
-
-| Deprecated | Replacement | Notes |
-|------------|-------------|-------|
-| `ComponentSystem` | `ISystem` (unmanaged) | Entities 1.0+ complete rewrite |
-| `JobComponentSystem` | `ISystem` with `IJobEntity` | Burst-compatible |
-| `GameObjectEntity` | Pure ECS workflow | No GameObject conversion |
-| `EntityManager.CreateEntity()` (old signature) | `EntityManager.CreateEntity(EntityArchetype)` | Explicit archetype |
-| `ComponentDataFromEntity<T>` | `ComponentLookup<T>` | Entities 1.0+ rename |
-
-**Migration:** See Entities package migration guide. Major refactor required.
-
----
-
-## Rendering
-
-| Deprecated | Replacement | Notes |
-|------------|-------------|-------|
-| `CommandBuffer.DrawMesh()` | RenderGraph API | URP/HDRP render passes |
-| `OnPreRender()` / `OnPostRender()` | `RenderPipelineManager` callbacks | SRP compatibility |
-| `Camera.SetReplacementShader()` | Custom render pass | Not supported in SRP |
-
----
-
-## Physics
-
-| Deprecated | Replacement | Notes |
-|------------|-------------|-------|
-| `Physics.RaycastAll()` | `Physics.RaycastNonAlloc()` | Avoid GC allocations |
-| `Rigidbody.velocity` (direct write) | `Rigidbody.AddForce()` | Better physics stability |
-
----
-
-## Asset Loading
-
-| Deprecated | Replacement | Notes |
-|------------|-------------|-------|
-| `Resources.Load()` | Addressables | Better memory control, async loading |
-| Synchronous asset loading | `Addressables.LoadAssetAsync()` | Non-blocking |
-
----
-
-## Animation
-
-| Deprecated | Replacement | Notes |
-|------------|-------------|-------|
-| Legacy Animation component | Animator Controller | Mecanim system |
-| `Animation.Play()` | `Animator.Play()` | State machine control |
-
----
-
-## Particles
-
-| Deprecated | Replacement | Notes |
-|------------|-------------|-------|
-| Legacy Particle System | Visual Effect Graph | GPU-accelerated, more performant |
-
----
-
-## Scripting
-
-| Deprecated | Replacement | Notes |
-|------------|-------------|-------|
-| `WWW` class | `UnityWebRequest` | Modern async networking |
-| `Application.LoadLevel()` | `SceneManager.LoadScene()` | Scene management |
-
----
-
-## Platform-Specific
-
-### WebGL
-| Deprecated | Replacement | Notes |
-|------------|-------------|-------|
-| WebGL 1.0 | WebGL 2.0 or WebGPU | Unity 6+ defaults to WebGPU |
-
----
-
-## Quick Migration Patterns
-
-### Input Example
+## Quick Unity 6 Migration Example
 ```csharp
-// ❌ Deprecated
-if (Input.GetKeyDown(KeyCode.Space)) {
-    Jump();
-}
+using System.Threading;
+using UnityEngine;
 
-// ✅ New Input System
-using UnityEngine.InputSystem;
-if (Keyboard.current.spaceKey.wasPressedThisFrame) {
-    Jump();
+public class PlayerDash : MonoBehaviour
+{
+    [SerializeField] private Rigidbody _rb;
+
+    public async Awaitable DashAsync(Vector3 dir, float speed, CancellationToken ct)
+    {
+        _rb.linearVelocity = dir * speed;
+        await Awaitable.WaitForSecondsAsync(0.2f, ct);
+        _rb.linearVelocity = Vector3.zero;
+    }
 }
 ```
-
-### Asset Loading Example
-```csharp
-// ❌ Deprecated
-var prefab = Resources.Load<GameObject>("Enemies/Goblin");
-
-// ✅ Addressables
-var handle = Addressables.LoadAssetAsync<GameObject>("Enemies/Goblin");
-await handle.Task;
-var prefab = handle.Result;
-```
-
-### UI Example
-```csharp
-// ❌ Deprecated (UGUI)
-GetComponent<Text>().text = "Score: 100";
-
-// ✅ TextMeshPro
-GetComponent<TextMeshProUGUI>().text = "Score: 100";
-
-// ✅ UI Toolkit
-rootVisualElement.Q<Label>("score-label").text = "Score: 100";
-```
-
----
-
-**Sources:**
-- https://docs.unity3d.com/6000.0/Documentation/Manual/deprecated-features.html
-- https://docs.unity3d.com/Packages/com.unity.inputsystem@1.11/manual/Migration.html
+**Sources:** https://docs.unity3d.com/6000.0/Documentation/Manual/UpgradeGuideUnity6.html
