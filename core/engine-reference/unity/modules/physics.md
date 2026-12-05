@@ -6,16 +6,15 @@
 - Use `rb.linearVelocity` (NOT `rb.velocity`) and `rb.linearDamping` / `rb.angularDamping` (NOT `drag` / `angularDrag`) on both `Rigidbody` and `Rigidbody2D`.
 - Mutate physics state inside `FixedUpdate()` (`Time.fixedDeltaTime`), enabling `RigidbodyInterpolation.Interpolate` on player/camera targets so high-refresh monitors (`120Hz+`) render smoothly.
 
-## Zero-Allocation Queries
+## Zero-Allocation Queries (`Physics.Raycast` & `RaycastCommand`)
 ```csharp
-private readonly RaycastHit[] _hits = new RaycastHit[16];
-
-private int ProbeGround(Vector3 origin, float dist, LayerMask mask)
+// Single hit: zero-GC out parameter (do NOT use [Obsolete] Physics.RaycastNonAlloc)
+private bool ProbeGround(Vector3 origin, float dist, LayerMask mask, out RaycastHit hit)
 {
-    return Physics.RaycastNonAlloc(origin, Vector3.down, _hits, dist, mask, QueryTriggerInteraction.Ignore);
+    return Physics.Raycast(origin, Vector3.down, out hit, dist, mask, QueryTriggerInteraction.Ignore);
 }
 ```
-- For large batches (`100+` raycasts/overlaps per tick), schedule `RaycastCommand` / `OverlapSphereCommand` via the C# Job System + Burst.
+- Never call `Physics.RaycastAll()` in `Update`/`FixedUpdate` (allocates `RaycastHit[]` every tick) and avoid `[Obsolete]` `Physics.*NonAlloc` methods; for multi-hit or large batches (`100+` queries/tick), schedule `RaycastCommand.ScheduleBatch` / `OverlapSphereCommand.ScheduleBatch` with persistent `NativeArray` buffers via the C# Job System + Burst.
 - Configure the **Layer Collision Matrix** in `ProjectSettings/DynamicsManager.asset` so VFX/UI/trigger layers never evaluate unnecessary broadphase pairs.
 
 **Sources:** https://docs.unity3d.com/6000.0/Documentation/Manual/PhysicsSection.html
