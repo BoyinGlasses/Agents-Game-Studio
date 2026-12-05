@@ -63,7 +63,7 @@ ags check migrate-v1 --finalize
 
 ---
 
-## Scenario B: CCGS v1.1 / Codex Port -> AGS v2 Structure
+## Scenario B: CCGS v1.1 / Codex Port -> AGS v3 Structure
 
 If you already use `project.yaml` with `.claude/`, `.codex/hooks/bridge.py`, and the 74 `.agents/skills/ccgs-*` directories:
 
@@ -76,23 +76,23 @@ git log --oneline -- .claude .codex AGENTS.md CLAUDE.md
 
 Back up or note any project-specific edits you made to `.claude/agents/*.md`, `.claude/rules/*.md`, or `.claude/docs/director-gates/*.md`.
 
-### 2. Install AGS v2 Core & Selected Harness Adapters
+### 2. Install AGS v3 Core & Selected Harness Adapters
 
-From your game repository root, run `ags init` (or `ags sync` on an already-initialized AGS v2 repo) choosing **only your engine** and **desired harnesses**:
+From your game repository root, run `ags sync` (or `ags init . --force` on a legacy v1 repo) choosing **only your engine**, **genres**, and **desired harnesses**:
 
 ```bash
-ags init --engine godot --harness codex,antigravity
+ags sync . --engine godot --genre roguelike --harness codex,antigravity
 # Options:
-#   --engine   godot | unity | unreal | none
-#   --harness  codex,antigravity,opencode,claude,universal
+#   --engine   godot | unity | unreal | web | bevy | love2d | defold | gamemaker | custom | roblox | uefn | none
+#   --harness  codex,antigravity,opencode,claude,universal,all
 ```
 
 What changes on disk:
-- **Standalone CLI added**: `.ags/cli.py` replaces `.claude/scripts/*.sh`, `.claude/hooks/*.sh`, `yaml-helper.sh`, and `.codex/hooks/bridge.py`.
-- **Single-engine isolation**: Only `docs/engine-reference/<engine>/` and the 5 matching engine specialists in `.ags/roles/` are installed (the other two engines are omitted).
-- **Consolidated skills**: `.agents/skills/` moves from 74 `ccgs-*` directories to the 21 canonical `ags-*` skills (see [PARITY-LEDGER.md](./PARITY-LEDGER.md)).
-- **Harness configs regenerated**: `.codex/{config.toml,agents/*.toml,hooks.json}`, `.agents/{hooks.json,rules/ags-rules.md}`, `opencode.json` + `.opencode/`, and/or `CLAUDE.md` + `.claude/{agents/*.md,settings.json}`.
-- **No eval bloat in game repos**: `tests/eval/` stays in the AGS v2 framework repository and is never copied into your game repo.
+- **Standalone CLI & manifest added**: `.ags/cli.py` + `.ags/manifest.json` replace `.claude/scripts/*.sh`, `.claude/hooks/*.sh`, `yaml-helper.sh`, and `.codex/hooks/bridge.py`.
+- **Single-engine & genre isolation**: Only `docs/engine-reference/<engine>/`, the matching engine specialists (`5` Tier-1 or `3` Tier-2) in `.ags/roles/`, and selected `.ags/genres/*.md` cartridges are installed.
+- **Consolidated skills**: `.agents/skills/` moves from 74 `ccgs-*` directories to the 24 canonical `ags-*` skills (see [PARITY-LEDGER.md](./PARITY-LEDGER.md)).
+- **Harness configs regenerated**: `.codex/{config.toml,agents/*.toml,hooks.json}`, `.agents/{hooks.json,rules/ags-*.md}`, `opencode.json` + `.opencode/`, and/or `CLAUDE.md` + `.claude/{agents/*.md,rules/ags-*.md,settings.json}` (+ `.mcp.json`).
+- **No eval bloat in game repos**: `tests/eval/` stays in the AGS v3 framework repository and is never copied into your game repo.
 
 ### 3. Clean Up Removed v1 / Codex-Port Artifacts
 
@@ -106,13 +106,13 @@ After verifying `ags doctor` passes, remove obsolete legacy skill/hook directori
 If you are adopting an **existing game codebase that has no GDDs, ADRs, or `project.yaml`**:
 
 1. Initialize the workspace (`ags init --engine <engine> --harness <harnesses>`).
-2. Run the **`ags-adopt`** skill (or `ags-adopt` `reverse-document` mode) to inventory existing code, detect stage gaps, and generate `game-concept.md`, system GDDs, and ADRs from implementation.
+2. Run the **`ags-adopt`** skill (or `ags-adopt reverse` mode) to inventory existing code, detect stage gaps, and generate `game-concept.md`, system GDDs, and ADRs from implementation.
 
 ---
 
 ## Scenario C: Habit & Command Cheat Sheet
 
-| Legacy `/cmd` or `$ccgs-*` | AGS v2 Skill / CLI | Notes |
+| Legacy `/cmd` or `$ccgs-*` | AGS v3 Skill / CLI | Notes |
 |---|---|---|
 | `/start`, `/help`, `/onboard`, `/project-stage-detect` | `ags-start` | Onboarding, stage check, next-step guide |
 | `/settings`, `/setup-engine` | `ags-settings` | Config + engine setup + docs pin |
