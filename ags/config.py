@@ -68,7 +68,116 @@ LOCALLY_OVERRIDABLE: frozenset[str] = frozenset(
         "performance.enforce",
         "features.session_state",
         "features.token_budget_warn_at",
+        "bridge.port",
+        "bridge.host",
+        "mcp.enabled",
     }
+)
+
+GENRE_CHOICES: tuple[str, ...] = (
+    "fighting",
+    "rts-4x-sim",
+    "rhythm",
+    "shooter",
+    "open-world-survival",
+    "roguelike-arpg",
+    "racing-sports",
+    "puzzle-imsim",
+    "narrative-cozy",
+    "mobile-idle-gacha",
+    "coop-social-mmo",
+    "vr-spatial",
+)
+
+GENRE_ALIASES: dict[str, str] = {
+    "fighter": "fighting",
+    "2d-fighter": "fighting",
+    "arena-fighter": "fighting",
+    "platform-fighter": "fighting",
+    "brawler": "fighting",
+    "rts": "rts-4x-sim",
+    "4x": "rts-4x-sim",
+    "grand-strategy": "rts-4x-sim",
+    "colony-sim": "rts-4x-sim",
+    "factory": "rts-4x-sim",
+    "city-builder": "rts-4x-sim",
+    "strategy": "rts-4x-sim",
+    "management": "rts-4x-sim",
+    "tower-defense": "rts-4x-sim",
+    "music": "rhythm",
+    "rhythm-action": "rhythm",
+    "fps": "shooter",
+    "tps": "shooter",
+    "extraction": "shooter",
+    "battle-royale": "shooter",
+    "hero-shooter": "shooter",
+    "twin-stick": "shooter",
+    "open-world": "open-world-survival",
+    "survival": "open-world-survival",
+    "crafting": "open-world-survival",
+    "sandbox": "open-world-survival",
+    "voxel": "open-world-survival",
+    "action-arpg": "roguelike-arpg",
+    "action-rpg": "roguelike-arpg",
+    "roguelike": "roguelike-arpg",
+    "roguelite": "roguelike-arpg",
+    "deckbuilder": "roguelike-arpg",
+    "bullet-heaven": "roguelike-arpg",
+    "arpg": "roguelike-arpg",
+    "soulslike": "roguelike-arpg",
+    "metroidvania": "roguelike-arpg",
+    "hack-and-slash": "roguelike-arpg",
+    "racing": "racing-sports",
+    "vehicle": "racing-sports",
+    "flight": "racing-sports",
+    "sports": "racing-sports",
+    "kart": "racing-sports",
+    "puzzle": "puzzle-imsim",
+    "zachtronics": "puzzle-imsim",
+    "immersive-sim": "puzzle-imsim",
+    "imsim": "puzzle-imsim",
+    "sokoban": "puzzle-imsim",
+    "automation-puzzle": "puzzle-imsim",
+    "vn": "narrative-cozy",
+    "visual-novel": "narrative-cozy",
+    "interactive-fiction": "narrative-cozy",
+    "crpg": "narrative-cozy",
+    "cozy": "narrative-cozy",
+    "farming": "narrative-cozy",
+    "life-sim": "narrative-cozy",
+    "adventure": "narrative-cozy",
+    "point-and-click": "narrative-cozy",
+    "mobile": "mobile-idle-gacha",
+    "idle": "mobile-idle-gacha",
+    "incremental": "mobile-idle-gacha",
+    "gacha": "mobile-idle-gacha",
+    "f2p": "mobile-idle-gacha",
+    "clicker": "mobile-idle-gacha",
+    "coop": "coop-social-mmo",
+    "party": "coop-social-mmo",
+    "social-deduction": "coop-social-mmo",
+    "mmo": "coop-social-mmo",
+    "mmorpg": "coop-social-mmo",
+    "friendslop": "coop-social-mmo",
+    "vr": "vr-spatial",
+    "mr": "vr-spatial",
+    "ar": "vr-spatial",
+    "openxr": "vr-spatial",
+    "xr": "vr-spatial",
+    "spatial": "vr-spatial",
+}
+
+CERT_TARGET_CHOICES: tuple[str, ...] = (
+    "steam",
+    "steam_deck",
+    "itch",
+    "ps5_trc",
+    "xbox_xr",
+    "switch_lotcheck",
+    "ios_appstore",
+    "google_play",
+    "meta_quest_vrc",
+    "web_instant",
 )
 
 LEGACY_FILES: dict[str, str] = {
@@ -87,8 +196,43 @@ ENUMS: dict[str, tuple[str, ...]] = {
     "team.size": ("individual", "small", "studio"),
     "performance.enforce": ("warn", "block", "off"),
     "platform.cert_tier": ("none", "itch", "steam", "console"),
+    "network.topology": (
+        "offline",
+        "dedicated-server",
+        "listen-host-migration",
+        "lockstep",
+        "rollback",
+        "mmo-sharded",
+    ),
     "accessibility.target": ("none", "standard", "aaa"),
-    "engine.name": ("Godot", "Unity", "Unreal", "godot", "unity", "unreal", "none"),
+    "engine.name": (
+        "Godot",
+        "Unity",
+        "Unreal",
+        "Web",
+        "Bevy",
+        "Love2D",
+        "Defold",
+        "GameMaker",
+        "Custom",
+        "Roblox",
+        "UEFN",
+        "godot",
+        "unity",
+        "unreal",
+        "web",
+        "bevy",
+        "love2d",
+        "defold",
+        "love2d-defold",
+        "gamemaker",
+        "custom",
+        "roblox",
+        "uefn",
+        "ugc",
+        "none",
+        "None",
+    ),
     "project.stage": (
         "Concept",
         "Systems Design",
@@ -254,7 +398,59 @@ def _unquote(token: str) -> tuple[str, bool]:
     return s, False
 
 
-def _parse_scalar(raw: str) -> Any:
+_VERSION_LIKE_KEYS = frozenset(
+    {
+        "version",
+        "minor",
+        "major",
+        "patch",
+        "release",
+        "min_version",
+        "max_version",
+        "sdk_version",
+        "engine_version",
+    }
+)
+
+
+def _is_version_key(key: str | None) -> bool:
+    if not key:
+        return False
+    low = key.strip().lower()
+    return low in _VERSION_LIKE_KEYS or low.endswith("_version")
+
+
+def normalize_genre(raw: str | None) -> str | None:
+    """Normalize a genre slug or alias to one of the 12 canonical GENRE_CHOICES."""
+    if not raw:
+        return None
+    slug = raw.strip().lower().replace("_", "-").replace(" ", "-")
+    if slug in GENRE_CHOICES:
+        return slug
+    return GENRE_ALIASES.get(slug)
+
+
+def resolve_genres(data: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Extract (canonical_genres, invalid_genres) from top-level `genres` or `project.genres`."""
+    raw_list = get_yaml_array(data, "genres")
+    if raw_list is None:
+        raw_list = get_yaml_array(data, "project.genres")
+    if not raw_list:
+        scalar = get_yaml_key(data, "genres") or get_yaml_key(data, "project.genres")
+        raw_list = [scalar] if scalar else []
+    canonical: list[str] = []
+    invalid: list[str] = []
+    for item in raw_list:
+        norm = normalize_genre(item)
+        if norm:
+            if norm not in canonical:
+                canonical.append(norm)
+        else:
+            invalid.append(item)
+    return canonical, invalid
+
+
+def _parse_scalar(raw: str, key: str | None = None) -> Any:
     cleaned = _strip_inline_comment(raw).strip()
     if not cleaned:
         return None
@@ -279,8 +475,7 @@ def _parse_scalar(raw: str) -> Any:
         except ValueError:
             return text
     if re.fullmatch(r"-?[0-9]+\.[0-9]+", text):
-        # Keep trailing-zero decimals (e.g. engine.version: 4.10 or 6.0) as exact strings.
-        if text.endswith("0"):
+        if text.endswith("0") and _is_version_key(key):
             return text
         try:
             return float(text)
@@ -348,7 +543,7 @@ def _parse_inline_map(raw: str) -> dict[str, Any]:
         k, _, v = part.partition(":")
         key, _ = _unquote(k.strip())
         if key:
-            result[key] = _parse_scalar(v)
+            result[key] = _parse_scalar(v, key=key)
     return result
 
 
@@ -442,7 +637,7 @@ def _parse_sequence(
                     syn_err = _check_scalar_syntax(lineno, val_raw)
                     if syn_err:
                         errors.append(syn_err)
-                item_map[key] = _parse_scalar(val_raw)
+                item_map[key] = _parse_scalar(val_raw, key=key)
                 idx += 1
             if idx < n and lines[idx][1] > ind and not (lines[idx][2] == "-" or lines[idx][2].startswith("- ")):
                 extra, idx = _parse_mapping(lines, idx, lines[idx][1], raw_lines, errors)
@@ -525,9 +720,7 @@ def _parse_mapping(
             break
         kv = _split_key_value(text)
         if kv is None:
-            if ind > map_indent and last_scalar_key is not None and isinstance(mapping.get(last_scalar_key), str):
-                mapping[last_scalar_key] = f"{mapping[last_scalar_key]} {_strip_inline_comment(text).strip()}".strip()
-            elif errors is not None:
+            if errors is not None:
                 errors.append(f"line {lineno}: invalid YAML syntax (expected 'key: value')")
             idx += 1
             continue
@@ -571,7 +764,7 @@ def _parse_mapping(
                 syn_err = _check_scalar_syntax(lineno, val_raw)
                 if syn_err:
                     errors.append(syn_err)
-            parsed_val = _parse_scalar(val_raw)
+            parsed_val = _parse_scalar(val_raw, key=key)
             mapping[key] = parsed_val
             last_scalar_key = key if isinstance(parsed_val, str) else None
             idx += 1
@@ -670,14 +863,23 @@ def get_yaml_array(data: dict[str, Any], dotted_path: str) -> list[str] | None:
 
 
 def find_project_root(explicit_root: Path | str | None = None) -> Path:
-    """Resolve the game project root without unsafe upward traversal."""
+    """Resolve the game project root, walking ancestors to locate `(project.yaml + .ags/)`."""
     if explicit_root is not None:
-        return Path(explicit_root).resolve()
+        start = Path(explicit_root).resolve()
+        if (start / "project.yaml").is_file() or (start / "project.local.yaml").is_file() or (start / ".ags").is_dir():
+            return start
+        for anc in start.parents:
+            if (anc / "project.yaml").is_file() and (anc / ".ags").is_dir():
+                return anc
+        return start
     cwd = Path.cwd().resolve()
     if (cwd / "project.yaml").is_file() or (cwd / "project.local.yaml").is_file():
         return cwd
     if (cwd / ".ags").is_dir() or (cwd / ".claude").is_dir():
         return cwd
+    for anc in cwd.parents:
+        if (anc / "project.yaml").is_file() and (anc / ".ags").is_dir():
+            return anc
     for env_key in ("AGS_PROJECT_DIR", "CLAUDE_PROJECT_DIR"):
         env_val = os.environ.get(env_key, "").strip()
         if env_val:
@@ -692,14 +894,20 @@ def validate_enum_value(dotted_path: str, value: str | None) -> str | None:
     if dotted_path not in ENUMS or is_unset(value):
         return None
     allowed = ENUMS[dotted_path]
+    if dotted_path == "engine.name" and value is not None:
+        if value in allowed or value.lower() in {a.lower() for a in allowed}:
+            return None
     if value not in allowed:
         return f"{dotted_path}: '{value}' is not a valid value (expected: {'|'.join(allowed)})"
     return None
 
 
 def validate_yaml_enums(diag: YamlDiagnostics) -> list[str]:
-    """Return all tab and enum validation errors for a parsed YAML document."""
+    """Return all tab, enum, genre, and cert_targets validation errors for a parsed YAML document."""
     errors = list(diag.errors)
+    sv = get_yaml_key(diag.data, "schema_version")
+    if sv is not None and sv not in ("1", "2"):
+        errors.append(f"schema_version: '{sv}' is not supported (expected: 1|2)")
     for dotted_path in ENUMS:
         val = get_yaml_key(diag.data, dotted_path)
         if val is None:
@@ -707,6 +915,17 @@ def validate_yaml_enums(diag: YamlDiagnostics) -> list[str]:
         err = validate_enum_value(dotted_path, val)
         if err:
             errors.append(err)
+    _, bad_genres = resolve_genres(diag.data)
+    for bg in bad_genres:
+        errors.append(
+            f"genres: '{bg}' is not a valid genre slug or alias (expected: {'|'.join(GENRE_CHOICES)})"
+        )
+    raw_targets = get_yaml_array(diag.data, "platform.cert_targets") or []
+    for ct in raw_targets:
+        if ct.lower() not in CERT_TARGET_CHOICES:
+            errors.append(
+                f"platform.cert_targets: '{ct}' is not valid (expected: {'|'.join(CERT_TARGET_CHOICES)})"
+            )
     return errors
 
 
@@ -800,14 +1019,35 @@ def resolve_setting(
     return None, "unset"
 
 
+_ENGINE_DEFAULT_CODE_ROOTS: dict[str, str] = {
+    "godot": "src",
+    "unity": "Assets",
+    "unreal": "Source",
+    "web": "src",
+    "bevy": "src",
+    "love2d": "src",
+    "defold": "main",
+    "love2d-defold": "src",
+    "gamemaker": "scripts",
+    "custom": "src",
+    "roblox": "src",
+    "uefn": "Content",
+    "ugc": "src",
+}
+
+
 def resolve_code_root(
     root: Path,
     base_data: dict[str, Any] | None = None,
     local_data: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
-    """Determine engine-specific source root (src / Assets / Source) without guessing."""
+    """Determine engine-specific source root without guessing."""
     base = base_data if base_data is not None else load_yaml(root / "project.yaml").data
     local = local_data if local_data is not None else load_yaml(root / "project.local.yaml").data
+
+    explicit_cr = get_yaml_key(base, "engine.code_root") if base else None
+    if explicit_cr:
+        return explicit_cr, "engine.code_root"
 
     ename = get_yaml_key(local, "engine.name") if local else None
     src = "project.local.yaml"
@@ -831,12 +1071,10 @@ def resolve_code_root(
 
     if ename:
         low = ename.lower()
-        if low == "godot":
-            return "src", src
-        if low == "unity":
-            return "Assets", src
         if low.startswith("unreal"):
             return "Source", src
+        if low in _ENGINE_DEFAULT_CODE_ROOTS:
+            return _ENGINE_DEFAULT_CODE_ROOTS[low], src
 
     found = [d for d in ("src", "Assets", "Source") if (root / d).is_dir()]
     if len(found) == 1:
@@ -938,7 +1176,7 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
         values["automation_always_ask"] = list(ALWAYS_ASK_DEFAULT)
         sources["automation_always_ask"] = "default"
 
-    # cert_tier (intentionally no terminal default)
+    # cert_tier & cert_targets
     ct_val = get_yaml_key(base_diag.data, "platform.cert_tier") if base_diag.data else None
     if ct_val and validate_enum_value("platform.cert_tier", ct_val) is None:
         values["platform.cert_tier"] = ct_val
@@ -946,6 +1184,42 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
     else:
         values["platform.cert_tier"] = None
         sources["platform.cert_tier"] = "unset"
+
+    raw_cert_targets = get_yaml_array(base_diag.data, "platform.cert_targets") if base_diag.data else None
+    cert_targets: list[str] = []
+    if raw_cert_targets:
+        for ct in raw_cert_targets:
+            low_ct = ct.strip().lower()
+            if low_ct in CERT_TARGET_CHOICES and low_ct not in cert_targets:
+                cert_targets.append(low_ct)
+        sources["platform.cert_targets"] = "project.yaml"
+    elif values["platform.cert_tier"] in ("itch", "steam"):
+        cert_targets = [str(values["platform.cert_tier"])]
+        sources["platform.cert_targets"] = "platform.cert_tier"
+    else:
+        sources["platform.cert_targets"] = "unset"
+    values["platform.cert_targets"] = cert_targets
+
+    # network.topology
+    net_top = get_yaml_key(base_diag.data, "network.topology") if base_diag.data else None
+    if net_top and validate_enum_value("network.topology", net_top) is None:
+        values["network.topology"] = net_top
+        sources["network.topology"] = "project.yaml"
+    elif get_yaml_key(base_diag.data, "platform.online") == "true":
+        values["network.topology"] = "dedicated-server"
+        sources["network.topology"] = "platform.online"
+    else:
+        values["network.topology"] = "offline"
+        sources["network.topology"] = "default"
+
+    # genres
+    genres, _ = resolve_genres(base_diag.data) if base_diag.data else ([], [])
+    values["genres"] = genres
+    sources["genres"] = "project.yaml" if genres else "default"
+
+    # schema_version
+    sv_raw = get_yaml_key(base_diag.data, "schema_version") if base_diag.data else None
+    schema_version = int(sv_raw) if sv_raw in ("1", "2") else 1
 
     # testing.strict.* (intentionally no central default)
     testing_strict: dict[str, str | None] = {}
@@ -990,9 +1264,34 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
         "code_root_source": code_root_src,
     }
 
+    commands_info = {
+        "test": get_yaml_key(base_diag.data, "commands.test"),
+        "build": get_yaml_key(base_diag.data, "commands.build"),
+        "lint": get_yaml_key(base_diag.data, "commands.lint"),
+    }
+
+    bridge_port_str = (
+        (get_yaml_key(local_diag.data, "bridge.port") if local_diag.data else None)
+        or (get_yaml_key(base_diag.data, "bridge.port") if base_diag.data else None)
+    )
+    bridge_host = (
+        (get_yaml_key(local_diag.data, "bridge.host") if local_diag.data else None)
+        or (get_yaml_key(base_diag.data, "bridge.host") if base_diag.data else None)
+        or "127.0.0.1"
+    )
+    bridge_port: int | None = None
+    if bridge_port_str and bridge_port_str.isdigit():
+        bridge_port = int(bridge_port_str)
+
     return {
         "project_root": str(proj_root).replace("\\", "/"),
         "project_configured": base_path.is_file(),
+        "schema_version": schema_version,
+        "genres": genres,
+        "cert_targets": cert_targets,
+        "network": {"topology": values["network.topology"]},
+        "commands": commands_info,
+        "bridge": {"host": bridge_host, "port": bridge_port},
         "values": values,
         "sources": sources,
         "effective_workflow": eff_workflow,
@@ -1033,17 +1332,35 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
             receipt_info = {
                 "exists": True,
                 "verdict": rdata.get("verdict"),
+                "verification_tier": rdata.get("verification_tier"),
                 "tree_hash": rdata.get("tree_hash"),
                 "timestamp": rdata.get("timestamp"),
             }
         except (OSError, ValueError):
             receipt_info = {"exists": True, "verdict": "INVALID", "tree_hash": None}
 
+    sim_receipt_path = resolved_root / ".ags" / "state" / "sim-receipt.json"
+    sim_info: dict[str, Any] = {"exists": False, "verdict": None}
+    if sim_receipt_path.is_file():
+        try:
+            sdata = json.loads(sim_receipt_path.read_text(encoding="utf-8"))
+            sim_info = {
+                "exists": True,
+                "engine": sdata.get("engine"),
+                "seed": sdata.get("seed"),
+                "verdict": sdata.get("verdict"),
+                "input_hash": sdata.get("input_hash"),
+            }
+        except (OSError, ValueError):
+            sim_info = {"exists": True, "verdict": "INVALID"}
+
     return {
         "skill": skill,
         "target": target,
         "system": system,
         **cfg,
+        "genre_choices": list(GENRE_CHOICES),
+        "cert_target_choices": list(CERT_TARGET_CHOICES),
         "reserved_keys": list(RESERVED_KEYS),
         "locally_overridable": sorted(LOCALLY_OVERRIDABLE),
         "enums": {k: list(v) for k, v in ENUMS.items()},
@@ -1054,4 +1371,5 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
             "lines": active_lines,
         },
         "receipt": receipt_info,
+        "sim_receipt": sim_info,
     }
