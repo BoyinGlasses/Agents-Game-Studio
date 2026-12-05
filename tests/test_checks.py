@@ -22,6 +22,14 @@ from ags.checks import (
     rotate_session_state,
     verify_project,
 )
+from ags.studio_checks import (
+    migrate_v2_config,
+    run_check_assets,
+    run_check_compliance,
+    run_check_l10n,
+    run_check_lfs,
+    run_check_save_compat,
+)
 
 
 class TestPortedChecks(unittest.TestCase):
@@ -493,6 +501,233 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual(pass_receipt["errors"], [])
             # Tree hash excludes .ags/state/receipt.json itself
             self.assertEqual(pass_receipt["tree_hash"], compute_tree_hash(root))
+
+    def test_v3_genre_scoped_gdd_extensions_and_placeholder_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 2\ngenres: [fighting]\n",
+                encoding="utf-8",
+            )
+            # Mount fighting cartridge into .ags/genres/
+            gdir = root / ".ags" / "genres"
+            gdir.mkdir(parents=True)
+            src_cart = Path(__file__).resolve().parents[1] / "core" / "genres" / "fighting.md"
+            (gdir / "fighting.md").write_text(src_cart.read_text(encoding="utf-8"), encoding="utf-8")
+
+            gdd_dir = root / "design" / "gdd"
+            gdd_dir.mkdir(parents=True)
+            (gdd_dir / "combat.md").write_text(
+                "---\nsystem_type: combat\n---\n## Overview\n[To be designed]\n",
+                encoding="utf-8",
+            )
+            (gdd_dir / "hud.md").write_text(
+                "---\nsystem_type: ui\n---\n## Overview\nClean HUD.\n",
+                encoding="utf-8",
+            )
+
+            res = gdd_structure_check(root=root)
+            self.assertEqual(res.returncode, 0)
+            self.assertIn("combat.md GENRE_EXT_ABSENT (combat):", res.stdout)
+            self.assertIn("combat.md PLACEHOLDER:", res.stdout)
+            self.assertNotIn("hud.md GENRE_EXT_ABSENT (combat):", res.stdout)
+
+    def test_v3_tier1_max_validators_godot_unity_unreal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) Godot .gdshader missing shader_type + C# Node missing partial
+            gd_root = Path(tmp) / "gd"
+            (gd_root / "src").mkdir(parents=True)
+            (gd_root / "project.yaml").write_text("engine:\n  name: Godot\n", encoding="utf-8")
+            (gd_root / "src" / "bad.gdshader").write_text("void fragment() {}\n", encoding="utf-8")
+            (gd_root / "src" / "Hero.cs").write_text("using Godot;\npublic class Hero : CharacterBody3D {}\n", encoding="utf-8")
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                gd_rec = verify_project(root=gd_root, write_receipt=False)
+            self.assertEqual(gd_rec["verdict"], "FAIL")
+            gd_errs = "\n".join(gd_rec["errors"])
+            self.assertIn("shader_type", gd_errs)
+            self.assertIn("partial", gd_errs)
+
+            # 2) Unity duplicate .meta GUID + .asmdef cycle + legacy rb.velocity warning
+            un_root = Path(tmp) / "un"
+            scripts = un_root / "Assets" / "Scripts"
+            scripts.mkdir(parents=True)
+            (un_root / "project.yaml").write_text("engine:\n  name: Unity\n  version: '6000.3'\n", encoding="utf-8")
+            (un_root / "Assets" / "Scripts.meta").write_text("guid: aaaa\n", encoding="utf-8")
+            (scripts / "A.cs").write_text("using UnityEngine;\npublic class A : MonoBehaviour { void F(Rigidbody rb){ rb.velocity = Vector3.zero; } }\n", encoding="utf-8")
+            (scripts / "A.cs.meta").write_text("guid: 0123456789abcdef0123456789abcdef\n", encoding="utf-8")
+            (scripts / "B.cs").write_text("using UnityEngine;\npublic class B : MonoBehaviour {}\n", encoding="utf-8")
+            (scripts / "B.cs.meta").write_text("guid: 0123456789abcdef0123456789abcdef\n", encoding="utf-8")
+            (scripts / "ModA.asmdef").write_text('{"name": "ModA", "references": ["ModB"]}', encoding="utf-8")
+            (scripts / "ModA.asmdef.meta").write_text("guid: 11111111111111111111111111111111\n", encoding="utf-8")
+            (scripts / "ModB.asmdef").write_text('{"name": "ModB", "references": ["ModA"]}', encoding="utf-8")
+            (scripts / "ModB.asmdef.meta").write_text("guid: 22222222222222222222222222222222\n", encoding="utf-8")
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                un_rec = verify_project(root=un_root, write_receipt=False)
+            self.assertEqual(un_rec["verdict"], "FAIL")
+            un_errs = "\n".join(un_rec["errors"])
+            self.assertIn("0123456789abcdef0123456789abcdef", un_errs)
+            self.assertIn("ModA", un_errs)
+            self.assertIn("linearVelocity", "\n".join(un_rec["warnings"]))
+
+            # 3) Unreal UPROPERTY(Replicated) missing GetLifetimeReplicatedProps (FAIL) + raw UObject* GC warning
+            ue_root = Path(tmp) / "ue"
+            (ue_root / "Source" / "Game").mkdir(parents=True)
+            (ue_root / "project.yaml").write_text("engine:\n  name: Unreal\n", encoding="utf-8")
+            (ue_root / "Source" / "Game" / "PawnX.h").write_text(
+                '#pragma once\n#include "CoreMinimal.h"\n#include "PawnX.generated.h"\n'
+                "UCLASS()\nclass APawnX : public AActor {\n  GENERATED_BODY()\n"
+                "  UPROPERTY(Replicated)\n  int32 Ammo;\n"
+                "  UObject* RawTarget;\n};\n",
+                encoding="utf-8",
+            )
+            ue_rec = verify_project(root=ue_root, write_receipt=False)
+            self.assertEqual(ue_rec["verdict"], "FAIL")
+            self.assertIn("GetLifetimeReplicatedProps", "\n".join(ue_rec["errors"]))
+            self.assertIn("TObjectPtr", "\n".join(ue_rec["warnings"]))
+
+    def test_v3_tier2_validators_web_bevy_lua_gml_custom_ugc(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Bevy conflicting Query & deprecated spawn_bundle
+            bv = Path(tmp) / "bevy"
+            (bv / "src").mkdir(parents=True)
+            (bv / "project.yaml").write_text("engine:\n  name: Bevy\n", encoding="utf-8")
+            (bv / "src" / "lib.rs").write_text(
+                "fn bad_sys(q1: Query<&mut Health>, q2: Query<&Health>) {\n  cmd.spawn_bundle(());\n}\n",
+                encoding="utf-8",
+            )
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                bv_rec = verify_project(root=bv, write_receipt=False)
+            self.assertEqual(bv_rec["verdict"], "FAIL")
+            self.assertIn("spawn_bundle", "\n".join(bv_rec["errors"]))
+            self.assertIn("Without<T>", "\n".join(bv_rec["errors"]))
+
+            # Custom SDL3 project using SDL2 SDL_QUIT
+            cu = Path(tmp) / "custom"
+            (cu / "src").mkdir(parents=True)
+            (cu / "project.yaml").write_text("engine:\n  name: Custom\n", encoding="utf-8")
+            (cu / "CMakeLists.txt").write_text("find_package(SDL3 REQUIRED)\n", encoding="utf-8")
+            (cu / "src" / "main.cpp").write_text("int main(){ if (ev == SDL_QUIT) return 0; }\n", encoding="utf-8")
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                cu_rec = verify_project(root=cu, write_receipt=False)
+            self.assertEqual(cu_rec["verdict"], "FAIL")
+            self.assertIn("SDL_EVENT_QUIT", "\n".join(cu_rec["errors"]))
+
+            # Roblox OnServerEvent without typeof() validation
+            rb = Path(tmp) / "roblox"
+            (rb / "src").mkdir(parents=True)
+            (rb / "project.yaml").write_text("engine:\n  name: Roblox\n", encoding="utf-8")
+            (rb / "src" / "shop.server.luau").write_text(
+                "BuyRemote.OnServerEvent:Connect(function(player, price)\n  player.Gold -= price\nend)\n",
+                encoding="utf-8",
+            )
+            rb_rec = verify_project(root=rb, write_receipt=False)
+            self.assertEqual(rb_rec["verdict"], "FAIL")
+            self.assertIn("OnServerEvent", "\n".join(rb_rec["errors"]))
+
+            # Web rAF unclamped delta + Love2D hot-loop table + GameMaker trailing-comma .yyp + UEFN Verse
+            wb = Path(tmp) / "web"
+            (wb / "src").mkdir(parents=True)
+            (wb / "project.yaml").write_text("engine:\n  name: Web\n", encoding="utf-8")
+            (wb / "src" / "loop.ts").write_text("requestAnimationFrame(step);\n", encoding="utf-8")
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                wb_rec = verify_project(root=wb, write_receipt=False)
+            self.assertIn("spiral-of-death", "\n".join(wb_rec["warnings"]))
+
+            gm = Path(tmp) / "gm"
+            (gm / "scripts").mkdir(parents=True)
+            (gm / "project.yaml").write_text("engine:\n  name: GameMaker\n", encoding="utf-8")
+            (gm / "Game.yyp").write_text('{"resources": [{"id": "a",},],}\n', encoding="utf-8")
+            (gm / "scripts" / "init.gml").write_text("list = ds_list_create();\n", encoding="utf-8")
+            gm_rec = verify_project(root=gm, write_receipt=False)
+            self.assertEqual(gm_rec["verdict"], "PASS")
+            self.assertIn("ds_list_destroy", "\n".join(gm_rec["warnings"]))
+
+            uf = Path(tmp) / "uefn"
+            (uf / "Content").mkdir(parents=True)
+            (uf / "project.yaml").write_text("engine:\n  name: UEFN\n", encoding="utf-8")
+            (uf / "Content" / "game_device.verse").write_text("First := Players[0]\n", encoding="utf-8")
+            uf_rec = verify_project(root=uf, write_receipt=False)
+            self.assertIn("<decides>", "\n".join(uf_rec["warnings"]))
+
+    def test_v3_studio_checks_lfs_save_l10n_assets_compliance_and_migrate_v2(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 1\n"
+                "engine:\n  name: Godot\n"
+                "platform:\n  cert_tier: steam\n  online: true\n",
+                encoding="utf-8",
+            )
+
+            # 1) migrate-v2
+            rc, out = migrate_v2_config(dry_run=False, root=root)
+            self.assertEqual(rc, 0)
+            migrated = (root / "project.yaml").read_text(encoding="utf-8")
+            self.assertIn("schema_version: 2", migrated)
+            self.assertIn("cert_targets: [steam]", migrated)
+            self.assertIn("topology: dedicated-server", migrated)
+
+            # 2) save-compat gap v1 -> v3 fails, adding migrate_v2_to_v3 passes
+            saves = root / "tests" / "fixtures" / "saves"
+            saves.mkdir(parents=True)
+            (saves / "v1.json").write_text('{"save_version": 1}', encoding="utf-8")
+            (saves / "v3.json").write_text('{"save_version": 3}', encoding="utf-8")
+            (root / "src").mkdir(exist_ok=True)
+            (root / "src" / "save.gd").write_text("func migrate_v1_to_v2(d): return d\n", encoding="utf-8")
+            rc, out = run_check_save_compat(root=root)
+            self.assertEqual(rc, 1)
+            self.assertIn("v2 -> v3", out)
+            (root / "src" / "save.gd").write_text(
+                "func migrate_v1_to_v2(d): return d\nfunc migrate_v2_to_v3(d): return d\n",
+                encoding="utf-8",
+            )
+            rc, out = run_check_save_compat(root=root)
+            self.assertEqual(rc, 0, out)
+
+            # 3) l10n placeholder mismatch & string-freeze breach
+            loc = root / "locales"
+            loc.mkdir()
+            (loc / "en.json").write_text('{"greet": "Hello {name}", "hp": "HP {val}"}', encoding="utf-8")
+            (loc / "ja.json").write_text('{"greet": "こんにちは {wrong_var}"}', encoding="utf-8")
+            freeze = root / ".ags" / "state" / "string-freeze.sha256"
+            freeze.parent.mkdir(parents=True, exist_ok=True)
+            freeze.write_text("deadbeef\n", encoding="utf-8")
+            rc, out = run_check_l10n(root=root)
+            self.assertEqual(rc, 1)
+            self.assertIn("L10N_MISSING", out)
+            self.assertIn("L10N_PLACEHOLDER", out)
+            self.assertIn("L10N_FREEZE_BREACH", out)
+
+            # 4) assets invalid provenance & naming warning
+            aman = root / "design" / "assets" / "asset-manifest.md"
+            aman.parent.mkdir(parents=True)
+            aman.write_text(
+                "| Asset | Provenance |\n|---|---|\n| hero | unknown-ai |\n",
+                encoding="utf-8",
+            )
+            (root / "assets").mkdir(exist_ok=True)
+            (root / "assets" / "BadHero.png").write_bytes(b"png")
+            rc, out = run_check_assets(root=root)
+            self.assertEqual(rc, 1)
+            self.assertIn("ASSET_PROVENANCE", out)
+            self.assertIn("ASSET_NAMING", out)
+
+            # 5) compliance gacha missing odds fails, adding odds passes
+            gdd = root / "design" / "gdd" / "shop.md"
+            gdd.parent.mkdir(parents=True, exist_ok=True)
+            gdd.write_text("# Banner Pull\nPlayers spend gems on gacha banner pulls.\n", encoding="utf-8")
+            rc, out = run_check_compliance(root=root)
+            self.assertEqual(rc, 1)
+            self.assertIn("COMPLIANCE_ODDS", out)
+            gdd.write_text("# Banner Pull\nGacha drop rate and probability table disclosed.\n", encoding="utf-8")
+            rc, out = run_check_compliance(root=root)
+            self.assertEqual(rc, 0, out)
+
+            # 6) lfs >5MB blocker
+            (root / "assets" / "huge.fbx").write_bytes(b"\x00" * (5 * 1024 * 1024 + 32))
+            rc, out = run_check_lfs(root=root)
+            self.assertEqual(rc, 1)
+            self.assertIn("LFS_BLOCKER", out)
 
 
 if __name__ == "__main__":
