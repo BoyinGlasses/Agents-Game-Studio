@@ -150,7 +150,7 @@ def run_init(
     name: str | None = None,
     genres: str | list[str] | tuple[str, ...] | None = None,
     lfs: bool = False,
-    enable_mcp: bool = False,
+    enable_mcp: bool | None = None,
     core_dir: Path | str | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
@@ -163,6 +163,11 @@ def run_init(
     selected_genres = parse_genres(genres)
     core_path = find_core_dir(core_dir)
     target_path = Path(target).resolve()
+    mcp_active = (
+        bool(enable_mcp)
+        if enable_mcp is not None
+        else ((rigor or "").strip().lower() in ("indie", "standard", "studio", "full"))
+    )
 
     if target_path.exists() and not force:
         if not target_path.is_dir():
@@ -182,7 +187,8 @@ def run_init(
         project_name=name,
         genres=selected_genres,
         lfs=lfs,
-        enable_mcp=enable_mcp,
+        enable_mcp=mcp_active,
+        explicit_mcp=enable_mcp,
         sync_only=False,
         force=force,
     )
@@ -192,7 +198,7 @@ def run_init(
         if h == "universal":
             continue
         adapter_fn = _ADAPTERS[h]
-        for wpath in adapter_fn(target_path, roles, enable_mcp=enable_mcp):
+        for wpath in adapter_fn(target_path, roles, enable_mcp=mcp_active):
             written.append(str(wpath.relative_to(target_path)).replace("\\", "/"))
     _update_manifest_harness_files(target_path, selected_harnesses, written, [])
 
@@ -201,6 +207,7 @@ def run_init(
         "engine": eng,
         "genres": selected_genres,
         "harnesses": selected_harnesses,
+        "mcp_enabled": mcp_active,
         "roles_count": len(roles),
         "harness_files_written": len(written),
     }
@@ -211,7 +218,7 @@ def run_sync(
     engine: str | None = None,
     harnesses: str | list[str] | tuple[str, ...] | None = None,
     genres: str | list[str] | tuple[str, ...] | None = None,
-    enable_mcp: bool = False,
+    enable_mcp: bool | None = None,
     force: bool = False,
     core_dir: Path | str | None = None,
 ) -> dict[str, Any]:
@@ -248,12 +255,15 @@ def run_sync(
             prev_harness_files = []
 
     yaml_mcp = get_yaml_key(local_data, "mcp.enabled") or get_yaml_key(py_data, "mcp.enabled")
-    if enable_mcp:
-        mcp_active = True
+    if enable_mcp is not None:
+        mcp_active = bool(enable_mcp)
     elif yaml_mcp in ("true", "false"):
         mcp_active = yaml_mcp == "true"
-    else:
+    elif "mcp_enabled" in prev_manifest_data:
         mcp_active = bool(prev_manifest_data.get("mcp_enabled"))
+    else:
+        eff_rigor = (get_yaml_key(py_data, "modes.rigor") or "").strip().lower()
+        mcp_active = eff_rigor in ("indie", "standard", "studio", "full")
 
     if harnesses is not None:
         selected_harnesses = parse_harnesses(harnesses)
@@ -276,18 +286,12 @@ def run_sync(
             target_path,
             engine=eng,
             genres=selected_genres,
-            enable_mcp=enable_mcp,
+            enable_mcp=mcp_active,
+            explicit_mcp=enable_mcp,
             sync_only=True,
             force=force,
             preserved_out=preserved,
         )
-        if mcp_active and not enable_mcp:
-            # Keep mcp_enabled=true in manifest when inherited from project.yaml/local/manifest
-            mpath = target_path / ".ags" / "manifest.json"
-            if mpath.is_file():
-                mobj = json.loads(mpath.read_text(encoding="utf-8-sig"))
-                mobj["mcp_enabled"] = True
-                mpath.write_text(json.dumps(mobj, indent=2) + "\n", encoding="utf-8")
     else:
         # Offline fallback: verify already-mounted cartridges satisfy engine + genres
         manifest_path = target_path / ".ags" / "manifest.json"
