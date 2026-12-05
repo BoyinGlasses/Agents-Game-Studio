@@ -464,10 +464,12 @@ phases:
       - id: gtm-store
         name: "Store Page & Capsule Spec"
         skill: ags-gtm
-        mode: store-page
+        mode: hook-store
         required: false
         artifact:
-          glob: "production/gtm/store-page.md"
+          any_of:
+            - glob: "production/gtm/store-page-spec.md"
+            - glob: "production/gtm/store-page.md"
         description: "Prepare store page copy, capsule specs, trailer shotlist, and wishlist hooks."
 
       - id: gtm-compliance
@@ -476,7 +478,9 @@ phases:
         mode: compliance
         required: false
         artifact:
-          glob: "production/gtm/cert-readiness.md"
+          any_of:
+            - glob: "production/gtm/compliance-report-*.md"
+            - glob: "production/gtm/cert-readiness.md"
         description: "Audit console/mobile/PC TRCs/XRs/Lotcheck, age ratings, privacy, and monetization disclosure."
 
       - id: patch-notes
