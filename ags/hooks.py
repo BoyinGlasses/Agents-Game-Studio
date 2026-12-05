@@ -140,6 +140,10 @@ def _norm_path(path: str) -> str:
     return path.replace("\\\\", "/").replace("\\", "/")
 
 
+def _norm_eol(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _unwrap_mcp_meta_call(tname: str, args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     if tname.lower() not in ("call_mcp_tool", "mcp_call_tool"):
         return tname, args
@@ -347,11 +351,11 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
             rep_parts: list[str] = []
             for h in entry.get("hunks") or []:
                 if isinstance(h, dict):
-                    t_s = h.get("target")
+                    t_s = _norm_eol(h["target"]) if isinstance(h.get("target"), str) else None
                     raw_rep = h.get("replacement", "")
-                    r_s = "" if raw_rep is None else str(raw_rep)
+                    r_s = "" if raw_rep is None else _norm_eol(str(raw_rep))
                     rep_parts.append(r_s)
-                    if isinstance(t_s, str) and t_s and merged and t_s in merged:
+                    if t_s and merged and t_s in merged:
                         merged = merged.replace(t_s, r_s) if h.get("replaceAll") else merged.replace(t_s, r_s, 1)
                         applied_hunk = True
             multi_out.append(
@@ -737,6 +741,38 @@ def _has_valid_not_verified_rationale(proposed_text: str, disk_text: str) -> boo
     return False
 
 
+def _splice_parallel_chunks(disk_text: str, pairs: list[tuple[str, str, bool]]) -> str | None:
+    spans: list[tuple[int, int, str]] = []
+    for tgt, rep, rep_all in pairs:
+        start = 0
+        found = False
+        while True:
+            idx = disk_text.find(tgt, start)
+            if idx < 0:
+                break
+            spans.append((idx, idx + len(tgt), rep))
+            found = True
+            if not rep_all:
+                break
+            start = idx + len(tgt)
+        if not found:
+            return None
+    if not spans:
+        return None
+    spans.sort(key=lambda s: (s[0], s[1]))
+    for i in range(1, len(spans)):
+        if spans[i][0] < spans[i - 1][1]:
+            return None
+    out: list[str] = []
+    pos = 0
+    for s_start, s_end, rep in spans:
+        out.append(disk_text[pos:s_start])
+        out.append(rep)
+        pos = s_end
+    out.append(disk_text[pos:])
+    return "".join(out)
+
+
 def _simulate_patched_text(disk_text: str, proposed_text: str, tool_input: dict[str, Any] | None) -> str | None:
     """Reconstruct post-edit file content when target/old_string/multi-hunks are available in tool_input."""
     if not tool_input:
@@ -747,34 +783,46 @@ def _simulate_patched_text(disk_text: str, proposed_text: str, tool_input: dict[
             return proposed_text
     if _resolve_mcp_edits_list(tool_input) is not None:
         return proposed_text
+    if tool_input.get("Append") is True or tool_input.get("append") is True:
+        return disk_text + _norm_eol(proposed_text)
     if not disk_text:
         return None
+    prop_norm = _norm_eol(proposed_text)
     for key in ("old_string", "oldString", "Target", "TargetContent", "targetContent"):
-        old_val = tool_input.get(key)
-        if isinstance(old_val, str) and old_val and old_val in disk_text:
+        raw_old = tool_input.get(key)
+        old_val = _norm_eol(raw_old) if isinstance(raw_old, str) else ""
+        if old_val and old_val in disk_text:
             replace_all = (
                 key in ("Target", "TargetContent", "targetContent")
                 or tool_input.get("replace_all") is True
                 or tool_input.get("replaceAll") is True
             )
-            return disk_text.replace(old_val, proposed_text) if replace_all else disk_text.replace(old_val, proposed_text, 1)
+            return disk_text.replace(old_val, prop_norm) if replace_all else disk_text.replace(old_val, prop_norm, 1)
     for list_key, tgt_key, rep_key in (
         ("ReplacementChunks", "TargetContent", "ReplacementContent"),
         ("Edits", "Target", "Replacement"),
         ("edits", "old_string", "new_string"),
     ):
         if isinstance(tool_input.get(list_key), list):
+            parsed_pairs: list[tuple[str, str, bool]] = []
             merged = disk_text
             applied = False
             for chunk in tool_input[list_key]:
                 if isinstance(chunk, dict):
-                    tgt = chunk.get(tgt_key)
+                    raw_tgt = chunk.get(tgt_key)
                     raw_rep = chunk.get(rep_key, "")
-                    rep = "" if raw_rep is None else raw_rep
-                    if isinstance(tgt, str) and tgt and tgt in merged and isinstance(rep, str):
+                    rep = "" if raw_rep is None else (_norm_eol(raw_rep) if isinstance(raw_rep, str) else None)
+                    tgt = _norm_eol(raw_tgt) if isinstance(raw_tgt, str) else ""
+                    if tgt and rep is not None:
                         rep_all = list_key == "Edits" or chunk.get("replace_all") is True or chunk.get("replaceAll") is True
-                        merged = merged.replace(tgt, rep) if rep_all else merged.replace(tgt, rep, 1)
-                        applied = True
+                        parsed_pairs.append((tgt, rep, rep_all))
+                        if tgt in merged:
+                            merged = merged.replace(tgt, rep) if rep_all else merged.replace(tgt, rep, 1)
+                            applied = True
+            if list_key in ("Edits", "ReplacementChunks") and parsed_pairs:
+                spliced = _splice_parallel_chunks(disk_text, parsed_pairs)
+                if spliced is not None:
+                    return spliced
             if applied:
                 return merged
     return None
@@ -860,7 +908,10 @@ def hook_pre_edit(
     code_root = cfg["engine"].get("code_root")
 
     t_low = tool_name.lower()
-    is_full_write = t_low in ("write", "write_file")
+    is_append = isinstance(tool_input, dict) and (
+        tool_input.get("Append") is True or tool_input.get("append") is True
+    )
+    is_full_write = t_low in ("write", "write_file") and not is_append
     errors: list[str] = []
     warnings: list[str] = []
     rel_list: list[str] = []
