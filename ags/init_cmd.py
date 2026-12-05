@@ -255,15 +255,17 @@ def run_sync(
             prev_harness_files = []
 
     yaml_mcp = get_yaml_key(local_data, "mcp.enabled") or get_yaml_key(py_data, "mcp.enabled")
+    eff_rigor = (get_yaml_key(py_data, "modes.rigor") or "").strip().lower()
     if enable_mcp is not None:
         mcp_active = bool(enable_mcp)
     elif yaml_mcp in ("true", "false"):
         mcp_active = yaml_mcp == "true"
+    elif eff_rigor:
+        mcp_active = eff_rigor in ("indie", "standard", "studio", "full")
     elif "mcp_enabled" in prev_manifest_data:
         mcp_active = bool(prev_manifest_data.get("mcp_enabled"))
     else:
-        eff_rigor = (get_yaml_key(py_data, "modes.rigor") or "").strip().lower()
-        mcp_active = eff_rigor in ("indie", "standard", "studio", "full")
+        mcp_active = False
 
     if harnesses is not None:
         selected_harnesses = parse_harnesses(harnesses)

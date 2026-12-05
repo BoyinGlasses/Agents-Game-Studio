@@ -406,7 +406,7 @@ def _render_project_yaml(
     rigor: str | None = None,
     project_name: str | None = None,
     genres: list[str] | None = None,
-    enable_mcp: bool = False,
+    explicit_mcp: bool | None = None,
 ) -> str:
     template_candidates = [
         core_dir / "project.yaml",
@@ -433,8 +433,8 @@ def _render_project_yaml(
         lines.extend(["", "engine:", f"  name: {eng_disp}"])
     if rigor:
         lines.extend(["", "modes:", f"  rigor: {rigor}"])
-    if enable_mcp:
-        lines.extend(["", "mcp:", "  enabled: true"])
+    if explicit_mcp is not None:
+        lines.extend(["", "mcp:", f"  enabled: {'true' if explicit_mcp else 'false'}"])
     return "\n".join(lines) + "\n"
 
 
@@ -476,14 +476,17 @@ def _sync_project_yaml_fields(
             )
         elif "mcp:" not in updated:
             updated = updated.rstrip() + "\n\nmcp:\n  enabled: true\n"
-    elif enable_mcp is False and re.search(r"^mcp:\s*$", updated, re.M):
-        updated = re.sub(
-            r"(^mcp:\s*\n(?:\s+[^\n]+\n)*?\s+enabled:\s*).+$",
-            r"\1false",
-            updated,
-            count=1,
-            flags=re.M,
-        )
+    elif enable_mcp is False:
+        if re.search(r"^mcp:\s*$", updated, re.M):
+            updated = re.sub(
+                r"(^mcp:\s*\n(?:\s+[^\n]+\n)*?\s+enabled:\s*).+$",
+                r"\1false",
+                updated,
+                count=1,
+                flags=re.M,
+            )
+        elif "mcp:" not in updated:
+            updated = updated.rstrip() + "\n\nmcp:\n  enabled: false\n"
     if updated != text:
         py_path.write_text(updated, encoding="utf-8")
 
@@ -628,7 +631,7 @@ def assemble_common(
                 rigor=rigor,
                 project_name=project_name,
                 genres=norm_genres or None,
-                enable_mcp=enable_mcp,
+                explicit_mcp=explicit_mcp,
             ),
             encoding="utf-8",
         )
