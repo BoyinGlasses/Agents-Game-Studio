@@ -92,10 +92,10 @@ using UnityEngine.AddressableAssets;
 using UnityEngine.ResourceManagement.AsyncOperations;
 
 public class AssetLoader : MonoBehaviour {
-    async void Start() {
-        // ✅ Load asset asynchronously
+    async Awaitable Start() {
+        // ✅ Load asset asynchronously using native handle awaiter (WebGL-safe; avoid handle.Task)
         AsyncOperationHandle<GameObject> handle = Addressables.LoadAssetAsync<GameObject>("Enemies/Goblin");
-        await handle.Task;
+        await handle;
 
         if (handle.Status == AsyncOperationStatus.Succeeded) {
             GameObject prefab = handle.Result;
@@ -115,10 +115,10 @@ public class AssetLoader : MonoBehaviour {
 ### Load and Instantiate
 
 ```csharp
-async void SpawnEnemy() {
+async Awaitable SpawnEnemyAsync() {
     // ✅ Load and instantiate in one step
     AsyncOperationHandle<GameObject> handle = Addressables.InstantiateAsync("Enemies/Goblin");
-    await handle.Task;
+    await handle;
 
     GameObject enemy = handle.Result;
     // Use enemy...
@@ -133,10 +133,10 @@ async void SpawnEnemy() {
 ### Load Multiple Assets
 
 ```csharp
-async void LoadAllWeapons() {
+async Awaitable LoadAllWeaponsAsync() {
     // Load all assets with label "Weapons"
     AsyncOperationHandle<IList<GameObject>> handle = Addressables.LoadAssetsAsync<GameObject>("Weapons", null);
-    await handle.Task;
+    await handle;
 
     foreach (var weapon in handle.Result) {
         Debug.Log($"Loaded: {weapon.name}");
@@ -186,10 +186,10 @@ Addressables.LoadAssetsAsync<GameObject>("Level1", null);
 ### Download Dependencies
 
 ```csharp
-async void PreloadLevel() {
+async Awaitable PreloadLevelAsync() {
     // Download all assets in group without loading into memory
     AsyncOperationHandle handle = Addressables.DownloadDependenciesAsync("Level1");
-    await handle.Task;
+    await handle;
 
     // Now "Level1" assets are cached, load instantly
     Addressables.Release(handle);
@@ -199,9 +199,9 @@ async void PreloadLevel() {
 ### Check Download Size
 
 ```csharp
-async void CheckDownloadSize() {
+async Awaitable CheckDownloadSizeAsync() {
     AsyncOperationHandle<long> handle = Addressables.GetDownloadSizeAsync("Level1");
-    await handle.Task;
+    await handle;
 
     long sizeInBytes = handle.Result;
     Debug.Log($"Download size: {sizeInBytes / (1024 * 1024)} MB");
@@ -244,9 +244,9 @@ public class EnemySpawner : MonoBehaviour {
     // ✅ Assign in Inspector (drag & drop)
     public AssetReference enemyPrefab;
 
-    async void SpawnEnemy() {
+    async Awaitable SpawnEnemyAsync() {
         AsyncOperationHandle<GameObject> handle = enemyPrefab.InstantiateAsync();
-        await handle.Task;
+        await handle;
 
         GameObject enemy = handle.Result;
         // Use enemy...
@@ -265,15 +265,15 @@ public class EnemySpawner : MonoBehaviour {
 ```csharp
 using UnityEngine.SceneManagement;
 
-async void LoadScene() {
+async Awaitable LoadSceneAsync() {
     AsyncOperationHandle<SceneInstance> handle = Addressables.LoadSceneAsync("MainMenu", LoadSceneMode.Additive);
-    await handle.Task;
+    await handle;
 
     SceneInstance sceneInstance = handle.Result;
     // Scene loaded
 
     // Unload scene
-    await Addressables.UnloadSceneAsync(handle).Task;
+    await Addressables.UnloadSceneAsync(handle);
 }
 ```
 
@@ -286,10 +286,10 @@ async void LoadScene() {
 ```csharp
 Dictionary<string, AsyncOperationHandle<GameObject>> loadedAssets = new();
 
-async Task<GameObject> GetAsset(string key) {
+async Awaitable<GameObject> GetAssetAsync(string key) {
     if (!loadedAssets.ContainsKey(key)) {
         var handle = Addressables.LoadAssetAsync<GameObject>(key);
-        await handle.Task;
+        await handle;
         loadedAssets[key] = handle;
     }
     return loadedAssets[key].Result;
@@ -317,13 +317,15 @@ void OnDestroy() {
 ### Check for Catalog Updates
 
 ```csharp
-async void CheckForUpdates() {
+async Awaitable CheckForUpdatesAsync() {
     AsyncOperationHandle<List<string>> handle = Addressables.CheckForCatalogUpdates();
-    await handle.Task;
+    await handle;
 
     if (handle.Result.Count > 0) {
         Debug.Log("Updates available");
-        await Addressables.UpdateCatalogs(handle.Result).Task;
+        var updateHandle = Addressables.UpdateCatalogs(handle.Result);
+        await updateHandle;
+        Addressables.Release(updateHandle);
     }
 
     Addressables.Release(handle);
@@ -366,9 +368,9 @@ async void CheckForUpdates() {
 // ❌ OLD: Resources.Load (synchronous, blocks frame)
 GameObject prefab = Resources.Load<GameObject>("Enemies/Goblin");
 
-// ✅ NEW: Addressables (async, non-blocking)
-var handle = await Addressables.LoadAssetAsync<GameObject>("Enemies/Goblin").Task;
-GameObject prefab = handle.Result;
+// ✅ NEW: Addressables + Awaitable (async, non-blocking, WebGL-compatible)
+var handle = Addressables.LoadAssetAsync<GameObject>("Enemies/Goblin");
+GameObject prefab = await handle;
 ```
 
 ---
