@@ -32,7 +32,7 @@ def apply_codex(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = Fals
     agents_dir.mkdir(parents=True, exist_ok=True)
 
     config_lines = [
-        "# Agents Game Studio (AGS v2) — Codex multi-agent configuration",
+        "# Agents Game Studio (AGS v3) — Codex multi-agent configuration",
         "",
         "[features]",
         "multi_agent = true",
@@ -99,7 +99,7 @@ def apply_codex(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = Fals
         }
 
     hooks_payload = {
-        "description": "Agents Game Studio v2 hooks for Codex",
+        "description": "Agents Game Studio v3 hooks for Codex",
         "hooks": {
             "SessionStart": [_entry("startup|resume|clear|compact", "SessionStart", timeout=10)],
             "PreToolUse": [

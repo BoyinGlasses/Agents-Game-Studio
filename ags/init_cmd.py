@@ -182,6 +182,7 @@ def run_init(
         project_name=name,
         genres=selected_genres,
         lfs=lfs,
+        enable_mcp=enable_mcp,
         sync_only=False,
         force=force,
     )
@@ -231,7 +232,28 @@ def run_sync(
     else:
         selected_genres, _ = resolve_genres(py_data)
 
-    mcp_active = enable_mcp or (get_yaml_key(py_data, "mcp.enabled") == "true")
+    local_data = (
+        load_yaml(target_path / "project.local.yaml").data
+        if (target_path / "project.local.yaml").is_file()
+        else {}
+    )
+    prev_manifest_path = target_path / ".ags" / "manifest.json"
+    prev_manifest_data: dict[str, Any] = {}
+    prev_harness_files: list[str] = []
+    if prev_manifest_path.is_file():
+        try:
+            prev_manifest_data = json.loads(prev_manifest_path.read_text(encoding="utf-8-sig"))
+            prev_harness_files = list(prev_manifest_data.get("harness_files") or [])
+        except ValueError:
+            prev_harness_files = []
+
+    yaml_mcp = get_yaml_key(local_data, "mcp.enabled") or get_yaml_key(py_data, "mcp.enabled")
+    if enable_mcp:
+        mcp_active = True
+    elif yaml_mcp in ("true", "false"):
+        mcp_active = yaml_mcp == "true"
+    else:
+        mcp_active = bool(prev_manifest_data.get("mcp_enabled"))
 
     if harnesses is not None:
         selected_harnesses = parse_harnesses(harnesses)
@@ -240,15 +262,6 @@ def run_sync(
         selected_harnesses = detected or ["universal"]
 
     preserved: list[str] = []
-    prev_manifest_path = target_path / ".ags" / "manifest.json"
-    prev_harness_files: list[str] = []
-    if prev_manifest_path.is_file():
-        try:
-            prev_harness_files = list(
-                json.loads(prev_manifest_path.read_text(encoding="utf-8-sig")).get("harness_files") or []
-            )
-        except ValueError:
-            prev_harness_files = []
 
     try:
         core_path: Path | None = find_core_dir(core_dir)
@@ -263,10 +276,18 @@ def run_sync(
             target_path,
             engine=eng,
             genres=selected_genres,
+            enable_mcp=enable_mcp,
             sync_only=True,
             force=force,
             preserved_out=preserved,
         )
+        if mcp_active and not enable_mcp:
+            # Keep mcp_enabled=true in manifest when inherited from project.yaml/local/manifest
+            mpath = target_path / ".ags" / "manifest.json"
+            if mpath.is_file():
+                mobj = json.loads(mpath.read_text(encoding="utf-8-sig"))
+                mobj["mcp_enabled"] = True
+                mpath.write_text(json.dumps(mobj, indent=2) + "\n", encoding="utf-8")
     else:
         # Offline fallback: verify already-mounted cartridges satisfy engine + genres
         manifest_path = target_path / ".ags" / "manifest.json"

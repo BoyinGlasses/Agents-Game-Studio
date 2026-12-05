@@ -406,6 +406,7 @@ def _render_project_yaml(
     rigor: str | None = None,
     project_name: str | None = None,
     genres: list[str] | None = None,
+    enable_mcp: bool = False,
 ) -> str:
     template_candidates = [
         core_dir / "project.yaml",
@@ -417,20 +418,32 @@ def _render_project_yaml(
             base_text = cand.read_text(encoding="utf-8-sig", errors="replace")
             break
 
+    if genres:
+        g_line = f"genres: [{', '.join(genres)}]"
+        if re.search(r"^genres:\s*.*$", base_text, re.M):
+            base_text = re.sub(r"^genres:\s*.*$", g_line, base_text, count=1, flags=re.M)
+        else:
+            base_text = base_text.rstrip() + f"\n\n{g_line}\n"
+
     lines = [base_text.rstrip()]
     if project_name:
         lines.extend(["", "project:", f'  name: "{project_name}"'])
-    if genres:
-        lines.extend(["", f"genres: [{', '.join(genres)}]"])
     if engine and engine != "none":
         eng_disp = _ENGINE_DISPLAY.get(engine, engine.capitalize())
         lines.extend(["", "engine:", f"  name: {eng_disp}"])
     if rigor:
         lines.extend(["", "modes:", f"  rigor: {rigor}"])
+    if enable_mcp:
+        lines.extend(["", "mcp:", "  enabled: true"])
     return "\n".join(lines) + "\n"
 
 
-def _sync_project_yaml_fields(py_path: Path, engine: str, genres: list[str] | None = None) -> None:
+def _sync_project_yaml_fields(
+    py_path: Path,
+    engine: str,
+    genres: list[str] | None = None,
+    enable_mcp: bool = False,
+) -> None:
     if not py_path.is_file():
         return
     text = py_path.read_text(encoding="utf-8-sig", errors="replace")
@@ -452,6 +465,8 @@ def _sync_project_yaml_fields(py_path: Path, engine: str, genres: list[str] | No
             updated = re.sub(r"^genres:\s*.*$", g_line, updated, count=1, flags=re.M)
         else:
             updated = updated.rstrip() + f"\n\n{g_line}\n"
+    if enable_mcp and "mcp:" not in updated:
+        updated = updated.rstrip() + "\n\nmcp:\n  enabled: true\n"
     if updated != text:
         py_path.write_text(updated, encoding="utf-8")
 
@@ -553,6 +568,7 @@ def assemble_common(
     project_name: str | None = None,
     genres: list[str] | None = None,
     lfs: bool = False,
+    enable_mcp: bool = False,
     sync_only: bool = False,
     force: bool = False,
     preserved_out: list[str] | None = None,
@@ -594,11 +610,17 @@ def assemble_common(
                 rigor=rigor,
                 project_name=project_name,
                 genres=norm_genres or None,
+                enable_mcp=enable_mcp,
             ),
             encoding="utf-8",
         )
     else:
-        _sync_project_yaml_fields(py_dest, engine, genres=norm_genres if genres is not None else None)
+        _sync_project_yaml_fields(
+            py_dest,
+            engine,
+            genres=norm_genres if genres is not None else None,
+            enable_mcp=enable_mcp,
+        )
 
     gi_dest = target_dir / ".gitignore"
     if not gi_dest.is_file():
@@ -755,6 +777,7 @@ def assemble_common(
         "framework_version": __version__,
         "engine": engine,
         "genres": norm_genres,
+        "mcp_enabled": bool(enable_mcp),
         "managed_files": dict(sorted(new_managed.items())),
     }
     manifest_path.write_text(json.dumps(manifest_payload, indent=2) + "\n", encoding="utf-8")
