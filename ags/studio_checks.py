@@ -36,7 +36,7 @@ def _iter_repo_files(root: Path) -> list[Path]:
     if not root.is_dir():
         return out
     for p in sorted(root.rglob("*")):
-        if any(part in _SKIP_WALK_DIRS for part in p.parts):
+        if any(part in _SKIP_WALK_DIRS for part in p.relative_to(root).parts):
             continue
         if p.is_file():
             out.append(p)
