@@ -195,6 +195,7 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
         "gamemaker": ["igor"],
         "custom": ["cmake"],
         "roblox": ["rojo", "selene"],
+        "uefn": ["uefn", "verse"],
     }
     available_clis: dict[str, str | None] = {}
     for eng, bins in cli_probes.items():

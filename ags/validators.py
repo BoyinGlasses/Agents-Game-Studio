@@ -418,6 +418,13 @@ def validate_unity(
             code = raw.split("//", 1)[0]
             if re.search(r"\b(?:rb|_rb|rigidbody)\.velocity\b", code, re.I):
                 api_warnings.append(f"{rel}:{lineno}: Unity 6 deprecated `Rigidbody.velocity` (use `linearVelocity`)")
+            if re.search(
+                r"\b(?:UnityEngine\.)?Input\.(?:GetKey(?:Down|Up)?|GetButton(?:Down|Up)?|GetAxis(?:Raw)?|GetMouseButton(?:Down|Up)?)\s*\(",
+                code,
+            ):
+                api_warnings.append(
+                    f"{rel}:{lineno}: legacy `UnityEngine.Input` polling detected (prefer Unity Input System `InputAction`)"
+                )
             if not in_update:
                 if update_sig_re.search(code):
                     pending_update = True
@@ -750,10 +757,10 @@ def validate_custom(
         txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
         if fpath.suffix.lower() in (".h", ".hpp") and "#pragma once" not in txt and "#ifndef" not in txt:
             warnings.append(f"{rel}: C/C++ header missing `#pragma once` or `#ifndef` guard")
-        if uses_sdl3 and ("SDL_QUIT" in txt or "SDL_WindowFlags" in txt and "SDL_WINDOW_SHOWN" in txt):
+        if uses_sdl3 and ("SDL_QUIT" in txt or "SDL_WINDOW_SHOWN" in txt):
             errors.append(f"{rel}: legacy SDL2 constant (`SDL_QUIT`/`SDL_WINDOW_SHOWN`) used in SDL3 project (use `SDL_EVENT_QUIT`)")
 
-    return [
+    checks: list[dict[str, Any]] = [
         {
             "name": "custom_cpp_sdl_checks",
             "status": "FAIL" if errors else ("WARN" if warnings else "PASS"),
@@ -762,6 +769,38 @@ def validate_custom(
             "warnings": warnings,
         }
     ]
+    cmake_bin = None if fast else which_fn("cmake")
+    build_dir = proj_root / "build"
+    if cmake_bin and (build_dir / "CMakeCache.txt").is_file():
+        try:
+            proc = subprocess.run(
+                [cmake_bin, "--build", str(build_dir)],
+                cwd=str(proj_root),
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            checks.append(
+                {
+                    "name": "custom_cmake_build",
+                    "tier": "compiler",
+                    "status": "PASS" if proc.returncode == 0 else "FAIL",
+                    "errors": [] if proc.returncode == 0 else [(proc.stderr or proc.stdout).strip()],
+                }
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            checks.append({"name": "custom_cmake_build", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+    else:
+        checks.append(
+            {
+                "name": "custom_cmake_build",
+                "tier": "compiler",
+                "status": "SKIPPED",
+                "reason": "--fast" if fast else "no build/CMakeCache.txt or cmake in PATH",
+            }
+        )
+    return checks
 
 
 def scan_luau_security(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
@@ -851,6 +890,11 @@ def validate_single_engine_file(
         elif eng == "unity":
             if re.search(r"\b(?:rb|_rb|rigidbody)\.velocity\b", clean, re.I):
                 warnings.append(f"UNITY: {norm_rel}: deprecated `Rigidbody.velocity` (use `linearVelocity`)")
+            if re.search(
+                r"\b(?:UnityEngine\.)?Input\.(?:GetKey(?:Down|Up)?|GetButton(?:Down|Up)?|GetAxis(?:Raw)?|GetMouseButton(?:Down|Up)?)\s*\(",
+                clean,
+            ):
+                warnings.append(f"UNITY: {norm_rel}: legacy `UnityEngine.Input` polling (prefer `InputAction`)")
     elif ext in (".h", ".hpp") and eng in ("unreal", "none"):
         _, hdr_errs, hdr_warns = scan_unreal_header(norm_rel, clean, prefix="UNREAL: ")
         errors.extend(hdr_errs)
