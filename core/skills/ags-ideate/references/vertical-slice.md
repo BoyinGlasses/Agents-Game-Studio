@@ -55,7 +55,7 @@ Follow up on vague answers until concrete moments are captured.
 
 ## Phase 8: Branching & Next Steps
 
-- **`PROCEED`**: Production code is written from scratch using the slice as design reference only (never refactor slice code into production; never import from `prototypes/`). Route to `ags-plan` (`create-epics` for `layer:foundation` & `layer:core` -> `create-stories` -> `sprint-plan` using slice velocity data) and `ags-gate` (`pre-production`; minimum 1 documented `PROCEED` `REPORT.md` required, 3+ sessions recommended).
+- **`PROCEED`**: Production code is written from scratch using the slice as design reference only (never refactor slice code into production; never import from `prototypes/`). Route to `ags-plan` (`epics` for `layer:foundation` & `layer:core` -> `stories` -> `sprint` using slice velocity data) and `ags-gate` (`pre-production`; minimum 1 documented `PROCEED` `REPORT.md` required, 3+ sessions recommended).
 - **`PIVOT`**: Ask sequentially: (1) what worked at slice quality, (2) what failed (loop / architecture / pipeline / fun). Write `prototypes/[concept-name]-vertical-slice/PIVOT-NOTE.md` on confirmation, route to `ags-gdd` / `ags-architect` revisions, then re-run `ags-ideate vertical-slice`.
 - **`KILL`**: Run 5-box confirmation checklist (>5 min loop, zero emotional high points, 50%+ testers stuck across 2+ attempts, >50% architecture rebuild needed, 3rd vertical slice attempt). >=2 checked confirms `KILL` -> append to `prototypes/GRAVEYARD.md`, route to `ags-ideate` (`brainstorm` or `prototype`).
 
