@@ -33,7 +33,7 @@ List all captured evidence below. Store files in the same directory as this
 document or in `production/qa/evidence/[story-slug]/`.
 
 **The file must actually be on disk.** Visual/Feel and UI gates are BLOCKING by
-default, and `ags-verify` and `ags-verify` glob for the image — a
+default, and `ags-verify` (`evidence` and `story` modes) globs for the image — a
 filename listed here with no file beside it does not satisfy the gate.
 
 | # | Filename | What It Shows | Acceptance Criterion |

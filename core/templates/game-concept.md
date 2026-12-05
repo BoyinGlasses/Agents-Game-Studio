@@ -309,9 +309,9 @@ the combat-crafting loop engaging for 30+ minute sessions"]
 - [ ] Get concept approval from creative-director
 - [ ] Fill in AGENTS.md technology stack based on engine choice (`ags-settings`)
 - [ ] Create game pillars document (`ags-design-review` to validate)
-- [ ] **Prototype core idea** (`ags-ideate [core-mechanic]`) — before writing GDDs, validate the concept is worth designing
-- [ ] If prototype PROCEEDS: Decompose concept into systems (`ags-gdd`)
-- [ ] Design each system (`ags-gdd [system-name]`) — use prototype learnings in Tuning Knobs and Formulas sections
-- [ ] Build vertical slice in Pre-Production (`ags-ideate`) — validate full game loop before committing to Production
-- [ ] Validate core loop with playtest (`ags-qa`)
-- [ ] Plan first milestone (`ags-plan new`)
+- [ ] **Prototype core idea** (`ags-ideate prototype [core-mechanic]`) — before writing GDDs, validate the concept is worth designing
+- [ ] If prototype PROCEEDS: Decompose concept into systems (`ags-gdd map-systems`)
+- [ ] Design each system (`ags-gdd design-system [system-name]`) — use prototype learnings in Tuning Knobs and Formulas sections
+- [ ] Build vertical slice in Pre-Production (`ags-ideate vertical-slice`) — validate full game loop before committing to Production
+- [ ] Validate core loop with playtest (`ags-qa playtest-report`)
+- [ ] Plan first milestone (`ags-plan milestone`)

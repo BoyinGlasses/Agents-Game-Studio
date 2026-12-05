@@ -55,8 +55,8 @@ chosen approach.]
 
 > **`Layer` is the ADR's own layer, not the referencing epic's — and it is a
 > different taxonomy from `Domain`.** Four sites branch on whether an ADR is
-> *critical (Foundation-layer)*: `ags-plan`, `ags-plan`,
-> `ags-architect`, and `gate-pre-production.md`. At `standard`,
+> *critical (Foundation-layer)*: `ags-plan` (`epics` / `stories`),
+> `ags-architect` (`architecture`), and `gate-pre-production.md`. At `standard`,
 > `ags-plan` **stops** for a missing critical ADR and only **warns** for a
 > non-critical one, so this row decides whether a run halts. Earlier revisions of
 > this template recorded no layer at all, leaving those four sites to infer one from

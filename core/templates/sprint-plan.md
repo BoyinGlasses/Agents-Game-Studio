@@ -58,8 +58,8 @@
 - [ ] All tasks pass acceptance criteria
 - [ ] QA plan exists (`production/qa/qa-plan-sprint-[N].md`)
 - [ ] All Logic/Integration stories have passing unit/integration tests
-- [ ] Smoke check passed (`ags-qa sprint`)
-- [ ] QA sign-off report: APPROVED or APPROVED WITH CONDITIONS (`ags-team sprint`)
+- [ ] Smoke check passed (`ags-qa smoke-check sprint`)
+- [ ] QA sign-off report: APPROVED or APPROVED WITH CONDITIONS (`ags-team qa sprint`)
 - [ ] No S1 or S2 bugs in delivered features
 - [ ] Design documents updated for any deviations
 - [ ] Code reviewed and merged

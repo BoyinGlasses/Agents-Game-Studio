@@ -105,7 +105,7 @@ A story is DONE when ALL of the following are true:
 - [ ] All acceptance criteria verified — automated test result OR documented manual evidence
 - [ ] Test file exists for all Logic and Integration stories and passes
 - [ ] Manual evidence document exists for all Visual/Feel and UI stories
-- [ ] Smoke check passes (run `ags-qa sprint` before QA hand-off)
+- [ ] Smoke check passes (run `ags-qa smoke-check sprint` before QA hand-off)
 - [ ] No regressions introduced — previous sprint's features still pass
 - [ ] Code reviewed (via `ags-verify` or documented peer review)
 - [ ] Story file updated to `Status: Complete` via `ags-verify`

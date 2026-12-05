@@ -158,11 +158,11 @@
 
 Based on gaps identified, consider running:
 
-- `ags-adopt [type] [path]` — [For which gap]
-- `ags-architect` — [For which gap]
-- `ags-plan` — [If production planning missing]
-- `ags-plan` — [If approaching deadline]
-- `ags-start [role]` — [If new contributor joining]
+- `ags-adopt reverse [type] [path]` — [For which gap]
+- `ags-architect adr` — [For which gap]
+- `ags-plan sprint` — [If production planning missing]
+- `ags-plan milestone` — [If approaching deadline]
+- `ags-start contributor [role]` — [If new contributor joining]
 
 ---
 

@@ -120,9 +120,9 @@ before running `ags-gate pre-production`.
 
 **Next steps:**
 1. `ags-gate pre-production` — formally advance to Production
-2. `ags-plan layer:foundation` — plan Foundation layer epics
-3. `ags-plan layer:core` — plan Core layer epics
-4. `ags-plan` — use velocity data from this report in the estimate
+2. `ags-plan epics layer:foundation` — plan Foundation layer epics
+3. `ags-plan epics layer:core` — plan Core layer epics
+4. `ags-plan estimate` — use velocity data from this report in the estimate
 
 ---
 
