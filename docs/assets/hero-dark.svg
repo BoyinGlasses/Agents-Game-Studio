@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 340" width="1280" height="340" role="img" aria-label="Agents Game Studio v2.0 — Multi-harness closed-loop AI game studio for Godot 4, Unity 6, and Unreal Engine 5">
+  <defs>
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#0B1324"/>
+    </linearGradient>
+
+    <radialGradient id="glow-cyan" cx="18%" cy="18%" r="46%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="glow-emerald" cx="84%" cy="82%" r="44%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="glow-amber" cx="62%" cy="12%" r="32%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="emblem-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#162238"/>
+      <stop offset="100%" stop-color="#0E1729"/>
+    </linearGradient>
+
+    <linearGradient id="accent-stroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+
+    <linearGradient id="loop-line" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+
+    <linearGradient id="panel-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#111C33" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#0B1222" stop-opacity="0.96"/>
+    </linearGradient>
+
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1E293B" stroke-width="0.75" stroke-opacity="0.55"/>
+    </pattern>
+  </defs>
+
+  <!-- Base Card -->
+  <rect x="1" y="1" width="1278" height="338" rx="18" fill="url(#bg-grad)" stroke="#1E293B" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1276" height="336" rx="17" fill="url(#grid)"/>
+  <rect x="2" y="2" width="1276" height="336" rx="17" fill="url(#glow-cyan)"/>
+  <rect x="2" y="2" width="1276" height="336" rx="17" fill="url(#glow-emerald)"/>
+  <rect x="2" y="2" width="1276" height="336" rx="17" fill="url(#glow-amber)"/>
+
+  <!-- Blueprint Viewport Registration Crosshairs -->
+  <g stroke="#334155" stroke-width="1.2" opacity="0.85">
+    <path d="M 20 26 H 32 M 26 20 V 32"/>
+    <path d="M 1248 26 H 1260 M 1254 20 V 32"/>
+    <path d="M 20 314 H 32 M 26 308 V 320"/>
+    <path d="M 1248 314 H 1260 M 1254 308 V 320"/>
+  </g>
+
+  <!-- Top Left Pill Strip -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600">
+    <rect x="56" y="46" width="84" height="26" rx="13" fill="#0EA5E9" fill-opacity="0.16" stroke="#38BDF8" stroke-opacity="0.5"/>
+    <text x="98" y="63" text-anchor="middle" fill="#7DD3FC">v2.0.0</text>
+
+    <rect x="150" y="46" width="212" height="26" rx="13" fill="#1E293B" fill-opacity="0.72" stroke="#334155"/>
+    <text x="256" y="63" text-anchor="middle" fill="#CBD5E1">MULTI-HARNESS STUDIO</text>
+
+    <rect x="372" y="46" width="184" height="26" rx="13" fill="#10B981" fill-opacity="0.14" stroke="#34D399" stroke-opacity="0.45"/>
+    <text x="464" y="63" text-anchor="middle" fill="#6EE7B7">ZERO-DEP PYTHON 3.10+</text>
+  </g>
+
+  <!-- Geometric Brand Emblem -->
+  <g>
+    <rect x="56" y="96" width="68" height="68" rx="16" fill="url(#emblem-bg)" stroke="url(#accent-stroke)" stroke-width="1.6"/>
+    <!-- Isometric Hexagon Frame -->
+    <polygon points="90,108 110,119.5 110,144.5 90,156 70,144.5 70,119.5" fill="none" stroke="url(#accent-stroke)" stroke-width="2" stroke-linejoin="round"/>
+    <!-- Inner Play Triangle -->
+    <polygon points="84,121 101,132 84,143" fill="#38BDF8"/>
+    <!-- Loop Node Dots -->
+    <circle cx="90" cy="108" r="2.6" fill="#38BDF8"/>
+    <circle cx="110" cy="144.5" r="2.6" fill="#34D399"/>
+    <circle cx="70" cy="144.5" r="2.6" fill="#F59E0B"/>
+  </g>
+
+  <!-- Main Display Title -->
+  <text x="142" y="146" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="48" font-weight="800" letter-spacing="-1.2" fill="#F8FAFC">
+    Agents Game Studio
+  </text>
+
+  <!-- Concise Subtitle -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" fill="#94A3B8">
+    <text x="56" y="202">Plan, architect, build, and verify games from one canonical studio core.</text>
+    <text x="56" y="229">Compiles natively for Codex, Antigravity, OpenCode, Claude Code, and AGENTS.md.</text>
+  </g>
+
+  <!-- Bottom Engine & Scale Chips -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600">
+    <!-- Godot -->
+    <rect x="56" y="262" width="116" height="32" rx="8" fill="#0F172A" stroke="#1E293B" stroke-width="1.2"/>
+    <circle cx="74" cy="278" r="4" fill="#38BDF8"/>
+    <text x="86" y="282" fill="#E2E8F0">Godot 4.6</text>
+
+    <!-- Unity -->
+    <rect x="182" y="262" width="144" height="32" rx="8" fill="#0F172A" stroke="#1E293B" stroke-width="1.2"/>
+    <circle cx="200" cy="278" r="4" fill="#A78BFA"/>
+    <text x="212" y="282" fill="#E2E8F0">Unity 6.3 LTS</text>
+
+    <!-- Unreal -->
+    <rect x="336" y="262" width="124" height="32" rx="8" fill="#0F172A" stroke="#1E293B" stroke-width="1.2"/>
+    <circle cx="354" cy="278" r="4" fill="#F59E0B"/>
+    <text x="366" y="282" fill="#E2E8F0">Unreal 5.7</text>
+
+    <!-- Scale Counter -->
+    <rect x="470" y="262" width="276" height="32" rx="8" fill="#111C33" stroke="#243554" stroke-width="1.2"/>
+    <text x="608" y="282" text-anchor="middle" fill="#94A3B8">21 Skills · 52 Roles · 28 Gates</text>
+  </g>
+
+  <!-- Right Panel: Closed-Loop Harness Schematic -->
+  <g>
+    <rect x="820" y="34" width="404" height="272" rx="14" fill="url(#panel-bg)" stroke="#243554" stroke-width="1.4"/>
+    <line x1="820" y1="70" x2="1224" y2="70" stroke="#1E293B" stroke-width="1.2"/>
+
+    <!-- Window Dots & Header -->
+    <circle cx="842" cy="52" r="4" fill="#475569"/>
+    <circle cx="856" cy="52" r="4" fill="#475569"/>
+    <circle cx="870" cy="52" r="4" fill="#475569"/>
+    <text x="888" y="56" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="0.8" fill="#94A3B8">
+      CLOSED-LOOP HARNESS
+    </text>
+
+    <!-- Verified Status Pill -->
+    <rect x="1126" y="41" width="84" height="22" rx="11" fill="#10B981" fill-opacity="0.16" stroke="#34D399" stroke-opacity="0.5"/>
+    <circle cx="1141" cy="52" r="3.2" fill="#34D399"/>
+    <text x="1152" y="56" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#6EE7B7">VERIFIED</text>
+
+    <!-- Return Feedback Loop Rail (Left Gutter) -->
+    <path d="M 868 273 H 846 V 101 H 864" fill="none" stroke="url(#loop-line)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <polygon points="861,96 869,101 861,106" fill="#818CF8"/>
+
+    <!-- Step 1: Hooks -->
+    <rect x="870" y="84" width="336" height="34" rx="8" fill="#0F172A" stroke="#1E293B" stroke-width="1.1"/>
+    <text x="884" y="105" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#818CF8">01 HOOKS</text>
+    <text x="976" y="105" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#94A3B8">O(1) compass &amp; story_gate</text>
+
+    <!-- Connector 1->2 -->
+    <line x1="910" y1="118" x2="910" y2="127" stroke="#334155" stroke-width="1.4"/>
+
+    <!-- Step 2: Router -->
+    <rect x="870" y="127" width="336" height="34" rx="8" fill="#0F172A" stroke="#1E293B" stroke-width="1.1"/>
+    <text x="884" y="148" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#38BDF8">02 ROUTER</text>
+    <text x="976" y="148" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#94A3B8">AGENTS.md (&lt;110 lines)</text>
+
+    <!-- Connector 2->3 -->
+    <line x1="910" y1="161" x2="910" y2="170" stroke="#334155" stroke-width="1.4"/>
+
+    <!-- Step 3: Skills -->
+    <rect x="870" y="170" width="336" height="34" rx="8" fill="#0F172A" stroke="#1E293B" stroke-width="1.1"/>
+    <text x="884" y="191" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#2DD4BF">03 SKILLS</text>
+    <text x="976" y="191" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#94A3B8">21 ags-* workflow playbooks</text>
+
+    <!-- Connector 3->4 -->
+    <line x1="910" y1="204" x2="910" y2="213" stroke="#334155" stroke-width="1.4"/>
+
+    <!-- Step 4: Roles -->
+    <rect x="870" y="213" width="336" height="34" rx="8" fill="#0F172A" stroke="#1E293B" stroke-width="1.1"/>
+    <text x="884" y="234" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#F59E0B">04 ROLES</text>
+    <text x="976" y="234" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#94A3B8">read-only review + engine</text>
+
+    <!-- Connector 4->5 -->
+    <line x1="910" y1="247" x2="910" y2="256" stroke="#334155" stroke-width="1.4"/>
+
+    <!-- Step 5: Receipt -->
+    <rect x="870" y="256" width="336" height="34" rx="8" fill="#06281F" stroke="#10B981" stroke-opacity="0.55" stroke-width="1.2"/>
+    <text x="884" y="277" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="700" fill="#34D399">05 PROOF</text>
+    <text x="976" y="277" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#A7F3D0">receipt.json tree_hash</text>
+  </g>
+</svg>
