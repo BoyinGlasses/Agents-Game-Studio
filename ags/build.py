@@ -14,8 +14,8 @@ from ags import PACKAGE_NAME, __version__
 _DISPLAY_NAME = "Agents Game Studio"
 _SHORT_DESC = "Build games across Codex, Antigravity, OpenCode, and Claude Code"
 _LONG_DESC = (
-    "Multi-harness game development framework with 21 unified workflow skills, "
-    "core studio roles, engine packs, director gates, and verification hooks."
+    "Universal multi-harness game studio OS with 24 workflow skills, 12 genre cartridges, "
+    "9 engine packs, deterministic simulation lab, MCP server, director gates, and verification hooks."
 )
 _DEFAULT_PROMPT = "Initialize or advance a game project with Agents Game Studio."
 
@@ -38,7 +38,7 @@ def _expected_root_hooks() -> dict[str, Any]:
             ],
             "PreToolUse": [
                 {
-                    "matcher": "run_command|edit_file|write_file",
+                    "matcher": "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|mcp_.*apply_edits",
                     "hooks": [
                         {
                             "type": "command",
@@ -50,7 +50,7 @@ def _expected_root_hooks() -> dict[str, Any]:
             ],
             "PostToolUse": [
                 {
-                    "matcher": "edit_file|write_file",
+                    "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|mcp_.*apply_edits",
                     "hooks": [
                         {
                             "type": "command",
@@ -77,8 +77,8 @@ def _updated_root_plugin(existing: dict[str, Any]) -> dict[str, Any]:
     data["name"] = PACKAGE_NAME
     data["version"] = __version__
     data["description"] = (
-        "Agents Game Studio (AGS v2): multi-harness game development workflows, "
-        "specialist roles, engine packs, project scaffold, and validation hooks."
+        "Agents Game Studio (AGS v3): universal 9-engine, 12-genre multi-harness game studio OS, "
+        "simulation lab, MCP server, specialist roles, project scaffold, and validation hooks."
     )
     data.setdefault("author", {"name": "BoyinGlasses"})
     data["repository"] = "https://github.com/BoyinGlasses/Agents-Game-Studio"
@@ -120,7 +120,7 @@ def _updated_codex_plugin(existing: dict[str, Any]) -> dict[str, Any]:
     data["name"] = PACKAGE_NAME
     data["version"] = __version__
     data["description"] = (
-        "Agents Game Studio (AGS v2): multi-harness game development workflows and project template."
+        "Agents Game Studio (AGS v3): universal multi-harness game studio workflows and project template."
     )
     data.setdefault("author", {"name": "Donchitos / BoyinGlasses"})
     data["skills"] = "./skills/"
