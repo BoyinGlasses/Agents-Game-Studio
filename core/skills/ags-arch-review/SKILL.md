@@ -13,7 +13,7 @@ Audits GDD-to-ADR traceability, cross-ADR conflicts and dependency cycles, engin
 - **Roles**: `technical-director` (read-only conflict/engine audit), `code-reviewer` (read-only review lens), `producer` (scope/milestone tracking), `scout` (optional codebase/doc scan), `godot-specialist`, `unity-specialist`, `unreal-specialist`
 - **Outputs**: `docs/architecture/architecture-review-[date].md`, `docs/architecture/architecture-traceability.md`, `docs/architecture/requirements-traceability.md` (`rtm`), `docs/architecture/tr-registry.yaml` (append/update without renumbering), `docs/consistency-failures.md` (append `CONFLICT` entries if file exists), `docs/tech-debt-register.md` (`tech-debt` write modes), `production/session-state/active.md` (`review`), read-only reports (`scope` and `tech-debt report`)
 - **Verification**: `python .ags/cli.py preflight ags-arch-review [target]`, `python .ags/cli.py check receipts ...`, `python .ags/cli.py check adr-graph`, engine specialist consultation, and code-root/baseline denominator checks
-- **Next Skill**: `ags-architect` (missing/Proposed ADRs or manifest), `ags-plan` (re-planning or scheduling debt), `ags-qa` (`setup`), `ags-art-ux` (`ux-design`), or `ags-gate` (when pre-gate items pass)
+- **Next Skill**: `ags-architect` (missing/Proposed ADRs or manifest), `ags-plan` (re-planning or scheduling debt), `ags-qa` (`test-setup`), `ags-art-ux` (`ux-design`), or `ags-gate` (when pre-gate items pass)
 
 ## Preflight
 
