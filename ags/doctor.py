@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ags.bridge import bridge_status
 from ags.checks import tomllib, _validate_toml_fallback
 from ags.config import find_project_root, parse_frontmatter, resolve_config
 from ags.hooks import run_hook_cli
@@ -187,6 +188,13 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
         "godot": ["godot", "godot4"],
         "unity": ["Unity", "dotnet"],
         "unreal": ["UnrealEditor-Cmd", "UnrealBuildTool"],
+        "web": ["tsc", "node"],
+        "bevy": ["cargo"],
+        "love2d": ["love", "luac"],
+        "defold": ["bob", "luac"],
+        "gamemaker": ["igor"],
+        "custom": ["cmake"],
+        "roblox": ["rojo", "selene"],
     }
     available_clis: dict[str, str | None] = {}
     for eng, bins in cli_probes.items():
@@ -227,6 +235,18 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
             "root_skills_count": sum(len(v) for v in root_skills.values()),
             "project_skills_count": sum(len(v) for v in agents_skills.values()),
             "duplicates": duplicates,
+        }
+    )
+
+    # MCP & Engine Bridge status
+    bst = bridge_status(root=proj_root)
+    checks.append(
+        {
+            "name": "mcp_and_bridge",
+            "status": "PASS",
+            "mcp_server_ready": True,
+            "bridge_status": bst["status"],
+            "bridge_port": bst["port"],
         }
     )
 

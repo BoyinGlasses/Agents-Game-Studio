@@ -8,21 +8,30 @@ import sys
 from pathlib import Path
 
 from ags import PACKAGE_NAME, __version__
+from ags.adapters import ENGINE_CHOICES
+from ags.bridge import bridge_install, bridge_probe, bridge_status
 from ags.checks import (
     CheckResult,
     adr_dep_graph,
     artifact_check,
+    assets_check,
+    compliance_check,
     gdd_structure_check,
+    l10n_check,
+    lfs_check,
     migrate_v1_config,
+    migrate_v2_check,
     project_coherence,
     review_receipts,
     review_scope,
     rotate_session_state,
+    save_compat_check,
     verify_project,
 )
 from ags.config import find_project_root, preflight
 from ags.doctor import format_doctor_report, run_doctor
 from ags.hooks import HARNESSES, run_hook_cli
+from ags.sim import SIM_ENGINES, format_sim_markdown, load_sim_spec, run_simulation
 
 
 def _ensure_utf8_stdio() -> None:
@@ -50,36 +59,43 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     # init
-    p_init = sub.add_parser("init", help="Initialize a new AGS v2 game project from core/.")
+    p_init = sub.add_parser("init", help="Initialize a new AGS v3 game project from core/.")
     p_init.add_argument("target", nargs="?", default=".", help="Target game project directory (default: .)")
-    p_init.add_argument("--engine", default="none", choices=["godot", "unity", "unreal", "none"], help="Target game engine pack.")
+    p_init.add_argument("--engine", default="none", choices=list(ENGINE_CHOICES), help="Target game engine pack.")
     p_init.add_argument(
         "--harness",
         action="append",
         default=None,
         help="Comma-separated harnesses: codex,antigravity,opencode,claude,universal,all",
     )
+    p_init.add_argument("--genre", action="append", default=None, help="Comma-separated genre slugs or aliases.")
     p_init.add_argument("--rigor", default=None, choices=["minimal", "standard", "full", "jam", "indie", "studio"])
     p_init.add_argument("--name", default=None, help="Game project name.")
+    p_init.add_argument("--lfs", action="store_true", help="Enable Git LFS filter=lfs rules in .gitattributes.")
+    p_init.add_argument("--mcp", action="store_true", help="Register ags-studio MCP server in harness configs.")
     p_init.add_argument("--core", default=None, help="Explicit path to AGS core/ directory.")
     p_init.add_argument("--force", action="store_true", help="Allow initializing into a non-empty directory.")
 
     # sync
-    p_sync = sub.add_parser("sync", help="Sync existing game project with core/ and rebuild .ags/cli.py.")
+    p_sync = sub.add_parser("sync", help="Sync existing game project with core/ non-destructively and rebuild .ags/cli.py.")
     p_sync.add_argument("target", nargs="?", default=".", help="Target game project directory (default: .)")
-    p_sync.add_argument("--engine", default=None, choices=["godot", "unity", "unreal", "none"])
+    p_sync.add_argument("--engine", default=None, choices=list(ENGINE_CHOICES))
+    p_sync.add_argument("--genre", action="append", default=None, help="Update mounted genre cartridges.")
     p_sync.add_argument("--harness", action="append", default=None, help="Harnesses to regenerate.")
+    p_sync.add_argument("--mcp", action="store_true", help="Register ags-studio MCP server in harness configs.")
+    p_sync.add_argument("--force", action="store_true", help="Overwrite locally modified framework-managed files.")
     p_sync.add_argument("--core", default=None, help="Explicit path to AGS core/ directory.")
 
     # doctor
-    p_doc = sub.add_parser("doctor", help="Run health checks on harnesses, hooks, engine CLIs, and skills.")
+    p_doc = sub.add_parser("doctor", help="Run health checks on harnesses, hooks, engine CLIs, MCP, and skills.")
     p_doc.add_argument("target", nargs="?", default=None, help="Project directory (default: auto-detect).")
     p_doc.add_argument("--json", action="store_true", help="Emit JSON output.")
 
     # verify
-    p_ver = sub.add_parser("verify", help="Run universal & engine-aware static checks and write .ags/state/receipt.json.")
+    p_ver = sub.add_parser("verify", help="Run universal & engine-aware checks and write two-tier .ags/state/receipt.json.")
     p_ver.add_argument("target", nargs="?", default=None, help="Project directory (default: auto-detect).")
-    p_ver.add_argument("--engine", default=None, choices=["godot", "unity", "unreal", "none"])
+    p_ver.add_argument("--engine", default=None, choices=list(ENGINE_CHOICES))
+    p_ver.add_argument("--fast", action="store_true", help="Skip commands.test and compiler CLI checks (STATIC_ONLY).")
     p_ver.add_argument("--no-receipt", action="store_true", help="Run checks without writing .ags/state/receipt.json.")
     p_ver.add_argument("--json", action="store_true", help="Emit full JSON receipt to stdout.")
 
@@ -122,6 +138,48 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mig.add_argument("--finalize", action="store_true", help="Delete legacy .txt mirrors after verifying preservation.")
     p_mig.add_argument("project_root", nargs="?", default=None, help="Optional project root directory.")
 
+    p_mig2 = chk_sub.add_parser("migrate-v2", help="Upgrade project.yaml from schema_version: 1 to schema_version: 2.")
+    p_mig2.add_argument("--dry-run", action="store_true", help="Preview migration without writing.")
+    p_mig2.add_argument("project_root", nargs="?", default=None, help="Optional project root directory.")
+
+    p_lfs = chk_sub.add_parser("lfs", help="Check large/binary files against Git LFS rules in .gitattributes.")
+    p_lfs.add_argument("project_root", nargs="?", default=None)
+
+    p_sav = chk_sub.add_parser("save-compat", help="Verify monotonic save_version migrators and golden fixtures.")
+    p_sav.add_argument("project_root", nargs="?", default=None)
+
+    p_l10n = chk_sub.add_parser("l10n", help="Check hardcoded UI strings, locale key parity, placeholders, and freeze.")
+    p_l10n.add_argument("project_root", nargs="?", default=None)
+
+    p_ast = chk_sub.add_parser("assets", help="Validate studio asset naming and AI provenance manifest.")
+    p_ast.add_argument("project_root", nargs="?", default=None)
+
+    p_cmp = chk_sub.add_parser("compliance", help="Scan GDDs, config, and manifests for rating/privacy/AI triggers.")
+    p_cmp.add_argument("project_root", nargs="?", default=None)
+
+    # simulate
+    p_sim = sub.add_parser("simulate", help="Run deterministic pure-stdlib simulation engines and write sim-receipt.json.")
+    p_sim.add_argument("sim_engine", choices=list(SIM_ENGINES), help="Simulation engine name.")
+    p_sim.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed (default: 42).")
+    p_sim.add_argument("--input", dest="input_file", default=None, help="JSON or YAML simulation spec file.")
+    p_sim.add_argument("--params", default=None, help="Inline JSON overrides.")
+    p_sim.add_argument("--no-receipt", action="store_true", help="Skip writing .ags/state/sim-receipt.json.")
+    p_sim.add_argument("--json", action="store_true", help="Emit JSON output to stdout.")
+    p_sim.add_argument("--root", default=None, help="Optional project root directory.")
+
+    # mcp
+    p_mcp = sub.add_parser("mcp", help="Run pure-stdlib JSON-RPC 2.0 stdio MCP server.")
+    p_mcp.add_argument("--root", default=None, help="Optional project root override.")
+
+    # bridge
+    p_brg = sub.add_parser("bridge", help="Manage or probe the opt-in live Engine Bridge.")
+    p_brg.add_argument("bridge_cmd", choices=["status", "probe", "install"], help="Bridge action.")
+    p_brg.add_argument("--action", default="metrics", choices=["metrics", "scene_tree", "screenshot"])
+    p_brg.add_argument("--engine", default=None, choices=list(ENGINE_CHOICES))
+    p_brg.add_argument("--force", action="store_true", help="Overwrite existing bridge plugin scripts on install.")
+    p_brg.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_brg.add_argument("--root", default=None, help="Optional project root directory.")
+
     # hook
     p_hook = sub.add_parser("hook", help="Execute a unified AGS lifecycle hook for a specific harness.")
     p_hook.add_argument("--harness", required=True, choices=list(HARNESSES), help="Harness schema adapter.")
@@ -155,6 +213,9 @@ def main(argv: list[str] | None = None) -> int:
                 harnesses=args.harness,
                 rigor=args.rigor,
                 name=args.name,
+                genres=args.genre,
+                lfs=args.lfs,
+                enable_mcp=args.mcp,
                 core_dir=args.core,
                 force=args.force,
             )
@@ -172,6 +233,9 @@ def main(argv: list[str] | None = None) -> int:
                 target=args.target,
                 engine=args.engine,
                 harnesses=args.harness,
+                genres=args.genre,
+                enable_mcp=args.mcp,
+                force=args.force,
                 core_dir=args.core,
             )
         except (ValueError, FileNotFoundError) as exc:
@@ -195,13 +259,14 @@ def main(argv: list[str] | None = None) -> int:
             root=root,
             engine_override=args.engine,
             write_receipt=not args.no_receipt,
+            fast=args.fast,
         )
         if args.json:
             sys.stdout.write(json.dumps(receipt, indent=2) + "\n")
         else:
             sys.stdout.write(
                 f"AGS Verify [{receipt['engine']}] verdict={receipt['verdict']} "
-                f"tree_hash={receipt['tree_hash'][:12]}\n"
+                f"tier={receipt['verification_tier']} tree_hash={receipt['tree_hash'][:12]}\n"
             )
             for chk in receipt["checks"]:
                 sys.stdout.write(f"  [{chk['status']}] {chk['name']}\n")
@@ -242,6 +307,59 @@ def main(argv: list[str] | None = None) -> int:
             return _emit_check_result(
                 migrate_v1_config(dry_run=args.dry_run, finalize=args.finalize, root=root)
             )
+        if ccmd == "migrate-v2":
+            root = Path(args.project_root) if args.project_root else None
+            return _emit_check_result(migrate_v2_check(dry_run=args.dry_run, root=root))
+        if ccmd == "lfs":
+            return _emit_check_result(lfs_check(root=Path(args.project_root) if args.project_root else None))
+        if ccmd == "save-compat":
+            return _emit_check_result(save_compat_check(root=Path(args.project_root) if args.project_root else None))
+        if ccmd == "l10n":
+            return _emit_check_result(l10n_check(root=Path(args.project_root) if args.project_root else None))
+        if ccmd == "assets":
+            return _emit_check_result(assets_check(root=Path(args.project_root) if args.project_root else None))
+        if ccmd == "compliance":
+            return _emit_check_result(compliance_check(root=Path(args.project_root) if args.project_root else None))
+
+    if cmd == "simulate":
+        try:
+            spec = load_sim_spec(args.input_file, args.params)
+            root = Path(args.root) if args.root else None
+            rec = run_simulation(
+                args.sim_engine,
+                spec=spec,
+                seed=args.seed,
+                root=root,
+                write_receipt=not args.no_receipt,
+            )
+        except (ValueError, FileNotFoundError) as exc:
+            sys.stderr.write(f"ags simulate error: {exc}\n")
+            return 2
+        if args.json:
+            sys.stdout.write(json.dumps(rec, indent=2) + "\n")
+        else:
+            sys.stdout.write(format_sim_markdown(rec))
+        return 1 if rec["verdict"] == "FAIL" else 0
+
+    if cmd == "mcp":
+        from ags.mcp import serve_mcp_stdio
+
+        return serve_mcp_stdio(Path(args.root) if args.root else None)
+
+    if cmd == "bridge":
+        root = Path(args.root) if args.root else None
+        if args.bridge_cmd == "status":
+            res = bridge_status(root=root, engine_override=args.engine)
+            sys.stdout.write(json.dumps(res, indent=2) + "\n")
+            return 0
+        if args.bridge_cmd == "probe":
+            res = bridge_probe(action=args.action, root=root, engine_override=args.engine)
+            sys.stdout.write(json.dumps(res, indent=2) + "\n")
+            return 0 if res.get("ok") else 1
+        if args.bridge_cmd == "install":
+            res = bridge_install(root=root, engine_override=args.engine, force=args.force)
+            sys.stdout.write(json.dumps(res, indent=2) + "\n")
+            return 0 if res.get("ok") else 1
 
     if cmd == "hook":
         root = find_project_root(args.root) if args.root else None

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -9,9 +11,9 @@ from ags.adapters import ENGINE_CHOICES, HARNESS_CHOICES
 from ags.adapters.antigravity import apply_antigravity
 from ags.adapters.claude import apply_claude
 from ags.adapters.codex import apply_codex
-from ags.adapters.common import assemble_common
+from ags.adapters.common import assemble_common, bundle_standalone_cli, load_roles_from_mounted
 from ags.adapters.opencode import apply_opencode
-from ags.config import get_yaml_key, load_yaml
+from ags.config import GENRE_CHOICES, get_yaml_key, load_yaml, normalize_genre, resolve_genres
 from ags.doctor import _detect_enabled_harnesses
 
 _ADAPTERS = {
@@ -81,21 +83,46 @@ def parse_harnesses(raw: str | list[str] | tuple[str, ...] | None) -> list[str]:
     return seen
 
 
+def parse_genres(raw: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    """Normalize `--genre` comma-separated values into canonical slugs."""
+    if raw is None:
+        return []
+    items = [raw] if isinstance(raw, str) else list(raw)
+    out: list[str] = []
+    for item in items:
+        for part in str(item).split(","):
+            p = part.strip()
+            if not p:
+                continue
+            norm = normalize_genre(p)
+            if not norm:
+                raise ValueError(
+                    f"Unknown genre '{p}'. Expected one of: {', '.join(GENRE_CHOICES)}"
+                )
+            if norm not in out:
+                out.append(norm)
+    return out
+
+
 def run_init(
     target: Path | str,
     engine: str = "none",
     harnesses: str | list[str] | tuple[str, ...] | None = "universal",
     rigor: str | None = None,
     name: str | None = None,
+    genres: str | list[str] | tuple[str, ...] | None = None,
+    lfs: bool = False,
+    enable_mcp: bool = False,
     core_dir: Path | str | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Assemble a new AGS v2 game project into `target`."""
+    """Assemble a new AGS v3 game project into `target`."""
     eng = engine.strip().lower()
     if eng not in ENGINE_CHOICES:
         raise ValueError(f"Unknown engine '{engine}'. Expected: {', '.join(ENGINE_CHOICES)}")
 
     selected_harnesses = parse_harnesses(harnesses)
+    selected_genres = parse_genres(genres)
     core_path = find_core_dir(core_dir)
     target_path = Path(target).resolve()
 
@@ -115,7 +142,10 @@ def run_init(
         engine=eng,
         rigor=rigor,
         project_name=name,
+        genres=selected_genres,
+        lfs=lfs,
         sync_only=False,
+        force=force,
     )
 
     written: list[str] = []
@@ -123,12 +153,13 @@ def run_init(
         if h == "universal":
             continue
         adapter_fn = _ADAPTERS[h]
-        for wpath in adapter_fn(target_path, roles):
+        for wpath in adapter_fn(target_path, roles, enable_mcp=enable_mcp):
             written.append(str(wpath.relative_to(target_path)).replace("\\", "/"))
 
     return {
         "target": str(target_path).replace("\\", "/"),
         "engine": eng,
+        "genres": selected_genres,
         "harnesses": selected_harnesses,
         "roles_count": len(roles),
         "harness_files_written": len(written),
@@ -139,20 +170,29 @@ def run_sync(
     target: Path | str = ".",
     engine: str | None = None,
     harnesses: str | list[str] | tuple[str, ...] | None = None,
+    genres: str | list[str] | tuple[str, ...] | None = None,
+    enable_mcp: bool = False,
+    force: bool = False,
     core_dir: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Sync an existing game project's `.ags/`, `.agents/skills/`, and harness adapters."""
+    """Sync an existing game project's `.ags/`, `.agents/skills/`, genres, and harness adapters."""
     target_path = Path(target).resolve()
-    core_path = find_core_dir(core_dir)
+    py_data = load_yaml(target_path / "project.yaml").data if (target_path / "project.yaml").is_file() else {}
 
     if engine:
         eng = engine.strip().lower()
     else:
-        py_data = load_yaml(target_path / "project.yaml").data
         ename = (get_yaml_key(py_data, "engine.name") or "none").lower()
         eng = "unreal" if ename.startswith("unreal") else ename
     if eng not in ENGINE_CHOICES:
         raise ValueError(f"Unknown engine '{eng}'. Expected: {', '.join(ENGINE_CHOICES)}")
+
+    if genres is not None:
+        selected_genres = parse_genres(genres)
+    else:
+        selected_genres, _ = resolve_genres(py_data)
+
+    mcp_active = enable_mcp or (get_yaml_key(py_data, "mcp.enabled") == "true")
 
     if harnesses is not None:
         selected_harnesses = parse_harnesses(harnesses)
@@ -160,25 +200,62 @@ def run_sync(
         detected = _detect_enabled_harnesses(target_path)
         selected_harnesses = detected or ["universal"]
 
-    roles = assemble_common(
-        core_path,
-        target_path,
-        engine=eng,
-        sync_only=True,
-    )
+    preserved: list[str] = []
+    try:
+        core_path: Path | None = find_core_dir(core_dir)
+    except FileNotFoundError:
+        if core_dir is not None:
+            raise
+        core_path = None
+
+    if core_path is not None:
+        roles = assemble_common(
+            core_path,
+            target_path,
+            engine=eng,
+            genres=selected_genres,
+            sync_only=True,
+            force=force,
+            preserved_out=preserved,
+        )
+    else:
+        # Offline fallback: verify already-mounted cartridges satisfy engine + genres
+        manifest_path = target_path / ".ags" / "manifest.json"
+        manifest = {}
+        if manifest_path.is_file():
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+            except ValueError:
+                manifest = {}
+        mounted_eng = str(manifest.get("engine") or eng)
+        missing_genres = [
+            g for g in selected_genres if not (target_path / ".ags" / "genres" / f"{g}.md").is_file()
+        ]
+        if (engine and eng != mounted_eng) or missing_genres or not (target_path / ".ags" / "roles").is_dir():
+            raise FileNotFoundError(
+                "Offline sync requires unmounted engine/genre cartridges from `core/`. "
+                "Pass `--core <path-to-ags/core>` to mount new packs."
+            )
+        bundle_standalone_cli(target_path / ".ags" / "cli.py")
+        roles = load_roles_from_mounted(target_path)
+
+    for rel_p in preserved:
+        sys.stderr.write(f"[PRESERVED LOCAL EDIT] {rel_p} (pass --force to overwrite)\n")
 
     written: list[str] = []
     for h in selected_harnesses:
         if h == "universal":
             continue
         adapter_fn = _ADAPTERS[h]
-        for wpath in adapter_fn(target_path, roles):
+        for wpath in adapter_fn(target_path, roles, enable_mcp=mcp_active):
             written.append(str(wpath.relative_to(target_path)).replace("\\", "/"))
 
     return {
         "target": str(target_path).replace("\\", "/"),
         "engine": eng,
+        "genres": selected_genres,
         "harnesses": selected_harnesses,
         "roles_count": len(roles),
         "harness_files_written": len(written),
+        "preserved_local_edits": preserved,
     }
