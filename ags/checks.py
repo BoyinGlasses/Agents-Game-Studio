@@ -19,7 +19,30 @@ from ags.config import (
     find_project_root,
     get_yaml_key,
     load_yaml,
+    parse_frontmatter,
     parse_yaml_with_diagnostics,
+    resolve_config,
+)
+from ags.studio_checks import (
+    migrate_v2_config as _migrate_v2_impl,
+    run_check_assets,
+    run_check_compliance,
+    run_check_l10n,
+    run_check_lfs,
+    run_check_save_compat,
+)
+from ags.validators import (
+    detect_engine as _detect_engine,
+    validate_bevy,
+    validate_custom,
+    validate_gamemaker,
+    validate_godot,
+    validate_love2d_defold,
+    validate_single_engine_file,
+    validate_ugc,
+    validate_unity,
+    validate_unreal,
+    validate_web,
 )
 
 try:
@@ -270,11 +293,43 @@ def adr_dep_graph(adr_dir: Path | str | None = None, root: Path | None = None) -
 # 2. gdd-structure-check
 # ---------------------------------------------------------------------------
 
-def _check_single_gdd(fpath: Path) -> list[str]:
+_GDD_PLACEHOLDER_RE = re.compile(r"\[To be designed\]|\bTODO\b|\bTBD\b", re.I)
+
+
+def _load_genre_gdd_extensions(proj_root: Path, genres: list[str]) -> dict[str, list[str]]:
+    """Map `system_type` -> required genre section titles from mounted `.ags/genres/` (or `core/genres/`)."""
+    ext_map: dict[str, list[str]] = {}
+    if not genres:
+        return ext_map
+    search_dirs = [proj_root / ".ags" / "genres"]
+    repo_genres = Path(__file__).resolve().parents[1] / "core" / "genres"
+    if repo_genres.is_dir():
+        search_dirs.append(repo_genres)
+
+    for slug in genres:
+        gpath = next((d / f"{slug}.md" for d in search_dirs if (d / f"{slug}.md").is_file()), None)
+        if gpath is None:
+            continue
+        meta, _ = parse_frontmatter(gpath.read_text(encoding="utf-8-sig", errors="replace"))
+        gext = meta.get("gdd_extensions")
+        if isinstance(gext, dict):
+            for stype, headings in gext.items():
+                key = str(stype).strip().lower()
+                if isinstance(headings, list):
+                    bucket = ext_map.setdefault(key, [])
+                    for h in headings:
+                        hs = str(h).strip()
+                        if hs and hs not in bucket:
+                            bucket.append(hs)
+    return ext_map
+
+
+def _check_single_gdd(fpath: Path, genre_exts: dict[str, list[str]] | None = None) -> list[str]:
     try:
         content = fpath.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         content = ""
+    meta, body = parse_frontmatter(content)
     present: list[str] = []
     absent: list[str] = []
     for label, pattern in _GDD_SECTIONS:
@@ -285,18 +340,39 @@ def _check_single_gdd(fpath: Path) -> list[str]:
     lines = [f"{fpath.name} PRESENT: {','.join(present)}"]
     if absent:
         lines.append(f"{fpath.name} ABSENT:  {','.join(absent)}")
+
+    stype = str(meta.get("system_type") or "").strip().lower()
+    if stype and genre_exts and stype in genre_exts:
+        g_pres: list[str] = []
+        g_abs: list[str] = []
+        for req_h in genre_exts[stype]:
+            pat = re.compile(rf"^##+\s+(?:[0-9]+[.)]?\s*)?{re.escape(req_h)}\b", re.I | re.M)
+            if pat.search(body):
+                g_pres.append(req_h)
+            else:
+                g_abs.append(req_h)
+        if g_pres:
+            lines.append(f"{fpath.name} GENRE_EXT_PRESENT ({stype}): {','.join(g_pres)}")
+        if g_abs:
+            lines.append(f"{fpath.name} GENRE_EXT_ABSENT ({stype}):  {','.join(g_abs)}")
+
+    if _GDD_PLACEHOLDER_RE.search(body):
+        lines.append(f"{fpath.name} PLACEHOLDER: contains [To be designed] / TODO / TBD markers")
     return lines
 
 
 def gdd_structure_check(target: Path | str | None = None, root: Path | None = None) -> CheckResult:
-    """Report which canonical GDD sections are present or absent per system GDD."""
+    """Report canonical GDD sections, system_type-scoped genre extensions, and placeholders."""
     proj_root = find_project_root(root)
+    cfg = resolve_config(proj_root)
+    genre_exts = _load_genre_gdd_extensions(proj_root, list(cfg.get("genres") or []))
+
     if target is not None:
         tpath = Path(target)
         if not tpath.is_absolute():
             tpath = proj_root / tpath
         if tpath.is_file():
-            return CheckResult(0, "\n".join(_check_single_gdd(tpath)) + "\n")
+            return CheckResult(0, "\n".join(_check_single_gdd(tpath, genre_exts)) + "\n")
         if not tpath.is_dir():
             return CheckResult(1, "", f"Not found: {target}\n")
         gdd_dir = tpath
@@ -315,7 +391,7 @@ def gdd_structure_check(target: Path | str | None = None, root: Path | None = No
 
     lines: list[str] = []
     for fpath in files:
-        lines.extend(_check_single_gdd(fpath))
+        lines.extend(_check_single_gdd(fpath, genre_exts))
     return CheckResult(0, "\n".join(lines) + "\n")
 
 
@@ -1749,301 +1825,34 @@ def _validate_universal_syntax(proj_root: Path) -> tuple[list[str], int]:
     return errors, checked
 
 
-def _detect_engine(proj_root: Path, engine_override: str | None = None) -> str:
-    if engine_override:
-        return engine_override.lower()
-    py_path = proj_root / "project.yaml"
-    if py_path.is_file():
-        ename = get_yaml_key(load_yaml(py_path).data, "engine.name")
-        if ename:
-            low = ename.lower()
-            if low.startswith("unreal"):
-                return "unreal"
-            return low
-    if (proj_root / "project.godot").is_file():
-        return "godot"
-    if (proj_root / "Assets").is_dir() and (
-        (proj_root / "ProjectSettings").is_dir() or any(proj_root.glob("*.csproj")) or any(proj_root.glob("*.sln"))
-    ):
-        return "unity"
-    if any(proj_root.glob("*.uproject")) or (proj_root / "Source").is_dir():
-        return "unreal"
-    return "none"
+def lfs_check(root: Path | None = None) -> CheckResult:
+    rc, out = run_check_lfs(root=root)
+    return CheckResult(rc, out)
 
 
-_GODOT3_LEGACY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("legacy Godot 3 yield()", re.compile(r"\byield\s*\(")),
-    ("legacy Godot 3 export var (use @export)", re.compile(r"^\s*export\s*(?:\([^)]*\))?\s*var\b")),
-    ("legacy Godot 3 onready var (use @onready)", re.compile(r"^\s*onready\s+var\b")),
-    ("legacy Godot 3 .instance() (use .instantiate())", re.compile(r"\.instance\s*\(")),
-    ("legacy Godot 3 3-arg string connect()", re.compile(r"(?:\.|\b)connect\s*\(\s*[\"'][^\"']+[\"']\s*,[^,]+,")),
-)
-_GODOT_EXT_RESOURCE_RE = re.compile(r'\[ext_resource\b[^\]]*\bpath\s*=\s*"res://([^"]+)"')
-_UNREAL_UMACRO_RE = re.compile(r"\bU(?:CLASS|STRUCT|INTERFACE)\s*\(")
-_CPP_INCLUDE_RE = re.compile(r'^\s*#\s*include\s+[<"]([^">]+)[">]')
+def save_compat_check(root: Path | None = None) -> CheckResult:
+    rc, out = run_check_save_compat(root=root)
+    return CheckResult(rc, out)
 
 
-def _scan_gdscript_legacy(rel: str, text: str, prefix: str = "") -> list[str]:
-    errs: list[str] = []
-    for lineno, line in enumerate(text.splitlines(), 1):
-        code = line.split("#", 1)[0]
-        if not code.strip():
-            continue
-        for msg, pat in _GODOT3_LEGACY_PATTERNS:
-            if pat.search(code):
-                errs.append(f"{prefix}{rel}:{lineno}: {msg}")
-    return errs
+def l10n_check(root: Path | None = None) -> CheckResult:
+    rc, out = run_check_l10n(root=root)
+    return CheckResult(rc, out)
 
 
-def _scan_godot_ext_resources(rel: str, text: str, godot_root: Path, prefix: str = "") -> list[str]:
-    errs: list[str] = []
-    for lineno, line in enumerate(text.splitlines(), 1):
-        for m in _GODOT_EXT_RESOURCE_RE.finditer(line):
-            res_rel = m.group(1)
-            if not (godot_root / res_rel).exists():
-                errs.append(f"{prefix}{rel}:{lineno}: broken ext_resource path res://{res_rel}")
-    return errs
+def assets_check(root: Path | None = None) -> CheckResult:
+    rc, out = run_check_assets(root=root)
+    return CheckResult(rc, out)
 
 
-def _scan_unreal_header(rel: str, text: str, prefix: str = "") -> tuple[bool, list[str]]:
-    """Return `(has_umacro, errors)` for an Unreal C++ header."""
-    if not _UNREAL_UMACRO_RE.search(text):
-        return False, []
-    includes: list[tuple[int, str]] = []
-    in_block = False
-    for lineno, raw in enumerate(text.splitlines(), 1):
-        line = raw
-        if in_block:
-            if "*/" in line:
-                line = line.split("*/", 1)[1]
-                in_block = False
-            else:
-                continue
-        while "/*" in line:
-            before, after = line.split("/*", 1)
-            if "*/" in after:
-                line = before + " " + after.split("*/", 1)[1]
-            else:
-                line = before
-                in_block = True
-                break
-        m = _CPP_INCLUDE_RE.match(line.split("//", 1)[0])
-        if m:
-            includes.append((lineno, m.group(1)))
-
-    gen_indices = [idx for idx, (_, inc) in enumerate(includes) if inc.endswith(".generated.h")]
-    if not gen_indices:
-        return True, [f"{prefix}{rel}: UCLASS/USTRUCT header is missing .generated.h #include"]
-    if gen_indices[-1] != len(includes) - 1:
-        last_line, last_inc = includes[-1]
-        return True, [
-            f"{prefix}{rel}:{last_line}: .generated.h must be the last #include (found '{last_inc}' after it)"
-        ]
-    return True, []
+def compliance_check(root: Path | None = None) -> CheckResult:
+    rc, out = run_check_compliance(root=root)
+    return CheckResult(rc, out)
 
 
-def _validate_godot(proj_root: Path) -> list[dict[str, Any]]:
-    checks: list[dict[str, Any]] = []
-    gd_errors: list[str] = []
-    res_errors: list[str] = []
-
-    godot_files = list(_walk_project_files(proj_root))
-    godot_root = proj_root
-    for fpath in godot_files:
-        if fpath.name == "project.godot":
-            godot_root = fpath.parent
-            break
-
-    gd_count = 0
-    scene_count = 0
-
-    for fpath in godot_files:
-        rel = _norm_path(fpath.relative_to(proj_root))
-        ext = fpath.suffix.lower()
-        if ext == ".gd":
-            gd_count += 1
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            gd_errors.extend(_scan_gdscript_legacy(rel, text))
-        elif ext in (".tscn", ".tres"):
-            scene_count += 1
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            res_errors.extend(_scan_godot_ext_resources(rel, text, godot_root))
-
-    checks.append(
-        {
-            "name": "godot_gdscript_syntax",
-            "status": "FAIL" if gd_errors else "PASS",
-            "files_checked": gd_count,
-            "errors": gd_errors,
-        }
-    )
-    checks.append(
-        {
-            "name": "godot_ext_resource_paths",
-            "status": "FAIL" if res_errors else "PASS",
-            "files_checked": scene_count,
-            "errors": res_errors,
-        }
-    )
-
-    godot_bin = shutil.which("godot") or shutil.which("godot4")
-    if godot_bin:
-        try:
-            proc = subprocess.run(
-                [godot_bin, "--headless", "--path", str(godot_root), "--check-only", "--quit"],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-            cli_err = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
-            checks.append(
-                {
-                    "name": "godot_headless_check",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": cli_err,
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "godot_headless_check", "status": "FAIL", "errors": [str(exc)]})
-    else:
-        checks.append({"name": "godot_headless_check", "status": "SKIPPED", "reason": "godot not in PATH"})
-
-    return checks
-
-
-def _validate_unity(proj_root: Path) -> list[dict[str, Any]]:
-    checks: list[dict[str, Any]] = []
-    meta_errors: list[str] = []
-    meta_warnings: list[str] = []
-    update_warnings: list[str] = []
-
-    assets_dir = proj_root / "Assets"
-    if assets_dir.is_dir():
-        for dirpath, dirnames, filenames in os.walk(assets_dir):
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and not d.endswith("~"))
-            cur = Path(dirpath)
-            for d in dirnames:
-                dpath = cur / d
-                if not (cur / f"{d}.meta").is_file():
-                    meta_warnings.append(
-                        f"missing .meta for directory {_norm_path(dpath.relative_to(proj_root))} "
-                        "(open Unity Editor to generate GUID before committing)"
-                    )
-            for fname in sorted(filenames):
-                if fname.startswith(".") or fname.endswith("~"):
-                    continue
-                fpath = cur / fname
-                rel = _norm_path(fpath.relative_to(proj_root))
-                if fname.endswith(".meta"):
-                    target = fpath.with_name(fname[:-5])
-                    if not target.exists():
-                        meta_errors.append(f"orphaned .meta file {rel}")
-                else:
-                    if not (cur / f"{fname}.meta").is_file():
-                        meta_warnings.append(
-                            f"missing .meta for file {rel} (open Unity Editor to generate GUID before committing)"
-                        )
-
-    update_sig_re = re.compile(r"\bvoid\s+(?:Update|FixedUpdate|LateUpdate)\s*\([^)]*\)")
-    hot_call_re = re.compile(
-        r"\b(?:FindObjects?OfType|FindFirstObjectByType|FindAnyObjectByType|GetComponents?(?:InChildren|InParent)?)\s*[<(]"
-    )
-
-    cs_files = [p for p in _walk_project_files(proj_root) if p.suffix.lower() == ".cs"]
-    for cspath in cs_files:
-        rel = _norm_path(cspath.relative_to(proj_root))
-        lines = cspath.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-        in_update = False
-        pending_update = False
-        depth = 0
-        for lineno, raw in enumerate(lines, 1):
-            code = raw.split("//", 1)[0]
-            if not in_update:
-                if update_sig_re.search(code):
-                    pending_update = True
-                if pending_update and "{" in code:
-                    in_update = True
-                    pending_update = False
-                    depth = code.count("{") - code.count("}")
-                    if hot_call_re.search(code):
-                        update_warnings.append(f"{rel}:{lineno}: FindObjectOfType/GetComponent inside Update()")
-                    if depth <= 0:
-                        in_update = False
-            else:
-                if hot_call_re.search(code):
-                    update_warnings.append(f"{rel}:{lineno}: FindObjectOfType/GetComponent inside Update()")
-                depth += code.count("{") - code.count("}")
-                if depth <= 0:
-                    in_update = False
-
-    checks.append(
-        {
-            "name": "unity_meta_pairs",
-            "status": "FAIL" if meta_errors else ("WARN" if meta_warnings else "PASS"),
-            "errors": meta_errors,
-            "warnings": meta_warnings,
-        }
-    )
-    checks.append(
-        {
-            "name": "unity_update_antipatterns",
-            "status": "WARN" if update_warnings else "PASS",
-            "files_checked": len(cs_files),
-            "warnings": update_warnings,
-        }
-    )
-
-    csproj_files = sorted(proj_root.glob("*.csproj")) + sorted(proj_root.glob("*.sln"))
-    dotnet_bin = shutil.which("dotnet")
-    if csproj_files and dotnet_bin:
-        try:
-            proc = subprocess.run(
-                [dotnet_bin, "build", "--nologo"],
-                cwd=str(proj_root),
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-            )
-            cli_err = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
-            checks.append(
-                {
-                    "name": "unity_dotnet_build",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": cli_err,
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "unity_dotnet_build", "status": "FAIL", "errors": [str(exc)]})
-    else:
-        checks.append({"name": "unity_dotnet_build", "status": "SKIPPED", "reason": "no .csproj/.sln or dotnet in PATH"})
-
-    return checks
-
-
-def _validate_unreal(proj_root: Path) -> list[dict[str, Any]]:
-    errors: list[str] = []
-    checked = 0
-
-    for fpath in _walk_project_files(proj_root):
-        if fpath.suffix.lower() not in (".h", ".hpp"):
-            continue
-        text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-        rel = _norm_path(fpath.relative_to(proj_root))
-        has_macro, hdr_errs = _scan_unreal_header(rel, text)
-        if has_macro:
-            checked += 1
-            errors.extend(hdr_errs)
-
-    return [
-        {
-            "name": "unreal_generated_h_order",
-            "status": "FAIL" if errors else "PASS",
-            "files_checked": checked,
-            "errors": errors,
-        }
-    ]
+def migrate_v2_check(dry_run: bool = False, root: Path | None = None) -> CheckResult:
+    rc, out = _migrate_v2_impl(dry_run=dry_run, root=root)
+    return CheckResult(rc, out)
 
 
 def validate_file_content(
@@ -2086,30 +1895,19 @@ def validate_file_content(
             errors.append(f"FORMAT: {norm_rel}: invalid TOML ({exc})")
         return errors, warnings
 
-    if ext == ".gd" and eng in ("godot", "none"):
-        errors.extend(_scan_gdscript_legacy(norm_rel, clean, prefix="GODOT: "))
-        return errors, warnings
-
-    if ext in (".tscn", ".tres") and eng in ("godot", "none"):
-        errors.extend(_scan_godot_ext_resources(norm_rel, clean, root, prefix="GODOT: "))
-        return errors, warnings
-
-    if ext in (".h", ".hpp") and eng in ("unreal", "none"):
-        _, hdr_errs = _scan_unreal_header(norm_rel, clean, prefix="UNREAL: ")
-        errors.extend(hdr_errs)
-        return errors, warnings
-
-    return errors, warnings
+    return validate_single_engine_file(norm_rel, clean, root, eng)
 
 
 def verify_project(
     root: Path | None = None,
     engine_override: str | None = None,
     write_receipt: bool = True,
+    fast: bool = False,
 ) -> dict[str, Any]:
-    """Run universal and engine-aware static checks and emit .ags/state/receipt.json."""
+    """Run universal, engine-aware, and optional test/compiler checks; emit two-tier receipt.json."""
     proj_root = find_project_root(root)
     engine = _detect_engine(proj_root, engine_override)
+    project_files = _walk_project_files(proj_root)
 
     syntax_errors, syntax_count = _validate_universal_syntax(proj_root)
     checks: list[dict[str, Any]] = [
@@ -2122,28 +1920,71 @@ def verify_project(
     ]
 
     if engine == "godot":
-        checks.extend(_validate_godot(proj_root))
+        checks.extend(validate_godot(proj_root, project_files, which_fn=shutil.which, fast=fast))
     elif engine == "unity":
-        checks.extend(_validate_unity(proj_root))
+        checks.extend(validate_unity(proj_root, project_files, which_fn=shutil.which, fast=fast))
     elif engine == "unreal":
-        checks.extend(_validate_unreal(proj_root))
+        checks.extend(validate_unreal(proj_root, project_files))
+    elif engine == "web":
+        checks.extend(validate_web(proj_root, project_files, which_fn=shutil.which, fast=fast))
+    elif engine == "bevy":
+        checks.extend(validate_bevy(proj_root, project_files, which_fn=shutil.which, fast=fast))
+    elif engine in ("love2d", "defold", "love2d-defold"):
+        checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
+    elif engine == "gamemaker":
+        checks.extend(validate_gamemaker(proj_root, project_files))
+    elif engine == "custom":
+        checks.extend(validate_custom(proj_root, project_files, which_fn=shutil.which, fast=fast))
+    elif engine in ("roblox", "uefn", "ugc"):
+        checks.extend(validate_ugc(proj_root, project_files, engine=engine))
+
+    # Execute `commands.test` from project.yaml if configured (unless --fast)
+    py_data = load_yaml(proj_root / "project.yaml").data if (proj_root / "project.yaml").is_file() else {}
+    test_cmd = get_yaml_key(py_data, "commands.test")
+    if test_cmd and not fast:
+        try:
+            proc = subprocess.run(
+                test_cmd,
+                cwd=str(proj_root),
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=90,
+                check=False,
+            )
+            t_errs = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
+            checks.append(
+                {
+                    "name": "project_commands_test",
+                    "tier": "compiler",
+                    "status": "PASS" if proc.returncode == 0 else "FAIL",
+                    "errors": t_errs,
+                }
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            checks.append({"name": "project_commands_test", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
 
     all_errors: list[str] = []
     all_warnings: list[str] = []
+    full_tier_ran = False
     for chk in checks:
         all_errors.extend(chk.get("errors", []))
         all_warnings.extend(chk.get("warnings", []))
+        if chk.get("tier") == "compiler" and chk.get("status") == "PASS":
+            full_tier_ran = True
 
     verdict = "FAIL" if all_errors else "PASS"
+    verification_tier = "FULL" if (verdict == "PASS" and full_tier_ran) else "STATIC_ONLY"
     tree_hash = compute_tree_hash(proj_root)
     timestamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     receipt: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "tree_hash": tree_hash,
         "timestamp": timestamp,
         "engine": engine,
         "verdict": verdict,
+        "verification_tier": verification_tier,
         "checks": checks,
         "errors": all_errors,
         "warnings": all_warnings,
