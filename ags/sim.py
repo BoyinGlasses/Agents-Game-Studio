@@ -31,7 +31,9 @@ class BigDouble:
     exp: int
 
     @staticmethod
-    def from_number(val: float | int | str | dict[str, Any]) -> BigDouble:
+    def from_number(val: BigDouble | float | int | str | dict[str, Any]) -> BigDouble:
+        if isinstance(val, BigDouble):
+            return val.normalize()
         if isinstance(val, dict):
             return BigDouble(float(val.get("mantissa", 0.0)), int(val.get("exp", 0))).normalize()
         if isinstance(val, str):
@@ -40,12 +42,24 @@ class BigDouble:
                 m_str, _, e_str = s.partition("e")
                 return BigDouble(float(m_str), int(e_str)).normalize()
             return BigDouble.from_float(float(s))
+        if isinstance(val, int) and not isinstance(val, bool):
+            if val == 0:
+                return BigDouble(0.0, 0)
+            sign = -1.0 if val < 0 else 1.0
+            aval = abs(val)
+            exp = int(math.floor(math.log10(aval)))
+            if exp <= 300:
+                return BigDouble.from_float(float(val))
+            top = aval // (10 ** (exp - 15))
+            return BigDouble(sign * (float(top) / 1e15), exp).normalize()
         return BigDouble.from_float(float(val))
 
     @staticmethod
     def from_float(val: float) -> BigDouble:
         if val == 0.0 or math.isnan(val):
             return BigDouble(0.0, 0)
+        if math.isinf(val):
+            raise ValueError("BigDouble cannot convert float infinity; pass string scientific notation (e.g. '1e500')")
         sign = -1.0 if val < 0 else 1.0
         aval = abs(val)
         exp = int(math.floor(math.log10(aval)))
@@ -597,39 +611,68 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
     cons_cap: dict[str, float] = {}
     recipe_stats: list[dict[str, Any]] = []
 
-    # Iterative forward flow clamping across topological/multi-pass DAG steps
-    available = dict(supply)
-    for _ in range(max(2, len(recipes) + 1)):
-        next_avail = dict(supply)
-        recipe_stats = []
-        cons_cap = {}
+    # Iterative mass-conserving flow solver across multi-pass DAG steps and shared inputs
+    produced: dict[str, float] = {}
+    pool: dict[str, float] = dict(supply)
+    for _ in range(max(2, len(recipes) + 2)):
+        pool = dict(supply)
+        for item, qty in produced.items():
+            pool[item] = pool.get(item, 0.0) + qty
+
+        parsed_recipes: list[tuple[str, float, dict[str, float], dict[str, float], float, str | None]] = []
+        eff_demand: dict[str, float] = {}
         for rec in recipes:
             rid = str(rec.get("id", "recipe"))
             ctime = max(0.001, float(rec.get("craft_time_sec", 1.0)))
             machines = max(0.0, float(rec.get("machines", 1.0)))
-            max_crafts_per_min = (60.0 / ctime) * machines
+            max_crafts = (60.0 / ctime) * machines
             inputs = {str(k): float(v) for k, v in (rec.get("inputs") or {}).items()}
             outputs = {str(k): float(v) for k, v in (rec.get("outputs") or {}).items()}
 
-            throttle = 1.0
-            starved_by: str | None = None
+            solo_throttle = 1.0
+            solo_starved: str | None = None
             for item, qty in inputs.items():
-                req = qty * max_crafts_per_min
+                req = qty * max_crafts
                 if req > 0:
-                    have = available.get(item, 0.0)
-                    ratio = min(1.0, have / req)
-                    if ratio < throttle:
-                        throttle = ratio
+                    ratio = min(1.0, pool.get(item, 0.0) / req)
+                    if ratio < solo_throttle:
+                        solo_throttle = ratio
+                        solo_starved = item
+            capped_crafts = max_crafts * solo_throttle
+            for item, qty in inputs.items():
+                if qty > 0 and capped_crafts > 0:
+                    eff_demand[item] = eff_demand.get(item, 0.0) + qty * capped_crafts
+            parsed_recipes.append((rid, max_crafts, inputs, outputs, solo_throttle, solo_starved))
+
+        item_share = {
+            item: min(1.0, pool.get(item, 0.0) / req_total)
+            for item, req_total in eff_demand.items()
+            if req_total > 0
+        }
+
+        next_produced: dict[str, float] = {}
+        recipe_stats = []
+        cons_cap = {}
+        for rid, max_crafts, inputs, outputs, solo_throttle, solo_starved in parsed_recipes:
+            throttle = solo_throttle
+            starved_by = solo_starved
+            for item, qty in inputs.items():
+                if qty * max_crafts > 0:
+                    contended_ratio = solo_throttle * item_share.get(item, 1.0)
+                    if contended_ratio + 1e-9 < throttle:
+                        throttle = contended_ratio
+                        starved_by = item
+                    elif item_share.get(item, 1.0) < 1.0 - 1e-9 and starved_by is None:
+                        throttle = contended_ratio
                         starved_by = item
 
-            actual_crafts = max_crafts_per_min * throttle
+            actual_crafts = max_crafts * throttle
             for item, qty in inputs.items():
                 used = qty * actual_crafts
                 cons_cap[item] = cons_cap.get(item, 0.0) + used
-                next_avail[item] = max(0.0, next_avail.get(item, 0.0) - used)
             for item, qty in outputs.items():
                 made = qty * actual_crafts
-                next_avail[item] = next_avail.get(item, 0.0) + made
+                next_produced[item] = next_produced.get(item, 0.0) + made
 
             recipe_stats.append(
                 {
@@ -639,8 +682,15 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
                     "starved_by": starved_by,
                 }
             )
-        available = next_avail
-    prod_cap = {k: round(v, 3) for k, v in available.items()}
+        produced = next_produced
+
+    final_pool = dict(supply)
+    for item, qty in produced.items():
+        final_pool[item] = final_pool.get(item, 0.0) + qty
+    prod_cap = {
+        k: round(max(0.0, final_pool.get(k, 0.0) - cons_cap.get(k, 0.0)), 3)
+        for k in sorted(set(final_pool) | set(cons_cap))
+    }
 
     deficits: dict[str, float] = {}
     for item, goal_rate in targets.items():
