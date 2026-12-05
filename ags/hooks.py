@@ -542,7 +542,7 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
 
         if git_bin and (stage_all_untracked or stage_tracked_modified):
             s_proc = subprocess.run(
-                [git_bin, "status", "--porcelain", "-z"],
+                [git_bin, "status", "--porcelain", "-z", "-uall"],
                 cwd=str(root),
                 capture_output=True,
                 timeout=10,
