@@ -50,7 +50,7 @@ phases:
       - id: design-review-concept
         name: "Concept Review"
         skill: ags-design-review
-        mode: single
+        mode: design-review
         required: false
         description: "Validate the game concept (recommended before proceeding)."
 
@@ -110,7 +110,7 @@ phases:
       - id: design-review
         name: "Per-System Design Review"
         skill: ags-design-review
-        mode: single
+        mode: design-review
         required: true
         repeatable: true
         description: "Validate each GDD (required sections per workflow tier, no MAJOR REVISION verdict)."
@@ -188,11 +188,11 @@ phases:
       - id: accessibility-doc
         name: "Accessibility Requirements"
         skill: ags-art-ux
-        mode: accessibility
+        mode: ux-design
         required: true
         artifact:
           glob: "design/accessibility-requirements.md"
-        description: "Commit accessibility tier (Basic/Standard/Comprehensive/Exemplary) and feature matrix."
+        description: "Commit accessibility tier (Basic/Standard/Comprehensive/Exemplary) via `ags-art-ux ux-design accessibility`."
 
   pre-production:
     label: "Pre-Production"
@@ -202,11 +202,11 @@ phases:
       - id: entity-inventory
         name: "Visual Entity & Screen Inventory"
         skill: ags-art-ux
-        mode: entity-inventory
+        mode: asset-spec
         required: false
         artifact:
           glob: "design/assets/entity-inventory.md"
-        description: "Enumerate entities, UI screens, and HUD elements as source of truth for art and UX."
+        description: "Enumerate entities, UI screens, and HUD elements (`ags-art-ux asset-spec` Phase 0b) as source of truth for art and UX."
 
       - id: asset-spec
         name: "Asset Specs"
@@ -271,7 +271,7 @@ phases:
       - id: test-setup
         name: "Test Framework Setup"
         skill: ags-qa
-        mode: setup
+        mode: test-setup
         required: false
         artifact:
           note: "Check tests/ directory for engine-specific test framework scaffold"
@@ -340,7 +340,7 @@ phases:
       - id: story-done
         name: "Story Done Review"
         skill: ags-verify
-        mode: story-done
+        mode: story
         required: true
         repeatable: true
         description: "Verify acceptance criteria, verify receipt hash, complete Story Checkpoint #2."
@@ -348,10 +348,22 @@ phases:
       - id: qa-plan
         name: "QA Plan"
         skill: ags-qa
-        mode: plan
+        mode: qa-plan
         required: false
         repeatable: true
         description: "Generate QA test cases per epic or sprint."
+
+      - id: smoke-check
+        name: "Sprint Smoke Check"
+        skill: ags-qa
+        mode: smoke-check
+        required: false
+        repeatable: true
+        artifact:
+          any_of:
+            - glob: "production/qa/smoke-*.md"
+            - glob: ".ags/state/receipt.json"
+        description: "Run sprint headless/manual smoke gate across completed stories."
 
       - id: bug-report
         name: "Bug Report / Triage"
@@ -372,10 +384,10 @@ phases:
       - id: team-feature
         name: "Team Orchestration (optional)"
         skill: ags-team
-        mode: feature
+        mode: qa
         required: false
         repeatable: true
-        description: "Coordinate domain specialists (combat, narrative, ui, audio, level, live-ops, qa)."
+        description: "Coordinate domain specialists via valid `ags-team` sub-modes (`qa`, `combat`, `narrative`, `ui`, `audio`, `level`, `live-ops`)."
 
       - id: scope-check
         name: "Scope Check"
@@ -424,7 +436,7 @@ phases:
       - id: playtest-polish
         name: "Playtest Sessions (x3)"
         skill: ags-qa
-        mode: playtest
+        mode: playtest-report
         required: true
         artifact:
           glob: "production/qa/playtests/*.md"
@@ -434,7 +446,7 @@ phases:
       - id: smoke-check
         name: "Automated Smoke Check"
         skill: ags-qa
-        mode: smoke
+        mode: smoke-check
         required: true
         artifact:
           any_of:
