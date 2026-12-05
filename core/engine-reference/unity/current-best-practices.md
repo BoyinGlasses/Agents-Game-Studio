@@ -41,13 +41,13 @@ var result = enemy switch {
 };
 ```
 
-### Async/Await for Asset Loading
+### Native `Awaitable` for Async Asset Loading (WebGL-Safe)
 
 ```csharp
-// ✅ Modern async pattern
-public async Task<GameObject> LoadEnemyAsync(string key) {
+// ✅ Unity 6 Awaitable + native AsyncOperationHandle awaiter (avoid handle.Task on WebGL)
+public async Awaitable<GameObject> LoadEnemyAsync(string key) {
     var handle = Addressables.LoadAssetAsync<GameObject>(key);
-    return await handle.Task;
+    return await handle;
 }
 ```
 
@@ -157,12 +157,13 @@ public class MainMenu : MonoBehaviour {
 ### Use Addressables (Not Resources)
 
 ```csharp
-// ✅ Addressables (async, memory-efficient)
+// ✅ Addressables + Unity 6 Awaitable (async, memory-efficient, WebGL-compatible)
+using UnityEngine;
 using UnityEngine.AddressableAssets;
 
-public async Task SpawnEnemyAsync(string enemyKey) {
+public async Awaitable SpawnEnemyAsync(string enemyKey) {
     var handle = Addressables.InstantiateAsync(enemyKey);
-    var enemy = await handle.Task;
+    var enemy = await handle;
 
     // Cleanup: release when destroyed
     Addressables.ReleaseInstance(enemy);
