@@ -19,7 +19,7 @@ Executes a disciplined `baseline -> diagnose -> targeted fix -> retest -> keep o
    - Missing `## Contract`, `## Preflight`, `## Phases`, or `## Gate & Verdict` -> restore required structure and `python .ags/cli.py preflight <skill>`.
    - Missing `NOT ASSESSED` precedence or silent skip -> add explicit `NOT ASSESSED` trigger and announcement rule.
    - Missing write/checkpoint authorization -> add Story Checkpoint Harness or `modes.automation` rule without per-file write spam.
-   - Broken role/template/gate/skill reference or forbidden token -> replace with canonical AGS v2 path/name.
+   - Broken role/template/gate/skill reference or forbidden token -> replace with canonical AGS v3 path/name.
    - Category rubric gap (e.g., `G2`, `SH4`, `T1`) -> patch only the missing clause.
 3. Present full diagnosis and marked **before/after** patches. Only edit what failed — preserve passing sections unchanged.
 4. Wait for explicit user approval before modifying `SKILL.md` (or `references/*.md`). If declined, stop without edits.
