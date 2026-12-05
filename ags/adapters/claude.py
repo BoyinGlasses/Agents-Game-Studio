@@ -33,14 +33,16 @@ def _claude_hook_cmd(python_bin: str, event: str) -> str:
     return build_hook_command(python_bin, "claude", event, env_root_var="CLAUDE_PROJECT_DIR")
 
 
-def apply_claude(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
-    """Write CLAUDE.md, .claude/agents/*.md, and .claude/settings.json."""
+def apply_claude(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = False) -> list[Path]:
+    """Write CLAUDE.md, .claude/agents/*.md, .claude/rules/*.md, and .claude/settings.json."""
     written: list[Path] = []
     claude_dir = target_dir / ".claude"
     agents_dir = claude_dir / "agents"
+    rules_dir = claude_dir / "rules"
     if agents_dir.is_dir():
         shutil.rmtree(agents_dir)
     agents_dir.mkdir(parents=True, exist_ok=True)
+    rules_dir.mkdir(parents=True, exist_ok=True)
 
     claude_md = target_dir / "CLAUDE.md"
     claude_md.write_text(_CLAUDE_MD, encoding="utf-8")
@@ -99,8 +101,8 @@ def apply_claude(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
         },
         "hooks": {
             "SessionStart": [_entry("", "SessionStart", timeout=10)],
-            "PreToolUse": [_entry("Bash|Edit|Write", "PreToolUse", timeout=15)],
-            "PostToolUse": [_entry("Edit|Write", "PostToolUse", timeout=10)],
+            "PreToolUse": [_entry("Bash|Edit|MultiEdit|Write", "PreToolUse", timeout=15)],
+            "PostToolUse": [_entry("Edit|MultiEdit|Write", "PostToolUse", timeout=10)],
             "PreCompact": [_entry("", "PreCompact", timeout=10)],
             "PostCompact": [_entry("", "PostCompact", timeout=10)],
             "Stop": [_entry("", "Stop", timeout=10)],
@@ -109,5 +111,25 @@ def apply_claude(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
     settings_path = claude_dir / "settings.json"
     settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
     written.append(settings_path)
+
+    src_rules = target_dir / ".ags" / "rules"
+    if src_rules.is_dir():
+        for rfile in sorted(src_rules.glob("*.md")):
+            out_r = rules_dir / f"ags-{rfile.name}"
+            shutil.copy2(rfile, out_r)
+            written.append(out_r)
+
+    if enable_mcp:
+        mcp_path = target_dir / ".mcp.json"
+        mcp_payload = {
+            "mcpServers": {
+                "ags-studio": {
+                    "command": py_bin.strip('"'),
+                    "args": [".ags/cli.py", "mcp"],
+                }
+            }
+        }
+        mcp_path.write_text(json.dumps(mcp_payload, indent=2) + "\n", encoding="utf-8")
+        written.append(mcp_path)
 
     return written

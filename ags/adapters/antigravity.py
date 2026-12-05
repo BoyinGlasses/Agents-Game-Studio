@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from ags.adapters.common import RoleSpec, build_hook_command, resolve_python_command
+from ags.config import parse_frontmatter
 
 _AGS_RULES_MD = """\
 # Agents Game Studio — Antigravity Workspace Rules
@@ -30,9 +31,9 @@ def _agy_hook_cmd(python_bin: str, event: str) -> str:
     return build_hook_command(python_bin, "antigravity", event, fallback_expr=fb_expr)
 
 
-def apply_antigravity(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
-    """Write Antigravity camelCase hooks.json and workspace rules."""
-    del roles  # Antigravity reads roles dynamically from .ags/roles/ via AGENTS.md
+def apply_antigravity(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = False) -> list[Path]:
+    """Write Antigravity camelCase hooks.json and glob-triggered workspace rules."""
+    del roles, enable_mcp  # Antigravity reads roles dynamically from .ags/roles/ via AGENTS.md
     written: list[Path] = []
     agents_dir = target_dir / ".agents"
     rules_dir = agents_dir / "rules"
@@ -50,7 +51,7 @@ def apply_antigravity(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
             ],
             "PreToolUse": [
                 {
-                    "matcher": "run_command|edit_file|write_file",
+                    "matcher": "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|mcp_.*apply_edits",
                     "hooks": [
                         {
                             "type": "command",
@@ -62,7 +63,7 @@ def apply_antigravity(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
             ],
             "PostToolUse": [
                 {
-                    "matcher": "edit_file|write_file",
+                    "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|mcp_.*apply_edits",
                     "hooks": [
                         {
                             "type": "command",
@@ -89,5 +90,19 @@ def apply_antigravity(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
     rules_path = rules_dir / "ags-rules.md"
     rules_path.write_text(_AGS_RULES_MD, encoding="utf-8")
     written.append(rules_path)
+
+    src_rules = target_dir / ".ags" / "rules"
+    if src_rules.is_dir():
+        for rfile in sorted(src_rules.glob("*.md")):
+            meta, body = parse_frontmatter(rfile.read_text(encoding="utf-8-sig", errors="replace"))
+            paths = meta.get("paths") or []
+            if isinstance(paths, list) and paths:
+                globs_yaml = "\n".join(f'  - "{p}"' for p in paths)
+                agy_rule = f"---\ntrigger: glob\nglobs:\n{globs_yaml}\n---\n\n{body.strip()}\n"
+            else:
+                agy_rule = body.strip() + "\n"
+            out_r = rules_dir / f"ags-{rfile.name}"
+            out_r.write_text(agy_rule, encoding="utf-8")
+            written.append(out_r)
 
     return written

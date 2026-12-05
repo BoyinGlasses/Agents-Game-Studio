@@ -24,8 +24,8 @@ def _codex_hook_cmd(python_bin: str, event: str) -> str:
     return build_hook_command(python_bin, "codex", event)
 
 
-def apply_codex(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
-    """Write Codex multi-agent config, agent TOMLs, and hooks.json."""
+def apply_codex(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = False) -> list[Path]:
+    """Write Codex multi-agent config, agent TOMLs, optional MCP server, and hooks.json."""
     written: list[Path] = []
     codex_dir = target_dir / ".codex"
     agents_dir = codex_dir / "agents"
@@ -70,11 +70,21 @@ def apply_codex(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
             ]
         )
 
+    default_py = resolve_python_command()
+    if enable_mcp:
+        config_lines.extend(
+            [
+                "[mcp_servers.ags-studio]",
+                f'command = "{_toml_escape_basic(default_py.strip(chr(34)))}"',
+                'args = [".ags/cli.py", "mcp"]',
+                "",
+            ]
+        )
+
     config_path = codex_dir / "config.toml"
     config_path.write_text("\n".join(config_lines), encoding="utf-8")
     written.append(config_path)
 
-    default_py = resolve_python_command()
     win_py = resolve_python_command(for_windows=True) if os.name == "nt" else "py"
 
     def _entry(matcher: str, event: str, timeout: int = 15) -> dict:

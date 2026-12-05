@@ -6,7 +6,7 @@ import json
 import shutil
 from pathlib import Path
 
-from ags.adapters.common import RoleSpec
+from ags.adapters.common import RoleSpec, resolve_python_command
 
 _OPENCODE_PLUGIN_TS = """\
 import { execFileSync } from "node:child_process";
@@ -106,7 +106,7 @@ def _yaml_quote(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
 
 
-def apply_opencode(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
+def apply_opencode(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = False) -> list[Path]:
     """Write opencode.json, .opencode/agents/*.md, and .opencode/plugins/ags-hooks.ts."""
     written: list[Path] = []
     opencode_dir = target_dir / ".opencode"
@@ -169,6 +169,15 @@ def apply_opencode(target_dir: Path, roles: list[RoleSpec]) -> list[Path]:
         },
         "agent": agent_entries,
     }
+    if enable_mcp:
+        py_cmd = resolve_python_command().strip('"')
+        opencode_cfg["mcp"] = {
+            "ags-studio": {
+                "type": "local",
+                "command": [py_cmd, ".ags/cli.py", "mcp"],
+                "enabled": True,
+            }
+        }
     cfg_path = target_dir / "opencode.json"
     cfg_path.write_text(json.dumps(opencode_cfg, indent=2) + "\n", encoding="utf-8")
     written.append(cfg_path)
