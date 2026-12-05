@@ -178,6 +178,32 @@ def _extract_contract_field(text: str, label: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def _extract_skill_submodes(skill_text: str) -> set[str]:
+    """Extract canonical sub-mode tokens declared in a skill's Preflight/Phases routing."""
+    modes: set[str] = set()
+    # 1) Markdown routing table first column: `| `mode ...` |`
+    for m in re.finditer(r"(?m)^\|\s*`([a-z][a-z0-9-]*)(?:[\s`\[|<]|$)", skill_text):
+        modes.add(m.group(1))
+    if modes:
+        return modes
+    # 2) Indented sub-mode bullet items under Preflight (`  - `mode ...` — ...` or `  - `m1` / `m2``)
+    for line in skill_text.splitlines():
+        if re.match(r"^\s{2,}-\s+`[a-z][a-z0-9-]*", line):
+            for tok in re.findall(r"`([a-z][a-z0-9-]*)(?:[\s`\[|]|$)", line.split(":", 1)[0]):
+                modes.add(tok)
+        elif re.match(r"^-\s+\*\*Modes\*\*:", line):
+            for tok in re.findall(r"`([a-z][a-z0-9-]*)(?:\s+\[|`)", line):
+                modes.add(tok)
+        elif re.match(r"^\s*(?:\d+\.|-)\s+\*\*(?:`([a-z][a-z0-9-]*)(?:[\s`\[]|$)[^`]*`|[^*]*\(`([a-z][a-z0-9-]*)(?:[\s`\[]|$)[^`]*`\))\*\*", line):
+            m_head = re.match(
+                r"^\s*(?:\d+\.|-)\s+\*\*(?:`([a-z][a-z0-9-]*)(?:[\s`\[]|$)[^`]*`|[^*]*\(`([a-z][a-z0-9-]*)(?:[\s`\[]|$)[^`]*`\))\*\*",
+                line,
+            )
+            if m_head:
+                modes.add(m_head.group(1) or m_head.group(2))
+    return modes
+
+
 class TestCohesion(unittest.TestCase):
     """Verify AGS v3 skill compliance, budgets, cross-references, parity, and build sync."""
 
@@ -489,6 +515,38 @@ class TestCohesion(unittest.TestCase):
         for aentry in cat_agents:
             rpath = aentry.get("role_path")
             self.assertTrue((ROOT / rpath).is_file(), f"Missing role_path: {rpath}")
+
+    def test_workflow_catalog_skills_and_modes_match_skill_specs(self) -> None:
+        wf_cat = load_yaml(CORE / "workflow-catalog.yaml").data
+        phases = wf_cat.get("phases") or {}
+        self.assertEqual(
+            list(phases.keys()),
+            ["concept", "systems-design", "technical-setup", "pre-production", "production", "polish", "release"],
+        )
+        skill_modes = {
+            sname: _extract_skill_submodes((SKILLS_DIR / sname / "SKILL.md").read_text(encoding="utf-8"))
+            for sname in EXPECTED_SKILLS
+        }
+        invalid_pairs: list[str] = []
+        prod_step_ids: set[str] = set()
+        for phase_id, pdata in phases.items():
+            for step in pdata.get("steps") or []:
+                sid = step.get("id")
+                sname = step.get("skill")
+                smode = step.get("mode")
+                if phase_id == "production" and sid:
+                    prod_step_ids.add(str(sid))
+                self.assertIn(sname, EXPECTED_SKILLS, f"Unknown skill {sname!r} in phase {phase_id}:{sid}")
+                valid_modes = skill_modes.get(sname) or set()
+                if not smode or smode not in valid_modes:
+                    invalid_pairs.append(
+                        f"{phase_id}.{sid}: ({sname}, mode={smode!r}) not in {sorted(valid_modes)}"
+                    )
+        self.assertEqual(invalid_pairs, [], "Invalid (skill, mode) in workflow-catalog.yaml:\n" + "\n".join(invalid_pairs))
+        self.assertIn("smoke-check", prod_step_ids, "production phase in workflow-catalog.yaml is missing smoke-check")
+
+        for cc in wf_cat.get("cross_cutting_skills") or []:
+            self.assertIn(cc.get("skill"), EXPECTED_SKILLS)
 
     def test_all_core_markdown_files_clean_and_linked(self) -> None:
         """Scan ALL core/**/*.md (including references/, CONTRACT.md, genres/, agents/, gates/, rules/, templates/)."""
