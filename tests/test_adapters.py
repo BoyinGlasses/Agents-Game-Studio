@@ -442,6 +442,118 @@ class TestAdaptersInit(unittest.TestCase):
             self.assertFalse((jam_proj / ".ags" / "templates" / "guidance").exists())
             self.assertTrue((jam_proj / ".ags" / "templates" / "story.md").is_file())
 
+    def test_mcp_default_enabled_in_indie_and_studio_with_no_mcp_opt_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) --rigor indie and --rigor studio enable ags-studio MCP by default without --mcp
+            for rigor in ("indie", "studio"):
+                proj = Path(tmp) / f"mcp_default_{rigor}"
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        "-B",
+                        str(CLI_PATH),
+                        "init",
+                        str(proj),
+                        "--engine",
+                        "godot",
+                        "--harness",
+                        "codex,opencode,claude",
+                        "--rigor",
+                        rigor,
+                    ],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=60,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue((proj / ".mcp.json").is_file(), rigor)
+                self.assertIn(
+                    "ags-studio",
+                    json.loads((proj / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"],
+                )
+                self.assertIn(
+                    "ags-studio",
+                    tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"],
+                )
+                self.assertIn(
+                    "ags-studio",
+                    json.loads((proj / "opencode.json").read_text(encoding="utf-8"))["mcp"],
+                )
+
+            # 2) Explicit --no-mcp opts out even under --rigor studio
+            opt_out = Path(tmp) / "mcp_opt_out"
+            proc_no = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(CLI_PATH),
+                    "init",
+                    str(opt_out),
+                    "--engine",
+                    "godot",
+                    "--harness",
+                    "codex,opencode,claude",
+                    "--rigor",
+                    "studio",
+                    "--no-mcp",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(proc_no.returncode, 0, proc_no.stderr)
+            self.assertFalse((opt_out / ".mcp.json").exists())
+            self.assertNotIn(
+                "mcp_servers",
+                tomllib.loads((opt_out / ".codex" / "config.toml").read_text(encoding="utf-8")),
+            )
+            self.assertNotIn(
+                "mcp",
+                json.loads((opt_out / "opencode.json").read_text(encoding="utf-8")),
+            )
+
+            # 3) --rigor jam (minimal) keeps MCP off unless --mcp is passed
+            jam = Path(tmp) / "mcp_jam"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(CLI_PATH),
+                    "init",
+                    str(jam),
+                    "--engine",
+                    "godot",
+                    "--harness",
+                    "claude",
+                    "--rigor",
+                    "jam",
+                ],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertFalse((jam / ".mcp.json").exists())
+
+            # 4) `ags sync --no-mcp` cleanly disables MCP and removes .mcp.json
+            indie_proj = Path(tmp) / "mcp_default_indie"
+            sync_off = subprocess.run(
+                [sys.executable, "-B", str(CLI_PATH), "sync", str(indie_proj), "--no-mcp"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(sync_off.returncode, 0, sync_off.stderr)
+            self.assertFalse((indie_proj / ".mcp.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
