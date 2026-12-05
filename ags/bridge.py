@@ -54,23 +54,60 @@ func _process(_delta: float) -> void:
 \tvar peer := _server.take_connection()
 \tif peer == null:
 \t\treturn
-\tvar payload := JSON.stringify({
-\t\t"ok": true,
-\t\t"engine": "godot",
-\t\t"fps": Engine.get_frames_per_second(),
-\t\t"frame_time_ms": 1000.0 / maxf(1.0, Engine.get_frames_per_second()),
-\t})
-\tvar resp := "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\n\\r\\n%s" % [payload.length(), payload]
-\tpeer.put_data(resp.to_utf8_buffer())
+\tpeer.poll()
+\tvar avail := peer.get_available_bytes()
+\tif avail <= 0:
+\t\tOS.delay_msec(5)
+\t\tpeer.poll()
+\t\tavail = peer.get_available_bytes()
+\tvar req_txt := peer.get_utf8_string(avail) if avail > 0 else ""
+\tif req_txt == "":
+\t\tpeer.disconnect_from_host()
+\t\treturn
+\tvar action := "metrics"
+\tvar parts := req_txt.split("\\r\\n\\r\\n", true, 1)
+\tif parts.size() == 2 and parts[1].strip_edges() != "":
+\t\tvar parsed: Variant = JSON.parse_string(parts[1])
+\t\tif typeof(parsed) == TYPE_DICTIONARY and parsed.has("method"):
+\t\t\taction = str(parsed["method"])
+\tvar body_dict: Dictionary = {"ok": true, "engine": "godot"}
+\tif action == "scene_tree":
+\t\tvar root_node := EditorInterface.get_edited_scene_root()
+\t\tif root_node != null:
+\t\t\tvar kids: Array[String] = []
+\t\t\tfor ch in root_node.get_children():
+\t\t\t\tkids.append(ch.name)
+\t\t\tbody_dict["root"] = root_node.name
+\t\t\tbody_dict["children"] = kids
+\t\telse:
+\t\t\tbody_dict["root"] = null
+\t\t\tbody_dict["children"] = []
+\telif action == "screenshot":
+\t\tvar vp := EditorInterface.get_base_control().get_viewport()
+\t\tif vp != null and vp.get_texture() != null:
+\t\t\tvar img := vp.get_texture().get_image()
+\t\t\tif img != null:
+\t\t\t\tbody_dict["png_base64"] = Marshalls.raw_to_base64(img.save_png_to_buffer())
+\telse:
+\t\tvar fps := Engine.get_frames_per_second()
+\t\tbody_dict["fps"] = fps
+\t\tbody_dict["frame_time_ms"] = 1000.0 / maxf(1.0, fps)
+\tvar payload := JSON.stringify(body_dict)
+\tvar body_buf := payload.to_utf8_buffer()
+\tvar hdr := ("HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nConnection: close\\r\\nContent-Length: %d\\r\\n\\r\\n" % body_buf.size()).to_utf8_buffer()
+\tpeer.put_data(hdr + body_buf)
 \tpeer.disconnect_from_host()
 """
 
 _UNITY_BRIDGE_CS = """\
 #if UNITY_EDITOR
+using System;
+using System.IO;
 using System.Net;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace AgsBridge
 {
@@ -78,12 +115,38 @@ namespace AgsBridge
     public static class AgsBridgeServer
     {
         private static HttpListener _listener;
+        private static volatile bool _isPlaying;
+        private static volatile string _sceneName = "";
+        private static volatile string _rootNodesJson = "[]";
+        private static volatile float _fps = 60f;
 
         static AgsBridgeServer()
         {
-            TryStart();
+            EditorApplication.update += OnMainThreadUpdate;
             AssemblyReloadEvents.beforeAssemblyReload += Stop;
             EditorApplication.quitting += Stop;
+            TryStart();
+        }
+
+        private static void OnMainThreadUpdate()
+        {
+            _isPlaying = EditorApplication.isPlaying;
+            if (Time.unscaledDeltaTime > 0.0001f)
+                _fps = 1f / Time.unscaledDeltaTime;
+            var scene = SceneManager.GetActiveScene();
+            _sceneName = scene.name ?? "";
+            if (scene.IsValid() && scene.isLoaded)
+            {
+                var roots = scene.GetRootGameObjects();
+                var sb = new StringBuilder("[");
+                for (int i = 0; i < roots.Length; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append('"').Append(roots[i].name.Replace("\\"", "\\\\\\"")).Append('"');
+                }
+                sb.Append(']');
+                _rootNodesJson = sb.ToString();
+            }
         }
 
         private static void TryStart()
@@ -98,25 +161,46 @@ namespace AgsBridge
             catch { /* Port busy or unsupported platform */ }
         }
 
-        private static void OnRequest(System.IAsyncResult ar)
+        private static void OnRequest(IAsyncResult ar)
         {
-            if (_listener == null || !_listener.IsListening) return;
+            var listener = _listener;
+            if (listener == null || !listener.IsListening) return;
+            HttpListenerContext ctx = null;
             try
             {
-                var ctx = _listener.EndGetContext(ar);
-                string json = "{\\"ok\\":true,\\"engine\\":\\"unity\\",\\"isPlaying\\":" + (EditorApplication.isPlaying ? "true" : "false") + "}";
+                ctx = listener.EndGetContext(ar);
+                string reqBody = "";
+                if (ctx.Request.HasEntityBody)
+                {
+                    using (var sr = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                        reqBody = sr.ReadToEnd();
+                }
+                string json;
+                if (reqBody.Contains("\\"scene_tree\\""))
+                {
+                    json = "{\\"ok\\":true,\\"engine\\":\\"unity\\",\\"scene\\":\\"" + _sceneName.Replace("\\"", "\\\\\\"") + "\\",\\"roots\\":" + _rootNodesJson + "}";
+                }
+                else
+                {
+                    string fpsStr = _fps.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+                    json = "{\\"ok\\":true,\\"engine\\":\\"unity\\",\\"isPlaying\\":" + (_isPlaying ? "true" : "false") + ",\\"fps\\":" + fpsStr + "}";
+                }
                 byte[] buf = Encoding.UTF8.GetBytes(json);
                 ctx.Response.ContentType = "application/json";
                 ctx.Response.ContentLength64 = buf.Length;
                 ctx.Response.OutputStream.Write(buf, 0, buf.Length);
-                ctx.Response.Close();
-                _listener.BeginGetContext(OnRequest, null);
             }
-            catch { /* Listener stopped */ }
+            catch { /* Ignore aborted client socket */ }
+            finally
+            {
+                try { ctx?.Response.Close(); } catch { }
+                try { if (listener.IsListening) listener.BeginGetContext(OnRequest, null); } catch { }
+            }
         }
 
         private static void Stop()
         {
+            EditorApplication.update -= OnMainThreadUpdate;
             if (_listener != null && _listener.IsListening) _listener.Stop();
             _listener = null;
         }
@@ -204,23 +288,23 @@ def bridge_probe(
 ) -> dict[str, Any]:
     """Query a running engine bridge via HTTP/JSON-RPC and persist perf/screenshot artifacts."""
     proj_root = find_project_root(root)
-    st = bridge_status(root=proj_root, engine_override=engine_override, timeout=min(0.8, timeout))
-    if not st["online"]:
+    ep = resolve_bridge_endpoint(root=proj_root, engine_override=engine_override)
+    if ep["mode"] in ("BRIDGE_HEADLESS_ONLY", "BRIDGE_UNCONFIGURED") or not ep["port"]:
         return {
             "ok": False,
-            "status": st["status"],
-            "engine": st["engine"],
-            "host": st["host"],
-            "port": st["port"],
+            "status": ep["mode"],
+            "engine": ep["engine"],
+            "host": ep["host"],
+            "port": ep["port"],
             "action": action,
             "message": (
-                f"Engine '{st['engine']}' uses CLI headless verification only (no live socket bridge)."
-                if st["status"] == "BRIDGE_HEADLESS_ONLY"
-                else f"Bridge offline at {st['host']}:{st['port']} — start Editor/PlayMode or run `ags bridge install`."
+                f"Engine '{ep['engine']}' uses CLI headless verification only (no live socket bridge)."
+                if ep["mode"] == "BRIDGE_HEADLESS_ONLY"
+                else "Bridge endpoint unconfigured — set `engine.name` or `bridge.port` in project.yaml."
             ),
         }
 
-    host, port, eng = st["host"], int(st["port"]), st["engine"]
+    host, port, eng = ep["host"], int(ep["port"]), ep["engine"]
     req_payload: dict[str, Any]
     path = "/"
     method = "POST"
@@ -257,7 +341,7 @@ def bridge_probe(
                 data = json.loads(raw_text)
             except ValueError:
                 data = {"raw": raw_text}
-    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+    except urllib.error.HTTPError as exc:
         return {
             "ok": False,
             "status": "BRIDGE_ERROR",
@@ -266,6 +350,16 @@ def bridge_probe(
             "port": port,
             "action": action,
             "message": str(exc),
+        }
+    except (urllib.error.URLError, OSError, TimeoutError):
+        return {
+            "ok": False,
+            "status": "BRIDGE_OFFLINE",
+            "engine": eng,
+            "host": host,
+            "port": port,
+            "action": action,
+            "message": f"Bridge offline at {host}:{port} — start Editor/PlayMode or run `ags bridge install`.",
         }
 
     result: dict[str, Any] = {
@@ -313,6 +407,24 @@ def bridge_install(root: Path | None = None, engine_override: str | None = None,
     elif eng == "unity":
         ed_dir = proj_root / "Assets" / "Editor" / "AgsBridge"
         files_to_write.append((ed_dir / "AgsBridgeServer.cs", _UNITY_BRIDGE_CS))
+        files_to_write.append(
+            (
+                proj_root / "Assets" / "Editor.meta",
+                "fileFormatVersion: 2\nguid: a65b70bffb704c2c9d8f4a7c2e190001\nfolderAsset: yes\n",
+            )
+        )
+        files_to_write.append(
+            (
+                proj_root / "Assets" / "Editor" / "AgsBridge.meta",
+                "fileFormatVersion: 2\nguid: a65b70bffb704c2c9d8f4a7c2e190002\nfolderAsset: yes\n",
+            )
+        )
+        files_to_write.append(
+            (
+                ed_dir / "AgsBridgeServer.cs.meta",
+                "fileFormatVersion: 2\nguid: a65b70bffb704c2c9d8f4a7c2e190003\nMonoImporter:\n  serializedVersion: 2\n",
+            )
+        )
         notes.append("Unity Editor will compile Assets/Editor/AgsBridge/AgsBridgeServer.cs and listen on 127.0.0.1:6078.")
     elif eng == "unreal":
         py_dir = proj_root / "Content" / "Python"
