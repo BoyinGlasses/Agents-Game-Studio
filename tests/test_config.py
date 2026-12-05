@@ -142,6 +142,29 @@ class TestYamlParser(unittest.TestCase):
         diag = parse_yaml_with_diagnostics(dangling)
         self.assertTrue(diag.errors, "Expected error for malformed mapping line without colon")
 
+        diag_complex = parse_yaml_with_diagnostics(
+            "summary: >-\n"
+            "  Fast tactical\n"
+            "  fighter.\n\n"
+            "genres: [fighting]\n"
+            "cert_targets: [steam, ps5]\n"
+            "items:\n"
+            '  - { name: "sword", cost: 10, "slot:id": [hero\'s_blade] }\n'
+            "steps:\n"
+            "  - prompt: |\n"
+            "      line one\n"
+            "      line two\n"
+            "    mode: fast\n"
+        )
+        self.assertEqual(diag_complex.errors, [])
+        self.assertEqual(diag_complex.data["summary"], "Fast tactical fighter.")
+        self.assertEqual(diag_complex.data["genres"], ["fighting"])
+        self.assertEqual(diag_complex.data["items"][0]["name"], "sword")
+        self.assertEqual(diag_complex.data["items"][0]["cost"], 10)
+        self.assertEqual(diag_complex.data["items"][0]["slot:id"], ["hero's_blade"])
+        self.assertEqual(diag_complex.data["steps"][0]["prompt"], "line one\nline two")
+        self.assertEqual(diag_complex.data["steps"][0]["mode"], "fast")
+
 
 class TestConfigResolution(unittest.TestCase):
     """Test resolution precedence, rigor expansion, overrides, and null handling."""
