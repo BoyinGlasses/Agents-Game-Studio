@@ -541,7 +541,7 @@ class TestAdaptersInit(unittest.TestCase):
             )
             self.assertFalse((jam / ".mcp.json").exists())
 
-            # 4) `ags sync --no-mcp` cleanly disables MCP and removes .mcp.json
+            # 4) `ags sync --no-mcp` cleanly disables MCP, removes .mcp.json, and persists across subsequent `ags sync`
             indie_proj = Path(tmp) / "mcp_default_indie"
             sync_off = subprocess.run(
                 [sys.executable, "-B", str(CLI_PATH), "sync", str(indie_proj), "--no-mcp"],
@@ -553,6 +553,56 @@ class TestAdaptersInit(unittest.TestCase):
             )
             self.assertEqual(sync_off.returncode, 0, sync_off.stderr)
             self.assertFalse((indie_proj / ".mcp.json").exists())
+            sync_again = subprocess.run(
+                [sys.executable, "-B", str(CLI_PATH), "sync", str(indie_proj)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(sync_again.returncode, 0, sync_again.stderr)
+            self.assertFalse((indie_proj / ".mcp.json").exists())
+
+            # 5) Editing modes.rigor in project.yaml (unset -> studio -> jam) dynamically toggles default MCP on `ags sync`
+            unseeded = Path(tmp) / "mcp_unseeded"
+            subprocess.run(
+                [sys.executable, "-B", str(CLI_PATH), "init", str(unseeded), "--engine", "godot", "--harness", "claude"],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertFalse((unseeded / ".mcp.json").exists())
+
+            py_txt = (unseeded / "project.yaml").read_text(encoding="utf-8")
+            (unseeded / "project.yaml").write_text(py_txt.rstrip() + "\n\nmodes:\n  rigor: studio\n", encoding="utf-8")
+            subprocess.run(
+                [sys.executable, "-B", str(CLI_PATH), "sync", str(unseeded)],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertTrue((unseeded / ".mcp.json").is_file())
+
+            studio_proj = Path(tmp) / "mcp_default_studio"
+            st_yaml = (studio_proj / "project.yaml").read_text(encoding="utf-8").replace("rigor: studio", "rigor: jam")
+            (studio_proj / "project.yaml").write_text(st_yaml, encoding="utf-8")
+            subprocess.run(
+                [sys.executable, "-B", str(CLI_PATH), "sync", str(studio_proj)],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertFalse((studio_proj / ".mcp.json").exists())
 
 
 if __name__ == "__main__":
