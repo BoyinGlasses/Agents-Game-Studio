@@ -286,6 +286,24 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertIn("ags-studio", codex_toml["mcp_servers"])
                     oc_json = json.loads((proj / "opencode.json").read_text(encoding="utf-8"))
                     self.assertIn("ags-studio", oc_json["mcp"])
+                    # project.yaml has exactly one genres: declaration (no duplicate key)
+                    self.assertEqual((proj / "project.yaml").read_text(encoding="utf-8").count("genres:"), 1)
+                    if engine == "web":
+                        # Subsequent `ags sync` without --mcp preserves MCP server configs
+                        sync_mcp = subprocess.run(
+                            [sys.executable, "-B", str(CLI_PATH), "sync", str(proj)],
+                            cwd=ROOT,
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            timeout=60,
+                        )
+                        self.assertEqual(sync_mcp.returncode, 0, sync_mcp.stderr)
+                        self.assertTrue((proj / ".mcp.json").is_file())
+                        self.assertIn(
+                            "ags-studio",
+                            tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"],
+                        )
 
     def test_non_destructive_sync_preserves_user_files_local_edits_and_offline_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
