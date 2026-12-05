@@ -1,6 +1,6 @@
 # Skill Test Workflows (`ags-skill-ops` Test Modes)
 
-Evaluates AGS v2 skills and role definitions across four modes: `static`, `spec`, `category`, and `audit`.
+Evaluates AGS v3 skills (`24` skills + `10` `CONTRACT.md`), genre cartridges (`12`), and role/lens definitions (`81` total: `12` core + `33` engine specialists + `36` lenses) across four modes: `static`, `spec`, `category`, and `audit`.
 
 ## 1. Static Mode (`static [name|all]`)
 
