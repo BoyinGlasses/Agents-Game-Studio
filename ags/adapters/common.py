@@ -317,9 +317,10 @@ def collect_ags_sources() -> dict[str, str]:
     ags_dir = Path(__file__).resolve().parents[1]
     sources: dict[str, str] = {}
     for py_file in sorted(ags_dir.rglob("*.py")):
-        if "__pycache__" in py_file.parts:
+        rel_py = py_file.relative_to(ags_dir)
+        if "__pycache__" in rel_py.parts:
             continue
-        rel = "ags/" + str(py_file.relative_to(ags_dir)).replace("\\", "/")
+        rel = "ags/" + str(rel_py).replace("\\", "/")
         sources[rel] = py_file.read_text(encoding="utf-8")
     return sources
 
@@ -549,9 +550,9 @@ def _sync_dir_files(
     for p in sorted(src_dir.rglob("*")):
         if not p.is_file():
             continue
-        if "__pycache__" in p.parts or p.name in (".DS_Store", "Thumbs.db") or p.suffix == ".pyc":
-            continue
         rel_sub = p.relative_to(src_dir)
+        if "__pycache__" in rel_sub.parts or p.name in (".DS_Store", "Thumbs.db") or p.suffix == ".pyc":
+            continue
         if any(part in skip_dirs for part in rel_sub.parts):
             continue
         rel_path = f"{dst_rel_prefix.rstrip('/')}/{str(rel_sub).replace(chr(92), '/')}"

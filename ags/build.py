@@ -188,10 +188,11 @@ def _snapshot_tree(root: Path) -> dict[str, bytes]:
         return {}
     out: dict[str, bytes] = {}
     for p in sorted(root.rglob("*")):
-        if "__pycache__" in p.parts or p.name in (".DS_Store", "Thumbs.db"):
+        rel_p = p.relative_to(root)
+        if "__pycache__" in rel_p.parts or p.name in (".DS_Store", "Thumbs.db"):
             continue
         if p.is_file():
-            rel = str(p.relative_to(root)).replace("\\", "/")
+            rel = str(rel_p).replace("\\", "/")
             out[rel] = p.read_bytes()
     return out
 
