@@ -1,0 +1,323 @@
+"""Unit & integration tests for ags.sim (6 engines + BigDouble), ags.mcp (JSON-RPC 2.0 stdio), and ags.bridge."""
+
+from __future__ import annotations
+
+import base64
+import http.server
+import json
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from ags.bridge import bridge_install, bridge_probe, bridge_status
+from ags.mcp import handle_mcp_request
+from ags.sim import BigDouble, format_sim_markdown, load_sim_spec, run_simulation
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class TestSimulationLab(unittest.TestCase):
+    """Test all 6 deterministic simulation engines, seed reproducibility, and BigDouble >10^308."""
+
+    def test_bigdouble_extreme_exponents_no_overflow(self) -> None:
+        # 10^100000 far exceeds IEEE-754 float max (~1.8e308)
+        huge = BigDouble.from_float(10.0).pow_int(100_000)
+        self.assertEqual(huge.exp, 100_000)
+        self.assertAlmostEqual(huge.mantissa, 1.0, places=6)
+        doubled = huge.add(huge)
+        self.assertAlmostEqual(doubled.mantissa, 2.0, places=6)
+        self.assertEqual(doubled.exp, 100_000)
+        ratio = doubled.div(huge)
+        self.assertAlmostEqual(ratio.to_float_clamped(), 2.0, places=6)
+        root_val = huge.pow_float(0.5)
+        self.assertEqual(root_val.exp, 50_000)
+
+    def test_economy_seed_determinism_and_hyperinflation_alert(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            (proj / "project.yaml").write_text("schema_version: 2\n", encoding="utf-8")
+            spec = {
+                "days": 20,
+                "max_inflation_rate": 0.3,
+                "cohorts": [{"name": "whale", "count": 25, "daily_faucet": 500, "daily_sink": 50, "jitter": 0.2}],
+            }
+            r1 = run_simulation("economy", spec=spec, seed=1337, root=proj, write_receipt=True)
+            r2 = run_simulation("economy", spec=spec, seed=1337, root=proj, write_receipt=False)
+            self.assertEqual(r1["input_hash"], r2["input_hash"])
+            self.assertEqual(r1["metrics"], r2["metrics"])
+            self.assertEqual(r1["verdict"], "FAIL")
+            self.assertTrue((proj / ".ags" / "state" / "sim-receipt.json").is_file())
+            md = format_sim_markdown(r1)
+            self.assertIn("AGS Simulation", md)
+            self.assertIn("```text", md)
+
+    def test_combat_ttk_ehp_zero_damage_and_one_shot_outliers(self) -> None:
+        zero_dmg = run_simulation(
+            "combat-ttk",
+            spec={
+                "attackers": [{"id": "pea", "base_damage": 5, "attack_rate": 2.0}],
+                "defenders": [{"id": "tank", "hp": 500, "armor": 100, "flat_dr": 10}],
+            },
+            write_receipt=False,
+        )
+        self.assertEqual(zero_dmg["verdict"], "FAIL")
+        self.assertIsNone(zero_dmg["metrics"]["matrix"][0]["ttk_seconds"])
+
+        balanced = run_simulation(
+            "combat-ttk",
+            spec={
+                "min_ttk_sec": 1.0,
+                "max_ttk_sec": 30.0,
+                "attackers": [{"id": "rifle", "base_damage": 25, "attack_rate": 4.0}],
+                "defenders": [{"id": "soldier", "hp": 250, "armor": 25}],
+            },
+            write_receipt=False,
+        )
+        self.assertEqual(balanced["verdict"], "PASS")
+        self.assertGreater(balanced["metrics"]["matrix"][0]["ehp"], 250.0)
+
+    def test_odds_hypergeometric_and_markov_gacha_soft_pity_fifty_fifty(self) -> None:
+        res = run_simulation(
+            "odds",
+            spec={
+                "deck_size": 40,
+                "successes_in_deck": 10,
+                "hand_size": 5,
+                "min_hits": 1,
+                "base_rate": 0.006,
+                "soft_pity_start": 74,
+                "hard_pity": 90,
+                "fifty_fifty": True,
+                "trials": 5000,
+            },
+            seed=99,
+            write_receipt=False,
+        )
+        self.assertEqual(res["verdict"], "PASS")
+        hg = res["metrics"]["hypergeometric"]["prob_at_least_min_hits"]
+        self.assertGreater(hg, 0.75)
+        gm = res["metrics"]["gacha_markov"]
+        # Genshin-style 0.6% + soft pity 74..90 + 50/50 -> expected featured ~93-95 pulls, max <= 180
+        self.assertGreater(gm["expected_pulls"], 80.0)
+        self.assertLessEqual(gm["p99_pulls"], 180)
+
+    def test_idle_curve_past_ieee754_float_limit(self) -> None:
+        res = run_simulation(
+            "idle-curve",
+            spec={"base_cost": 10, "cost_growth": 1.25, "levels": 4000, "production_growth": 1.20},
+            write_receipt=False,
+        )
+        # 1.25^4000 ~ 10^387 > 1.8e308; must format cleanly as scientific notation without OverflowError
+        self.assertIn(res["verdict"], ("PASS", "CONCERNS"))
+        last_ms = res["metrics"]["milestones"][-1]
+        self.assertEqual(last_ms["level"], 4000)
+        self.assertIn("e+", last_ms["cost"])
+
+    def test_graph_solver_lock_and_key_and_dead_end_softlock_detection(self) -> None:
+        # 1) Valid Metroidvania lock-and-key progression
+        valid_graph = run_simulation(
+            "graph-solver",
+            spec={
+                "nodes": ["start", "shrine", "gate", "boss"],
+                "start": "start",
+                "goals": ["boss"],
+                "node_grants": {"shrine": ["double_jump"]},
+                "edges": [
+                    {"from": "start", "to": "shrine"},
+                    {"from": "shrine", "to": "start"},
+                    {"from": "start", "to": "gate", "requires": ["double_jump"]},
+                    {"from": "gate", "to": "boss"},
+                ],
+            },
+            write_receipt=False,
+        )
+        self.assertEqual(valid_graph["verdict"], "PASS")
+        self.assertEqual(valid_graph["metrics"]["softlock_nodes"], [])
+
+        # 2) Irreversible 1-way pit trap -> FAIL with softlock node reported
+        trap_graph = run_simulation(
+            "graph-solver",
+            spec={
+                "nodes": ["start", "pit_trap", "boss"],
+                "start": "start",
+                "goals": ["boss"],
+                "edges": [
+                    {"from": "start", "to": "pit_trap"},
+                    {"from": "start", "to": "boss"},
+                ],
+            },
+            write_receipt=False,
+        )
+        self.assertEqual(trap_graph["verdict"], "FAIL")
+        self.assertIn("pit_trap", trap_graph["metrics"]["softlock_nodes"])
+
+    def test_throughput_bottleneck_and_spec_file_loader(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            spec_file = Path(tmp) / "factory.json"
+            spec_file.write_text(
+                json.dumps({
+                    "external_supply": {"iron_ore": 15.0},
+                    "targets": {"gear": 20.0},
+                    "recipes": [
+                        {"id": "smelt", "inputs": {"iron_ore": 1}, "outputs": {"plate": 1}, "craft_time_sec": 1.0, "machines": 1},
+                        {"id": "gears", "inputs": {"plate": 2}, "outputs": {"gear": 1}, "craft_time_sec": 1.0, "machines": 1},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            loaded = load_sim_spec(spec_file, inline_params='{"targets": {"gear": 25.0}}')
+            res = run_simulation("throughput", spec=loaded, write_receipt=False)
+            self.assertEqual(res["verdict"], "CONCERNS")
+            self.assertIn("smelt", res["metrics"]["bottlenecks"])
+            self.assertGreater(res["metrics"]["target_deficits"]["gear"], 0.0)
+
+
+class TestMcpStdioAndProtocol(unittest.TestCase):
+    """Test pure-stdlib JSON-RPC 2.0 MCP server across all 6 tools and stdio framing."""
+
+    def test_mcp_in_process_all_six_tools_and_error_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 2\nengine:\n  name: Godot\n  version: '4.6'\n",
+                encoding="utf-8",
+            )
+            (root / "src").mkdir()
+
+            init_resp = handle_mcp_request({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, default_root=root)
+            self.assertEqual(init_resp["result"]["serverInfo"]["version"], "3.0.0")
+
+            # Notification (no id) returns None
+            self.assertIsNone(handle_mcp_request({"jsonrpc": "2.0", "method": "notifications/initialized"}, default_root=root))
+
+            tools_resp = handle_mcp_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, default_root=root)
+            tool_names = {t["name"] for t in tools_resp["result"]["tools"]}
+            self.assertEqual(
+                tool_names,
+                {"ags_preflight", "ags_verify", "ags_check", "ags_simulate", "ags_doctor", "ags_bridge_call"},
+            )
+
+            # Call ags_preflight & ags_simulate & ags_bridge_call
+            pf_resp = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "ags_preflight", "arguments": {"skill": "ags-dev"}}},
+                default_root=root,
+            )
+            self.assertFalse(pf_resp["result"]["isError"])
+            pf_data = json.loads(pf_resp["result"]["content"][0]["text"])
+            self.assertEqual(pf_data["skill"], "ags-dev")
+
+            sim_resp = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "ags_simulate", "arguments": {"engine": "economy", "seed": 7}}},
+                default_root=root,
+            )
+            self.assertIn("metrics", json.loads(sim_resp["result"]["content"][0]["text"]))
+
+            br_resp = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "ags_bridge_call", "arguments": {"action": "status", "engine": "gamemaker"}}},
+                default_root=root,
+            )
+            self.assertEqual(json.loads(br_resp["result"]["content"][0]["text"])["status"], "BRIDGE_HEADLESS_ONLY")
+
+            # Unknown tool -> JSON-RPC -32601
+            unk = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "no_such_tool"}},
+                default_root=root,
+            )
+            self.assertEqual(unk["error"]["code"], -32601)
+
+    def test_mcp_stdio_content_length_and_line_delimited_framing(self) -> None:
+        init_body = json.dumps({"jsonrpc": "2.0", "id": 10, "method": "initialize"}).encode("utf-8")
+        framed_msg = f"Content-Length: {len(init_body)}\r\n\r\n".encode("ascii") + init_body
+        line_msg = json.dumps({"jsonrpc": "2.0", "id": 11, "method": "ping"}).encode("utf-8") + b"\n"
+        bad_msg = b"{invalid_json\n"
+
+        proc = subprocess.run(
+            [sys.executable, "-B", "-m", "ags", "mcp"],
+            cwd=ROOT,
+            input=framed_msg + line_msg + bad_msg,
+            capture_output=True,
+            timeout=20,
+            check=True,
+        )
+        out = proc.stdout
+        self.assertIn(b"Content-Length:", out)
+        self.assertIn(b'"id": 10', out)
+        self.assertIn(b'"id": 11', out)
+        self.assertIn(b"-32700", out)
+
+
+class _MockBridgeHandler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length", "0"))
+        req = json.loads(self.rfile.read(length).decode("utf-8"))
+        method = req.get("method")
+        if method == "screenshot":
+            # 1x1 transparent PNG
+            tiny_png = base64.b64encode(
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+            ).decode("ascii")
+            payload = {"ok": True, "png_base64": tiny_png}
+        else:
+            payload = {"ok": True, "fps": 120.0, "frame_time_ms": 8.33, "draw_calls": 140}
+        raw = json.dumps(payload).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        return
+
+
+class TestEngineBridge(unittest.TestCase):
+    """Test Engine Bridge offline/headless fallbacks, live HTTP/JSON-RPC probe, and opt-in install."""
+
+    def test_bridge_live_mock_server_metrics_screenshot_and_install(self) -> None:
+        server = http.server.HTTPServer(("127.0.0.1", 0), _MockBridgeHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "project.yaml").write_text(
+                    f"schema_version: 2\nengine:\n  name: Godot\nbridge:\n  port: {port}\n",
+                    encoding="utf-8",
+                )
+
+                st = bridge_status(root=root)
+                self.assertEqual(st["status"], "BRIDGE_ONLINE")
+                self.assertTrue(st["online"])
+
+                metrics = bridge_probe(action="metrics", root=root)
+                self.assertTrue(metrics["ok"])
+                self.assertEqual(metrics["response"]["fps"], 120.0)
+                self.assertTrue((root / ".ags" / "state" / "perf-receipt.json").is_file())
+
+                shot = bridge_probe(action="screenshot", root=root)
+                self.assertTrue(shot["ok"])
+                self.assertTrue((root / shot["screenshot_path"]).is_file())
+
+                # Opt-in bridge_install writes Godot addon files cleanly and skips without --force
+                inst1 = bridge_install(root=root, engine_override="godot")
+                self.assertTrue(inst1["ok"])
+                self.assertEqual(len(inst1["written"]), 2)
+                inst2 = bridge_install(root=root, engine_override="godot", force=False)
+                self.assertEqual(len(inst2["skipped"]), 2)
+
+                # Headless-only engine returns honest fallback
+                hl = bridge_install(root=root, engine_override="love2d")
+                self.assertFalse(hl["ok"])
+                self.assertEqual(hl["status"], "BRIDGE_HEADLESS_ONLY")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()
