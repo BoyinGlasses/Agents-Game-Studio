@@ -13,7 +13,7 @@ Breaks approved design and architecture (or `minimal` game briefs) into layer-or
 - **Roles**: `producer` (gates PR-EPIC, PR-SPRINT, PR-MILESTONE), `qa-lead` (read-only gate QL-STORY-READY), `technical-director` (read-only dependency consultation), `creative-director` (milestone scope escalations), `scout` (optional read-only scan)
 - **Outputs**: `production/epics/[epic-slug]/EPIC.md`, `production/epics/index.md`, `production/epics/[epic-slug]/story-NNN-[slug].md`, `production/sprints/sprint-[N].md`, `production/sprint-status.yaml`, `production/milestones/[name]-review.md`, `production/retrospectives/retro-*.md`, `production/session-logs/decision-log.md` (`autonomous`), read-only outputs (`estimate`, `status`)
 - **Verification**: `python .ags/cli.py preflight ags-plan [target]`, tier-appropriate GDD/ADR/TR checks, `VERSION.md` risk lookup, `PR-EPIC`/`QL-STORY-READY`/`PR-SPRINT`/`PR-MILESTONE` gates per `modes.review_mode`, and stale-story/insufficient-input guards
-- **Next Skill**: `ags-dev` (`readiness` / `implement`), `ags-qa` (`plan`), `ags-arch-review` (`scope`), `ags-architect` (missing/Proposed ADRs), `ags-ideate` (`prototype` spike), or `ags-gate`
+- **Next Skill**: `ags-dev` (`readiness` / `implement`), `ags-qa` (`qa-plan`), `ags-arch-review` (`scope`), `ags-architect` (missing/Proposed ADRs), `ags-ideate` (`prototype` spike), or `ags-gate`
 
 ## Preflight
 
