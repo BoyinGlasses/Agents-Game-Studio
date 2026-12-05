@@ -9,7 +9,7 @@ Scaffolds a fresh, harness-neutral Agents Game Studio (AGS v2) game project dire
 
 ## Contract
 
-- **Inputs**: Non-existent target directory path, `--engine` (`godot|unity|unreal|none`), `--harness` (`codex,antigravity,opencode,claude,universal`), and AGS framework repo path containing `ags_cli.py`.
+- **Inputs**: Non-existent target directory path, `--engine` (`godot|unity|unreal|web|bevy|love2d|defold|gamemaker|custom|roblox|uefn|none`), optional `--genre` (`fighting|rts-4x-sim|rhythm|shooter|open-world-survival|roguelike-arpg|racing-sports|puzzle-imsim|narrative-cozy|mobile-idle-gacha|coop-social-mmo|vr-spatial`), `--harness` (`codex,antigravity,opencode,claude,universal`), optional `--lfs` / `--mcp`, and AGS framework repo path containing `ags_cli.py`.
 - **Roles**: `none` (direct orchestrator CLI initialization).
 - **Outputs**: Initialized game project at target containing `AGENTS.md`, `project.yaml`, `.gitignore`, `.agents/skills/`, `.ags/` (`cli.py`, `roles/`, `gates/`, `templates/`, `rules/`, `workflow-catalog.yaml`), `docs/engine-reference/<engine>/`, and harness adapter configs.
 - **Verification**: Confirm target directory did not pre-exist (use `sync` for upgrades), verify core and harness files exist, and run `python .ags/cli.py doctor` inside target.
@@ -28,7 +28,7 @@ Scaffolds a fresh, harness-neutral Agents Game Studio (AGS v2) game project dire
 ### Phase 1: Confirm Target & Harness Choices
 
 1. Verify target does not exist on disk. Do not overwrite an existing non-AGS repository without explicit `sync` intent and confirmation.
-2. Confirm `--engine` (`godot`, `unity`, `unreal`, or `none`) and `--harness` (`codex`, `antigravity`, `opencode`, `claude`, `universal`). See [references/multi-harness-setup.md](references/multi-harness-setup.md) for per-harness file layouts.
+2. Confirm `--engine` (`godot`, `unity`, `unreal`, `web`, `bevy`, `love2d`, `defold`, `gamemaker`, `custom`, `roblox`, `uefn`, or `none`), optional `--genre` slugs (mounted into `.ags/genres/`), `--lfs` (Git LFS rules), `--mcp` (studio MCP registration), and `--harness` (`codex`, `antigravity`, `opencode`, `claude`, `universal`). See [references/multi-harness-setup.md](references/multi-harness-setup.md) for per-harness file layouts.
 
 ### Phase 2: Run Initializer
 

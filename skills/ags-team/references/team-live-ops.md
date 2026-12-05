@@ -53,7 +53,7 @@ Present consolidated season summary:
 - Economy health check (fair and non-predatory)
 - Analytics readiness
 - **Ethics review** against `design/live-ops/ethics-policy.md`:
-  - **If `design/live-ops/ethics-policy.md` is absent**: Record `ETHICS REVIEW SKIPPED: design/live-ops/ethics-policy.md not found. Economy design was not reviewed against an ethics policy. Recommend creating one before production begins.` Include this notice in the output document and add creating the policy to Next Steps. Verdict must reflect `NOT ASSESSED` for ethics compliance (never clean `COMPLETE` without surfacing the skip).
+  - **If `design/live-ops/ethics-policy.md` is absent**: Offer to scaffold `design/live-ops/ethics-policy.md` first (covering zero pay-to-win, explicit odds disclosure, transparent real-money pricing, no coercive FOMO/energy walls, and minor spending safeguards) with explicit user confirmation; if declined, record `ETHICS REVIEW SKIPPED: design/live-ops/ethics-policy.md not found` and set verdict to `NOT ASSESSED` for ethics compliance (never clean `COMPLETE` without `ethics-policy.md`).
   - **If `design/live-ops/ethics-policy.md` exists and a violation is found**: Emit `ETHICS FLAG: [element] in Phase 3 economy design violates [policy rule]. Approval is blocked until resolved.` Do NOT issue `COMPLETE` or write `design/live-ops/` files. Prompt the user to: revise economy design (re-run Phase 3 and return to Phase 7) / override with documented rationale / cancel (`BLOCKED — unresolved ethics violation`).
 - Open questions needing decisions before production.
 

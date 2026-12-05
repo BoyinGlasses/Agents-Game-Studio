@@ -12,7 +12,7 @@ Static diagnostics across performance budgets and game security surfaces, with s
 - **Inputs**: `project.yaml`, `project.local.yaml`, resolved code root (`src/`, `Assets/`, `Source/<Module>/`), `assets/data/`, `addons/` / `plugins/` / `third_party/` / `vendor/`, `docs/engine-reference/<engine>/{VERSION.md,breaking-changes.md,deprecated-apis.md,modules/{serialization,networking,input}.md}`, profiler/test outputs, design docs
 - **Roles**: `test-engineer` (applying `.ags/roles/performance-analyst.md` lens for CPU/memory/render/IO profiling), `code-reviewer` (applying `.ags/roles/security-engineer.md` lens for security auditing), `technical-director` (architectural escalation), `scout` (optional file/addon discovery)
 - **Outputs**: `production/polish/[scope]-report-[date].md` (`perf`), `production/security/security-audit-[date].md` (`security`), preserving every `NOT ASSESSED` and `NOT SOURCEABLE` gap verbatim
-- **Verification**: `python .ags/cli.py verify`, explicit `FOUND`/`ABSENT` input inventory, engine reference provenance verification before pattern scans, and mandatory `NOT ASSESSED` gating when engine, code root, budgets, or sourced patterns are missing
+- **Verification**: `python .ags/cli.py verify`, `.ags/state/perf-receipt.json` (`ags bridge probe`) when live runtime is active, PSO/shader-stutter & modding-sandbox checks, `.ags/gates/pf-perf-pso.md` (`PF-PERF-PSO`) and `.ags/gates/se-security.md` (`SE-SECURITY`) in `full` review mode, explicit `FOUND`/`ABSENT` input inventory, and mandatory `NOT ASSESSED` gating when engine, code root, budgets, or sourced patterns are missing
 - **Next Skill**: `ags-architect` (structural fixes via ADR), `ags-arch-review` (scope trade-offs), `ags-plan` (schedule remediation), `ags-gate` (Polish/Release gate check), `ags-release` (launch readiness once blockers clear)
 
 ## Preflight
@@ -47,7 +47,7 @@ Route to `perf`, `security`, or both in sequence:
      - **Category 1 (Save/Serialization)**: Godot, Unity, and Unreal pattern sets sourced from `docs/engine-reference/<engine>/` (`modules/serialization.md` for Unity/Unreal; Godot `FileAccess` / serialization reference). If the active engine's save/serialization reference is absent on disk, emit **`NOT ASSESSED`** (`NOT SOURCEABLE`) rather than inventing APIs from training data.
      - **Category 2 (Network/Multiplayer)**: Godot/Unity/Unreal pattern sets sourced from `docs/engine-reference/<engine>/modules/networking.md`; skipped only when single-player is explicitly confirmed (`platform.multiplayer: false`).
      - **Category 3 (Input)**: Godot/Unity/Unreal pattern sets sourced from `docs/engine-reference/<engine>/modules/input.md`.
-     - **Categories 4–6**: Data Exposure, Cheat/Anti-Tamper, and Dependency/Supply Chain (`addons/`, `plugins/`, `third_party/`, `vendor/`).
+     - **Categories 4–6**: Data Exposure, Cheat/Anti-Tamper, Modding VFS/Sandbox Security (`.ags/rules/build-cert-modding.md`), and Dependency/Supply Chain (`addons/`, `plugins/`, `third_party/`, `vendor/`). Note: `docs/engine-reference/godot/modules/serialization.md` now pins safe `FileAccess`/`JSON` vs untrusted `.tres` RCE rules on Godot 4.6!
    - Classify `CRITICAL` / `HIGH` / `MEDIUM` / `LOW` (elevate multiplayer `HIGH` to `CRITICAL`), confirm writing `production/security/security-audit-[date].md`, and re-run `ags-diagnose security quick` after fixes before `ags-gate` release checks.
 
 ## Gate & Verdict

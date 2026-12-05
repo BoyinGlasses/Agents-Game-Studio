@@ -45,7 +45,7 @@ python .ags/cli.py preflight ags-gate [target-phase]
 2. **Mandatory smoke-report audit**: Verify smoke claims against repo reality (`tests/`, code root paths, commit recency); fabricated or stale reports fail at the artifact's required level.
 3. Run quality checks per [references/gate-procedure.md](references/gate-procedure.md):
    - Test suite via configured runner (`testing.strict.logic`/`.integration` control Blocker vs Concern; unconfigured or unstarted runner when tests are required by tier = `NOT ASSESSED`, never `PASS`).
-   - `python .ags/cli.py check gdd` for Systems Design (`standard`: 5 sections + conditional Formulas; `full`: 8 sections) and cross-GDD report check.
+   - `python .ags/cli.py check gdd` for Systems Design (`standard`: 5 sections + conditional Formulas; `full`: 8 sections + genre `system_type` extensions), `.ags/state/sim-receipt.json` verification when `modes.rigor` is `standard` or `full` and numeric/graph GDD specs exist (`minimal` exempt), and cross-GDD report check.
    - `python .ags/cli.py check adr-graph` at Technical Setup (`CYCLE:` = `FAIL`; many `NO_DEPS_SECTION` = `CONCERNS`).
    - Performance budgets vs measured data (`performance.enforce`: `warn` default -> `CONCERNS`, `block` -> `FAIL` from Polish onward regardless of tier, `off` -> informational; placeholder numbers count as unmeasured).
    - Hardcoded player-facing strings scan in resolved code root (`NOT ASSESSED — code root unresolved` if unknown).
