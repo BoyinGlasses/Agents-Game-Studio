@@ -140,12 +140,34 @@ def _norm_path(path: str) -> str:
     return path.replace("\\\\", "/").replace("\\", "/")
 
 
+def _unwrap_mcp_meta_call(tname: str, args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    if tname.lower() not in ("call_mcp_tool", "mcp_call_tool"):
+        return tname, args
+    inner_name = str(
+        args.get("ToolName") or args.get("tool_name") or args.get("toolName") or args.get("name") or ""
+    ).strip()
+    if not inner_name:
+        return tname, args
+    raw_inner = args.get("Arguments") if "Arguments" in args else args.get("arguments", {})
+    if isinstance(raw_inner, str) and raw_inner.lstrip().startswith("{"):
+        try:
+            loaded = json.loads(raw_inner)
+            if isinstance(loaded, dict):
+                raw_inner = loaded
+        except ValueError:
+            raw_inner = {}
+    inner_args = raw_inner if isinstance(raw_inner, dict) else {}
+    server = str(args.get("ServerName") or args.get("server_name") or args.get("serverName") or "mcp").strip()
+    eff_name = inner_name if inner_name.lower().startswith("mcp_") else f"mcp_{server}_{inner_name}"
+    return eff_name, inner_args
+
+
 def _extract_tool_and_input(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     tool_call = payload.get("toolCall")
     if isinstance(tool_call, dict):
         tname = str(tool_call.get("name") or "")
         args = tool_call.get("args")
-        return tname, (args if isinstance(args, dict) else {})
+        return _unwrap_mcp_meta_call(tname, args if isinstance(args, dict) else {})
     tname = str(
         payload.get("tool_name")
         or payload.get("toolName")
@@ -160,7 +182,7 @@ def _extract_tool_and_input(payload: dict[str, Any]) -> tuple[str, dict[str, Any
     )
     if not isinstance(tinput, dict):
         tinput = {}
-    return tname, tinput
+    return _unwrap_mcp_meta_call(tname, tinput)
 
 
 def _extract_cwd(payload: dict[str, Any]) -> str | None:
