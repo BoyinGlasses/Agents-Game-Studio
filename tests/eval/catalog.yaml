@@ -1,6 +1,6 @@
 version: 3
-framework: agents-game-studio-v2
-last_updated: "2026-11-27"
+framework: agents-game-studio-v3
+last_updated: "2026-12-05"
 
 skills:
   - name: ags-gate
@@ -349,6 +349,48 @@ skills:
     last_category: "2026-11-27"
     last_category_result: "PASS"
 
+  - name: ags-audio
+    skill_path: core/skills/ags-audio/SKILL.md
+    spec: tests/eval/skills/authoring/audio.md
+    legacy_specs:
+      - tests/eval/skills/team/team-audio.md
+    priority: high
+    category: authoring
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-12-05"
+    last_spec_result: "PASS"
+    last_category: "2026-12-05"
+    last_category_result: "PASS"
+
+  - name: ags-simulate
+    skill_path: core/skills/ags-simulate/SKILL.md
+    spec: tests/eval/skills/analysis/simulate.md
+    legacy_specs:
+      - tests/eval/skills/analysis/balance-check.md
+    priority: high
+    category: analysis
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-12-05"
+    last_spec_result: "PASS"
+    last_category: "2026-12-05"
+    last_category_result: "PASS"
+
+  - name: ags-gtm
+    skill_path: core/skills/ags-gtm/SKILL.md
+    spec: tests/eval/skills/utility/gtm.md
+    legacy_specs:
+      - tests/eval/skills/utility/release-checklist.md
+    priority: medium
+    category: utility
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-12-05"
+    last_spec_result: "PASS"
+    last_category: "2026-12-05"
+    last_category_result: "PASS"
+
 agents:
   # Core Read-Only Roles (5)
   - name: scout
@@ -544,7 +586,116 @@ agents:
     engine: unreal
     sandbox_mode: workspace-write
 
-  # Domain Lenses (25)
+  # Tier-2 Engine Specialists (18)
+  - name: web-net-audio-specialist
+    role_path: core/agents/engines/web/web-net-audio-specialist.md
+    role_kind: engine
+    engine: web
+    sandbox_mode: workspace-write
+
+  - name: web-rendering-specialist
+    role_path: core/agents/engines/web/web-rendering-specialist.md
+    role_kind: engine
+    engine: web
+    sandbox_mode: workspace-write
+
+  - name: web-specialist
+    role_path: core/agents/engines/web/web-specialist.md
+    role_kind: engine
+    engine: web
+    sandbox_mode: workspace-write
+
+  - name: bevy-ecs-specialist
+    role_path: core/agents/engines/bevy/bevy-ecs-specialist.md
+    role_kind: engine
+    engine: bevy
+    sandbox_mode: workspace-write
+
+  - name: bevy-render-ui-specialist
+    role_path: core/agents/engines/bevy/bevy-render-ui-specialist.md
+    role_kind: engine
+    engine: bevy
+    sandbox_mode: workspace-write
+
+  - name: bevy-specialist
+    role_path: core/agents/engines/bevy/bevy-specialist.md
+    role_kind: engine
+    engine: bevy
+    sandbox_mode: workspace-write
+
+  - name: defold-specialist
+    role_path: core/agents/engines/love2d-defold/defold-specialist.md
+    role_kind: engine
+    engine: love2d-defold
+    sandbox_mode: workspace-write
+
+  - name: love2d-specialist
+    role_path: core/agents/engines/love2d-defold/love2d-specialist.md
+    role_kind: engine
+    engine: love2d-defold
+    sandbox_mode: workspace-write
+
+  - name: lua-perf-specialist
+    role_path: core/agents/engines/love2d-defold/lua-perf-specialist.md
+    role_kind: engine
+    engine: love2d-defold
+    sandbox_mode: workspace-write
+
+  - name: gamemaker-render-ui-specialist
+    role_path: core/agents/engines/gamemaker/gamemaker-render-ui-specialist.md
+    role_kind: engine
+    engine: gamemaker
+    sandbox_mode: workspace-write
+
+  - name: gamemaker-specialist
+    role_path: core/agents/engines/gamemaker/gamemaker-specialist.md
+    role_kind: engine
+    engine: gamemaker
+    sandbox_mode: workspace-write
+
+  - name: gml-systems-specialist
+    role_path: core/agents/engines/gamemaker/gml-systems-specialist.md
+    role_kind: engine
+    engine: gamemaker
+    sandbox_mode: workspace-write
+
+  - name: cmake-graphics-specialist
+    role_path: core/agents/engines/custom/cmake-graphics-specialist.md
+    role_kind: engine
+    engine: custom
+    sandbox_mode: workspace-write
+
+  - name: cpp-sdl3-specialist
+    role_path: core/agents/engines/custom/cpp-sdl3-specialist.md
+    role_kind: engine
+    engine: custom
+    sandbox_mode: workspace-write
+
+  - name: custom-specialist
+    role_path: core/agents/engines/custom/custom-specialist.md
+    role_kind: engine
+    engine: custom
+    sandbox_mode: workspace-write
+
+  - name: roblox-luau-specialist
+    role_path: core/agents/engines/ugc/roblox-luau-specialist.md
+    role_kind: engine
+    engine: ugc
+    sandbox_mode: workspace-write
+
+  - name: uefn-verse-specialist
+    role_path: core/agents/engines/ugc/uefn-verse-specialist.md
+    role_kind: engine
+    engine: ugc
+    sandbox_mode: workspace-write
+
+  - name: ugc-specialist
+    role_path: core/agents/engines/ugc/ugc-specialist.md
+    role_kind: engine
+    engine: ugc
+    sandbox_mode: workspace-write
+
+  # Domain Lenses (36)
   - name: accessibility-specialist
     role_path: core/agents/lenses/accessibility-specialist.md
     spec: tests/eval/agents/qa/accessibility-specialist.md
@@ -668,4 +819,48 @@ agents:
   - name: writer
     role_path: core/agents/lenses/writer.md
     spec: tests/eval/agents/specialists/writer.md
+    role_kind: lens
+
+  - name: audio-tech-designer
+    role_path: core/agents/lenses/audio-tech-designer.md
+    role_kind: lens
+
+  - name: balance-simulator
+    role_path: core/agents/lenses/balance-simulator.md
+    role_kind: lens
+
+  - name: camera-designer
+    role_path: core/agents/lenses/camera-designer.md
+    role_kind: lens
+
+  - name: cinematic-director
+    role_path: core/agents/lenses/cinematic-director.md
+    role_kind: lens
+
+  - name: combat-feel-designer
+    role_path: core/agents/lenses/combat-feel-designer.md
+    role_kind: lens
+
+  - name: modding-ugc-architect
+    role_path: core/agents/lenses/modding-ugc-architect.md
+    role_kind: lens
+
+  - name: pcg-world-specialist
+    role_path: core/agents/lenses/pcg-world-specialist.md
+    role_kind: lens
+
+  - name: platform-cert-engineer
+    role_path: core/agents/lenses/platform-cert-engineer.md
+    role_kind: lens
+
+  - name: tech-animator
+    role_path: core/agents/lenses/tech-animator.md
+    role_kind: lens
+
+  - name: vfx-specialist
+    role_path: core/agents/lenses/vfx-specialist.md
+    role_kind: lens
+
+  - name: xr-specialist
+    role_path: core/agents/lenses/xr-specialist.md
     role_kind: lens
