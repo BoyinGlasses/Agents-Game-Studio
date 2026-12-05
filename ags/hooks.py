@@ -13,25 +13,51 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import fnmatch
 from ags.checks import compute_tree_hash, validate_file_content
 from ags.config import (
     find_project_root,
     load_yaml,
+    parse_frontmatter,
     resolve_config,
     session_state_enabled,
 )
+from ags.studio_checks import check_lfs_files
 
 HARNESSES = ("codex", "antigravity", "opencode", "claude")
 
 _EDIT_TOOL_NAMES = frozenset(
     {
         "edit",
+        "multiedit",
         "write",
         "apply_patch",
         "edit_file",
         "write_file",
         "replace_file_content",
         "multi_replace_file_content",
+    }
+)
+
+_VALIDATED_EDIT_EXTS = frozenset(
+    {
+        ".json",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".gd",
+        ".tscn",
+        ".tres",
+        ".gdshader",
+        ".shader",
+        ".hlsl",
+        ".cs",
+        ".h",
+        ".hpp",
+        ".rs",
+        ".luau",
+        ".lua",
+        ".verse",
     }
 )
 
@@ -60,12 +86,16 @@ _STATUS_COMPLETE_RE = re.compile(
     r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Status(?:\*\*)?\s*:\s*(?:\*\*)?Complete(?:\*\*)?\b",
     re.I,
 )
+_STATUS_IN_PROGRESS_RE = re.compile(
+    r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Status(?:\*\*)?\s*:\s*(?:\*\*)?In Progress(?:\*\*)?\b",
+    re.I,
+)
 _NOT_VERIFIED_RATIONALE_RE = re.compile(
-    r"NOT VERIFIED(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*\S{2,}",
+    r"(?:NOT VERIFIED|STATIC_ONLY)(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*\S{2,}",
     re.I,
 )
 _PLACEHOLDER_RATIONALE_RE = re.compile(
-    r"NOT VERIFIED(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*(?:<[^>]+>|\[[^\]]+\]|reason(?:\s+(?:here|if\b))?\b)",
+    r"(?:NOT VERIFIED|STATIC_ONLY)(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*(?:<[^>]+>|\[[^\]]+\]|reason(?:\s+(?:here|if\b))?\b)",
     re.I,
 )
 _GIT_COMMIT_SEGMENT_RE = re.compile(
@@ -148,30 +178,93 @@ def _extract_command(tool_input: dict[str, Any]) -> str:
     return ""
 
 
-def _parse_apply_patch(patch_text: str) -> list[tuple[str, str]]:
-    """Extract (file_path, added_text) pairs from Codex apply_patch format."""
-    edits: list[tuple[str, list[str]]] = []
+def _reconstruct_apply_patch_hunks(disk_text: str, raw_patch_lines: list[str], mode: str) -> str:
+    """Reconstruct post-patch text for Codex `apply_patch` against `disk_text`."""
+    if mode == "Add" or not disk_text:
+        out_add: list[str] = []
+        for ln in raw_patch_lines:
+            if ln.startswith("+") and not ln.startswith("+++"):
+                out_add.append(ln[1:])
+            elif ln.startswith(" "):
+                out_add.append(ln[1:])
+        return "\n".join(out_add)
+
+    # Split into hunks separated by `@@` headers and apply sequentially against disk_text
+    hunks: list[tuple[list[str], list[str]]] = []
+    old_chunk: list[str] = []
+    new_chunk: list[str] = []
+    for ln in raw_patch_lines:
+        if ln.startswith("@@"):
+            if old_chunk or new_chunk:
+                hunks.append((old_chunk, new_chunk))
+                old_chunk, new_chunk = [], []
+            continue
+        if ln.startswith("***"):
+            continue
+        if ln.startswith("+") and not ln.startswith("+++"):
+            new_chunk.append(ln[1:])
+        elif ln.startswith("-") and not ln.startswith("---"):
+            old_chunk.append(ln[1:])
+        elif ln.startswith(" "):
+            old_chunk.append(ln[1:])
+            new_chunk.append(ln[1:])
+    if old_chunk or new_chunk:
+        hunks.append((old_chunk, new_chunk))
+
+    merged = disk_text
+    applied_any = False
+    for old_lines, new_lines in hunks:
+        old_block = "\n".join(old_lines)
+        new_block = "\n".join(new_lines)
+        if old_block and old_block in merged:
+            merged = merged.replace(old_block, new_block, 1)
+            applied_any = True
+        elif not old_block and new_block:
+            merged = (merged.rstrip("\n") + "\n" + new_block + "\n") if merged else new_block
+            applied_any = True
+
+    if applied_any:
+        return merged
+    # Fallback when patch has no context lines (e.g., minimal `+Status: Complete` snippet)
+    added = [ln[1:] for ln in raw_patch_lines if ln.startswith("+") and not ln.startswith("+++")]
+    return (disk_text.rstrip("\n") + "\n" + "\n".join(added) + "\n") if added else disk_text
+
+
+def _parse_apply_patch(patch_text: str, root: Path | None = None) -> list[tuple[str, str]]:
+    """Extract (file_path, reconstructed_text) pairs from Codex apply_patch format."""
+    blocks: list[tuple[str, str, list[str]]] = []
+    cur_mode = "Update"
     cur_path: str | None = None
     cur_lines: list[str] = []
     for line in patch_text.splitlines():
-        m_file = re.match(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", line)
+        m_file = re.match(r"^\*\*\* (Add|Update|Delete) File: (.+)$", line)
         if m_file:
-            if cur_path is not None:
-                edits.append((cur_path, cur_lines))
-            cur_path = _norm_path(m_file.group(1).strip())
+            if cur_path is not None and cur_mode != "Delete":
+                blocks.append((cur_mode, cur_path, cur_lines))
+            cur_mode = m_file.group(1)
+            cur_path = _norm_path(m_file.group(2).strip())
             cur_lines = []
         elif cur_path is not None:
-            if line.startswith("+") and not line.startswith("+++"):
-                cur_lines.append(line[1:])
-            elif line.startswith(" "):
-                cur_lines.append(line[1:])
-    if cur_path is not None:
-        edits.append((cur_path, cur_lines))
-    return [(p, "\n".join(lines)) for p, lines in edits]
+            cur_lines.append(line)
+    if cur_path is not None and cur_mode != "Delete":
+        blocks.append((cur_mode, cur_path, cur_lines))
+
+    results: list[tuple[str, str]] = []
+    for mode, p_str, raw_lines in blocks:
+        disk_txt = ""
+        if root is not None and mode == "Update":
+            cand = Path(p_str) if Path(p_str).is_absolute() else (root / p_str)
+            if cand.is_file():
+                try:
+                    disk_txt = cand.read_text(encoding="utf-8-sig", errors="replace")
+                except OSError:
+                    disk_txt = ""
+        results.append((p_str, _reconstruct_apply_patch_hunks(disk_txt, raw_lines, mode)))
+    return results
 
 
-def _extract_edits(tool_input: dict[str, Any]) -> list[tuple[str, str]]:
-    """Extract [(normalized_path, proposed_or_added_text)] from any harness tool payload."""
+def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list[tuple[str, str]]:
+    """Extract [(normalized_path, proposed_or_reconstructed_text)] from any harness tool payload."""
     patch_str = ""
     for k in ("command", "patch", "input"):
         v = tool_input.get(k)
@@ -179,9 +272,44 @@ def _extract_edits(tool_input: dict[str, Any]) -> list[tuple[str, str]]:
             patch_str = v
             break
     if patch_str:
-        parsed = _parse_apply_patch(patch_str)
+        parsed = _parse_apply_patch(patch_str, root=root)
         if parsed:
             return parsed
+
+    # Multi-file MCP apply_edits (`edits: [{path, create?, hunks?: [{target, replacement}]}]`)
+    if isinstance(tool_input.get("edits"), list) and any(
+        isinstance(e, dict) and ("path" in e or "file_path" in e) for e in tool_input["edits"]
+    ):
+        multi_out: list[tuple[str, str]] = []
+        for entry in tool_input["edits"]:
+            if not isinstance(entry, dict):
+                continue
+            epath = _norm_path(str(entry.get("path") or entry.get("file_path") or "").strip())
+            if not epath:
+                continue
+            if isinstance(entry.get("create"), str):
+                multi_out.append((epath, entry["create"]))
+                continue
+            disk_txt = ""
+            if root is not None:
+                cand = Path(epath) if Path(epath).is_absolute() else (root / epath)
+                if cand.is_file():
+                    try:
+                        disk_txt = cand.read_text(encoding="utf-8-sig", errors="replace")
+                    except OSError:
+                        disk_txt = ""
+            merged = disk_txt
+            rep_parts: list[str] = []
+            for h in entry.get("hunks") or []:
+                if isinstance(h, dict):
+                    t_s = h.get("target")
+                    r_s = str(h.get("replacement", ""))
+                    rep_parts.append(r_s)
+                    if isinstance(t_s, str) and t_s and merged and t_s in merged:
+                        merged = merged.replace(t_s, r_s, 1)
+            multi_out.append((epath, merged if (disk_txt and merged != disk_txt) else "\n".join(rep_parts)))
+        if multi_out:
+            return multi_out
 
     path_val = ""
     for k in ("file_path", "filePath", "path", "Path", "TargetFile", "targetFile", "target_file"):
@@ -212,6 +340,22 @@ def _extract_edits(tool_input: dict[str, Any]) -> list[tuple[str, str]]:
         chunks = [
             str(c.get("ReplacementContent", ""))
             for c in tool_input["ReplacementChunks"]
+            if isinstance(c, dict)
+        ]
+        content_val = "\n".join(chunks)
+
+    if not content_val and isinstance(tool_input.get("Edits"), list):
+        chunks = [
+            str(c.get("Replacement", ""))
+            for c in tool_input["Edits"]
+            if isinstance(c, dict)
+        ]
+        content_val = "\n".join(chunks)
+
+    if not content_val and isinstance(tool_input.get("edits"), list):
+        chunks = [
+            str(c.get("new_string", c.get("replacement", "")))
+            for c in tool_input["edits"]
             if isinstance(c, dict)
         ]
         content_val = "\n".join(chunks)
@@ -370,11 +514,22 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
                 if p:
                     staged_set.add(_norm_path(p))
 
-        # Also inspect files passed to chained `git add <paths> && git commit ...` before git add runs.
+        # Also inspect files passed to chained `git add <paths> && git commit ...` or `git commit -a` before git add runs.
+        stage_all_untracked = False
+        stage_tracked_modified = bool(re.search(r"\bgit\s+commit\b[^\n]*(?:\s-[A-Za-z]*a|\s--all\b)", cmd))
+
         for add_m in _GIT_ADD_SEGMENT_RE.finditer(cmd):
             for tok in add_m.group(1).split():
                 tok_clean = tok.strip("\"'")
-                if not tok_clean or tok_clean.startswith("-") or tok_clean in (".", "-A", "--all"):
+                if not tok_clean:
+                    continue
+                if tok_clean in (".", "-A", "--all"):
+                    stage_all_untracked = True
+                    continue
+                if tok_clean in ("-u", "--update"):
+                    stage_tracked_modified = True
+                    continue
+                if tok_clean.startswith("-"):
                     continue
                 rel_tok = _rel_path_for_root(root, tok_clean)
                 cand_path = root / rel_tok
@@ -382,8 +537,28 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
                     staged_set.add(rel_tok)
                 elif cand_path.is_dir():
                     for subf in cand_path.rglob("*"):
-                        if subf.is_file():
+                        if subf.is_file() and ".git" not in subf.parts:
                             staged_set.add(_norm_path(str(subf.relative_to(root))))
+
+        if git_bin and (stage_all_untracked or stage_tracked_modified):
+            s_proc = subprocess.run(
+                [git_bin, "status", "--porcelain", "-z"],
+                cwd=str(root),
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            for entry in s_proc.stdout.decode("utf-8", errors="replace").split("\0"):
+                if len(entry) < 4:
+                    continue
+                xy = entry[:2]
+                rel_p = _norm_path(entry[3:])
+                if xy == "??" and not stage_all_untracked:
+                    continue
+                if "D" in xy:
+                    continue
+                if (root / rel_p).is_file():
+                    staged_set.add(rel_p)
 
         staged = sorted(staged_set)
         if not staged:
@@ -402,6 +577,9 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
                         json.loads(fpath.read_text(encoding="utf-8-sig"))
                     except Exception:
                         blockers.append(f"BLOCKED: {rel} is not valid JSON.")
+
+        _, lfs_blockers, lfs_advisories = check_lfs_files(root=root, candidate_rels=staged)
+        blockers.extend(lfs_blockers)
         if blockers:
             return HookOutcome(blocked=True, message="\n".join(blockers))
 
@@ -409,7 +587,7 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
         cfg = resolve_config(root)
         workflow = cfg["values"].get("workflow") or "standard"
         code_root = cfg["engine"].get("code_root")
-        warnings: list[str] = []
+        warnings: list[str] = list(lfs_advisories)
 
         if workflow != "minimal":
             req_sections = (
@@ -511,26 +689,98 @@ def _has_valid_not_verified_rationale(proposed_text: str, disk_text: str) -> boo
 
 
 def _simulate_patched_text(disk_text: str, proposed_text: str, tool_input: dict[str, Any] | None) -> str | None:
-    """Reconstruct post-edit file content when target/old_string is available in tool_input."""
+    """Reconstruct post-edit file content when target/old_string/multi-hunks are available in tool_input."""
     if not tool_input or not disk_text:
         return None
+    for k in ("command", "patch", "input"):
+        v = tool_input.get(k)
+        if isinstance(v, str) and "*** Update File:" in v:
+            return proposed_text
     for key in ("old_string", "oldString", "Target", "TargetContent", "targetContent"):
         old_val = tool_input.get(key)
         if isinstance(old_val, str) and old_val and old_val in disk_text:
             return disk_text.replace(old_val, proposed_text)
-    if isinstance(tool_input.get("ReplacementChunks"), list):
-        merged = disk_text
-        applied = False
-        for chunk in tool_input["ReplacementChunks"]:
-            if isinstance(chunk, dict):
-                tgt = chunk.get("TargetContent")
-                rep = chunk.get("ReplacementContent", "")
-                if isinstance(tgt, str) and tgt and tgt in merged and isinstance(rep, str):
-                    merged = merged.replace(tgt, rep, 1)
-                    applied = True
-        if applied:
-            return merged
+    for list_key, tgt_key, rep_key in (
+        ("ReplacementChunks", "TargetContent", "ReplacementContent"),
+        ("Edits", "Target", "Replacement"),
+        ("edits", "old_string", "new_string"),
+    ):
+        if isinstance(tool_input.get(list_key), list):
+            merged = disk_text
+            applied = False
+            for chunk in tool_input[list_key]:
+                if isinstance(chunk, dict):
+                    tgt = chunk.get(tgt_key)
+                    rep = chunk.get(rep_key, "")
+                    if isinstance(tgt, str) and tgt and tgt in merged and isinstance(rep, str):
+                        merged = merged.replace(tgt, rep, 1)
+                        applied = True
+            if applied:
+                return merged
     return None
+
+
+def _has_active_story_or_hotfix(root: Path) -> bool:
+    if (root / ".ags" / "state" / "hotfix.lock").is_file():
+        return True
+    prod_dir = root / "production"
+    if not prod_dir.is_dir():
+        return False
+    for md in prod_dir.rglob("*.md"):
+        rel = _norm_path(str(md.relative_to(root)))
+        if not _STORY_PATH_RE.search(rel):
+            continue
+        try:
+            txt = md.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        if _STATUS_IN_PROGRESS_RE.search(txt):
+            return True
+    return False
+
+
+def _is_exempt_code_path(rel: str) -> bool:
+    low = rel.lower()
+    if low.startswith("prototypes/") or low.startswith("tests/"):
+        return True
+    if "/tests/" in low or low.startswith("assets/tests/") or low.startswith("addons/ags_bridge/"):
+        return True
+    return False
+
+
+def _collect_unseen_rule_reminders(root: Path, rel_paths: list[str]) -> list[str]:
+    rules_dir = root / ".ags" / "rules"
+    if not rules_dir.is_dir() or not rel_paths:
+        return []
+    seen_path = root / ".ags" / "state" / "session-rules-seen.json"
+    seen: set[str] = set()
+    if seen_path.is_file():
+        try:
+            loaded = json.loads(seen_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                seen = {str(x) for x in loaded}
+        except (OSError, ValueError):
+            seen = set()
+
+    newly_matched: list[str] = []
+    for rfile in sorted(rules_dir.glob("*.md")):
+        if rfile.name in seen:
+            continue
+        meta, _ = parse_frontmatter(rfile.read_text(encoding="utf-8-sig", errors="replace"))
+        globs = meta.get("paths") or []
+        if not isinstance(globs, list):
+            continue
+        for rel in rel_paths:
+            if any(fnmatch.fnmatch(rel, str(g)) or fnmatch.fnmatch(rel, str(g).replace("**/", "")) for g in globs):
+                newly_matched.append(rfile.name)
+                seen.add(rfile.name)
+                break
+
+    if newly_matched:
+        seen_path.parent.mkdir(parents=True, exist_ok=True)
+        seen_path.write_text(json.dumps(sorted(seen)) + "\n", encoding="utf-8")
+        return [f"AGS Rule Reminder: consult `.ags/rules/{r}` for edited paths." for r in newly_matched]
+    return []
 
 
 def hook_pre_edit(
@@ -538,23 +788,51 @@ def hook_pre_edit(
     tool_name: str,
     edits: list[tuple[str, str]],
     tool_input: dict[str, Any] | None = None,
+    harness: str | None = None,
 ) -> HookOutcome:
-    """Gate Story Status: Complete and block invalid writes/edits (JSON/YAML/TOML/engine) before disk write."""
-    gate_out = hook_story_gate(root, edits)
+    """Gate Story Status: Complete, enforce rigor-aware code_root guard, and validate syntax pre-write."""
+    gate_out = hook_story_gate(root, edits, tool_input=tool_input)
     if gate_out.blocked:
         return gate_out
+
+    cfg = resolve_config(root)
+    rigor = cfg["values"].get("rigor") or "minimal"
+    code_root = cfg["engine"].get("code_root")
 
     t_low = tool_name.lower()
     is_full_write = t_low in ("write", "write_file")
     errors: list[str] = []
     warnings: list[str] = []
+    rel_list: list[str] = []
+
+    checked_story_lock = False
+    has_active_story = False
 
     for raw_path, proposed_text in edits:
+        rel = _rel_path_for_root(root, raw_path)
+        rel_list.append(rel)
+
+        if code_root and (rel == code_root or rel.startswith(f"{code_root}/")) and not _is_exempt_code_path(rel):
+            if rigor in ("full", "standard"):
+                if not checked_story_lock:
+                    has_active_story = _has_active_story_or_hotfix(root)
+                    checked_story_lock = True
+                if not has_active_story:
+                    if rigor == "full":
+                        return HookOutcome(
+                            blocked=True,
+                            error_feedback=True,
+                            message=(
+                                f"BLOCKED by code_root guard (rigor=full): cannot edit '{rel}' without an active "
+                                "`Status: In Progress` story under `production/` (Checkpoint #1) or `.ags/state/hotfix.lock`."
+                            ),
+                        )
+                    warnings.append(f"ADVISORY: editing code_root ({rel}) without an In Progress story")
+
         if not proposed_text:
             continue
-        rel = _rel_path_for_root(root, raw_path)
         ext = Path(rel).suffix.lower()
-        if ext not in (".json", ".yaml", ".yml", ".toml", ".gd", ".tscn", ".tres", ".h", ".hpp"):
+        if ext not in _VALIDATED_EDIT_EXTS:
             continue
 
         disk_path = Path(raw_path) if Path(raw_path).is_absolute() else (root / rel)
@@ -572,8 +850,7 @@ def hook_pre_edit(
             merged = _simulate_patched_text(disk_text, proposed_text, tool_input)
             if merged is not None:
                 candidate_text = merged
-            elif ext in (".gd", ".tscn", ".tres"):
-                # Line-oriented Godot checks are safe on incremental patch snippets too.
+            elif ext in (".gd", ".tscn", ".tres", ".gdshader", ".cs", ".rs", ".luau", ".lua", ".verse"):
                 candidate_text = proposed_text
             elif ext == ".json" and proposed_text.lstrip().startswith(("{", "[")) and not disk_text:
                 candidate_text = proposed_text
@@ -586,6 +863,11 @@ def hook_pre_edit(
     if errors:
         combined = "\n".join(errors + warnings)
         return HookOutcome(blocked=True, error_feedback=True, message=combined)
+
+    if harness in ("codex", "opencode"):
+        non_story_rels = [r for r in rel_list if not _STORY_PATH_RE.search(r)]
+        warnings.extend(_collect_unseen_rule_reminders(root, non_story_rels))
+
     msgs = [m for m in (gate_out.message, *warnings) if m]
     if msgs:
         return HookOutcome(message="\n".join(msgs))
@@ -601,7 +883,7 @@ def hook_post_edit(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
         rel = _rel_path_for_root(root, raw_path)
         fpath = Path(raw_path) if Path(raw_path).is_absolute() else (root / rel)
         ext = Path(rel).suffix.lower()
-        if fpath.is_file() and ext in (".json", ".yaml", ".yml", ".toml", ".gd", ".tscn", ".tres", ".h", ".hpp"):
+        if fpath.is_file() and ext in _VALIDATED_EDIT_EXTS:
             try:
                 content = fpath.read_text(encoding="utf-8-sig", errors="replace")
             except OSError:
@@ -624,8 +906,15 @@ def hook_post_edit(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
     return HookOutcome()
 
 
-def hook_story_gate(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
-    """Block setting Status: Complete on story files without fresh PASS receipt or NOT VERIFIED rationale."""
+def hook_story_gate(
+    root: Path,
+    edits: list[tuple[str, str]],
+    tool_input: dict[str, Any] | None = None,
+) -> HookOutcome:
+    """Block setting Status: Complete on story files without fresh PASS receipt (and FULL tier when strict)."""
+    cfg = resolve_config(root)
+    strict_tier = cfg["values"].get("rigor") == "full" or cfg["testing_strict"].get("logic") == "true"
+
     for raw_path, proposed_text in edits:
         rel = _rel_path_for_root(root, raw_path)
         if not _STORY_PATH_RE.search(rel):
@@ -639,7 +928,8 @@ def hook_story_gate(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
             except OSError:
                 disk_text = ""
 
-        effective_text = proposed_text if proposed_text else disk_text
+        merged_text = _simulate_patched_text(disk_text, proposed_text, tool_input) if disk_text else None
+        effective_text = merged_text if merged_text is not None else (proposed_text if proposed_text else disk_text)
         if not _STATUS_COMPLETE_RE.search(effective_text):
             continue
 
@@ -648,13 +938,20 @@ def hook_story_gate(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
             try:
                 rdata = json.loads(receipt_path.read_text(encoding="utf-8"))
                 cur_hash = compute_tree_hash(root)
+                tier = str(rdata.get("verification_tier") or "FULL")
                 if rdata.get("verdict") == "PASS" and rdata.get("tree_hash") == cur_hash:
-                    return HookOutcome()
-                reason_detail = (
-                    f"receipt verdict is {rdata.get('verdict')}"
-                    if rdata.get("verdict") != "PASS"
-                    else "receipt tree_hash is stale (files modified since last verify)"
-                )
+                    if not strict_tier or tier == "FULL":
+                        return HookOutcome()
+                    reason_detail = (
+                        "receipt verification_tier is STATIC_ONLY while rigor=full or testing.strict.logic=true "
+                        "(configure `commands.test` / engine CLI for FULL verification, or record `STATIC_ONLY: <reason>`)"
+                    )
+                else:
+                    reason_detail = (
+                        f"receipt verdict is {rdata.get('verdict')}"
+                        if rdata.get("verdict") != "PASS"
+                        else "receipt tree_hash is stale (files modified since last verify)"
+                    )
             except (OSError, ValueError):
                 reason_detail = "receipt.json is unreadable or invalid JSON"
         else:
@@ -663,7 +960,7 @@ def hook_story_gate(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
         if _has_valid_not_verified_rationale(proposed_text, disk_text):
             return HookOutcome(
                 message=(
-                    f"Story gate: allowing Status: Complete on {rel} via explicit NOT VERIFIED rationale "
+                    f"Story gate: allowing Status: Complete on {rel} via explicit NOT VERIFIED / STATIC_ONLY rationale "
                     f"({reason_detail})."
                 )
             )
@@ -674,7 +971,7 @@ def hook_story_gate(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
             message=(
                 f"BLOCKED by story_gate: cannot mark {rel} as Status: Complete ({reason_detail}). "
                 "Run `python .ags/cli.py verify` to generate a matching PASS receipt, or include an "
-                "explicit `NOT VERIFIED: <reason>` rationale in the story."
+                "explicit `NOT VERIFIED: <reason>` / `STATIC_ONLY: <reason>` rationale in the story."
             ),
         )
 
@@ -801,20 +1098,21 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
         return hook_session_start(proj_root), canon_event
 
     if ev_low == "story_gate":
-        edits = _extract_edits(tool_input)
-        return hook_story_gate(proj_root, edits), canon_event
+        edits = _extract_edits(tool_input, root=proj_root)
+        return hook_story_gate(proj_root, edits, tool_input=tool_input), canon_event
 
     if ev_low in ("pre_command", "pretooluse"):
-        edits = _extract_edits(tool_input)
-        if t_low in _EDIT_TOOL_NAMES or (edits and not _extract_command(tool_input)):
-            return hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input), canon_event
+        edits = _extract_edits(tool_input, root=proj_root)
+        is_edit_tool = t_low in _EDIT_TOOL_NAMES or t_low.endswith("apply_edits")
+        if is_edit_tool or (edits and not _extract_command(tool_input)):
+            return hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input, harness=harness.lower()), canon_event
         cmd = _extract_command(tool_input)
         return hook_pre_command(proj_root, cmd), canon_event
 
     if ev_low in ("post_edit", "posttooluse"):
-        edits = _extract_edits(tool_input)
+        edits = _extract_edits(tool_input, root=proj_root)
         edit_out = hook_post_edit(proj_root, edits)
-        gate_out = hook_story_gate(proj_root, edits)
+        gate_out = hook_story_gate(proj_root, edits, tool_input=tool_input)
         if gate_out.blocked:
             msgs = [m for m in (gate_out.message, edit_out.message) if m]
             return HookOutcome(blocked=True, error_feedback=True, message="\n".join(msgs)), canon_event
@@ -898,8 +1196,9 @@ def format_hook_response(harness: str, event: str, outcome: HookOutcome) -> tupl
             if outcome.blocked:
                 return 0, json.dumps({"decision": "continue", "reason": outcome.message}), ""
             return 0, json.dumps({"decision": ""}), ""
-        # PostToolUse / PreCompact / PostCompact / story_gate (Antigravity PostToolUse expects {})
-        return 0, json.dumps({}), ""
+        # PostToolUse / PreCompact / PostCompact / story_gate (Antigravity PostToolUse stdout schema is {}; emit diagnostics on stderr)
+        err_out = (outcome.message + "\n") if (outcome.blocked or outcome.message) else ""
+        return 0, json.dumps({}), err_out
 
     if h == "opencode":
         body = {
