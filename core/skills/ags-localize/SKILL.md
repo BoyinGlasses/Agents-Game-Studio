@@ -11,7 +11,7 @@ End-to-end localization pipeline from string extraction and freeze enforcement t
 - **Inputs**: Sub-mode (`scan` | `extract` | `validate` | `status` | `brief` | `cultural-review` | `vo-pipeline` | `rtl-check` | `freeze` | `qa`), target locale/sub-task, `project.yaml`, `assets/data/strings/`, `design/`, and resolved code root.
 - **Roles**: `producer`, `gameplay-coder`, `art-ux-director`, `tech-artist`, `test-engineer`, `godot-specialist`, `unity-specialist`, `unreal-specialist`
 - **Outputs**: Read-only scan/validation/coverage reports, `assets/data/strings/strings-en.json` diffs, `production/localization/` deliverables (briefs, cultural reviews, VO scripts, RTL checks, freeze status, per-locale QA verdicts).
-- **Verification**: Run `python .ags/cli.py verify` after code or string-table changes; verify engine l10n workflows against `docs/engine-reference/<engine>/` and `ags-qa` / `ags-gate` requirements.
+- **Verification**: Run `python .ags/cli.py check l10n` (hardcoded UI strings, locale key parity, `{placeholder}` mismatches, `.ags/state/string-freeze.sha256` hash lock) and `python .ags/cli.py verify` after code or string-table changes; verify engine l10n workflows against `docs/engine-reference/<engine>/` and `ags-qa` / `ags-gate` requirements.
 - **Next Skill**: `ags-gate`, `ags-art-ux`, `ags-team`, or `ags-release`.
 
 ## Preflight

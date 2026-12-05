@@ -8,7 +8,7 @@ description: "Use when auditing, linting, behavior-testing, rubric-checking, or 
 Validates AGS v2 skills (`core/skills/ags-*/SKILL.md` in framework repo or `.agents/skills/ags-*/SKILL.md` in a game project) and role definitions, and executes the `baseline -> diagnose -> targeted fix -> retest -> keep or revert` improvement loop.
 
 ## Contract
-- **Inputs**: `core/skills/*/SKILL.md` or `.agents/skills/*/SKILL.md`, `core/agents/` or `.ags/roles/`, `tests/eval/{catalog.yaml,quality-rubric.md,skills/**,agents/**,templates/skill-test-spec.md}`, `tests/test_cohesion.py`
+- **Inputs**: `core/skills/*/SKILL.md` or `.agents/skills/*/SKILL.md`, `.ags/templates/SKILL-CONTRACT-TEMPLATE.md`, `core/agents/` or `.ags/roles/`, `tests/eval/{catalog.yaml,quality-rubric.md,skills/**,agents/**,templates/skill-test-spec.md}`, `tests/test_cohesion.py`
 - **Roles**: Primary agent runs checks; `scout` (optional read-only spec/skill scan), `qa-lead` (optional rubric review)
 - **Outputs**: Compliance/spec/category/audit reports in conversation, optional `tests/eval/results/skill-test-spec-[name]-[date].md` and `tests/eval/catalog.yaml` updates, or targeted edits to a failing `SKILL.md` in `improve` mode after user confirmation
 - **Verification**: `python -m unittest tests.test_cohesion -v` and `python -m ags.build --check` (when run in framework repo), plus before/after static + category scores
