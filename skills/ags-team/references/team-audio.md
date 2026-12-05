@@ -7,7 +7,7 @@ Orchestrates audio direction, SFX/accessibility specification, engine audio arch
 - **Argument check**: Requires `[feature or area]` (e.g., `combat`, `main menu`, `forest biome`, `boss encounter`). If omitted, print usage (`ags-team audio <feature or area>`) and exit without spawning roles.
 - **Gather context**:
   - Relevant design docs in `design/gdd/`
-  - Sound bible at `design/gdd/sound-bible.md` (template reference: `.ags/templates/sound-bible.md`)
+  - Sound bible at `design/audio/sound-bible.md` (template reference: `.ags/templates/sound-bible.md`; author via `ags-audio sound-bible` if absent)
   - Existing audio asset lists in `assets/audio/`
   - Existing sound design docs for this area
 
@@ -73,14 +73,14 @@ Issue both delegations simultaneously when engine is configured:
    - If `engine.name` is unset or `null`, skip this spawn and record:
      `Engine validation: NOT ASSESSED — no engine configured (engine.name unset in project.yaml)`
 
-### Step 4: Code Integration (`gameplay-coder`)
+### Step 4: Code Integration (`gameplay-coder` — Execution Mode Only)
 
-Delegate to `gameplay-coder` to:
-- Implement or review the audio manager system.
-- Wire audio events to gameplay triggers.
-- Implement adaptive music transitions if specified.
-- Set up audio occlusion and reverb zones.
-- Write unit/integration tests for audio event triggers.
+Check `production/` for an approved `Status: In Progress` audio story (`**Story Approval**` via `ags-dev`) or `.ags/state/hotfix.lock`:
+- **Planning Mode (no active `In Progress` story)**: Do **not** mutate `code_root`. Record concrete implementation tasks for `ags-plan stories` / `ags-dev` and proceed directly to Step 5 to compile `design/audio/audio-[feature].md`.
+- **Execution Mode (approved `In Progress` story present)**: Delegate to `gameplay-coder` within story scope to:
+  - Implement or review the audio manager system and middleware bus routing.
+  - Wire audio events to gameplay triggers and adaptive music transitions.
+  - Set up audio occlusion and reverb zones, write unit/integration tests in `tests/`, run `python .ags/cli.py verify`, and hand off story closure to `ags-verify` Checkpoint #2 (never mark `Status: Complete` directly in `ags-team`).
 
 ### Step 5: Compile, Confirm, and Summarize
 
@@ -96,9 +96,10 @@ Delegate to `gameplay-coder` to:
 - **BLOCKED**: Unresolved dependency (missing GDD, unaddressed critical accessibility gap, or unconfirmed ADR).
 - **Common blockers & redirects**:
   - Missing GDD -> `ags-gdd`
-  - Proposed ADR -> `ags-architect architecture-decision`
-  - Oversized scope -> `ags-plan create-stories`
+  - Missing Sound Bible -> `ags-audio sound-bible`
+  - Proposed ADR -> `ags-architect adr`
+  - Oversized scope / Planning-to-Execution handoff -> `ags-plan stories`
 - **Next Skills**:
-  - Review audio design with `audio-director` before implementation.
-  - `ags-dev` to implement audio manager and trigger stories.
+  - `ags-audio` (`sound-bible` / `audit`) for loudness, bus, and DSP clock verification.
+  - `ags-dev` (`implement`) to run Story Checkpoint #1, and `ags-verify` for Checkpoint #2 closure.
   - `ags-art-ux asset-audit` after audio asset creation to verify naming and format compliance.

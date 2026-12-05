@@ -57,13 +57,13 @@ Cut the release branch from the agreed commit, bump version identifiers across p
 Delegate concurrently when active:
 - **`qa-lead`**: Execute full regression suite (`ags-qa regression-suite`), test all critical paths, verify zero open S1/S2 bugs, write `production/releases/qa-gate-[version].md`.
 - **`devops-engineer`**: Build reproducible release artifacts for all target platforms and run CI tests.
-- **`security-engineer`** *(if game has online features, multiplayer, or player data)*: Audit auth, anti-cheat, data privacy compliance (`ags-diagnose security-audit`).
+- **`security-engineer`** *(if game has online features, multiplayer, or player data)*: Audit auth, anti-cheat, data privacy compliance (`ags-diagnose security`).
 - **`network-programmer`** *(if game has multiplayer)*: Sign off on netcode stability, lag compensation, reconnect handling, and bandwidth under load.
 
 ### Phase 4: Localization, Performance, and Analytics (can run parallel with Phase 3)
 
 - **`localization-lead`**: Verify all shipping locales passed `ags-localize qa` (`PASS` or `PASS WITH CONDITIONS`).
-- **`performance-analyst`**: Verify frame/memory/load benchmarks against targets (`ags-diagnose perf-profile`).
+- **`performance-analyst`**: Verify frame/memory/load benchmarks against targets (`ags-diagnose perf`).
 - **`analytics-engineer`**: Confirm telemetry events fire on the release build and onboarding/progression/monetization funnels reach live dashboards.
 - Write combined results to `production/releases/signoff-[version].md`. If any check cannot run due to missing build, runner, or locale data, record `NOT ASSESSED` explicitly with reason.
 
@@ -85,7 +85,7 @@ Collect sign-offs from `qa-lead`, `release-manager`, `devops-engineer`, `securit
 - Options: `[A] Yes — tag and deploy` / `[B] Staging only — hold production` / `[C] Stop here`.
 
 After approval:
-- **`release-manager` + `devops-engineer`**: Tag release in git, generate changelog via `ags-release changelog`, deploy to staging for final smoke check (`ags-qa smoke-check`), deploy to production only if `[A]` selected. Schedule 48-hour live dashboard monitoring and a 48-hour post-release `ags-plan retrospective`.
+- **`release-manager` + `devops-engineer`**: Tag release in git, generate changelog via `ags-release changelog`, deploy to staging for final smoke check (`ags-qa smoke-check`), deploy to production only if `[A]` selected. Schedule 48-hour live dashboard monitoring and a 48-hour post-release `ags-plan retro`.
 - **`community-manager`** (parallel): Finalize player-facing notes via `ags-release patch-notes [version]` (`docs/patch-notes/[version].md`), prepare store/social/community launch announcements, and draft known-issues communication if any S3+ issues shipped.
 
 ### Phase 7: Post-Release

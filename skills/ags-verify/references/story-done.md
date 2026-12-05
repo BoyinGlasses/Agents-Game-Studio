@@ -79,4 +79,4 @@ Present ONE Checkpoint #2 report before any completion write:
   2. Append to `docs/tech-debt-register.md` ONLY if user explicitly requested logging advisory deviations.
   3. Update `production/sprint-status.yaml` (`status: done`, `completed: YYYY-MM-DD`, `updated: YYYY-MM-DD`) if present.
   4. Suggest a Conventional Commit (`feat: [story title] ([TR-ID])`) and update `production/session-state/active.md`.
-  5. Surface up to 3 next `READY`/`NOT STARTED` unblocked stories in sprint (`ags-dev`), OR if all `Must Have` stories are done, emit the **Sprint Close-Out Sequence**: `ags-qa` (`smoke-check` -> `team-qa`) -> `ags-plan` (`retrospective`) -> `ags-gate` -> `ags-plan` (`sprint-plan`).
+  5. Surface up to 3 next `READY`/`NOT STARTED` unblocked stories in sprint (`ags-dev`), OR if all `Must Have` stories are done, emit the **Sprint Close-Out Sequence**: `ags-qa` (`smoke-check`) -> `ags-team` (`qa`) -> `ags-plan` (`retro`) -> `ags-gate` -> `ags-plan` (`sprint`).

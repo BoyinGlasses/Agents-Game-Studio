@@ -2,19 +2,20 @@
 
 ## Generated Core Layout (All Harnesses)
 
-Every initialized game project receives the shared AGS v2 core:
+Every initialized game project receives the shared AGS v3 core:
 
-- `AGENTS.md` — master cross-harness studio routing and workflow rules
-- `project.yaml` — single source of truth for project stage, rigor, engine, naming, and QA settings
-- `.gitignore` — excludes `project.local.yaml`, ephemeral session logs, and cache artifacts
-- `.agents/skills/<ags-*>/` — all 21 portable studio skills (`SKILL.md`, `references/`, `CONTRACT.md`)
-- `.ags/cli.py` — standalone zero-dependency Python 3.10+ CLI (`preflight`, `verify`, `check`, `doctor`, `hook`, `sync`)
-- `.ags/roles/*.md` — 12 core roles + selected engine pack specialists (5) + 22 domain lenses
-- `.ags/gates/*.md` — 28 director & lead review gate definitions + `INDEX.md`
-- `.ags/templates/*.md` — 46 studio document templates
-- `.ags/rules/*.md` — 13 game-native engineering, design, and skill rules
+- `AGENTS.md` — master cross-harness studio routing and workflow rules (`<110` lines)
+- `project.yaml` — single source of truth (`schema_version: 2`) for project stage, rigor, engine, genres, network topology, cert targets, and QA settings
+- `.gitignore` & `.gitattributes` — excludes `project.local.yaml`, ephemeral session/build caches, and configures safe binary / optional `--lfs` rules
+- `.agents/skills/<ags-*>/` — all 24 portable studio skills (`SKILL.md`, `references/`, and 10 `CONTRACT.md` pipeline specs)
+- `.ags/cli.py` & `.ags/manifest.json` — standalone zero-dependency Python 3.10+ CLI (`preflight`, `verify`, `check`, `simulate`, `mcp`, `bridge`, `doctor`, `hook`, `sync`) + non-destructive hash manifest
+- `.ags/roles/*.md` — 12 core roles + selected engine pack specialists (`5` Tier-1 or `3` Tier-2) + 36 composable domain lenses
+- `.ags/genres/*.md` — mounted genre cartridges matching `genres: [...]`
+- `.ags/gates/*.md` — 35 director & lead review gate definitions + `INDEX.md`
+- `.ags/templates/*.md` — 42 studio document templates
+- `.ags/rules/*.md` — 20 hybrid path/domain engineering, design, and skill rules
 - `.ags/workflow-catalog.yaml` — phase/step artifact catalog used by `check artifacts`
-- `docs/engine-reference/<engine>/` — version-pinned reference files for the chosen engine only (`godot`, `unity`, or `unreal`)
+- `docs/engine-reference/<engine>/` — version-pinned reference files for the chosen engine pack only (`godot`, `unity`, `unreal`, `web`, `bevy`, `love2d`, `defold`, `gamemaker`, `custom`, `roblox`, or `uefn`)
 
 ## Harness Adapter Files
 
@@ -28,7 +29,7 @@ Every initialized game project receives the shared AGS v2 core:
 
 ## Updating an Existing Project (`sync`)
 
-To refresh `.agents/skills/`, `.ags/`, or harness adapters inside an existing AGS v2 project without overwriting game design docs, source code, or `project.yaml`:
+To refresh `.agents/skills/`, `.ags/`, genre cartridges, or harness adapters inside an existing AGS v2/v3 project non-destructively (preserving custom user files and local edits):
 
 ```bash
 python <repo>/ags_cli.py sync <target> --harness <harness-list>

@@ -35,4 +35,4 @@ Audits planned content counts in GDDs against implemented artifacts on disk.
 
 1. Compute status per row: `COMPLETE` (`Found >= Specified`), `IN PROGRESS` (50-99%), `EARLY` (1-49%), `NOT STARTED` (0%). Flag `HIGH PRIORITY` if `NOT STARTED`/`EARLY` AND MVP/Vertical Slice/blocking downstream. Overall gap `% = (Specified - Found) / Specified * 100`.
 2. For `--summary`, print Gap Table + Summary inline without writing files. Otherwise confirm writing `docs/content-audit-[YYYY-MM-DD].md` (Summary, caveat note, Gap Table, HIGH PRIORITY Gaps, Per-System Breakdown, Recommendations, Unspecified Content Counts).
-3. Offer backlog story creation via `ags-plan` (`create-stories`) or `ags-gdd` (`quick-design`), and suggest `ags-plan sprint-plan` if gap >50%. Verdict: **`COMPLETE`** or **`NOT ASSESSED`**.
+3. Offer backlog story creation via `ags-plan` (`stories`) or `ags-gdd` (`quick-design`), and suggest `ags-plan sprint` if gap >50%. Verdict: **`COMPLETE`** or **`NOT ASSESSED`**.

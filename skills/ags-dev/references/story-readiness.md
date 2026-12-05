@@ -81,7 +81,7 @@ Apply workflow tier adjustment (`full` baseline; `standard` keeps Design Complet
 
 - **Single-story report**: Title, File, Verdict, Passing Checks (`N/total`), Gaps (with exact Fix text), Blockers.
 - **Multi-story summary**: `Ready`, `Needs Work`, `Blocked`, `NOT ASSESSED` counts + per-story details for non-ready stories.
-- **Sprint escalation**: If `sprint` scope has any `Must Have` story that is `NEEDS WORK`, `BLOCKED`, or `NOT ASSESSED`, prepend a prominent `WARNING` routing to `ags-plan` (`sprint-plan update`).
+- **Sprint escalation**: If `sprint` scope has any `Must Have` story that is `NEEDS WORK`, `BLOCKED`, or `NOT ASSESSED`, prepend a prominent `WARNING` routing to `ags-plan` (`sprint update`).
 - **Director gate (`QL-STORY-READY`)**:
   - `solo` -> skip (`QL-STORY-READY skipped — Solo mode`).
   - `lean` -> skip (`QL-STORY-READY skipped — Lean mode`).

@@ -69,4 +69,4 @@ Working role artifacts stay under `production/live-ops/`. Because `design/` requ
 - **COMPLETE**: User approved season plan, zero unresolved ethics violations, and `ethics-policy.md` passed.
 - **NOT ASSESSED**: Ethics policy file absent (`ETHICS REVIEW SKIPPED`) — surfaced explicitly in the season doc and summary.
 - **BLOCKED**: Unresolved ethics violation, missing prerequisite, or worker error.
-- **Next Skills**: `ags-design-review` on season docs, `ags-plan sprint-plan` to schedule content production, `ags-team release` when seasonal content deploys.
+- **Next Skills**: `ags-design-review` on season docs, `ags-plan sprint` to schedule content production, `ags-team release` when seasonal content deploys.

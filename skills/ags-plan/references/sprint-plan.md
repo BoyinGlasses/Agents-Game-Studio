@@ -28,7 +28,7 @@ Creates (`new`), revises (`update`), or reports (`status`) sprint plans and `pro
 
 ## Phase 2: Generate Output (`new` / `update` / `status`)
 
-- **`new`**: Draft `production/sprints/sprint-[N].md` (using `.ags/templates/sprint-plan.md` layout: `# Sprint [N] — [Start] to [End]`, `## Sprint Goal`, `## Capacity` with 20% buffer, `## Tasks` split into `Must Have`, `Should Have`, `Nice to Have`, `## Carryover from Previous Sprint`, `## Risks`, `## Dependencies on External Factors`, and `## Definition of Done for this Sprint` citing `ags-qa smoke`, `ags-team qa`, `production/qa/qa-plan-sprint-[N].md`). Present draft, but do NOT confirm file writes until Phases 4–5 resolve.
+- **`new`**: Draft `production/sprints/sprint-[N].md` (using `.ags/templates/sprint-plan.md` layout: `# Sprint [N] — [Start] to [End]`, `## Sprint Goal`, `## Capacity` with 20% buffer, `## Tasks` split into `Must Have`, `Should Have`, `Nice to Have`, `## Carryover from Previous Sprint`, `## Risks`, `## Dependencies on External Factors`, and `## Definition of Done for this Sprint` citing `ags-qa smoke-check`, `ags-team qa`, `production/qa/qa-plan-sprint-[N].md`). Present draft, but do NOT confirm file writes until Phases 4–5 resolve.
 - **`update`**: Read latest sprint plan and `production/sprint-status.yaml`, prompt changes (add/remove/reprioritize/re-estimate), preserve `in-progress`/`done` statuses (only `backlog` and `ready-for-dev` move freely), re-run Phase 4 `PR-SPRINT`, and write markdown + YAML together.
 - **`status`**: Emit concise status report (`Progress`, `Completed`, `In Progress`, `Not Started`, `Blocked`, `Burndown Assessment`, `Emerging Risks`).
 
@@ -86,7 +86,7 @@ Initialize `Must Have` -> `ready-for-dev`, `Should Have`/`Nice to Have` -> `back
 Check for `production/qa/qa-plan-sprint-[N].md` (or QA file referencing Sprint `[N]`):
 - **Found**: Print `"QA Plan: [path]"` and proceed.
 - **Missing**: Prompt user explicitly:
-  - `[A] Run ags-qa plan sprint before implementation (Recommended)`
+  - `[A] Run ags-qa qa-plan sprint before implementation (Recommended)`
   - `[B] Skip for now — embed warning note acknowledging Production -> Polish gate risk`
 
-Close with next steps: `ags-qa plan sprint`, `ags-dev readiness [story-file]`, `ags-dev implement [story-file]`, `ags-plan status`, and `ags-arch-review scope [epic]`.
+Close with next steps: `ags-qa qa-plan sprint`, `ags-dev readiness [story-file]`, `ags-dev implement [story-file]`, `ags-plan status`, and `ags-arch-review scope [epic]`.

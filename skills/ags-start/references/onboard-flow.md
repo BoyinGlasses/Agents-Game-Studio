@@ -51,7 +51,7 @@ Wait for response.
 
 ## Phase 3c: Write Initial Stage Anchor
 
-Write the initial stage to `project.yaml` (single source of truth in AGS v2; only mirror to `production/stage.txt` if that legacy v1 file already exists on disk):
+Write the initial stage to `project.yaml` (single source of truth in AGS v3; only mirror to `production/stage.txt` if that legacy v1 file already exists on disk):
 
 - **Paths A, B, C, or D (early)**: `Concept`
 - **Path D with GDDs, no architecture docs**: `Systems Design`
