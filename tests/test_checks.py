@@ -532,6 +532,15 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertIn("combat.md PLACEHOLDER:", res.stdout)
             self.assertNotIn("hud.md GENRE_EXT_ABSENT (combat):", res.stdout)
 
+            # Workflow tier & Summary checks when rigor=indie (standard workflow)
+            (root / "project.yaml").write_text(
+                "schema_version: 2\ngenres: [fighting]\nmodes:\n  rigor: indie\n",
+                encoding="utf-8",
+            )
+            res_tier = gdd_structure_check(target=gdd_dir)
+            self.assertIn("combat.md SUMMARY_ABSENT:", res_tier.stdout)
+            self.assertIn("combat.md TIER_MISSING (standard):", res_tier.stdout)
+
     def test_v3_tier1_max_validators_godot_unity_unreal(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             # 1) Godot .gdshader missing shader_type + C# Node missing partial
@@ -568,6 +577,14 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertIn("0123456789abcdef0123456789abcdef", un_errs)
             self.assertIn("ModA", un_errs)
             self.assertIn("linearVelocity", "\n".join(un_rec["warnings"]))
+            (scripts / "InputLegacy.cs").write_text(
+                "using UnityEngine;\npublic class InputLegacy : MonoBehaviour { void Update(){ if (Input.GetKeyDown(KeyCode.Space)) {} } }\n",
+                encoding="utf-8",
+            )
+            (scripts / "InputLegacy.cs.meta").write_text("guid: 33333333333333333333333333333333\n", encoding="utf-8")
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                un_rec2 = verify_project(root=un_root, write_receipt=False)
+            self.assertIn("InputAction", "\n".join(un_rec2["warnings"]))
 
             # 3) Unreal UPROPERTY(Replicated) missing GetLifetimeReplicatedProps (FAIL) + raw UObject* GC warning
             ue_root = Path(tmp) / "ue"
@@ -601,16 +618,28 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertIn("spawn_bundle", "\n".join(bv_rec["errors"]))
             self.assertIn("Without<T>", "\n".join(bv_rec["errors"]))
 
-            # Custom SDL3 project using SDL2 SDL_QUIT
+            # Bevy target/ build cache excluded from tree_hash and universal_syntax
+            bv_ok = Path(tmp) / "bevy_ok"
+            (bv_ok / "src").mkdir(parents=True)
+            (bv_ok / "project.yaml").write_text("engine:\n  name: Bevy\n", encoding="utf-8")
+            (bv_ok / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+            h_clean = compute_tree_hash(bv_ok)
+            (bv_ok / "target" / "debug").mkdir(parents=True)
+            (bv_ok / "target" / "debug" / "fingerprint.json").write_text("{corrupt_cache", encoding="utf-8")
+            self.assertEqual(h_clean, compute_tree_hash(bv_ok))
+            self.assertEqual(verify_project(root=bv_ok, write_receipt=False, fast=True)["verdict"], "PASS")
+
+            # Custom SDL3 project using SDL2 SDL_WINDOW_SHOWN + custom_cmake_build compiler check
             cu = Path(tmp) / "custom"
             (cu / "src").mkdir(parents=True)
             (cu / "project.yaml").write_text("engine:\n  name: Custom\n", encoding="utf-8")
             (cu / "CMakeLists.txt").write_text("find_package(SDL3 REQUIRED)\n", encoding="utf-8")
-            (cu / "src" / "main.cpp").write_text("int main(){ if (ev == SDL_QUIT) return 0; }\n", encoding="utf-8")
+            (cu / "src" / "main.cpp").write_text("int main(){ return SDL_WINDOW_SHOWN; }\n", encoding="utf-8")
             with mock.patch("ags.checks.shutil.which", return_value=None):
                 cu_rec = verify_project(root=cu, write_receipt=False)
             self.assertEqual(cu_rec["verdict"], "FAIL")
             self.assertIn("SDL_EVENT_QUIT", "\n".join(cu_rec["errors"]))
+            self.assertIn("custom_cmake_build", [c["name"] for c in cu_rec["checks"]])
 
             # Roblox OnServerEvent without typeof() validation
             rb = Path(tmp) / "roblox"
@@ -624,13 +653,18 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual(rb_rec["verdict"], "FAIL")
             self.assertIn("OnServerEvent", "\n".join(rb_rec["errors"]))
 
-            # Web rAF unclamped delta + Love2D hot-loop table + GameMaker trailing-comma .yyp + UEFN Verse
+            # Web rAF unclamped delta + JSONC tsconfig.json with comments & trailing comma
             wb = Path(tmp) / "web"
             (wb / "src").mkdir(parents=True)
             (wb / "project.yaml").write_text("engine:\n  name: Web\n", encoding="utf-8")
+            (wb / "tsconfig.json").write_text(
+                '{\n  /* Vite bundler mode */\n  "compilerOptions": {\n    "strict": true,\n  }\n}\n',
+                encoding="utf-8",
+            )
             (wb / "src" / "loop.ts").write_text("requestAnimationFrame(step);\n", encoding="utf-8")
             with mock.patch("ags.checks.shutil.which", return_value=None):
                 wb_rec = verify_project(root=wb, write_receipt=False)
+            self.assertEqual(wb_rec["verdict"], "PASS")
             self.assertIn("spiral-of-death", "\n".join(wb_rec["warnings"]))
 
             gm = Path(tmp) / "gm"
@@ -648,6 +682,9 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             (uf / "Content" / "game_device.verse").write_text("First := Players[0]\n", encoding="utf-8")
             uf_rec = verify_project(root=uf, write_receipt=False)
             self.assertIn("<decides>", "\n".join(uf_rec["warnings"]))
+            from ags.doctor import run_doctor
+            uf_doc = run_doctor(uf)
+            self.assertIn("uefn", uf_doc["checks"][3]["available"])
 
     def test_v3_studio_checks_lfs_save_l10n_assets_compliance_and_migrate_v2(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
