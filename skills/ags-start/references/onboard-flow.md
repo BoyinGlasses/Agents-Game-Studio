@@ -42,8 +42,8 @@ Wait for response.
     1. `ags-start stage` — phase detection + existence gaps
     2. `ags-adopt` — format compliance audit + migration plan
     3. `ags-settings engine` — if engine unconfigured
-    4. `ags-gdd retrofit <path>` — fill missing GDD sections
-    5. `ags-architect retrofit <path>` — add missing ADR sections
+    4. `ags-gdd design-system retrofit <path>` — fill missing GDD sections
+    5. `ags-architect adr retrofit <path>` — add missing ADR sections
     6. `ags-arch-review` — bootstrap TR registry
     7. `ags-gate` — validate readiness for next phase
 
@@ -60,10 +60,10 @@ Write the initial stage to `project.yaml` (single source of truth in AGS v3; onl
 If `project.yaml` exists, update/add `project.stage` cleanly after `framework:`. If absent, create it using `.ags/templates/` or minimal structure:
 
 ```yaml
-schema_version: 1
+schema_version: 2
 
 framework:
-  version: "2.0.0"
+  version: 3.0.0
   last_upgraded: "<YYYY-MM-DD>"
 
 project:
@@ -114,7 +114,7 @@ Remind first: any skill runs at any tier (`modes.rigor` controls what is *requir
   - Architecture: `ags-architect` (architecture + ADRs + control manifest) -> `ags-arch-review`
   - Pre-Production: `ags-art-ux` (UX specs) -> `ags-plan` (epics -> stories -> sprint plan)
   - Production: `ags-dev`
-- **`full`**: All `standard` steps plus `ags-ideate vertical-slice`, `ags-qa playtest` (`×1+`) in Pre-Production, and `ags-design-review` after each GDD.
+- **`full`**: All `standard` steps plus `ags-ideate vertical-slice`, `ags-qa playtest-report` (`×1+`) in Pre-Production, and `ags-design-review` after each GDD.
 
 If the user's chosen `modes.rigor` contradicts their Phase 2 concept description (e.g., `minimal` for a multi-year commercial RPG or `full` for a weekend jam), flag the mismatch once in one sentence and offer `ags-settings` — do not re-ask.
 

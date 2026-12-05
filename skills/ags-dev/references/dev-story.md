@@ -20,11 +20,11 @@ Resolve per-story `workflow` tier via GDD filename stem (`workflow_overrides.sys
 **Bounded read sequence**:
 1. Read story file and extract targeted `id: <TR-ID>` entry from `docs/architecture/tr-registry.yaml` in parallel. Do NOT bundle the governing ADR into this batch.
 2. **ADR status & freshness**:
-   - Read `## Status` of every referenced ADR at every tier. `Proposed` -> BLOCK (`ags-architect [path]`); unreadable -> `NOT ASSESSED`, stop before Checkpoint #1.
+   - Read `## Status` of every referenced ADR at every tier. `Proposed` -> BLOCK (`ags-architect adr accept ADR-NNNN`); unreadable -> `NOT ASSESSED`, stop before Checkpoint #1.
    - Compare ADR `## Last Verified` line against story `**ADR Version**`:
      - Match -> trust story's `**ADR Decision Summary**` & `## Implementation Notes`; do NOT read full ADR.
      - Story lacks `**ADR Version**` -> trust summary; note `"Story predates ADR Version stamp; summary trusted unverified."`
-     - ADR lacks `## Last Verified` and story says `unversioned` -> trust summary; recommend `ags-architect` retrofit.
+     - ADR lacks `## Last Verified` and story says `unversioned` -> trust summary; recommend `ags-architect adr retrofit`.
      - ADR lacks `## Last Verified` but story has a date, OR dates differ -> prompt `[A] Re-read changed ADR sections (Recommended)`, `[B] Accept drift risk`, `[C] Stop for ADR diff`. On `[A]`: read whole ADR if `<50KB`, or bounded-read only `## Decision`, `## Engine Compatibility`, `## ADR Dependencies` if `>=50KB`. Hold updated `ADR Version` for post-approval write.
 3. **Control manifest**: Read only `## <layer> Layer Rules` in `docs/architecture/control-manifest.md`. If story `Manifest Version:` differs from header date, ask `[A] Update and follow current rules`, `[B] Proceed on old rules (log Manifest-Note)`, or `[C] Stop`.
 4. **Dependencies**: Verify each dependency story exists and is `Complete`/`Done` (otherwise prompt `[A] Accept risk`, `[B] Stop & BLOCK`, `[C] Verify dependency via ags-verify`).

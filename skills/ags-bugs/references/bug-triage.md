@@ -80,6 +80,6 @@ Assemble `production/qa/bug-triage-[date].md` with:
 ## 5. Write & Follow-Up
 
 In `trend` mode, output in conversation without modifying files. In `sprint`/`full` mode, confirm writing `production/qa/bug-triage-[date].md` per `modes.automation` (`COMPLETE` on write, `BLOCKED` if declined).
-- Unassigned S1 bugs -> route to `ags-plan` (`sprint-status`) to check capacity.
+- Unassigned S1 bugs -> route to `ags-plan` (`status`) to check capacity.
 - Regressions against completed stories -> reopen story and run `ags-qa smoke-check`.
 - Zero P1 bugs -> build healthy for QA hand-off.

@@ -42,7 +42,7 @@ Surface gaps strictly per resolved `modes.workflow`:
 - **`standard`**: Flag missing GDDs for built systems and missing Foundation/critical ADRs; do NOT flag absent art bible unless visual-asset stories exist, and do NOT flag non-core UX specs.
 - **`minimal`**: `design/game-brief.md` + configured engine is the healthy state; do NOT flag absent GDDs, art bible, UX specs, or ADRs as gaps.
 
-Ask clarifying questions for surfaced gaps rather than blindly listing files (e.g., code exists without GDD -> prototyped first or `ags-adopt reverse`? ADRs without overview -> create via `ags-architect`? No sprints -> external tracker? Concept without systems index -> `ags-gdd map`?).
+Ask clarifying questions for surfaced gaps rather than blindly listing files (e.g., code exists without GDD -> prototyped first or `ags-adopt reverse`? ADRs without overview -> create via `ags-architect`? No sprints -> external tracker? Concept without systems index -> `ags-gdd map-systems`?).
 
 If a role filter argument was passed (`programmer`, `designer`, `producer`, `general`), focus recommendations on that role's domain.
 
@@ -53,7 +53,7 @@ Build the report using `.ags/templates/project-stage-report.md` (with `Stage Con
 ## Phase 5: Tier-Filtered Next Steps
 
 Recommend follow-ups ONLY for gaps allowed by `modes.workflow` (do not recommend `ags-adopt reverse` for missing GDDs at `minimal`):
-- Missing systems index -> `ags-gdd map`
+- Missing systems index -> `ags-gdd map-systems`
 - Missing design/architecture/concept docs from existing code/prototypes -> `ags-adopt reverse <design|architecture|concept> <path>`
 - Missing ADRs -> `ags-architect`
 - Missing sprint plan -> `ags-plan sprint`
