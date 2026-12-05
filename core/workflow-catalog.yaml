@@ -1,4 +1,4 @@
-# AGS v2 Workflow Catalog
+# AGS v3 Workflow Catalog
 # Consumed deterministically by `python .ags/cli.py check artifacts` and `ags-start` / `ags-gate`.
 #
 # Artifact checks:
@@ -35,8 +35,8 @@ phases:
         required: true
         artifact:
           glob: "project.yaml"
-          pattern: "name:[ \\t]*[\"']?(Godot|Unity|Unreal|godot|unity|unreal)"
-        description: "Configure engine, pin version in docs/engine-reference/, set naming conventions and budgets."
+          pattern: "name:[ \\t]*[\"']?(Godot|Unity|Unreal|Web|Bevy|Love2D|Defold|GameMaker|Custom|Roblox|UEFN|godot|unity|unreal|web|bevy|love2d|defold|gamemaker|custom|roblox|uefn)"
+        description: "Configure engine (Tier-1 or Tier-2), pin version in docs/engine-reference/, set naming conventions and budgets."
 
       - id: game-concept
         name: "Game Concept Document"
@@ -62,6 +62,15 @@ phases:
         artifact:
           glob: "design/art/art-bible.md"
         description: "Author the visual identity specification using the Visual Identity Anchor."
+
+      - id: sound-bible
+        name: "Sound Bible"
+        skill: ags-audio
+        mode: sound-bible
+        required: false
+        artifact:
+          glob: "design/audio/sound-bible.md"
+        description: "Establish audio pillars, LUFS loudness targets, bus hierarchy, and voice budgets."
 
       - id: map-systems
         name: "Systems Map"
@@ -122,6 +131,16 @@ phases:
         required: false
         repeatable: true
         description: "Scan all GDDs for contradictions, undefined references, and mechanic conflicts."
+
+      - id: simulate-balance
+        name: "Quantitative Balance Simulation"
+        skill: ags-simulate
+        mode: economy
+        required: false
+        repeatable: true
+        artifact:
+          glob: ".ags/state/sim-receipt.json"
+        description: "Run deterministic Monte Carlo / curve / graph simulations before locking economy, combat, or progression numbers."
 
   technical-setup:
     label: "Technical Setup"
@@ -412,6 +431,17 @@ phases:
           min_count: 3
         description: "Cover new player experience, mid-game systems, and difficulty curve."
 
+      - id: smoke-check
+        name: "Automated Smoke Check"
+        skill: ags-qa
+        mode: smoke
+        required: true
+        artifact:
+          any_of:
+            - glob: "production/qa/smoke-*.md"
+            - glob: ".ags/state/receipt.json"
+        description: "Verify clean boot, core loop smoke pass, and zero fatal errors before Release."
+
       - id: team-polish
         name: "Polish Team Pass"
         skill: ags-team
@@ -430,6 +460,24 @@ phases:
         mode: release-checklist
         required: true
         description: "Pre-release validation across code, content, store, and compliance."
+
+      - id: gtm-store
+        name: "Store Page & Capsule Spec"
+        skill: ags-gtm
+        mode: store-page
+        required: false
+        artifact:
+          glob: "production/gtm/store-page.md"
+        description: "Prepare store page copy, capsule specs, trailer shotlist, and wishlist hooks."
+
+      - id: gtm-compliance
+        name: "Platform Cert & Ratings Readiness"
+        skill: ags-gtm
+        mode: compliance
+        required: false
+        artifact:
+          glob: "production/gtm/cert-readiness.md"
+        description: "Audit console/mobile/PC TRCs/XRs/Lotcheck, age ratings, privacy, and monetization disclosure."
 
       - id: patch-notes
         name: "Patch Notes"
@@ -454,16 +502,22 @@ phases:
 
 cross_cutting_skills:
   - skill: ags-new-game
-    role: "Initialize a new AGS v2 game project from the studio core for selected engine and harnesses."
+    role: "Initialize a new AGS v3 game project from the studio core for selected engine, genres, and harnesses."
   - skill: ags-start
     role: "Guided onboarding, stage detection, contributor onboarding, and next-step help."
   - skill: ags-settings
     role: "Read/update project.yaml or project.local.yaml, engine configuration, and reference refreshes."
   - skill: ags-adopt
-    role: "Adopt existing repositories and reverse-document code/prototypes into GDDs and ADRs."
+    role: "Adopt existing repositories, migrate v1/v2 configs, and reverse-document code into GDDs and ADRs."
+  - skill: ags-audio
+    role: "Author Sound Bible, adaptive music state machines, spatial SFX, middleware buses, and VO sheets."
+  - skill: ags-simulate
+    role: "Run deterministic Monte Carlo economy, TTK, gacha odds, idle curves, graph locks, and throughput sims."
   - skill: ags-gate
-    role: "Run phase gate checks across Concept -> Release using artifact-check and director gates."
+    role: "Run phase gate checks across Concept -> Release using artifact-check and 35 director gates."
   - skill: ags-localize
     role: "Manage localization extraction, string tables, pseudolocalization, and RTL/CJK/pluralization checks."
+  - skill: ags-gtm
+    role: "Prepare Steam/App Store/console GTM, cert TRCs/XRs, age ratings, monetization ethics, and live-ops calendars."
   - skill: ags-skill-ops
-    role: "Validate and improve AGS v2 skills and agent role definitions."
+    role: "Validate and improve AGS v3 skills, contracts, genres, and agent role definitions."
