@@ -1,13 +1,13 @@
 # ags-gate — Phase Gate Contract
 
 ## Role in Pipeline
-Validates phase-transition readiness across the 7 game development stages (`Concept` -> `Systems Design` -> `Technical Setup` -> `Pre-Production` -> `Production` -> `Polish` -> `Release`), returning an advisory `PASS` / `CONCERNS` / `NOT ASSESSED` / `FAIL` verdict and updating `project.stage` + `production/stage.txt` only upon `PASS` and explicit user confirmation.
+Validates phase-transition readiness across the 7 game development stages (`Concept` -> `Systems Design` -> `Technical Setup` -> `Pre-Production` -> `Production` -> `Polish` -> `Release`), returning an advisory `PASS` / `CONCERNS` / `NOT ASSESSED` / `FAIL` verdict and updating `project.stage` in `project.yaml` only upon `PASS` and explicit user confirmation (syncing `production/stage.txt` ONLY if that legacy mirror already exists on disk).
 
 ## Inputs
 - `project.yaml` (`project.stage`, `modes.workflow`, `modes.qa.level`, `modes.review_mode`, `modes.team.size`, `workflow_overrides.*`, `performance.*`, `testing.strict.*`) + `project.local.yaml` + legacy `production/stage.txt`
 - `docs/consistency-failures.md` (optional domain scrutiny context)
 - `docs/engine-reference/<engine>/VERSION.md` and `deprecated-apis.md`
-- Stage artifacts checked deterministically via `python .ags/cli.py check artifacts --phase <source-phase>`, `python .ags/cli.py check gdd`, and `python .ags/cli.py check adr-graph`
+- Stage artifacts checked deterministically via `python .ags/cli.py check artifacts --phase <source-phase>`, `python .ags/cli.py check gdd`, `python .ags/cli.py check adr-graph`, and `.ags/state/sim-receipt.json` (at Systems Design / Polish when `modes.rigor` is `standard` or `full` and numeric/graph specs exist)
 
 ## Preconditions
 - Target phase is one of `systems-design`, `technical-setup`, `pre-production`, `production`, `polish`, `release` (or detected and user-confirmed).
@@ -20,7 +20,7 @@ Validates phase-transition readiness across the 7 game development stages (`Conc
 ## Outputs & Immutability
 - **Read-only on project docs/code**: Never creates missing GDDs, ADRs, tests, or source files to manufacture a `PASS`.
 - **Optional report write**: `production/gate-checks/gate-[phase]-[date].md` (written only after user confirmation), containing artifact checklist, quality checks, Blockers, Recommendations, Director Panel summary, Verdict, and Chain-of-Verification note.
-- **Stage advance write**: Updates `project.stage` in `project.yaml` AND `production/stage.txt` (dual-write, verified matching) ONLY when verdict is `PASS` and user explicitly confirms advancement. Never writes stage on `FAIL`, `CONCERNS`, or `NOT ASSESSED` unless user explicitly overrides with documented risk.
+- **Stage advance write**: Updates `project.stage` in `project.yaml` (and syncs `production/stage.txt` ONLY if that legacy v1 file already exists on disk — never newly creating `stage.txt` in v2/v3 projects) ONLY when verdict is `PASS` and user explicitly confirms advancement. Never writes stage on `FAIL`, `CONCERNS`, or `NOT ASSESSED` unless user explicitly overrides with documented risk.
 
 ## Downstream
 - `systems-design` PASS -> `ags-architect` (blueprint before ADRs), `ags-settings`

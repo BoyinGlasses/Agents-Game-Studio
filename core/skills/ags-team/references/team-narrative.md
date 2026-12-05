@@ -61,7 +61,7 @@ Review the narrative brief and lore foundation; design environmental storytellin
 - Verify lore consistency across new and existing entries.
 - Confirm narrative pacing matches level design.
 - Verify all narrative mysteries have documented "true answers".
-- Apply `.ags/gates/cd-narrative.md` when `modes.review_mode` is `full`.
+- Apply `.ags/gates/nd-consistency.md` (`ND-CONSISTENCY` via `game-designer` + `narrative-director`) and `.ags/gates/cd-narrative.md` when `modes.review_mode` is `full`.
 
 ### Phase 5: Polish (Parallel)
 

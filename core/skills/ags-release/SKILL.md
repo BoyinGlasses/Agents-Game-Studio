@@ -11,8 +11,8 @@ Unified release execution and documentation skill covering pre-release verificat
 - **Inputs**: Sub-mode (`release-checklist` | `launch-checklist` | `changelog` | `patch-notes` | `day-one-patch` | `hotfix`), target version/platform/bug ID, `project.yaml`, `production/` records, and git history.
 - **Roles**: `producer`, `technical-director`, `qa-lead`, `code-reviewer`, `gameplay-coder`, `test-engineer`
 - **Outputs**: Checklists/records under `production/releases/` or `production/hotfixes/`, `docs/CHANGELOG.md`, `docs/patch-notes/[version].md`, and explicit gate/readiness verdict.
-- **Verification**: Run `python .ags/cli.py verify` and `python .ags/cli.py check artifacts` after code or release document changes; verify backports across both release and development branches on hotfixes.
-- **Next Skill**: `ags-gate`, `ags-team`, `ags-qa`, `ags-bugs`, or `ags-plan` per sub-mode outcome.
+- **Verification**: Run `python .ags/cli.py verify`, `python .ags/cli.py check artifacts`, `check lfs`, `check l10n`, `check assets`, and `check compliance` (plus `.ags/gates/cert-readiness.md` in `full` review mode); verify backports across both release and development branches on hotfixes ([CONTRACT.md](CONTRACT.md)).
+- **Next Skill**: `ags-gtm`, `ags-gate`, `ags-team`, `ags-qa`, `ags-bugs`, or `ags-plan` per sub-mode outcome.
 
 ## Preflight
 
@@ -22,7 +22,7 @@ Run config resolution once before Phase 1:
 python .ags/cli.py preflight ags-release
 ```
 
-Inspect `project.stage`, `modes.rigor`, `modes.automation`, `platform.cert_tier` (`none` | `itch` | `steam` | `console` | unset), and `engine.name`. Treat `null` or `""` as unset — never conflate unset `platform.cert_tier` with `none`.
+Inspect `project.stage`, `modes.rigor`, `modes.automation`, `platform.cert_targets` (multi-target array: `steam`, `steam_deck`, `itch`, `ps5_trc`, `xbox_xr`, `switch_lotcheck`, `ios_appstore`, `google_play`, `meta_quest_vrc`, `web_instant`) + legacy `platform.cert_tier`, and `engine.name`. Treat `null` or `""` as unset — never conflate unset certification targets with `none`.
 
 ## Phases
 
