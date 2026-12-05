@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ags.config import (
     ALWAYS_ASK_DEFAULT,
+    find_project_root,
     load_yaml,
     parse_frontmatter,
     parse_yaml,
@@ -119,6 +120,27 @@ class TestYamlParser(unittest.TestCase):
 
         unclosed_quote = 'name: "unterminated\n'
         self.assertTrue(parse_yaml_with_diagnostics(unclosed_quote).errors)
+
+    def test_v3_trailing_zero_float_vs_version_and_malformed_mapping_line(self) -> None:
+        raw = (
+            "schema_version: 2\n"
+            "engine:\n"
+            "  version: 6.10\n"
+            "performance:\n"
+            "  frame_budget_ms: 16.50\n"
+            "  scale: 2.0\n"
+        )
+        data = parse_yaml(raw)
+        self.assertEqual(data["schema_version"], 2)
+        self.assertEqual(data["engine"]["version"], "6.10")
+        self.assertIsInstance(data["performance"]["frame_budget_ms"], float)
+        self.assertEqual(data["performance"]["frame_budget_ms"], 16.5)
+        self.assertIsInstance(data["performance"]["scale"], float)
+        self.assertEqual(data["performance"]["scale"], 2.0)
+
+        dangling = "modes:\n  dangling bare words without colon\n"
+        diag = parse_yaml_with_diagnostics(dangling)
+        self.assertTrue(diag.errors, "Expected error for malformed mapping line without colon")
 
 
 class TestConfigResolution(unittest.TestCase):
@@ -302,6 +324,43 @@ class TestConfigResolution(unittest.TestCase):
             self.assertIn("accessibility.target", pf["reserved_keys"])
             self.assertIn("modes.review_mode", pf["locally_overridable"])
             self.assertIn("modes.rigor", pf["enums"])
+
+    def test_v3_genres_aliases_cert_targets_network_bridge_and_nested_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 2\n"
+                "engine:\n"
+                "  name: Roblox\n"
+                "  version: '2026'\n"
+                "genres: [fps, metroidvania, gacha, shooter]\n"
+                "cert_targets: [steam_deck, ps5]\n"
+                "network:\n"
+                "  topology: dedicated_server\n"
+                "bridge:\n"
+                "  enabled: false\n"
+                "  port: 6077\n",
+                encoding="utf-8",
+            )
+            (root / "project.local.yaml").write_text(
+                "bridge:\n"
+                "  enabled: true\n"
+                "  port: 7099\n",
+                encoding="utf-8",
+            )
+            nested = root / "src" / "gameplay" / "deep" / "subdir"
+            nested.mkdir(parents=True)
+
+            self.assertEqual(find_project_root(nested), root.resolve())
+            self.assertEqual(resolve_code_root(nested), ("src", "engine.name"))
+
+            pf = preflight("ags-simulate", root=nested)
+            self.assertEqual(pf["schema_version"], 2)
+            self.assertEqual(pf["genres"], ["shooter", "roguelike-arpg", "mobile-idle-gacha"])
+            self.assertEqual(pf["cert_targets"], ["steam_deck", "ps5_trc"])
+            self.assertEqual(pf["values"]["network.topology"], "dedicated-server")
+            self.assertEqual(pf["bridge"]["port"], 7099)
+            self.assertEqual(pf["bridge"]["host"], "127.0.0.1")
 
 
 if __name__ == "__main__":
