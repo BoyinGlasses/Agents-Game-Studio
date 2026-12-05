@@ -1,7 +1,30 @@
-# Migrating to Agents Game Studio (AGS v2)
+# Migrating to Agents Game Studio (AGS v3)
 
-This guide covers migrating **existing CCGS v1.0, CCGS v1.1, and Codex-port game projects** to **AGS v2**.
-Your game design documents (`design/`), architecture (`docs/architecture/`), epics/stories (`production/`), and source code (`src/`, `Assets/`, `Source/`) stay intact throughout migration.
+This guide covers upgrading **existing AGS v2.0 projects** as well as migrating **legacy CCGS v1.0, CCGS v1.1, and Codex-port game projects** to **AGS v3.0**.
+Your game design documents (`design/`), architecture (`docs/architecture/`), epics/stories (`production/`), custom skills/agents, and source code (`src/`, `Assets/`, `Source/`, `scripts/`, `Content/`) stay intact throughout migration.
+
+---
+
+## Scenario 0: Upgrading AGS v2.0 -> AGS v3.0 (`schema_version: 2`)
+
+If your repository already uses AGS v2.0 (`project.yaml` with `schema_version: 1`):
+
+```bash
+# 1. Preview project.yaml upgrade (schema_version: 1 -> 2, genres, cert_targets, network.topology)
+ags check migrate-v2 --dry-run
+
+# 2. Apply project.yaml upgrade
+ags check migrate-v2
+
+# 3. Non-destructively sync AGS v3 skills (24), roles, gates (35), rules (20), and standalone .ags/cli.py
+#    User-created custom skills/agents and locally edited files are preserved via .ags/manifest.json!
+ags sync . --genre roguelike,shooter --mcp
+```
+
+Key v3 behavioral upgrades to note:
+1. **Non-destructive `ags sync`**: Custom files inside `.agents/skills/`, `.claude/agents/`, `.codex/agents/`, and `.opencode/agents/` are never wiped. Locally modified AGS-managed files emit `[PRESERVED LOCAL EDIT]` unless `--force` is passed.
+2. **Two-tier `receipt.json`**: `ags verify` now records `verification_tier: "FULL"` (when your engine CLI, compiler, or `commands.test` executes and passes) vs `"STATIC_ONLY"`. Under `modes.rigor: full`, closing a story requires `FULL` (or an explicit `NOT VERIFIED: <reason>` line in the story).
+3. **`rigor: full` Checkpoint #1 `code_root` guard**: Editing production code under `code_root` in `full` rigor requires at least one story in `production/` with `Status: In Progress` (or an emergency `.ags/state/hotfix.lock`). `prototypes/` and `tests/` remain exempt.
 
 ---
 
