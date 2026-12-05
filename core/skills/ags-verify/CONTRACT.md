@@ -27,4 +27,4 @@ Owns final quality verification (`code-review` via read-only `code-reviewer` + G
 | `docs/tech-debt-register.md` / `production/qa/evidence-review-[date].md` | User-confirmed optional writes | Append advisory tech debt or persist deep evidence review only when explicitly requested/approved by user. |
 
 ## Downstream
-- Accepted story -> `ags-dev` for next ready story in sprint, or `ags-qa` (`smoke-check` -> `team-qa`) -> `ags-plan` (`retrospective`) -> `ags-gate` -> `ags-plan` (`sprint-plan`) when all `Must Have` stories are done.
+- Accepted story -> `ags-dev` for next ready story in sprint, or `ags-qa` (`smoke-check`) -> `ags-team` (`qa`) -> `ags-plan` (`retro`) -> `ags-gate` -> `ags-plan` (`sprint`) when all `Must Have` stories are done.
