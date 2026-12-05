@@ -442,7 +442,7 @@ def _sync_project_yaml_fields(
     py_path: Path,
     engine: str,
     genres: list[str] | None = None,
-    enable_mcp: bool = False,
+    enable_mcp: bool | None = None,
 ) -> None:
     if not py_path.is_file():
         return
@@ -465,8 +465,25 @@ def _sync_project_yaml_fields(
             updated = re.sub(r"^genres:\s*.*$", g_line, updated, count=1, flags=re.M)
         else:
             updated = updated.rstrip() + f"\n\n{g_line}\n"
-    if enable_mcp and "mcp:" not in updated:
-        updated = updated.rstrip() + "\n\nmcp:\n  enabled: true\n"
+    if enable_mcp is True:
+        if re.search(r"^mcp:\s*$", updated, re.M):
+            updated = re.sub(
+                r"(^mcp:\s*\n(?:\s+[^\n]+\n)*?\s+enabled:\s*).+$",
+                r"\1true",
+                updated,
+                count=1,
+                flags=re.M,
+            )
+        elif "mcp:" not in updated:
+            updated = updated.rstrip() + "\n\nmcp:\n  enabled: true\n"
+    elif enable_mcp is False and re.search(r"^mcp:\s*$", updated, re.M):
+        updated = re.sub(
+            r"(^mcp:\s*\n(?:\s+[^\n]+\n)*?\s+enabled:\s*).+$",
+            r"\1false",
+            updated,
+            count=1,
+            flags=re.M,
+        )
     if updated != text:
         py_path.write_text(updated, encoding="utf-8")
 
@@ -569,6 +586,7 @@ def assemble_common(
     genres: list[str] | None = None,
     lfs: bool = False,
     enable_mcp: bool = False,
+    explicit_mcp: bool | None = None,
     sync_only: bool = False,
     force: bool = False,
     preserved_out: list[str] | None = None,
@@ -619,7 +637,7 @@ def assemble_common(
             py_dest,
             engine,
             genres=norm_genres if genres is not None else None,
-            enable_mcp=enable_mcp,
+            enable_mcp=explicit_mcp,
         )
 
     gi_dest = target_dir / ".gitignore"
