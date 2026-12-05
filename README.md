@@ -130,10 +130,10 @@ Mount one or more genre cartridges (with ergonomic aliases like `--genre fps,met
 
 | Harness | Flag | Generated Files | v3 Integration Highlights |
 |---|---|---|---|
-| **Codex** | `codex` | `.codex/config.toml`, `.codex/agents/*.toml`, `.codex/hooks.json` | Native subagents (`<=2.5KB`), `multi_agent = true`, 1-time path-rule injection, optional `[mcp_servers.ags-studio]`. |
+| **Codex** | `codex` | `.codex/config.toml`, `.codex/agents/*.toml`, `.codex/hooks.json` | Native subagents (`<=2.5KB`), `multi_agent = true`, 1-time path-rule injection, `[mcp_servers.ags-studio]` (default in `indie`/`studio`). |
 | **Antigravity** | `antigravity` | `.agents/hooks.json`, `.agents/rules/ags-*.md` | Expanded multi-edit hook matchers + 20 `trigger: glob` workspace rules. |
-| **OpenCode** | `opencode` | `opencode.json`, `.opencode/agents/*.md`, `.opencode/plugins/ags-hooks.ts` | Role tool permissions, TypeScript hook bridge, optional `mcp.ags-studio`. |
-| **Claude Code** | `claude` | `CLAUDE.md`, `.claude/agents/*.md`, `.claude/rules/ags-*.md`, `.claude/settings.json` | Exit-`2` policy hooks, 20 `paths:` frontmatter rules, optional `.mcp.json`. |
+| **OpenCode** | `opencode` | `opencode.json`, `.opencode/agents/*.md`, `.opencode/plugins/ags-hooks.ts` | Role tool permissions, TypeScript hook bridge, `mcp.ags-studio` (default in `indie`/`studio`). |
+| **Claude Code** | `claude` | `CLAUDE.md`, `.claude/agents/*.md`, `.claude/rules/ags-*.md`, `.claude/settings.json` | Exit-`2` policy hooks, 20 `paths:` frontmatter rules, `.mcp.json` (default in `indie`/`studio`). |
 | **Universal** | `universal` | `AGENTS.md`, `project.yaml`, `.agents/skills/ags-*/`, `.ags/` | Zero-lock-in layout for any agent supporting `AGENTS.md` + Agent Skills. |
 
 ## 24 Cohesive Skills
@@ -166,8 +166,8 @@ Inside an initialized game project, replace `ags` with `python .ags/cli.py`.
 
 | Command | What it does |
 |---|---|
-| `ags init [dir] --engine <e> [--genre <g>] [--harness <h>] [--rigor <r>] [--lfs] [--mcp]` | Assemble a new AGS v3 game project from `core/` |
-| `ags sync [dir] [--engine <e>] [--genre <g>] [--mcp] [--force]` | Non-destructively sync managed files via `.ags/manifest.json` (with offline fallback) |
+| `ags init [dir] --engine <e> [--genre <g>] [--harness <h>] [--rigor <r>] [--lfs] [--mcp\|--no-mcp]` | Assemble a new AGS v3 game project from `core/` (MCP enabled by default in `indie`/`studio`) |
+| `ags sync [dir] [--engine <e>] [--genre <g>] [--mcp\|--no-mcp] [--force]` | Non-destructively sync managed files via `.ags/manifest.json` (with offline fallback) |
 | `ags simulate <economy\|combat-ttk\|odds\|idle-curve\|graph-solver\|throughput> [--seed N] [--json]` | Run deterministic quantitative simulations and write `.ags/state/sim-receipt.json` |
 | `ags verify [dir] [--engine <e>] [--fast] [--json]` | Run universal, static, and optional compiler/test checks; stamp two-tier `receipt.json` |
 | `ags bridge <status\|probe\|install> [--action metrics\|scene_tree\|screenshot]` | Query opt-in live Editor/PlayMode bridge or emit honest `BRIDGE_OFFLINE` / `BRIDGE_HEADLESS_ONLY` |
