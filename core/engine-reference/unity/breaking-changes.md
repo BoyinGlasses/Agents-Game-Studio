@@ -68,23 +68,26 @@ public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer
 
 ## MEDIUM RISK — Behavioral Changes
 
-### Addressables — Asset Loading Returns
-**Versions:** Unity 6.2+
+### Addressables — Async Handle Awaiters & Error Checking
+**Versions:** Addressables 2.x (Unity 6.0+)
 
-Asset loading failures now throw exceptions by default instead of returning null.
-Add proper exception handling or use `TryLoad` variants.
+Await `AsyncOperationHandle<T>` directly (`await handle;`) with Unity 6 `Awaitable` methods instead of `await handle.Task` (which breaks on single-threaded WebGL builds), and always verify `handle.Status == AsyncOperationStatus.Succeeded` before consuming `handle.Result`.
 
 ```csharp
-// ❌ OLD: Silent null on failure
+// ❌ OLD: Blocking or Task-based awaiting (WebGL-hostile) & unchecked Result
 var handle = Addressables.LoadAssetAsync<Sprite>("key");
-var sprite = handle.Result; // null if failed
+var sprite = await handle.Task;
 
-// ✅ NEW: Throws on failure, use try/catch or TryLoad
-try {
-    var handle = Addressables.LoadAssetAsync<Sprite>("key");
-    var sprite = await handle.Task;
-} catch (Exception e) {
-    Debug.LogError($"Failed to load: {e}");
+// ✅ NEW: Native handle awaiter + Awaitable + explicit status check
+public async Awaitable<Sprite> LoadSpriteAsync(string key) {
+    AsyncOperationHandle<Sprite> handle = Addressables.LoadAssetAsync<Sprite>(key);
+    await handle;
+    if (handle.Status != AsyncOperationStatus.Succeeded) {
+        Debug.LogError($"Failed to load '{key}': {handle.OperationException}");
+        Addressables.Release(handle);
+        return null;
+    }
+    return handle.Result;
 }
 ```
 
@@ -98,25 +101,23 @@ Check `Physics.defaultSolverIterations` if you rely on old behavior.
 
 ---
 
-## LOW RISK — Deprecations (Still Functional)
+## LOW RISK — Superseded APIs & Framework Selection Notes
 
-### UGUI (Legacy UI)
-**Status:** Deprecated but supported
-**Replacement:** UI Toolkit
-
-UGUI still works but UI Toolkit is recommended for new projects.
+### UI Toolkit vs UGUI (`Canvas`)
+**Status:** Both actively supported (**UGUI is NOT deprecated**)
+**Guidance:** Prefer **UI Toolkit** for scalable screen/HUD layouts; prefer **UGUI (`Canvas` + `TextMeshProUGUI`)** for world-space/diegetic 3D canvases and custom shader/mesh widget effects. Legacy `UnityEngine.UI.Text` is superseded by `TextMeshProUGUI`.
 
 ---
 
-### Legacy Particle System
-**Status:** Deprecated
-**Replacement:** Visual Effect Graph (VFX Graph)
+### VFX Graph vs Shuriken (`ParticleSystem`)
+**Status:** Both actively supported (**`ParticleSystem` is NOT deprecated**)
+**Guidance:** Use **Visual Effect Graph (VFX Graph)** for high-count GPU compute-shader effects; use **Shuriken (`ParticleSystem`)** for CPU-driven, mobile, or physics-collision particles. (Only the pre-Shuriken `ParticleEmitter` was removed.)
 
 ---
 
-### Old Animation System
-**Status:** Deprecated
-**Replacement:** Animator Controller (Mecanim)
+### Legacy `Animation` Component
+**Status:** Deprecated (Still Functional)
+**Replacement:** Animator Controller (Mecanim) / Playables API
 
 ---
 
@@ -141,9 +142,9 @@ When upgrading from 2022 LTS to Unity 6.3 LTS:
 - [ ] Audit all DOTS/ECS code (complete rewrite likely needed)
 - [ ] Replace `Input` class with Input System package
 - [ ] Update custom render passes to RenderGraph API
-- [ ] Add exception handling to Addressables calls
-- [ ] Test physics behavior (solver iterations changed)
-- [ ] Consider migrating UGUI to UI Toolkit for new UI
+- [ ] Replace `await handle.Task` in Addressables calls with `await handle` (`Awaitable`) + `AsyncOperationStatus` checks
+- [ ] Test physics behavior (solver iterations changed; replace `Rigidbody.velocity` with `linearVelocity` and `RaycastNonAlloc` with `Physics.Raycast` / `RaycastCommand`)
+- [ ] Choose UI Toolkit (screen/HUD) vs UGUI + TextMeshProUGUI (world-space UI); replace legacy `UnityEngine.UI.Text`
 - [ ] Update WebGL shaders for WebGPU
 - [ ] Verify minimum platform versions (Android/iOS)
 
