@@ -18,7 +18,7 @@ A step that fails to run must never produce output indistinguishable from a step
    - Rank `NOT ASSESSED` above `PASS` / `APPROVED` (unverified scope has not passed) and below `FAIL` / `REJECT` / `BLOCKED` (never bury known failures behind access gaps). State the exact missing input or unmet precondition.
 
 2. **Never default an absent config key to the permissive branch.**
-   - Verify whether any writer sets a config key before defaulting. An absent engine, code root, or `platform.multiplayer` setting must not silently skip a check and emit clean output.
+   - Verify whether any writer sets a config key before defaulting. An absent engine, code root, `network.topology`, or `platform.online` setting must not silently skip a check and emit clean output.
 
 3. **Every skipped step announces itself in the output artifact.**
    - If an agent, engine specialist, lens, or check category did not run (due to `team.size`, `review_mode`, missing engine, or missing input), name what was skipped and why in the generated report.

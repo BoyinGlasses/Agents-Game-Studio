@@ -3,6 +3,7 @@ paths:
   - "src/core/**"
   - "Assets/Scripts/Core/**"
   - "Source/*/Core/**"
+  - "**/*engine*/**"
 ---
 
 # Engine & Core Code Rules
@@ -27,12 +28,10 @@ func _physics_process(_delta: float) -> void:
 ```
 
 ```csharp
-// Unity: reuse pre-allocated buffer (NonAlloc / Span / NativeArray), avoid Find/GetComponent in Update
-private readonly Collider[] _hitCache = new Collider[32];
-
-private void FixedUpdate()
+// Unity 6+: use Rigidbody.linearVelocity, Awaitable, and Physics.OverlapSphere / OverlapBoxCommand
+private async Awaitable WarmupAndStepAsync(Rigidbody rb, CancellationToken ct)
 {
-    int count = Physics.OverlapSphereNonAlloc(transform.position, _radius, _hitCache, _mask);
-    for (int i = 0; i < count; i++) { /* process _hitCache[i] */ }
+    await Awaitable.FixedUpdateAsync(ct);
+    rb.linearVelocity = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z);
 }
 ```

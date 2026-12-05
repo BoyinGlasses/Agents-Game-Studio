@@ -3,6 +3,11 @@ paths:
   - "assets/shaders/**"
   - "Assets/Shaders/**"
   - "Shaders/**"
+  - "**/*.gdshader"
+  - "**/*.shader"
+  - "**/*.hlsl"
+  - "**/*.usf"
+  - "**/*.ush"
 ---
 
 # Shader Code Rules

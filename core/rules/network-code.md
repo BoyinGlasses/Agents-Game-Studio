@@ -3,6 +3,8 @@ paths:
   - "src/networking/**"
   - "Assets/Scripts/Networking/**"
   - "Source/*/Networking/**"
+  - "**/*net*/**"
+  - "**/*replication*/**"
 ---
 
 # Network Code Rules

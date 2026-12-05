@@ -29,10 +29,8 @@ func test_health_system_take_damage_reduces_health() -> void:
 ```csharp
 // Unity (NUnit)
 [Test]
-public void HealthSystem_TakeDamage_ReducesHealth()
-{
-    var health = new HealthModel(maxHealth: 100);
-    health.TakeDamage(25);
+public void HealthSystem_TakeDamage_ReducesHealth() {
+    var health = new HealthModel(maxHealth: 100); health.TakeDamage(25);
     Assert.AreEqual(75, health.CurrentHealth);
 }
 ```
@@ -40,11 +38,8 @@ public void HealthSystem_TakeDamage_ReducesHealth()
 ```cpp
 // Unreal Automation
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHealthDamageTest, "Game.Combat.HealthReducesOnDamage", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FHealthDamageTest::RunTest(const FString& Parameters)
-{
-    FHealthState Health(100);
-    Health.ApplyDamage(25);
-    TestEqual(TEXT("Health reduced"), Health.Current, 75);
-    return true;
+bool FHealthDamageTest::RunTest(const FString& Parameters) {
+    FHealthState Health(100); Health.ApplyDamage(25);
+    return TestEqual(TEXT("Health reduced"), Health.Current, 75);
 }
 ```

@@ -3,6 +3,8 @@ paths:
   - "src/gameplay/**"
   - "Assets/Scripts/Gameplay/**"
   - "Source/*/Gameplay/**"
+  - "**/*combat*/**"
+  - "**/*gameplay*/**"
 ---
 
 # Gameplay Code Rules (Game-Native Rubric)

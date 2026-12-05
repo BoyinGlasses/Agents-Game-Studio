@@ -3,6 +3,7 @@ paths:
   - "src/ai/**"
   - "Assets/Scripts/AI/**"
   - "Source/*/AI/**"
+  - "**/*ai*/**"
 ---
 
 # AI Code Rules
