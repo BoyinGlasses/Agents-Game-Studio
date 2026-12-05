@@ -766,6 +766,21 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("LFS_BLOCKER", out)
 
+    def test_lfs_check_inside_temp_or_target_ancestor_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            nested_root = Path(tmp) / "Temp" / "Saved" / "target" / "game_repo"
+            (nested_root / "assets").mkdir(parents=True)
+            (nested_root / "project.yaml").write_text("schema_version: 2\nengine:\n  name: Godot\n", encoding="utf-8")
+            # Internal Temp/ build cache inside repo must still be skipped
+            (nested_root / "Temp").mkdir()
+            (nested_root / "Temp" / "ignored_cache.fbx").write_bytes(b"\x00" * (5 * 1024 * 1024 + 32))
+            # Real tracked asset inside repo under ancestor Temp/Saved/target must NOT be skipped
+            (nested_root / "assets" / "boss.fbx").write_bytes(b"\x00" * (5 * 1024 * 1024 + 32))
+            rc, out = run_check_lfs(root=nested_root)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("assets/boss.fbx", out)
+            self.assertNotIn("ignored_cache.fbx", out)
+
 
 if __name__ == "__main__":
     unittest.main()
