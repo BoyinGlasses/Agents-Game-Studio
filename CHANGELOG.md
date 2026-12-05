@@ -1,7 +1,41 @@
 # Changelog
 
 All notable changes to **Agents Game Studio (AGS)** are documented here.
-See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.0, v1.1, or Codex-port projects, and [docs/PARITY-LEDGER.md](docs/PARITY-LEDGER.md) for full 1-to-1 capability traceability.
+See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x or AGS v2.0 projects, and [docs/PARITY-LEDGER.md](docs/PARITY-LEDGER.md) for full 1-to-1 capability traceability.
+
+---
+
+## [3.0.0] — 2026-12-05
+
+**Agents Game Studio v3.0 ("Max-Out")**: Full-spectrum multi-genre, 11-engine, zero-dependency closed-loop game studio with deterministic simulation lab, pure-stdlib JSON-RPC 2.0 MCP server, opt-in live Engine Bridge, non-destructive manifest sync, and hardened pre-write/pre-commit hooks.
+
+### Added
+
+- **3 New Canonical Studio Skills (`21 -> 24`, `core/skills/`) + 10 Stateful `CONTRACT.md` Files (`<= 80` lines)**:
+  - `ags-audio`: Sound Bible (`design/audio/sound-bible.md`), adaptive music state machines, spatial SFX & voice budgets, FMOD/Wwise/native bus hierarchies, VO recording sheets, and audio accessibility parity.
+  - `ags-simulate`: Quantitative balance workflows wrapping `ags simulate` across 6 deterministic engines (`economy`, `combat-ttk`, `odds`, `idle-curve`, `graph-solver`, `throughput`) with `.ags/state/sim-receipt.json`.
+  - `ags-gtm`: Steam/console/mobile store pages, capsule/trailer specs, TRC/XR/Lotcheck/Steam Deck certification readiness, IARC/ESRB/PEGI/privacy compliance, ethical monetization, and live-ops calendars.
+- **12 Composable Genre Cartridges (`core/genres/*.md`, `--genre <slugs>`)**:
+  - `fighting`, `rts-4x-sim`, `rhythm`, `shooter`, `open-world-survival`, `roguelike-arpg`, `racing-sports`, `puzzle-imsim`, `narrative-cozy`, `mobile-idle-gacha`, `coop-social-mmo`, `vr-spatial` (plus ergonomic aliases such as `fps`, `metroidvania`, `gacha`, `vn`, `vr`) with `system_type:`-scoped GDD extension checks.
+- **6 New Tier-2 Engine Packs (`3 -> 11` engines total)**:
+  - `web` (Phaser 3.87 / PixiJS 8 / Three.js r172), `bevy` (Bevy 0.15+ Rust ECS), `love2d` / `defold` (`love2d-defold`), `gamemaker` (GML 2024 LTS+), `custom` (C/C++20 + SDL3 / Raylib 5.5), and `roblox` / `uefn` (`ugc`), each with 3 specialists (`<= 2.5KB`), pinned reference docs, and static/compiler validators.
+- **Pure-Stdlib Quantitative Simulation Lab (`ags/sim.py`)**:
+  - Monte Carlo `economy`, `combat-ttk` EHP matrix, hypergeometric + Markov soft-pity/50-50 `odds`, `BigDouble(mantissa, exp)` `idle-curve` (`> 10^308` without overflow), lock-and-key/dead-end `graph-solver`, and factory `throughput` solver.
+- **Pure-Stdlib JSON-RPC 2.0 MCP Server (`ags/mcp.py`, `ags mcp`, `--mcp`)**:
+  - Exposes `ags_preflight`, `ags_verify`, `ags_check`, `ags_simulate`, `ags_doctor`, and `ags_bridge_call` over stdio (both `Content-Length:` and newline-delimited JSON-RPC).
+- **Opt-In Live Engine Bridge (`ags/bridge.py`, `ags bridge <status|probe|install>`)**:
+  - Localhost telemetry, scene-tree, and screenshot capture for Godot (`:6077`), Unity (`:6078`), Unreal Remote Control (`:30010`), Bevy BRP (`:15702`), and Web CDP (`:9222`), with honest `BRIDGE_OFFLINE` / `BRIDGE_HEADLESS_ONLY` fallbacks.
+- **6 New Studio Checks (`8 -> 14`, `ags/studio_checks.py`)**:
+  - `lfs`, `save-compat`, `l10n`, `assets` (naming + AI provenance), `compliance` (gacha odds, gambling, privacy, Steam AI disclosure), and `migrate-v2`.
+- **11 New Domain Lenses (`25 -> 36`), 7 New Director Gates (`28 -> 35`), and 7 New Hybrid Rules (`13 -> 20`)**:
+  - Enforced `<= 2.5KB` subagent cap, `<= 3.0KB` lens cap (`role_kind: lens`, zero `sandbox_mode` escalation, 100% bidirectional `core.lenses <-> lens.core_parents`), `<= 45`-line rules (`trigger: glob` in Antigravity, `paths:` in Claude, 1-time session injection in Codex/OpenCode), and zero orphaned gates or templates.
+
+### Changed & Fixed
+
+- **Two-Tier Honest Verification (`ags/checks.py`, `ags/hooks.py`)**: `receipt.json` now records `verification_tier: "FULL"` (when real engine CLI / compiler / `commands.test` passed) vs `"STATIC_ONLY"`; `rigor: full` enforces `FULL` on story closure unless an explicit `NOT VERIFIED` rationale is logged.
+- **Non-Destructive Manifest Sync (`ags/adapters/common.py`, `ags/init_cmd.py`)**: `.ags/manifest.json` tracks managed SHA-256 hashes and harness files so `ags sync` never wipes user-created skills/subagents or local edits (`[PRESERVED LOCAL EDIT]`), with offline sync fallback when `core/` is absent.
+- **Hardened Hooks & Config (`ags/hooks.py`, `ags/config.py`)**: Added multi-hunk `Edits`/`MultiEdit`/`apply_patch` post-patch reconstruction, `rigor: full` `code_root` Checkpoint #1 guard (with `prototypes/`, `tests/`, and `.ags/state/hotfix.lock` exemptions), `git status -uall` chained commit + Git-LFS `>5MB` blocker, ancestor `find_project_root()` traversal, and trailing-zero numeric float parsing (`16.50` -> `16.5`).
+- **Tier-1 Engine Reference Accuracy (`core/engine-reference/`)**: Fixed Unreal 5.7 `COND_InitialOnly` / `Server_RequestFire` authority / Mover 2.0 / Iris / MassEntity docs, Unity 6.3 `linearVelocity` / `Awaitable` / RenderGraph / uGUI & Shuriken non-deprecation docs, and added Godot 4.6 `modules/serialization.md` + `PLUGINS.md`.
 
 ---
 
