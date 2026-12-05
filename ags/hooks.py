@@ -274,6 +274,20 @@ def _parse_apply_patch(patch_text: str, root: Path | None = None) -> list[tuple[
     return results
 
 
+def _resolve_mcp_edits_list(tool_input: dict[str, Any]) -> list[dict[str, Any]] | None:
+    raw_edits = tool_input.get("edits")
+    if isinstance(raw_edits, str) and raw_edits.lstrip().startswith("["):
+        try:
+            raw_edits = json.loads(raw_edits)
+        except ValueError:
+            raw_edits = None
+    if isinstance(raw_edits, list) and any(
+        isinstance(e, dict) and ("path" in e or "file_path" in e) for e in raw_edits
+    ):
+        return [e for e in raw_edits if isinstance(e, dict)]
+    return None
+
+
 def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list[tuple[str, str]]:
     """Extract [(normalized_path, proposed_or_reconstructed_text)] from any harness tool payload."""
     patch_str = ""
@@ -287,14 +301,11 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
         if parsed:
             return parsed
 
-    # Multi-file MCP apply_edits (`edits: [{path, create?, hunks?: [{target, replacement}]}]`)
-    if isinstance(tool_input.get("edits"), list) and any(
-        isinstance(e, dict) and ("path" in e or "file_path" in e) for e in tool_input["edits"]
-    ):
+    # Multi-file MCP apply_edits (`edits: [{path, create?, hunks?: [{target, replacement}]}]` or lazy JSON string)
+    mcp_edits = _resolve_mcp_edits_list(tool_input)
+    if mcp_edits is not None:
         multi_out: list[tuple[str, str]] = []
-        for entry in tool_input["edits"]:
-            if not isinstance(entry, dict):
-                continue
+        for entry in mcp_edits:
             epath = _norm_path(str(entry.get("path") or entry.get("file_path") or "").strip())
             if not epath:
                 continue
@@ -315,12 +326,15 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
             for h in entry.get("hunks") or []:
                 if isinstance(h, dict):
                     t_s = h.get("target")
-                    r_s = str(h.get("replacement", ""))
+                    raw_rep = h.get("replacement", "")
+                    r_s = "" if raw_rep is None else str(raw_rep)
                     rep_parts.append(r_s)
                     if isinstance(t_s, str) and t_s and merged and t_s in merged:
-                        merged = merged.replace(t_s, r_s, 1)
+                        merged = merged.replace(t_s, r_s) if h.get("replaceAll") else merged.replace(t_s, r_s, 1)
                         applied_hunk = True
-            multi_out.append((epath, merged if (disk_txt and applied_hunk) else "\n".join(rep_parts)))
+            multi_out.append(
+                (epath, merged if (disk_txt and applied_hunk) else (disk_txt if disk_txt else "\n".join(rep_parts)))
+            )
         if multi_out:
             return multi_out
 
@@ -332,46 +346,46 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
             break
 
     content_val = ""
-    for k in (
-        "content",
-        "Content",
-        "CodeContent",
-        "codeContent",
-        "new_string",
-        "newString",
-        "Replacement",
-        "ReplacementContent",
-        "replacementContent",
-        "replacement",
-    ):
-        v = tool_input.get(k)
-        if isinstance(v, str) and v:
-            content_val = v
-            break
-
-    if not content_val and isinstance(tool_input.get("ReplacementChunks"), list):
+    if isinstance(tool_input.get("ReplacementChunks"), list) and tool_input["ReplacementChunks"]:
         chunks = [
-            str(c.get("ReplacementContent", ""))
+            "" if c.get("ReplacementContent") is None else str(c.get("ReplacementContent"))
             for c in tool_input["ReplacementChunks"]
             if isinstance(c, dict)
         ]
         content_val = "\n".join(chunks)
-
-    if not content_val and isinstance(tool_input.get("Edits"), list):
+    elif isinstance(tool_input.get("Edits"), list) and tool_input["Edits"]:
         chunks = [
-            str(c.get("Replacement", ""))
+            "" if c.get("Replacement") is None else str(c.get("Replacement"))
             for c in tool_input["Edits"]
             if isinstance(c, dict)
         ]
         content_val = "\n".join(chunks)
-
-    if not content_val and isinstance(tool_input.get("edits"), list):
+    elif isinstance(tool_input.get("edits"), list) and tool_input["edits"]:
         chunks = [
-            str(c.get("new_string", c.get("replacement", "")))
+            ""
+            if c.get("new_string", c.get("replacement")) is None
+            else str(c.get("new_string", c.get("replacement")))
             for c in tool_input["edits"]
             if isinstance(c, dict)
         ]
         content_val = "\n".join(chunks)
+    else:
+        for k in (
+            "content",
+            "Content",
+            "CodeContent",
+            "codeContent",
+            "new_string",
+            "newString",
+            "Replacement",
+            "ReplacementContent",
+            "replacementContent",
+            "replacement",
+        ):
+            v = tool_input.get(k)
+            if isinstance(v, str):
+                content_val = v
+                break
 
     if path_val:
         return [(path_val, content_val)]
@@ -550,7 +564,7 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
                     staged_set.add(rel_tok)
                 elif cand_path.is_dir():
                     for subf in cand_path.rglob("*"):
-                        if subf.is_file() and ".git" not in subf.parts:
+                        if subf.is_file() and ".git" not in subf.relative_to(root).parts:
                             staged_set.add(_norm_path(str(subf.relative_to(root))))
 
         if git_bin and (stage_all_untracked or stage_tracked_modified):
@@ -709,16 +723,19 @@ def _simulate_patched_text(disk_text: str, proposed_text: str, tool_input: dict[
         v = tool_input.get(k)
         if isinstance(v, str) and ("*** Update File:" in v or "*** Add File:" in v):
             return proposed_text
-    if isinstance(tool_input.get("edits"), list) and any(
-        isinstance(e, dict) and ("path" in e or "file_path" in e) for e in tool_input["edits"]
-    ):
+    if _resolve_mcp_edits_list(tool_input) is not None:
         return proposed_text
     if not disk_text:
         return None
     for key in ("old_string", "oldString", "Target", "TargetContent", "targetContent"):
         old_val = tool_input.get(key)
         if isinstance(old_val, str) and old_val and old_val in disk_text:
-            return disk_text.replace(old_val, proposed_text)
+            replace_all = (
+                key in ("Target", "TargetContent", "targetContent")
+                or tool_input.get("replace_all") is True
+                or tool_input.get("replaceAll") is True
+            )
+            return disk_text.replace(old_val, proposed_text) if replace_all else disk_text.replace(old_val, proposed_text, 1)
     for list_key, tgt_key, rep_key in (
         ("ReplacementChunks", "TargetContent", "ReplacementContent"),
         ("Edits", "Target", "Replacement"),
@@ -730,9 +747,11 @@ def _simulate_patched_text(disk_text: str, proposed_text: str, tool_input: dict[
             for chunk in tool_input[list_key]:
                 if isinstance(chunk, dict):
                     tgt = chunk.get(tgt_key)
-                    rep = chunk.get(rep_key, "")
+                    raw_rep = chunk.get(rep_key, "")
+                    rep = "" if raw_rep is None else raw_rep
                     if isinstance(tgt, str) and tgt and tgt in merged and isinstance(rep, str):
-                        merged = merged.replace(tgt, rep, 1)
+                        rep_all = list_key == "Edits" or chunk.get("replace_all") is True or chunk.get("replaceAll") is True
+                        merged = merged.replace(tgt, rep) if rep_all else merged.replace(tgt, rep, 1)
                         applied = True
             if applied:
                 return merged
@@ -848,8 +867,6 @@ def hook_pre_edit(
                         )
                     warnings.append(f"ADVISORY: editing code_root ({rel}) without an In Progress story")
 
-        if not proposed_text:
-            continue
         ext = Path(rel).suffix.lower()
         if ext not in _VALIDATED_EDIT_EXTS:
             continue
@@ -864,15 +881,21 @@ def hook_pre_edit(
 
         candidate_text: str | None = None
         if is_full_write:
-            candidate_text = proposed_text
+            has_write_body = bool(proposed_text) or (
+                isinstance(tool_input, dict)
+                and any(k in tool_input for k in ("content", "Content", "CodeContent", "codeContent"))
+            )
+            if has_write_body:
+                candidate_text = proposed_text
         else:
             merged = _simulate_patched_text(disk_text, proposed_text, tool_input)
             if merged is not None:
                 candidate_text = merged
-            elif ext in (".gd", ".tscn", ".tres", ".gdshader", ".cs", ".rs", ".luau", ".lua", ".verse"):
-                candidate_text = proposed_text
-            elif ext == ".json" and proposed_text.lstrip().startswith(("{", "[")) and not disk_text:
-                candidate_text = proposed_text
+            elif proposed_text:
+                if ext in (".gd", ".tscn", ".tres", ".gdshader", ".cs", ".rs", ".luau", ".lua", ".verse"):
+                    candidate_text = proposed_text
+                elif ext == ".json" and proposed_text.lstrip().startswith(("{", "[")) and not disk_text:
+                    candidate_text = proposed_text
 
         if candidate_text is not None:
             file_errs, file_warns = validate_file_content(rel, candidate_text, root)
