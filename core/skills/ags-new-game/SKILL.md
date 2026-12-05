@@ -5,7 +5,7 @@ description: "Use when initializing a brand-new Agents Game Studio project direc
 
 # New Game Project
 
-Scaffolds a fresh, harness-neutral Agents Game Studio (AGS v2) game project directory using `ags_cli.py init` (or `ags init`), installing `AGENTS.md`, `project.yaml`, `.agents/skills/`, `.ags/`, selected engine pack, and harness adapters.
+Scaffolds a fresh, harness-neutral Agents Game Studio (AGS v3) game project directory using `ags_cli.py init` (or `ags init`), installing `AGENTS.md`, `project.yaml`, `.agents/skills/`, `.ags/`, selected engine pack, genre cartridges, and harness adapters.
 
 ## Contract
 
