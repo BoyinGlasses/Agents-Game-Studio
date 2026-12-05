@@ -1,6 +1,6 @@
-# Agents Game Studio (AGS v2) — Architecture
+# Agents Game Studio (AGS v3) — Architecture
 
-Agents Game Studio v2 is a cross-harness, engine-aware studio architecture for building games with AI coding agents. It unifies one canonical studio core (`core/`) and a zero-dependency Python 3.10+ runtime (`ags/`) across **Codex**, **Antigravity**, **OpenCode**, **Claude Code**, and **Universal (`AGENTS.md` + `.agents/skills/`)** workspaces.
+Agents Game Studio v3.0 ("Max-Out") is a cross-harness, engine-aware, genre-composable studio OS for building games with AI coding agents. It unifies one canonical studio core (`core/`) and a zero-dependency Python 3.10+ runtime (`ags/`) across **Codex**, **Antigravity**, **OpenCode**, **Claude Code**, and **Universal (`AGENTS.md` + `.agents/skills/`)** workspaces.
 
 ---
 
@@ -9,32 +9,35 @@ Agents Game Studio v2 is a cross-harness, engine-aware studio architecture for b
 Every game session operates as a five-stage deterministic loop that keeps memory in files, keeps routing thin, and gates completion on verifiable evidence:
 
 ```text
-  [1. Hooks (ags/hooks.py)]
+  [1. Hardened Hooks (ags/hooks.py)]
       session_start  -> O(1) Dynamic Compass (project.yaml + active.md CHECKPOINT)
-      pre_command    -> blocks receipt tampering & forced generated-dir commits
-      post_edit      -> validates JSON/YAML/naming & triggers story_gate on edits
-      story_gate     -> blocks Status: Complete without valid receipt hash or NOT VERIFIED rationale
+      pre_command    -> blocks receipt tampering, forced cache commits, & un-LFS'd >5MB binaries
+      pre_edit       -> reconstructs multi-hunk/deletion/apply_patch/apply_edits buffers, enforces
+                        rigor=full code_root story lock, & validates syntax/engine rules pre-write
+      post_edit      -> validates on-disk syntax/engine invariants & triggers story_gate
+      story_gate     -> blocks Status: Complete without fresh PASS receipt (FULL tier when strict)
       checkpoint_sync-> preserves active.md checkpoint across compaction & turn stops
            │
            ▼
   [2. Thin Router (AGENTS.md + .ags/rules/*.md)]
-      Intent -> Skill -> Primary/Review Roles table + scoped Path Rules
+      Intent -> Skill -> Primary/Review Roles table (<110 lines) + 20 hybrid path/glob rules
            │
            ▼
-  [3. Canonical Skills (.agents/skills/ags-*/SKILL.md)]
-      21 skills (<=220 lines each): ## Contract -> ## Preflight -> ## Phases -> ## Gate & Verdict
-      Lazy-loads sub-mode references (references/*.md) only for the active mode
+  [3. Canonical Skills & Genre Cartridges (.agents/skills/ags-*/ + .ags/genres/*.md)]
+      24 skills (<=220 lines each) + 10 stateful CONTRACT.md (<=80 lines each)
+      + 12 composable genre cartridges (system_type-scoped GDD extensions & ADR invariants)
            │
            ▼
   [4. Core + Engine + Lens Roles (.ags/roles/*.md)]
-      12 core roles (5 strictly read-only reviewers, 7 workspace-write executors)
-      + 5 active engine specialists (Godot / Unity / Unreal) + 25 domain lenses
-      Flat 1-hop worker contract: STATUS: BLOCKED_ON_DECISION when product choices change
+      12 core roles (5 strictly read-only reviewers, 7 workspace-write executors; <=2.5KB each)
+      + active engine specialists (5 Tier-1 or 3 Tier-2 across 9 packs; <=2.5KB each)
+      + 36 composable domain lenses (role_kind: lens, zero sandbox escalation; <=3.0KB each)
            │
            ▼
-  [5. Deterministic Checks & Verification Receipts (ags/checks.py)]
-      python .ags/cli.py verify -> .ags/state/receipt.json (tree_hash + engine static checks)
-      Closes loop back into story_gate and checkpoint_sync
+  [5. Deterministic Verify, Simulation Lab & Live MCP/Bridge (ags/{checks,sim,mcp,bridge}.py)]
+      ags verify   -> two-tier .ags/state/receipt.json (FULL vs STATIC_ONLY + tree_hash)
+      ags simulate -> deterministic .ags/state/sim-receipt.json (6 quantitative engines)
+      ags mcp      -> pure-stdlib JSON-RPC 2.0 stdio server + opt-in live Engine Bridge
 ```
 
 ### Why Closed-Loop Replaces Prose-Only Guardrails
@@ -53,14 +56,15 @@ Every game session operates as a five-stage deterministic loop that keeps memory
 
 | Directory | Contents | Destination in Game Project |
 |---|---|---|
-| `core/skills/` | 21 consolidated `ags-*` skills (`SKILL.md` <=220 lines + `references/*.md` + `CONTRACT.md`) | `.agents/skills/ags-*/` (compiled to root `skills/` via `ags build`) |
-| `core/agents/core/` | 12 core studio roles (5 `read-only` + 7 `workspace-write`) | `.ags/roles/*.md` |
-| `core/agents/engines/<engine>/` | 3 engine packs x 5 specialists (`godot`, `unity`, `unreal`) | `.ags/roles/*.md` (only selected `--engine` pack!) |
-| `core/agents/lenses/` | 25 domain lenses preserving specialized studio checklists | `.ags/roles/*.md` |
-| `core/gates/` | 28 director/lead gate definitions + `INDEX.md` | `.ags/gates/*.md` |
-| `core/templates/` | 48 Markdown document templates (`epic.md`, `story.md`, `guidance/` included) + `project.yaml` | `.ags/templates/` (`project.yaml` at root) |
-| `core/rules/` | `AGENTS.md` master routing table + 13 path-scoped Game-Native rules | `AGENTS.md` (root) + `.ags/rules/*.md` |
-| `core/engine-reference/<engine>/` | Version-pinned API references (`VERSION.md`, `breaking-changes.md`, `deprecated-apis.md`, `modules/`, `plugins/`) | `docs/engine-reference/<engine>/` (only selected `--engine`!) |
+| `core/skills/` | 24 consolidated `ags-*` skills (`SKILL.md` <=220 lines + `references/*.md` + 10 `CONTRACT.md` <=80 lines) | `.agents/skills/ags-*/` (compiled to root `skills/` via `ags build`) |
+| `core/genres/` | 12 composable genre cartridges (`fighting`, `rts-4x-sim`, `rhythm`, `shooter`, `open-world-survival`, `roguelike-arpg`, `racing-sports`, `puzzle-imsim`, `narrative-cozy`, `mobile-idle-gacha`, `coop-social-mmo`, `vr-spatial`) | `.ags/genres/*.md` (only selected `--genre` slugs!) |
+| `core/agents/core/` | 12 core studio roles (5 `read-only` + 7 `workspace-write`, `<= 2.5KB` each) | `.ags/roles/*.md` |
+| `core/agents/engines/<pack>/` | 9 engine packs (`33` specialists total: `5x3` Tier-1 `godot`/`unity`/`unreal` + `3x6` Tier-2 `web`/`bevy`/`love2d-defold`/`gamemaker`/`custom`/`ugc`, `<= 2.5KB` each) | `.ags/roles/*.md` (only selected `--engine` pack!) |
+| `core/agents/lenses/` | 36 composable domain lenses (`role_kind: lens`, `<= 3.0KB` each, 100% bidirectional parent sync) | `.ags/roles/*.md` |
+| `core/gates/` | 35 director/lead gate definitions + `INDEX.md` (`NOT ASSESSED` + `Special Handling`) | `.ags/gates/*.md` |
+| `core/templates/` | 42 Markdown document templates (zero orphans) + `project.yaml` (`schema_version: 2`) | `.ags/templates/` (`project.yaml` at root) |
+| `core/rules/` | `AGENTS.md` (`<110` lines) + 20 hybrid path/domain/extension rules (`<= 45` lines each) | `AGENTS.md` (root) + `.ags/rules/*.md` |
+| `core/engine-reference/<pack>/` | 84 version-pinned API reference docs across all 9 engine packs (`modules/*.md <= 180` lines) | `docs/engine-reference/<engine>/` (only selected `--engine`!) |
 | `core/workflow-catalog.yaml` | Deterministic phase/step/artifact catalog across all 7 stages | `.ags/workflow-catalog.yaml` |
 
 > **Repo-only eval suite (`tests/eval/`)**: Behavioral specs, `catalog.yaml`, and `quality-rubric.md` live under `tests/eval/` in the framework repo and are **never copied** into user game projects during `ags init`.
@@ -69,29 +73,31 @@ Every game session operates as a five-stage deterministic loop that keeps memory
 
 `ags/` uses strictly Python 3.10+ stdlib (zero PyPI dependencies, UTF-8 enforced):
 
-- `ags/config.py`: pure-Python YAML parser, `null`/`""` normalization, precedence resolver, and `preflight` JSON builder.
-- `ags/checks.py`: ports all 8 legacy Bash scripts (`adr_dep_graph`, `gdd_structure_check`, `artifact_check`, `project_coherence`, `review_receipts`, `review_scope`, `rotate_session_state`, `migrate_v1_config`) plus engine-aware static validators (`_validate_universal_syntax`, `_validate_godot`, `_validate_unity`, `_validate_unreal`) producing `.ags/state/receipt.json`.
-- `ags/hooks.py`: 5 unified hooks with bidirectional payload adapters (`evaluate_hook`, `format_hook_response`).
-- `ags/doctor.py`: validates harness configs, executes hook smoke probes, checks engine CLIs, and detects duplicate skill installations.
-- `ags/adapters/{common,codex,antigravity,opencode,claude}.py` + `ags/init_cmd.py`: assembles game projects cleanly and bundles a standalone self-contained `.ags/cli.py` so every game project works offline with zero dependency on the framework repo checkout.
+- `ags/config.py`: pure-Python YAML parser (`schema_version: 1` & `2`), genre/cert-target/network resolvers, ancestor `find_project_root`, and `preflight` JSON builder.
+- `ags/checks.py`, `ags/validators.py`, & `ags/studio_checks.py`: 14 deterministic `ags check` subcommands (`adr-graph`, `gdd`, `artifacts`, `coherence`, `receipts`, `review-scope`, `rotate-state`, `lfs`, `save-compat`, `l10n`, `assets`, `compliance`, `migrate-v1`, `migrate-v2`) plus 9-pack static/compiler validators producing two-tier `.ags/state/receipt.json` (`FULL` vs `STATIC_ONLY`).
+- `ags/sim.py`: deterministic pure-stdlib quantitative simulation lab (`economy`, `combat-ttk`, `odds`, `idle-curve`, `graph-solver`, `throughput`) emitting `.ags/state/sim-receipt.json`.
+- `ags/mcp.py` & `ags/bridge.py`: pure-stdlib JSON-RPC 2.0 stdio MCP server (`ags mcp`, enabled by default in `indie`/`studio` rigor or `--mcp`) + opt-in live Engine Bridge (`ags bridge status|probe|install`).
+- `ags/hooks.py`: 5 unified hooks (`SessionStart`, `PreToolUse`, `PostToolUse`, `story_gate`, `Stop`/`PreCompact`) with full multi-hunk/deletion/patch reconstruction, rigor-aware `code_root` lock, and Git-LFS guard.
+- `ags/doctor.py`: validates harness configs, executes hook smoke probes, checks 11 engine CLIs, Git LFS, MCP/bridge readiness, and skill health.
+- `ags/adapters/{common,codex,antigravity,opencode,claude}.py` + `ags/init_cmd.py`: manifest-tracked non-destructive `ags init` & `ags sync` (`.ags/manifest.json` + offline fallback) and standalone `.ags/cli.py` bundler.
 - `ags/build.py`: compiles `core/skills/` -> root `skills/`, generates plugin-root `hooks.json`, and checks/syncs `plugin.json`, `.codex-plugin/plugin.json`, and `.agents/plugins/marketplace.json`.
 
 ### 4 Harness Adapters + Universal Standard
 
-| Target | Files Emitted | Hook & Sandbox Translation |
+| Target | Files Emitted | Hook, Rule & MCP Translation |
 |---|---|---|
-| **Universal** (always) | `AGENTS.md`, `project.yaml`, `.agents/skills/ags-*/`, `.ags/{cli.py,roles/,gates/,templates/,rules/,workflow-catalog.yaml}`, `docs/engine-reference/<engine>/` | Standard `AGENTS.md` + Agent Skills layout readable by any compliant coding agent |
-| **Codex** (`--harness codex`) | `.codex/config.toml` (`multi_agent = true`), `.codex/agents/*.toml` (multiline `"""..."""`, `sandbox_mode`, `model_reasoning_effort`), `.codex/hooks.json` | Snake_case payloads, `Bash\|exec_command\|shell\|local_shell` and `Edit\|Write\|apply_patch` matchers, `hookSpecificOutput` JSON responses |
-| **Antigravity** (`--harness antigravity`) | `.agents/hooks.json`, `.agents/rules/ags-rules.md` | Object-keyed camelCase protojson (`SessionStart`/`Stop` flat; `PreToolUse` `run_command`; `PostToolUse` `edit_file\|write_file`), `injectSteps` / `decision` responses |
-| **OpenCode** (`--harness opencode`) | `opencode.json`, `.opencode/agents/*.md`, `.opencode/plugins/ags-hooks.ts` | ~35-line TypeScript plugin invoking `python .ags/cli.py hook --harness opencode` |
-| **Claude Code** (`--harness claude`) | `CLAUDE.md` (`@AGENTS.md` pointer), `.claude/agents/*.md`, `.claude/settings.json` | Hook exit code `2` + stderr on block; `settings.json` tool matchers |
+| **Universal** (always) | `AGENTS.md`, `project.yaml`, `.agents/skills/ags-*/`, `.ags/{cli.py,manifest.json,roles/,genres/,gates/,templates/,rules/,workflow-catalog.yaml}`, `docs/engine-reference/<engine>/` | Standard `AGENTS.md` + Agent Skills layout readable by any compliant coding agent |
+| **Codex** (`--harness codex`) | `.codex/config.toml` (`multi_agent = true`, `[mcp_servers.ags-studio]`), `.codex/agents/*.toml`, `.codex/hooks.json` | Snake_case payloads, 1-time path-rule injection via `.ags/state/session-rules-seen.json`, `hookSpecificOutput` JSON responses |
+| **Antigravity** (`--harness antigravity`) | `.agents/hooks.json`, `.agents/rules/ags-*.md` | Expanded multi-edit/MCP matchers (`edit_file\|write_file\|replace_file_content\|multi_replace_file_content\|mcp_.*apply_edits`) + 20 `trigger: glob` rules |
+| **OpenCode** (`--harness opencode`) | `opencode.json` (incl. `mcp.ags-studio`), `.opencode/agents/*.md`, `.opencode/plugins/ags-hooks.ts` | Role tool permissions (`bash`/`edit` `deny` on read-only reviewers) + TypeScript hook plugin bridging to `.ags/cli.py hook` |
+| **Claude Code** (`--harness claude`) | `CLAUDE.md` (`@AGENTS.md`), `.claude/agents/*.md`, `.claude/rules/ags-*.md`, `.claude/settings.json`, `.mcp.json` | Exit-`2` policy hooks (`Bash\|Edit\|MultiEdit\|Write`) + 20 `paths:` frontmatter rules + `ags-studio` MCP |
 
 ---
 
 ## 3. Key Design Decisions
 
-1. **75 -> 21 Consolidated Skills (`<= 220` Lines Core)**: Merging 75 fragmented commands into 21 intent-based skills eliminates routing confusion and keeps top-level skill prompts under 220 lines while preserving 100% of sub-mode workflows inside `references/*.md`.
-2. **12 Core + 5 Engine + 25 Lenses (Engine Isolation)**: Instead of loading 49 mixed agents (including 10 irrelevant other-engine specialists) into every project, `ags init --engine <godot|unity|unreal|none>` installs only the chosen engine's 5 specialists and engine docs alongside the 12 core roles and 25 reusable lenses.
+1. **75 -> 24 Canonical Skills (`<= 220` Lines) + 10 `CONTRACT.md` (`<= 80` Lines)**: Consolidates all 75 legacy commands plus `ags-audio`, `ags-simulate`, and `ags-gtm` into 24 crisp skills with machine-checked pipeline contracts.
+2. **Selective Cartridge Mount (`81` Total Roles -> `12–17` Active Subagents)**: `core/agents/` holds 12 core roles, 33 engine specialists across 9 packs, and 36 composable lenses, while `ags init` mounts ONLY the chosen engine's specialists (`<=2.5KB` each) and active `--genre` cartridges, keeping subagent registries lean and preserving custom user files in `ags sync`.
 3. **Read-Only Reviewer Sandboxes**: `scout`, `creative-director`, `technical-director`, `qa-lead`, and `code-reviewer` enforce `sandbox_mode: read-only`. This fixes the upstream `qa-lead` contradiction (which previously carried coder prompts) and ensures reviewers cannot mutate files under inspection.
 4. **Story Checkpoint Harness (Replacing `"May I write"` Spam)**: Routine edits inside an approved story run uninterrupted between **Checkpoint 1** (pre-implementation goal/scope/AC/verification approval) and **Checkpoint 2** (receipt + evidence + play confirmation for Player-facing/Mixed stories). Only scope, AC, governing ADR, or engine changes pause mid-story (`STATUS: BLOCKED_ON_DECISION`).
 5. **Honest `NOT ASSESSED` / `NOT VERIFIED` Precedence**: Every skill and gate enforces `FAIL / BLOCKED > NOT ASSESSED > PASS`. Missing receipts, absent playtests, or unconfigured directories are explicitly surfaced rather than collapsed to `PASS`.
