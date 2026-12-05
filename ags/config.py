@@ -180,6 +180,16 @@ CERT_TARGET_CHOICES: tuple[str, ...] = (
     "web_instant",
 )
 
+CERT_TARGET_ALIASES: dict[str, str] = {
+    "ps5": "ps5_trc",
+    "xbox": "xbox_xr",
+    "switch": "switch_lotcheck",
+    "ios": "ios_appstore",
+    "android": "google_play",
+    "quest": "meta_quest_vrc",
+    "web": "web_instant",
+}
+
 LEGACY_FILES: dict[str, str] = {
     "modes.review_mode": "production/review-mode.txt",
     "project.stage": "production/stage.txt",
@@ -863,13 +873,13 @@ def get_yaml_array(data: dict[str, Any], dotted_path: str) -> list[str] | None:
 
 
 def find_project_root(explicit_root: Path | str | None = None) -> Path:
-    """Resolve the game project root, walking ancestors to locate `(project.yaml + .ags/)`."""
+    """Resolve the game project root, walking ancestors to locate `project.yaml` or `.ags/`."""
     if explicit_root is not None:
         start = Path(explicit_root).resolve()
         if (start / "project.yaml").is_file() or (start / "project.local.yaml").is_file() or (start / ".ags").is_dir():
             return start
         for anc in start.parents:
-            if (anc / "project.yaml").is_file() and (anc / ".ags").is_dir():
+            if (anc / "project.yaml").is_file() or (anc / "project.local.yaml").is_file() or (anc / ".ags").is_dir():
                 return anc
         return start
     cwd = Path.cwd().resolve()
@@ -878,7 +888,7 @@ def find_project_root(explicit_root: Path | str | None = None) -> Path:
     if (cwd / ".ags").is_dir() or (cwd / ".claude").is_dir():
         return cwd
     for anc in cwd.parents:
-        if (anc / "project.yaml").is_file() and (anc / ".ags").is_dir():
+        if (anc / "project.yaml").is_file() or (anc / "project.local.yaml").is_file() or (anc / ".ags").is_dir():
             return anc
     for env_key in ("AGS_PROJECT_DIR", "CLAUDE_PROJECT_DIR"):
         env_val = os.environ.get(env_key, "").strip()
@@ -920,9 +930,14 @@ def validate_yaml_enums(diag: YamlDiagnostics) -> list[str]:
         errors.append(
             f"genres: '{bg}' is not a valid genre slug or alias (expected: {'|'.join(GENRE_CHOICES)})"
         )
-    raw_targets = get_yaml_array(diag.data, "platform.cert_targets") or []
+    raw_targets = (
+        get_yaml_array(diag.data, "platform.cert_targets")
+        or get_yaml_array(diag.data, "cert_targets")
+        or []
+    )
     for ct in raw_targets:
-        if ct.lower() not in CERT_TARGET_CHOICES:
+        norm_ct = CERT_TARGET_ALIASES.get(ct.strip().lower(), ct.strip().lower())
+        if norm_ct not in CERT_TARGET_CHOICES:
             errors.append(
                 f"platform.cert_targets: '{ct}' is not valid (expected: {'|'.join(CERT_TARGET_CHOICES)})"
             )
@@ -1042,6 +1057,8 @@ def resolve_code_root(
     local_data: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Determine engine-specific source root without guessing."""
+    if base_data is None and local_data is None:
+        root = find_project_root(root)
     base = base_data if base_data is not None else load_yaml(root / "project.yaml").data
     local = local_data if local_data is not None else load_yaml(root / "project.local.yaml").data
 
@@ -1185,11 +1202,15 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
         values["platform.cert_tier"] = None
         sources["platform.cert_tier"] = "unset"
 
-    raw_cert_targets = get_yaml_array(base_diag.data, "platform.cert_targets") if base_diag.data else None
+    raw_cert_targets = (
+        (get_yaml_array(base_diag.data, "platform.cert_targets") or get_yaml_array(base_diag.data, "cert_targets"))
+        if base_diag.data
+        else None
+    )
     cert_targets: list[str] = []
     if raw_cert_targets:
         for ct in raw_cert_targets:
-            low_ct = ct.strip().lower()
+            low_ct = CERT_TARGET_ALIASES.get(ct.strip().lower(), ct.strip().lower())
             if low_ct in CERT_TARGET_CHOICES and low_ct not in cert_targets:
                 cert_targets.append(low_ct)
         sources["platform.cert_targets"] = "project.yaml"
@@ -1201,7 +1222,8 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
     values["platform.cert_targets"] = cert_targets
 
     # network.topology
-    net_top = get_yaml_key(base_diag.data, "network.topology") if base_diag.data else None
+    net_top_raw = get_yaml_key(base_diag.data, "network.topology") if base_diag.data else None
+    net_top = net_top_raw.strip().lower().replace("_", "-") if net_top_raw else None
     if net_top and validate_enum_value("network.topology", net_top) is None:
         values["network.topology"] = net_top
         sources["network.topology"] = "project.yaml"
