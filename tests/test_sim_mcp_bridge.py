@@ -35,6 +35,11 @@ class TestSimulationLab(unittest.TestCase):
         self.assertAlmostEqual(ratio.to_float_clamped(), 2.0, places=6)
         root_val = huge.pow_float(0.5)
         self.assertEqual(root_val.exp, 50_000)
+        huge_int = BigDouble.from_number(10**500)
+        self.assertEqual(huge_int.exp, 500)
+        self.assertAlmostEqual(huge_int.mantissa, 1.0, places=5)
+        with self.assertRaises(ValueError):
+            BigDouble.from_number(float("inf"))
 
     def test_economy_seed_determinism_and_hyperinflation_alert(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -175,6 +180,22 @@ class TestSimulationLab(unittest.TestCase):
             self.assertIn("smelt", res["metrics"]["bottlenecks"])
             self.assertGreater(res["metrics"]["target_deficits"]["gear"], 0.0)
 
+            yaml_spec = Path(tmp) / "fork.yaml"
+            yaml_spec.write_text(
+                "external_supply:\n  iron_plate: 10.0\n"
+                "targets:\n  gear: 10.0\n  belt: 10.0\n"
+                "recipes:\n"
+                "  - id: gears\n    inputs: { iron_plate: 1 }\n    outputs: { gear: 1 }\n    craft_time_sec: 6.0\n    machines: 1\n"
+                "  - id: belts\n    inputs: { iron_plate: 1 }\n    outputs: { belt: 1 }\n    craft_time_sec: 6.0\n    machines: 1\n",
+                encoding="utf-8",
+            )
+            fork_res = run_simulation("throughput", spec=load_sim_spec(yaml_spec), write_receipt=False)
+            self.assertEqual(fork_res["verdict"], "CONCERNS")
+            self.assertAlmostEqual(fork_res["metrics"]["consumed_per_min"]["iron_plate"], 10.0, places=2)
+            self.assertAlmostEqual(fork_res["metrics"]["net_items_per_min"]["gear"], 5.0, places=2)
+            self.assertAlmostEqual(fork_res["metrics"]["net_items_per_min"]["belt"], 5.0, places=2)
+            self.assertEqual(sorted(fork_res["metrics"]["bottlenecks"]), ["belts", "gears"])
+
 
 class TestMcpStdioAndProtocol(unittest.TestCase):
     """Test pure-stdlib JSON-RPC 2.0 MCP server across all 6 tools and stdio framing."""
@@ -232,13 +253,18 @@ class TestMcpStdioAndProtocol(unittest.TestCase):
     def test_mcp_stdio_content_length_and_line_delimited_framing(self) -> None:
         init_body = json.dumps({"jsonrpc": "2.0", "id": 10, "method": "initialize"}).encode("utf-8")
         framed_msg = f"Content-Length: {len(init_body)}\r\n\r\n".encode("ascii") + init_body
+        ct_first_body = json.dumps({"jsonrpc": "2.0", "id": 12, "method": "ping"}).encode("utf-8")
+        ct_first_msg = (
+            f"Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: {len(ct_first_body)}\r\n\r\n".encode("ascii")
+            + ct_first_body
+        )
         line_msg = json.dumps({"jsonrpc": "2.0", "id": 11, "method": "ping"}).encode("utf-8") + b"\n"
         bad_msg = b"{invalid_json\n"
 
         proc = subprocess.run(
             [sys.executable, "-B", "-m", "ags", "mcp"],
             cwd=ROOT,
-            input=framed_msg + line_msg + bad_msg,
+            input=framed_msg + ct_first_msg + line_msg + bad_msg,
             capture_output=True,
             timeout=20,
             check=True,
@@ -246,8 +272,9 @@ class TestMcpStdioAndProtocol(unittest.TestCase):
         out = proc.stdout
         self.assertIn(b"Content-Length:", out)
         self.assertIn(b'"id": 10', out)
+        self.assertIn(b'"id": 12', out)
         self.assertIn(b'"id": 11', out)
-        self.assertIn(b"-32700", out)
+        self.assertEqual(out.count(b"-32700"), 1)
 
 
 class _MockBridgeHandler(http.server.BaseHTTPRequestHandler):
@@ -309,6 +336,14 @@ class TestEngineBridge(unittest.TestCase):
                 self.assertEqual(len(inst1["written"]), 2)
                 inst2 = bridge_install(root=root, engine_override="godot", force=False)
                 self.assertEqual(len(inst2["skipped"]), 2)
+
+                # Unity bridge_install emits main-thread-safe server + .meta companions
+                (root / "Assets").mkdir()
+                u_inst = bridge_install(root=root, engine_override="unity")
+                self.assertTrue(u_inst["ok"])
+                self.assertEqual(len(u_inst["written"]), 4)
+                u_cs = (root / "Assets" / "Editor" / "AgsBridge" / "AgsBridgeServer.cs").read_text(encoding="utf-8")
+                self.assertIn("EditorApplication.update += OnMainThreadUpdate", u_cs)
 
                 # Headless-only engine returns honest fallback
                 hl = bridge_install(root=root, engine_override="love2d")
