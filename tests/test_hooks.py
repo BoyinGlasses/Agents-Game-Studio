@@ -797,6 +797,133 @@ class TestHooksUnified(unittest.TestCase):
             rc, out6c, _ = run_hook_cli("antigravity", "PreToolUse", ae_lazy_story, root=root)
             self.assertEqual(json.loads(out6c)["decision"], "deny")
 
+    def test_v3_crlf_targets_append_writes_parallel_edits_delete_patch_and_call_mcp_tool(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            (root / "project.yaml").write_text(
+                "schema_version: 2\nengine:\n  name: Unreal\nmodes:\n  rigor: full\n"
+                'commands:\n  test: "python -c \\"raise SystemExit(0)\\""\n',
+                encoding="utf-8",
+            )
+            story = root / "production" / "stories" / "S-10.md"
+            story.parent.mkdir(parents=True, exist_ok=True)
+            story.write_text("# Story 10\nStatus: In Progress\n", encoding="utf-8")
+
+            # 1) CRLF `\r\n` target in edit_file & apply_edits must still match LF disk_text and block broken JSON
+            items_json = root / "Content" / "Data" / "items.json"
+            items_json.parent.mkdir(parents=True, exist_ok=True)
+            items_json.write_text('{\n  "hp": 100\n}\n', encoding="utf-8")
+            crlf_edit = json.dumps({
+                "toolCall": {
+                    "name": "edit_file",
+                    "args": {
+                        "Path": str(items_json),
+                        "Target": '{\r\n  "hp": 100\r\n}',
+                        "Replacement": '{\r\n  "hp": BROKEN\r\n}',
+                    },
+                }
+            })
+            rc, out_crlf, _ = run_hook_cli("antigravity", "PreToolUse", crlf_edit, root=root)
+            self.assertEqual(json.loads(out_crlf)["decision"], "deny")
+
+            # 2) write_file with Append=True blocks appending #include after .generated.h, while allowing valid .gdshader append
+            hero_h = root / "Source" / "Game" / "Hero.h"
+            hero_h.parent.mkdir(parents=True, exist_ok=True)
+            hero_h.write_text(
+                '#pragma once\n#include "CoreMinimal.h"\n#include "Hero.generated.h"\nUCLASS()\nclass AHero : public AActor {};\n',
+                encoding="utf-8",
+            )
+            bad_append_h = json.dumps({
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {
+                        "Path": str(hero_h),
+                        "Content": '\n#include "LateInclude.h"\n',
+                        "Append": True,
+                    },
+                }
+            })
+            rc, out_app_h, _ = run_hook_cli("antigravity", "PreToolUse", bad_append_h, root=root)
+            self.assertEqual(json.loads(out_app_h)["decision"], "deny")
+
+            gdshader = root / "Content" / "fx.gdshader"
+            gdshader.write_text("shader_type canvas_item;\n", encoding="utf-8")
+            ok_append_shader = json.dumps({
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {
+                        "Path": str(gdshader),
+                        "Content": "void fragment() { COLOR = vec4(1.0); }\n",
+                        "Append": True,
+                    },
+                }
+            })
+            rc, out_app_sh, _ = run_hook_cli("antigravity", "PreToolUse", ok_append_shader, root=root)
+            self.assertEqual(json.loads(out_app_sh)["decision"], "allow")
+
+            # 3) Parallel Edits swap against original disk_text (without sequential cascade corruption)
+            flags_json = root / "Content" / "Data" / "flags.json"
+            flags_json.write_text('{"a": true, "b": false}\n', encoding="utf-8")
+            swap_edits = json.dumps({
+                "toolCall": {
+                    "name": "edit_file",
+                    "args": {
+                        "Path": str(flags_json),
+                        "Edits": [
+                            {"Target": '"a": true', "Replacement": '"b": false'},
+                            {"Target": '"b": false', "Replacement": "INVALID_JSON"},
+                        ],
+                    },
+                }
+            })
+            rc, out_swap, _ = run_hook_cli("antigravity", "PreToolUse", swap_edits, root=root)
+            self.assertEqual(json.loads(out_swap)["decision"], "deny")
+
+            # 4) Indirect call_mcp_tool wrapping apply_edits (with JSON-string Arguments) is unwrapped & enforced
+            indirect_mcp = json.dumps({
+                "tool_name": "call_mcp_tool",
+                "tool_input": {
+                    "ServerName": "agy-fast_fast",
+                    "ToolName": "apply_edits",
+                    "Arguments": json.dumps({
+                        "edits": [{"path": "Content/Data/items.json", "hunks": [{"target": "100", "replacement": "BAD"}]}]
+                    }),
+                },
+            })
+            rc, out_ind, _ = run_hook_cli("opencode", "PreToolUse", indirect_mcp, root=root)
+            self.assertTrue(json.loads(out_ind)["blocked"])
+
+            # 5) apply_patch `*** Delete File:` blocked by rigor=full code_root guard & invalidates simultaneous story_gate
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                verify_project(root=root, write_receipt=True)
+
+            del_and_close = json.dumps({
+                "tool_name": "apply_patch",
+                "tool_input": {
+                    "patch": (
+                        "*** Begin Patch\n"
+                        "*** Delete File: Content/Data/flags.json\n"
+                        "*** Update File: production/stories/S-10.md\n"
+                        "@@\n"
+                        "-Status: In Progress\n"
+                        "+Status: Complete\n"
+                        "*** End Patch"
+                    )
+                },
+            })
+            rc, out_dc, _ = run_hook_cli("codex", "PreToolUse", del_and_close, root=root)
+            self.assertEqual(json.loads(out_dc)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+            story.unlink()
+            del_code_no_story = json.dumps({
+                "tool_name": "apply_patch",
+                "tool_input": {"patch": "*** Begin Patch\n*** Delete File: Source/Game/Hero.h\n*** End Patch"},
+            })
+            rc, out_del_code, _ = run_hook_cli("codex", "PreToolUse", del_code_no_story, root=root)
+            self.assertEqual(json.loads(out_del_code)["hookSpecificOutput"]["permissionDecision"], "deny")
+            self.assertIn("code_root guard", json.loads(out_del_code)["hookSpecificOutput"]["permissionDecisionReason"])
+
 
 if __name__ == "__main__":
     unittest.main()
