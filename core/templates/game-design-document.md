@@ -1,3 +1,7 @@
+---
+system_type: core  # combat | economy | world | narrative | audio | vehicle | ui | input | network | ai | core
+---
+
 # [Mechanic/System Name]
 
 > **Status**: Draft | In Review | Approved | Implemented

@@ -1,12 +1,23 @@
-# Agents Game Studio (AGS v2) project configuration — single source of truth.
+# Agents Game Studio (AGS v3) project configuration — single source of truth.
 # Local personal overrides belong in `project.local.yaml` (gitignored).
 # Run `python .ags/cli.py preflight ags-start` or `ags-settings` to inspect resolved config.
 
-schema_version: 1
+schema_version: 2
 
 framework:
-  version: 2.0.0
-  last_upgraded: 2026-11-24
+  version: 3.0.0
+  last_upgraded: 2026-12-05
+
+genres: []
+# Composable genre cartridges (mounted into `.ags/genres/` on `ags sync`):
+# fighting | rts-4x-sim | rhythm | shooter | open-world-survival | roguelike-arpg |
+# racing-sports | puzzle-imsim | narrative-cozy | mobile-idle-gacha | coop-social-mmo | vr-spatial
+
+# Optional v3 studio topology & store certification targets:
+# network:
+#   topology: offline  # offline | dedicated-server | listen-host-migration | lockstep | rollback | mmo-sharded
+# platform:
+#   cert_targets: []   # steam | steam_deck | itch | ps5_trc | xbox_xr | switch_lotcheck | ios_appstore | google_play | meta_quest_vrc | web_instant
 
 # NOTE: This template ships with no `modes:` block, and the six knobs below
 # must never be pre-seeded here unless explicitly chosen by the developer.

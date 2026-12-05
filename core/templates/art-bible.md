@@ -60,7 +60,10 @@
 ## Asset Production Standards
 
 ### Naming Convention
-`[category]_[name]_[variant]_[size].[ext]`
+`[category]_[context]_[name]_[variant].[ext]` (e.g., `spr_hero_idle_01.png`, `tex_env_stone_wall_01.png`, `vfx_combat_hit_spark_01.png`)
+
+### Provenance & AI Policy
+Every production asset entry in `design/assets/asset-manifest.md` MUST declare `Provenance: human | ai-assisted | ai-generated` for store/legal compliance (`ags check assets`).
 
 ### Texture Standards
 | Category | Max Resolution | Format | Color Space |

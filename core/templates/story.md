@@ -1,13 +1,11 @@
 # Story [NNN]: [Concise Imperative Story Title]
 
 - **Epic**: `production/epics/[epic-slug]/EPIC.md`
+- **Layer**: `[Foundation | Core | Feature | Presentation]`
 - **Type**: `[Logic | Integration | Visual/Feel | UI | Config/Data]`
 - **Status**: `Ready` *(lifecycle: `Draft | Blocked | Ready | In Progress` -> closed only by `ags-verify`)*
 - **Handoff Class**: `[Player-facing | Technical | Mixed]`
-- **GDD**: `design/gdd/[system].md` *(or `design/game-brief.md` at `minimal`)*
-- **Requirement**: `TR-[system]-[NNN]`
-- **ADR Governing Implementation**: `[docs/architecture/adr-NNNN-slug.md | N/A — reason]`
-- **ADR Version**: `[YYYY-MM-DD | unversioned | N/A]`
+- **Estimate**: `[S | M | L]`
 - **Manifest Version**: `[YYYY-MM-DD | N/A]`
 - **Last Updated**: `[YYYY-MM-DD]`
 
@@ -16,7 +14,11 @@
 ## Context
 
 - **Goal**: [One-sentence outcome for the player or engine module.]
+- **GDD**: `design/gdd/[system].md` *(or `design/game-brief.md` at `minimal`)*
+- **Requirement**: `TR-[system]-[NNN]`
+- **ADR Governing Implementation**: `[docs/architecture/adr-NNNN-slug.md | N/A — reason]`
 - **ADR Decision Summary**: [Bounded summary from governing ADR `## Decision`, or `N/A`.]
+- **ADR Version**: `[YYYY-MM-DD | unversioned | N/A]`
 - **Control Manifest Rules**: [Applicable layer rules from `docs/architecture/control-manifest.md`, or `N/A`.]
 - **Engine | Risk**: `[Engine Name + Version] | [LOW | MEDIUM | HIGH | NOT ASSESSED]`
 - **Engine Notes**: [Post-cutoff API caveats from `docs/engine-reference/<engine>/VERSION.md`, or `none`.]
@@ -43,8 +45,15 @@
 ## Test Evidence
 
 - **Verification Method**: `[Exact build/test command + evidence path + playable launch steps for Player-facing/Mixed]`
+- **Story Type**: `[Logic | Integration | Visual/Feel | UI | Config/Data]`
+- **Required evidence**: `[Unit/integration test output + FULL receipt | Playable run + bridge/screenshot capture]`
+- **Status**: `[Pending | Verified FULL | STATIC_ONLY]`
 - **Automated Tests**: `[Pending — tests/unit/<system>/<slug>_test.<ext> | Waived at qa.level: minimal]`
 - **Run & Visual Observation**: `[Pending — production/qa/evidence/<story-slug>/ | N/A — Technical]`
+
+## Completion Notes
+
+- `[Populated at Checkpoint #2: summary of delivered changes, receipt tree_hash, verification_tier, or explicit STATIC_ONLY / NOT VERIFIED rationale if applicable.]`
 
 ## Dependencies
 
