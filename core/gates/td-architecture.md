@@ -4,7 +4,7 @@
 
 Core role: `technical-director` | Model effort: `high` | Domain: Architecture, engine risk, performance
 
-**Trigger**: After the master architecture document is drafted (`ags-architect` create-architecture
+**Trigger**: After the master architecture document is drafted (`ags-architect` `architecture`
 Phase 7), and after any major architecture revision
 
 **Context to pass**:

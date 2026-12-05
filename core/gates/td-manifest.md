@@ -5,7 +5,7 @@
 Core role: `technical-director` | Model effort: `high` | Domain: Architecture, engine risk, performance
 
 **Trigger**: After control-manifest rules are extracted and previewed
-(`ags-architect` create-control-manifest Phase 4), before the manifest file is written
+(`ags-architect` `manifest` Phase 4), before the manifest file is written
 
 **Context to pass**:
 - The Control Manifest Preview from Phase 4 (rule counts per layer, full extracted rule list)

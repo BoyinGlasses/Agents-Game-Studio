@@ -4,7 +4,7 @@
 
 Core role: `technical-director` | Model effort: `high` | Domain: Architecture, engine risk, performance
 
-**Trigger**: After an individual ADR is authored (`ags-architect` architecture-decision), before
+**Trigger**: After an individual ADR is authored (`ags-architect` `adr`), before
 it is marked Accepted
 
 **Context to pass**:

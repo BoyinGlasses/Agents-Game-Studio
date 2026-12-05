@@ -5,7 +5,7 @@
 Core role: `technical-director` | Lens role: `lead-programmer` | Model effort: `high` | Domain: Implementation feasibility, architectural readiness (domain lens invoked when a domain specialist's feasibility sign-off is needed)
 
 **Trigger**: After the master architecture document is written (`ags-architect`
-create-architecture Phase 7b), or when a new architectural pattern is proposed
+`architecture` Phase 7b), or when a new architectural pattern is proposed
 
 **Context to pass**:
 - Architecture document path

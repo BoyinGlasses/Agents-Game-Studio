@@ -4,8 +4,8 @@
 
 Core role: `producer` | Model effort: `medium` | Domain: Scope, timeline, dependencies, production risk
 
-**Trigger**: After epics are defined by `ags-plan` (`create-epics`), before stories are
-broken out — validates the epic structure is producible before `ags-plan` (`create-stories`)
+**Trigger**: After epics are defined by `ags-plan` (`epics`), before stories are
+broken out — validates the epic structure is producible before `ags-plan` (`stories`)
 is invoked
 
 **Context to pass**:

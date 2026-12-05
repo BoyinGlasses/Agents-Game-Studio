@@ -4,7 +4,7 @@
 
 Core role: `producer` | Model effort: `medium` | Domain: Scope, timeline, dependencies, production risk
 
-**Trigger**: At milestone review (`ags-plan` milestone-review), at mid-sprint retrospectives,
+**Trigger**: At milestone review (`ags-plan` `milestone`), at mid-sprint retrospectives,
 or when a scope change is proposed that affects the milestone
 
 **Context to pass**:

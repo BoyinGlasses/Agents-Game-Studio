@@ -4,8 +4,8 @@
 
 Core role: `qa-lead` | Model effort: `high` | Domain: Acceptance criteria testability, shift-left QA readiness
 
-**Trigger**: Before a story is accepted into a sprint — invoked by `ags-plan` (`create-stories`,
-`sprint-plan`) and `ags-dev` (`story-readiness`) during story selection
+**Trigger**: Before a story is accepted into a sprint — invoked by `ags-plan` (`stories`,
+`sprint`) and `ags-dev` (`readiness`) during story selection
 
 **Context to pass**:
 - Story file path
