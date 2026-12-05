@@ -1,4 +1,4 @@
-"""Unified multi-harness hooks for AGS v2 (codex, antigravity, opencode, claude)."""
+"""Unified multi-harness hooks for AGS v3 (codex, antigravity, opencode, claude)."""
 
 from __future__ import annotations
 
@@ -75,6 +75,10 @@ _GENERATED_COMMIT_PREFIXES = (
     "Intermediate/",
     "Saved/",
     "node_modules/",
+    "target/",
+    "dist/",
+    ".vite/",
+    ".urc/",
     "__pycache__/",
 )
 
@@ -117,7 +121,7 @@ _STORY_SHELL_COMPLETE_RE = re.compile(
     re.I,
 )
 _FORCE_GENERATED_ADD_RE = re.compile(
-    r"\bgit\s+add\b[^\n]*(?:-f|--force)[^\n]*(?:\.godot/|Library/|Temp/|Binaries/|Intermediate/|Saved/|\.ags/state/)",
+    r"\bgit\s+add\b[^\n]*(?:-f|--force)[^\n]*(?:\.godot/|Library/|Temp/|Binaries/|Intermediate/|Saved/|target/|dist/|\.ags/state/)",
     re.I,
 )
 
@@ -231,35 +235,42 @@ def _reconstruct_apply_patch_hunks(disk_text: str, raw_patch_lines: list[str], m
 
 
 def _parse_apply_patch(patch_text: str, root: Path | None = None) -> list[tuple[str, str]]:
-    """Extract (file_path, reconstructed_text) pairs from Codex apply_patch format."""
-    blocks: list[tuple[str, str, list[str]]] = []
+    """Extract (file_path, reconstructed_text) pairs from Codex apply_patch format (including Move to)."""
+    blocks: list[tuple[str, str, str, list[str]]] = []
     cur_mode = "Update"
-    cur_path: str | None = None
+    cur_src: str | None = None
+    cur_dst: str | None = None
     cur_lines: list[str] = []
     for line in patch_text.splitlines():
         m_file = re.match(r"^\*\*\* (Add|Update|Delete) File: (.+)$", line)
         if m_file:
-            if cur_path is not None and cur_mode != "Delete":
-                blocks.append((cur_mode, cur_path, cur_lines))
+            if cur_src is not None and cur_mode != "Delete":
+                blocks.append((cur_mode, cur_src, cur_dst or cur_src, cur_lines))
             cur_mode = m_file.group(1)
-            cur_path = _norm_path(m_file.group(2).strip())
+            cur_src = _norm_path(m_file.group(2).strip())
+            cur_dst = cur_src
             cur_lines = []
-        elif cur_path is not None:
+            continue
+        if cur_src is not None:
+            m_move = re.match(r"^\*\*\* Move to: (.+)$", line)
+            if m_move:
+                cur_dst = _norm_path(m_move.group(1).strip())
+                continue
             cur_lines.append(line)
-    if cur_path is not None and cur_mode != "Delete":
-        blocks.append((cur_mode, cur_path, cur_lines))
+    if cur_src is not None and cur_mode != "Delete":
+        blocks.append((cur_mode, cur_src, cur_dst or cur_src, cur_lines))
 
     results: list[tuple[str, str]] = []
-    for mode, p_str, raw_lines in blocks:
+    for mode, src_str, dst_str, raw_lines in blocks:
         disk_txt = ""
         if root is not None and mode == "Update":
-            cand = Path(p_str) if Path(p_str).is_absolute() else (root / p_str)
+            cand = Path(src_str) if Path(src_str).is_absolute() else (root / src_str)
             if cand.is_file():
                 try:
                     disk_txt = cand.read_text(encoding="utf-8-sig", errors="replace")
                 except OSError:
                     disk_txt = ""
-        results.append((p_str, _reconstruct_apply_patch_hunks(disk_txt, raw_lines, mode)))
+        results.append((dst_str, _reconstruct_apply_patch_hunks(disk_txt, raw_lines, mode)))
     return results
 
 
@@ -299,6 +310,7 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
                     except OSError:
                         disk_txt = ""
             merged = disk_txt
+            applied_hunk = False
             rep_parts: list[str] = []
             for h in entry.get("hunks") or []:
                 if isinstance(h, dict):
@@ -307,7 +319,8 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
                     rep_parts.append(r_s)
                     if isinstance(t_s, str) and t_s and merged and t_s in merged:
                         merged = merged.replace(t_s, r_s, 1)
-            multi_out.append((epath, merged if (disk_txt and merged != disk_txt) else "\n".join(rep_parts)))
+                        applied_hunk = True
+            multi_out.append((epath, merged if (disk_txt and applied_hunk) else "\n".join(rep_parts)))
         if multi_out:
             return multi_out
 
@@ -690,12 +703,18 @@ def _has_valid_not_verified_rationale(proposed_text: str, disk_text: str) -> boo
 
 def _simulate_patched_text(disk_text: str, proposed_text: str, tool_input: dict[str, Any] | None) -> str | None:
     """Reconstruct post-edit file content when target/old_string/multi-hunks are available in tool_input."""
-    if not tool_input or not disk_text:
+    if not tool_input:
         return None
     for k in ("command", "patch", "input"):
         v = tool_input.get(k)
-        if isinstance(v, str) and "*** Update File:" in v:
+        if isinstance(v, str) and ("*** Update File:" in v or "*** Add File:" in v):
             return proposed_text
+    if isinstance(tool_input.get("edits"), list) and any(
+        isinstance(e, dict) and ("path" in e or "file_path" in e) for e in tool_input["edits"]
+    ):
+        return proposed_text
+    if not disk_text:
+        return None
     for key in ("old_string", "oldString", "Target", "TargetContent", "targetContent"):
         old_val = tool_input.get(key)
         if isinstance(old_val, str) and old_val and old_val in disk_text:
@@ -791,7 +810,7 @@ def hook_pre_edit(
     harness: str | None = None,
 ) -> HookOutcome:
     """Gate Story Status: Complete, enforce rigor-aware code_root guard, and validate syntax pre-write."""
-    gate_out = hook_story_gate(root, edits, tool_input=tool_input)
+    gate_out = hook_story_gate(root, edits, tool_input=tool_input, pre_write=True)
     if gate_out.blocked:
         return gate_out
 
@@ -906,14 +925,56 @@ def hook_post_edit(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
     return HookOutcome()
 
 
+def _batch_mutates_tree_hash(root: Path, edits: list[tuple[str, str]]) -> bool:
+    """Return True if any edit in `edits` modifies a file included in `compute_tree_hash`."""
+    exclude_prefixes = (
+        ".git/",
+        ".ags/state/",
+        "production/",
+        "docs/tech-debt-register.md",
+        ".godot/",
+        "Library/",
+        "Temp/",
+        "Obj/",
+        "Logs/",
+        "UserSettings/",
+        "Binaries/",
+        "DerivedDataCache/",
+        "Intermediate/",
+        "Saved/",
+        "node_modules/",
+        "target/",
+        "dist/",
+        ".vite/",
+        ".urc/",
+        "__pycache__/",
+    )
+    for raw_path, proposed_text in edits:
+        rel = _rel_path_for_root(root, raw_path)
+        if any(rel == p.rstrip("/") or rel.startswith(p) for p in exclude_prefixes):
+            continue
+        disk_path = Path(raw_path) if Path(raw_path).is_absolute() else (root / rel)
+        if not disk_path.is_file():
+            return True
+        try:
+            if proposed_text != disk_path.read_text(encoding="utf-8-sig", errors="replace"):
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def hook_story_gate(
     root: Path,
     edits: list[tuple[str, str]],
     tool_input: dict[str, Any] | None = None,
+    pre_write: bool = False,
 ) -> HookOutcome:
     """Block setting Status: Complete on story files without fresh PASS receipt (and FULL tier when strict)."""
     cfg = resolve_config(root)
     strict_tier = cfg["values"].get("rigor") == "full" or cfg["testing_strict"].get("logic") == "true"
+    notes: list[str] = []
+    batch_dirties_hash = _batch_mutates_tree_hash(root, edits) if (pre_write and len(edits) > 1) else False
 
     for raw_path, proposed_text in edits:
         rel = _rel_path_for_root(root, raw_path)
@@ -934,14 +995,19 @@ def hook_story_gate(
             continue
 
         receipt_path = root / ".ags" / "state" / "receipt.json"
-        if receipt_path.is_file():
+        if batch_dirties_hash:
+            reason_detail = (
+                "same tool call modifies source/project files covered by tree_hash; "
+                "write code changes first, run `python .ags/cli.py verify`, then mark Status: Complete"
+            )
+        elif receipt_path.is_file():
             try:
                 rdata = json.loads(receipt_path.read_text(encoding="utf-8"))
                 cur_hash = compute_tree_hash(root)
                 tier = str(rdata.get("verification_tier") or "FULL")
                 if rdata.get("verdict") == "PASS" and rdata.get("tree_hash") == cur_hash:
                     if not strict_tier or tier == "FULL":
-                        return HookOutcome()
+                        continue
                     reason_detail = (
                         "receipt verification_tier is STATIC_ONLY while rigor=full or testing.strict.logic=true "
                         "(configure `commands.test` / engine CLI for FULL verification, or record `STATIC_ONLY: <reason>`)"
@@ -958,12 +1024,11 @@ def hook_story_gate(
             reason_detail = ".ags/state/receipt.json does not exist"
 
         if _has_valid_not_verified_rationale(proposed_text, disk_text):
-            return HookOutcome(
-                message=(
-                    f"Story gate: allowing Status: Complete on {rel} via explicit NOT VERIFIED / STATIC_ONLY rationale "
-                    f"({reason_detail})."
-                )
+            notes.append(
+                f"Story gate: allowing Status: Complete on {rel} via explicit NOT VERIFIED / STATIC_ONLY rationale "
+                f"({reason_detail})."
             )
+            continue
 
         return HookOutcome(
             blocked=True,
@@ -975,7 +1040,7 @@ def hook_story_gate(
             ),
         )
 
-    return HookOutcome()
+    return HookOutcome(message="\n".join(notes))
 
 
 def _archive_active_state(log_dir: Path, state_path: Path) -> None:
