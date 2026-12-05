@@ -32,7 +32,7 @@ Author from `.ags/templates/game-brief.md` (6 required fields + 2 optional one-l
 3. **Confirm write**: Present options `[A] Write to design/game-brief.md` / `[B] Revise a field first`. On `[B]`, revise, show before/after, and re-confirm (`modes.automation` applies). Write `design/game-brief.md`, creating parent directories as needed.
 4. **Next steps**: Check `engine.name` in `project.yaml` first — list step 1 **only** if `engine.name` is absent or empty:
    1. *(only when `engine.name` is absent/empty)* `ags-settings` — configure the engine (required before code).
-   2. `ags-plan` (`create-stories`) — turn MVP features into implementable stories (the epic is implicit at `minimal`; build order is the plan).
+   2. `ags-plan` (`stories`) — turn MVP features into implementable stories (the epic is implicit at `minimal`; build order is the plan).
    3. `ags-dev` — write the first line of game code.
    Emit a one-line summary (pitch + MVP feature count + `design/game-brief.md`). Verdict: **`COMPLETE`**.
 
@@ -97,6 +97,6 @@ Validate using Bartle taxonomy and Quantic Foundry motivations: Primary player t
    - **Scope consistency rule**: Core Identity table `Estimated Scope` must match the full-vision timeline (`"Large (X-Y months, solo/team of N)"`).
    - Confirm write (`[A] Write to design/gdd/game-concept.md` / `[B] Revise a section`): `collaborative` loops until `[A]`; `guided` applies one revision and writes; `autonomous` writes and logs.
 7. **Next steps (list all steps in order)**:
-   - **Path A (Design-First)**: (1) `ags-settings` -> (2) `ags-art-ux` (`art-bible` before GDDs/architecture) -> (3) `ags-design-review` on `design/gdd/game-concept.md` -> (4) `creative-director` pillar refinement -> (5) `ags-gdd` (`map-systems`) -> (6) `ags-gdd` (`design-system` per system) -> (7) `ags-architect` (`create-architecture`) -> (8) `ags-architect` (`adr` x N) -> (9) `ags-arch-review` -> (10) `ags-gate`.
+   - **Path A (Design-First)**: (1) `ags-settings` -> (2) `ags-art-ux` (`art-bible` before GDDs/architecture) -> (3) `ags-design-review` on `design/gdd/game-concept.md` -> (4) `creative-director` pillar refinement -> (5) `ags-gdd` (`map-systems`) -> (6) `ags-gdd` (`design-system` per system) -> (7) `ags-architect` (`architecture`) -> (8) `ags-architect` (`adr` x N) -> (9) `ags-arch-review` -> (10) `ags-gate`.
    - **Path B (Prototype-First)**: (1) `ags-settings` -> (2) `ags-ideate` (`prototype [core-mechanic]`) -> (3) on `PROCEED`: `ags-art-ux` (`art-bible`) then Path A steps 5-10 -> (4) on `PIVOT`: return to `ags-ideate` (`brainstorm`) -> (5) after design/arch: `ags-ideate` (`vertical-slice`).
 8. **Context Window Awareness**: At >=70% context usage, append a note confirming `design/gdd/game-concept.md` is saved and recommending a fresh session to continue.
