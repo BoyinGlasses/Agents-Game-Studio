@@ -10,7 +10,7 @@ skills:
       - tests/eval/skills/gate/gate-check.md
     priority: critical
     category: gate
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -29,7 +29,7 @@ skills:
       - tests/eval/skills/pipeline/propagate-design-change.md
     priority: critical
     category: review
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -44,7 +44,7 @@ skills:
       - tests/eval/skills/pipeline/dev-story.md
     priority: critical
     category: story-harness
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -60,7 +60,7 @@ skills:
       - tests/eval/skills/analysis/test-evidence-review.md
     priority: critical
     category: story-harness
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -76,7 +76,7 @@ skills:
       - tests/eval/skills/analysis/scope-check.md
     priority: critical
     category: review
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -92,7 +92,7 @@ skills:
       - tests/eval/skills/pipeline/create-control-manifest.md
     priority: high
     category: authoring
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -108,7 +108,7 @@ skills:
       - tests/eval/skills/authoring/quick-design.md
     priority: high
     category: authoring
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -126,7 +126,7 @@ skills:
       - tests/eval/skills/authoring/ux-review.md
     priority: high
     category: authoring
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -146,7 +146,7 @@ skills:
       - tests/eval/skills/sprint/retrospective.md
     priority: high
     category: pipeline
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -161,7 +161,7 @@ skills:
       - tests/eval/skills/utility/prototype.md
     priority: high
     category: authoring
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -183,7 +183,7 @@ skills:
       - tests/eval/skills/team/team-ui.md
     priority: medium
     category: team
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -204,7 +204,7 @@ skills:
       - tests/eval/skills/utility/playtest-report.md
     priority: medium
     category: utility
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -219,7 +219,7 @@ skills:
       - tests/eval/skills/utility/bug-triage.md
     priority: medium
     category: analysis
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -234,7 +234,7 @@ skills:
       - tests/eval/skills/analysis/security-audit.md
     priority: medium
     category: analysis
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -251,7 +251,7 @@ skills:
       - tests/eval/skills/utility/onboard.md
     priority: medium
     category: utility
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -265,7 +265,7 @@ skills:
       - tests/eval/skills/utility/setup-engine.md
     priority: medium
     category: utility
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -280,7 +280,7 @@ skills:
       - tests/eval/skills/utility/reverse-document.md
     priority: medium
     category: utility
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -299,7 +299,7 @@ skills:
       - tests/eval/skills/utility/hotfix.md
     priority: medium
     category: sprint
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -313,7 +313,7 @@ skills:
       - tests/eval/skills/utility/localize.md
     priority: low
     category: utility
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -328,7 +328,7 @@ skills:
       - tests/eval/skills/utility/skill-improve.md
     priority: medium
     category: utility
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -342,7 +342,7 @@ skills:
       - tests/eval/skills/utility/new-game.md
     priority: medium
     category: utility
-    last_static: "2026-11-27"
+    last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
     last_spec: "2026-11-27"
     last_spec_result: "PASS"
@@ -399,6 +399,8 @@ agents:
     role_kind: core
     sandbox_mode: read-only
     model_reasoning_effort: low
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: creative-director
     role_path: core/agents/core/creative-director.md
@@ -406,6 +408,8 @@ agents:
     role_kind: core
     sandbox_mode: read-only
     model_reasoning_effort: high
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: technical-director
     role_path: core/agents/core/technical-director.md
@@ -413,6 +417,8 @@ agents:
     role_kind: core
     sandbox_mode: read-only
     model_reasoning_effort: high
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: qa-lead
     role_path: core/agents/core/qa-lead.md
@@ -420,6 +426,8 @@ agents:
     role_kind: core
     sandbox_mode: read-only
     model_reasoning_effort: high
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: code-reviewer
     role_path: core/agents/core/code-reviewer.md
@@ -427,6 +435,8 @@ agents:
     role_kind: core
     sandbox_mode: read-only
     model_reasoning_effort: high
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   # Core Workspace-Write Roles (7)
   - name: producer
@@ -435,6 +445,8 @@ agents:
     role_kind: core
     sandbox_mode: workspace-write
     model_reasoning_effort: medium
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: game-designer
     role_path: core/agents/core/game-designer.md
@@ -442,6 +454,8 @@ agents:
     role_kind: core
     sandbox_mode: workspace-write
     model_reasoning_effort: high
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: art-ux-director
     role_path: core/agents/core/art-ux-director.md
@@ -449,6 +463,8 @@ agents:
     role_kind: core
     sandbox_mode: workspace-write
     model_reasoning_effort: medium
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: prototyper
     role_path: core/agents/core/prototyper.md
@@ -456,6 +472,8 @@ agents:
     role_kind: core
     sandbox_mode: workspace-write
     model_reasoning_effort: medium
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: gameplay-coder
     role_path: core/agents/core/gameplay-coder.md
@@ -463,6 +481,8 @@ agents:
     role_kind: core
     sandbox_mode: workspace-write
     model_reasoning_effort: medium
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: tech-artist
     role_path: core/agents/core/tech-artist.md
@@ -470,6 +490,8 @@ agents:
     role_kind: core
     sandbox_mode: workspace-write
     model_reasoning_effort: medium
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: test-engineer
     role_path: core/agents/core/test-engineer.md
@@ -477,6 +499,8 @@ agents:
     role_kind: core
     sandbox_mode: workspace-write
     model_reasoning_effort: medium
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   # Engine Specialists — Godot (5)
   - name: godot-specialist
@@ -485,6 +509,8 @@ agents:
     role_kind: engine
     engine: godot
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: godot-gdscript-specialist
     role_path: core/agents/engines/godot/godot-gdscript-specialist.md
@@ -492,6 +518,8 @@ agents:
     role_kind: engine
     engine: godot
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: godot-csharp-specialist
     role_path: core/agents/engines/godot/godot-csharp-specialist.md
@@ -499,6 +527,8 @@ agents:
     role_kind: engine
     engine: godot
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: godot-shader-specialist
     role_path: core/agents/engines/godot/godot-shader-specialist.md
@@ -506,6 +536,8 @@ agents:
     role_kind: engine
     engine: godot
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: godot-gdextension-specialist
     role_path: core/agents/engines/godot/godot-gdextension-specialist.md
@@ -513,6 +545,8 @@ agents:
     role_kind: engine
     engine: godot
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   # Engine Specialists — Unity (5)
   - name: unity-specialist
@@ -521,6 +555,8 @@ agents:
     role_kind: engine
     engine: unity
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: unity-ui-specialist
     role_path: core/agents/engines/unity/unity-ui-specialist.md
@@ -528,6 +564,8 @@ agents:
     role_kind: engine
     engine: unity
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: unity-shader-specialist
     role_path: core/agents/engines/unity/unity-shader-specialist.md
@@ -535,6 +573,8 @@ agents:
     role_kind: engine
     engine: unity
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: unity-dots-specialist
     role_path: core/agents/engines/unity/unity-dots-specialist.md
@@ -542,6 +582,8 @@ agents:
     role_kind: engine
     engine: unity
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: unity-addressables-specialist
     role_path: core/agents/engines/unity/unity-addressables-specialist.md
@@ -549,6 +591,8 @@ agents:
     role_kind: engine
     engine: unity
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   # Engine Specialists — Unreal (5)
   - name: unreal-specialist
@@ -557,6 +601,8 @@ agents:
     role_kind: engine
     engine: unreal
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: ue-blueprint-specialist
     role_path: core/agents/engines/unreal/ue-blueprint-specialist.md
@@ -564,6 +610,8 @@ agents:
     role_kind: engine
     engine: unreal
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: ue-gas-specialist
     role_path: core/agents/engines/unreal/ue-gas-specialist.md
@@ -571,6 +619,8 @@ agents:
     role_kind: engine
     engine: unreal
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: ue-umg-specialist
     role_path: core/agents/engines/unreal/ue-umg-specialist.md
@@ -578,6 +628,8 @@ agents:
     role_kind: engine
     engine: unreal
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: ue-replication-specialist
     role_path: core/agents/engines/unreal/ue-replication-specialist.md
@@ -585,6 +637,8 @@ agents:
     role_kind: engine
     engine: unreal
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   # Tier-2 Engine Specialists (18)
   - name: web-net-audio-specialist
@@ -592,275 +646,383 @@ agents:
     role_kind: engine
     engine: web
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: web-rendering-specialist
     role_path: core/agents/engines/web/web-rendering-specialist.md
     role_kind: engine
     engine: web
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: web-specialist
     role_path: core/agents/engines/web/web-specialist.md
     role_kind: engine
     engine: web
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: bevy-ecs-specialist
     role_path: core/agents/engines/bevy/bevy-ecs-specialist.md
     role_kind: engine
     engine: bevy
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: bevy-render-ui-specialist
     role_path: core/agents/engines/bevy/bevy-render-ui-specialist.md
     role_kind: engine
     engine: bevy
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: bevy-specialist
     role_path: core/agents/engines/bevy/bevy-specialist.md
     role_kind: engine
     engine: bevy
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: defold-specialist
     role_path: core/agents/engines/love2d-defold/defold-specialist.md
     role_kind: engine
     engine: love2d-defold
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: love2d-specialist
     role_path: core/agents/engines/love2d-defold/love2d-specialist.md
     role_kind: engine
     engine: love2d-defold
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: lua-perf-specialist
     role_path: core/agents/engines/love2d-defold/lua-perf-specialist.md
     role_kind: engine
     engine: love2d-defold
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: gamemaker-render-ui-specialist
     role_path: core/agents/engines/gamemaker/gamemaker-render-ui-specialist.md
     role_kind: engine
     engine: gamemaker
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: gamemaker-specialist
     role_path: core/agents/engines/gamemaker/gamemaker-specialist.md
     role_kind: engine
     engine: gamemaker
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: gml-systems-specialist
     role_path: core/agents/engines/gamemaker/gml-systems-specialist.md
     role_kind: engine
     engine: gamemaker
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: cmake-graphics-specialist
     role_path: core/agents/engines/custom/cmake-graphics-specialist.md
     role_kind: engine
     engine: custom
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: cpp-sdl3-specialist
     role_path: core/agents/engines/custom/cpp-sdl3-specialist.md
     role_kind: engine
     engine: custom
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: custom-specialist
     role_path: core/agents/engines/custom/custom-specialist.md
     role_kind: engine
     engine: custom
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: roblox-luau-specialist
     role_path: core/agents/engines/ugc/roblox-luau-specialist.md
     role_kind: engine
     engine: ugc
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: uefn-verse-specialist
     role_path: core/agents/engines/ugc/uefn-verse-specialist.md
     role_kind: engine
     engine: ugc
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: ugc-specialist
     role_path: core/agents/engines/ugc/ugc-specialist.md
     role_kind: engine
     engine: ugc
     sandbox_mode: workspace-write
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   # Domain Lenses (36)
   - name: accessibility-specialist
     role_path: core/agents/lenses/accessibility-specialist.md
     spec: tests/eval/agents/qa/accessibility-specialist.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: ai-programmer
     role_path: core/agents/lenses/ai-programmer.md
     spec: tests/eval/agents/specialists/ai-programmer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: analytics-engineer
     role_path: core/agents/lenses/analytics-engineer.md
     spec: tests/eval/agents/operations/analytics-engineer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: art-director
     role_path: core/agents/lenses/art-director.md
     spec: tests/eval/agents/directors/art-director.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: audio-director
     role_path: core/agents/lenses/audio-director.md
     spec: tests/eval/agents/leads/audio-director.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: community-manager
     role_path: core/agents/lenses/community-manager.md
     spec: tests/eval/agents/operations/community-manager.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: devops-engineer
     role_path: core/agents/lenses/devops-engineer.md
     spec: tests/eval/agents/operations/devops-engineer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: economy-designer
     role_path: core/agents/lenses/economy-designer.md
     spec: tests/eval/agents/operations/economy-designer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: engine-programmer
     role_path: core/agents/lenses/engine-programmer.md
     spec: tests/eval/agents/specialists/engine-programmer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: lead-programmer
     role_path: core/agents/lenses/lead-programmer.md
     spec: tests/eval/agents/leads/lead-programmer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: level-designer
     role_path: core/agents/lenses/level-designer.md
     spec: tests/eval/agents/leads/level-designer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: live-ops-designer
     role_path: core/agents/lenses/live-ops-designer.md
     spec: tests/eval/agents/operations/live-ops-designer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: localization-lead
     role_path: core/agents/lenses/localization-lead.md
     spec: tests/eval/agents/operations/localization-lead.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: narrative-director
     role_path: core/agents/lenses/narrative-director.md
     spec: tests/eval/agents/leads/narrative-director.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: network-programmer
     role_path: core/agents/lenses/network-programmer.md
     spec: tests/eval/agents/specialists/network-programmer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: performance-analyst
     role_path: core/agents/lenses/performance-analyst.md
     spec: tests/eval/agents/specialists/performance-analyst.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: release-manager
     role_path: core/agents/lenses/release-manager.md
     spec: tests/eval/agents/operations/release-manager.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: security-engineer
     role_path: core/agents/lenses/security-engineer.md
     spec: tests/eval/agents/qa/security-engineer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: sound-designer
     role_path: core/agents/lenses/sound-designer.md
     spec: tests/eval/agents/specialists/sound-designer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: systems-designer
     role_path: core/agents/lenses/systems-designer.md
     spec: tests/eval/agents/leads/systems-designer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: tools-programmer
     role_path: core/agents/lenses/tools-programmer.md
     spec: tests/eval/agents/specialists/tools-programmer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: ui-programmer
     role_path: core/agents/lenses/ui-programmer.md
     spec: tests/eval/agents/specialists/ui-programmer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: ux-designer
     role_path: core/agents/lenses/ux-designer.md
     spec: tests/eval/agents/specialists/ux-designer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: world-builder
     role_path: core/agents/lenses/world-builder.md
     spec: tests/eval/agents/specialists/world-builder.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: writer
     role_path: core/agents/lenses/writer.md
     spec: tests/eval/agents/specialists/writer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: audio-tech-designer
     role_path: core/agents/lenses/audio-tech-designer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: balance-simulator
     role_path: core/agents/lenses/balance-simulator.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: camera-designer
     role_path: core/agents/lenses/camera-designer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: cinematic-director
     role_path: core/agents/lenses/cinematic-director.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: combat-feel-designer
     role_path: core/agents/lenses/combat-feel-designer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: modding-ugc-architect
     role_path: core/agents/lenses/modding-ugc-architect.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: pcg-world-specialist
     role_path: core/agents/lenses/pcg-world-specialist.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: platform-cert-engineer
     role_path: core/agents/lenses/platform-cert-engineer.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: tech-animator
     role_path: core/agents/lenses/tech-animator.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: vfx-specialist
     role_path: core/agents/lenses/vfx-specialist.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
 
   - name: xr-specialist
     role_path: core/agents/lenses/xr-specialist.md
     role_kind: lens
+    last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
