@@ -1,4 +1,4 @@
-"""Repository-wide cohesion, structural compliance, and parity tests for AGS v2."""
+"""Repository-wide cohesion, structural compliance, budget, and parity tests for AGS v3."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from ags.config import GENRE_CHOICES, load_yaml, parse_frontmatter as _shared_parse_frontmatter
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "core"
@@ -15,6 +17,7 @@ SKILLS_DIR = CORE / "skills"
 AGENTS_DIR = CORE / "agents"
 GATES_DIR = CORE / "gates"
 RULES_DIR = CORE / "rules"
+GENRES_DIR = CORE / "genres"
 TEMPLATES_DIR = CORE / "templates"
 ENGINE_REF_DIR = CORE / "engine-reference"
 
@@ -26,6 +29,8 @@ EXPECTED_SKILLS = (
     "ags-ideate",
     "ags-gdd",
     "ags-art-ux",
+    "ags-audio",
+    "ags-simulate",
     "ags-design-review",
     "ags-architect",
     "ags-arch-review",
@@ -38,9 +43,26 @@ EXPECTED_SKILLS = (
     "ags-team",
     "ags-gate",
     "ags-localize",
+    "ags-gtm",
     "ags-release",
     "ags-skill-ops",
 )
+
+EXPECTED_CONTRACTS = (
+    "ags-architect",
+    "ags-audio",
+    "ags-dev",
+    "ags-gate",
+    "ags-gtm",
+    "ags-plan",
+    "ags-release",
+    "ags-simulate",
+    "ags-team",
+    "ags-verify",
+)
+
+TIER1_ENGINE_PACKS = ("godot", "unity", "unreal")
+TIER2_ENGINE_PACKS = ("web", "bevy", "love2d-defold", "gamemaker", "custom", "ugc")
 
 LEGACY_75_SKILLS = (
     "ccgs-adopt", "ccgs-architecture-decision", "ccgs-architecture-review",
@@ -130,9 +152,6 @@ STOPWORDS = frozenset({
 })
 
 
-from ags.config import load_yaml, parse_frontmatter as _shared_parse_frontmatter
-
-
 def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     """Validate opening/closing YAML frontmatter fences and parse via shared ags.config parser."""
     lines = text.splitlines()
@@ -145,18 +164,8 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
 
 
 def _all_role_stems() -> set[str]:
-    """Return every role stem across core, engines, and lenses."""
-    stems: set[str] = set()
-    for folder in (
-        AGENTS_DIR / "core",
-        AGENTS_DIR / "engines" / "godot",
-        AGENTS_DIR / "engines" / "unity",
-        AGENTS_DIR / "engines" / "unreal",
-        AGENTS_DIR / "lenses",
-    ):
-        if folder.is_dir():
-            stems.update(p.stem for p in folder.glob("*.md"))
-    return stems
+    """Return every role stem across core, all 9 engine packs, and lenses."""
+    return {p.stem for p in AGENTS_DIR.rglob("*.md")}
 
 
 def _extract_contract_field(text: str, label: str) -> str:
@@ -170,12 +179,19 @@ def _extract_contract_field(text: str, label: str) -> str:
 
 
 class TestCohesion(unittest.TestCase):
-    """Verify AGS v2 skill compliance, cross-references, parity, and build sync."""
+    """Verify AGS v3 skill compliance, budgets, cross-references, parity, and build sync."""
 
-    def test_all_21_skills_exist_and_comply(self) -> None:
+    def test_all_24_skills_and_10_contracts_comply(self) -> None:
         self.assertTrue(SKILLS_DIR.is_dir(), f"Missing {SKILLS_DIR}")
         actual = sorted(p.name for p in SKILLS_DIR.iterdir() if p.is_dir())
         self.assertEqual(actual, sorted(EXPECTED_SKILLS))
+
+        actual_contracts = sorted(p.parent.name for p in SKILLS_DIR.glob("*/CONTRACT.md"))
+        self.assertEqual(actual_contracts, sorted(EXPECTED_CONTRACTS))
+        for cname in EXPECTED_CONTRACTS:
+            cpath = SKILLS_DIR / cname / "CONTRACT.md"
+            clines = cpath.read_text(encoding="utf-8").splitlines()
+            self.assertLessEqual(len(clines), 80, f"{cname}/CONTRACT.md has {len(clines)} lines (>80)")
 
         trigger_clauses: dict[str, str] = {}
         trigger_tokens: dict[str, set[str]] = {}
@@ -224,7 +240,6 @@ class TestCohesion(unittest.TestCase):
                 words = set(re.findall(r"[a-z0-9-]+", norm_trigger)) - STOPWORDS
                 trigger_tokens[skill_name] = words
 
-        # Ensure trigger descriptions do not heavily overlap.
         names = list(EXPECTED_SKILLS)
         for i, a in enumerate(names):
             for b in names[i + 1 :]:
@@ -240,7 +255,7 @@ class TestCohesion(unittest.TestCase):
 
     def test_skill_and_agents_references_resolve(self) -> None:
         role_stems = _all_role_stems()
-        self.assertTrue(role_stems, "No role files found under core/agents/")
+        self.assertEqual(len(role_stems), 81)
         skill_set = set(EXPECTED_SKILLS)
         agents_md = RULES_DIR / "AGENTS.md"
         self.assertTrue(agents_md.is_file(), f"Missing {agents_md}")
@@ -251,11 +266,9 @@ class TestCohesion(unittest.TestCase):
             f"core/rules/AGENTS.md has {len(agents_text.splitlines())} lines (expected <110)",
         )
 
-        # Every ags-* skill must appear in AGENTS.md routing table.
         for skill_name in EXPECTED_SKILLS:
             self.assertIn(skill_name, agents_text, f"{skill_name} missing from AGENTS.md")
 
-        # Validate every ags-* skill name and role backtick/token in AGENTS.md routing table.
         for m in re.finditer(r"\bags-[a-z0-9-]+\b", agents_text):
             self.assertIn(m.group(0), skill_set, f"Unknown skill in AGENTS.md: {m.group(0)}")
 
@@ -265,17 +278,13 @@ class TestCohesion(unittest.TestCase):
             for token in re.findall(r"`([a-z][a-z0-9-]+)`", row):
                 if token.startswith("ags-"):
                     self.assertIn(token, skill_set, f"Unknown skill {token} in AGENTS.md")
-                elif token in role_stems:
-                    continue
                 elif token not in {"engine", "godot", "unity", "unreal"}:
-                    # Any hyphenated role identifier in a routing row must resolve.
                     self.assertIn(
                         token,
                         role_stems,
                         f"Unresolved role {token!r} in AGENTS.md row: {row}",
                     )
 
-        # Validate Contract Roles, Next Skill, and internal path references in all 21 skills.
         for skill_name in EXPECTED_SKILLS:
             skill_dir = SKILLS_DIR / skill_name
             text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
@@ -293,9 +302,7 @@ class TestCohesion(unittest.TestCase):
 
             with self.subTest(skill=skill_name, check="roles"):
                 for ref in re.findall(r"`([a-z][a-z0-9-]+)`", roles_val):
-                    if ref.startswith("ags-"):
-                        continue
-                    if ref in {"none", "optional", "all"}:
+                    if ref.startswith("ags-") or ref in {"none", "optional", "all"}:
                         continue
                     self.assertIn(
                         ref,
@@ -326,7 +333,7 @@ class TestCohesion(unittest.TestCase):
                         f"{skill_name} references missing role {role}.md",
                     )
 
-    def test_parity_completeness(self) -> None:
+    def test_v3_budgets_bidirectional_lenses_genres_gates_and_parity(self) -> None:
         ledger = ROOT / "docs" / "PARITY-LEDGER.md"
         self.assertTrue(ledger.is_file(), f"Missing {ledger}")
         ledger_text = ledger.read_text(encoding="utf-8")
@@ -337,87 +344,160 @@ class TestCohesion(unittest.TestCase):
 
         self.assertEqual(len(LEGACY_49_AGENTS), 49)
         for agent_name in LEGACY_49_AGENTS:
-            self.assertIn(
-                agent_name,
-                ledger_text,
-                f"Legacy agent {agent_name} missing from PARITY-LEDGER.md",
+            self.assertIn(agent_name, ledger_text, f"Legacy agent {agent_name} missing from PARITY-LEDGER.md")
+
+        # 12 Genre Cartridges with valid YAML frontmatter
+        genre_files = sorted(GENRES_DIR.glob("*.md"))
+        self.assertEqual([p.stem for p in genre_files], sorted(GENRE_CHOICES))
+        for gpath in genre_files:
+            gmeta, gbody = _shared_parse_frontmatter(gpath.read_text(encoding="utf-8"))
+            self.assertEqual(gmeta.get("slug"), gpath.stem)
+            self.assertIsInstance(gmeta.get("adr_invariants"), list)
+            self.assertTrue(gmeta.get("adr_invariants"), f"{gpath.name} missing adr_invariants")
+            self.assertIsInstance(gmeta.get("gdd_extensions"), dict)
+            self.assertTrue(gmeta.get("gdd_extensions"), f"{gpath.name} missing gdd_extensions")
+            self.assertIsInstance(gmeta.get("recommended_lenses"), list)
+            for lref in gmeta.get("recommended_lenses") or []:
+                self.assertTrue(
+                    (AGENTS_DIR / "lenses" / f"{lref}.md").is_file(),
+                    f"{gpath.name} recommended_lenses references unknown lens {lref}",
+                )
+            self.assertTrue(gbody.strip(), f"{gpath.name} has empty body")
+
+        # Templates: 42 .md files and 0 orphaned templates
+        templates = sorted(TEMPLATES_DIR.rglob("*.md"))
+        self.assertEqual(len(templates), 42, f"Expected 42 templates, got {len(templates)}")
+        skills_corpus = "\n".join(p.read_text(encoding="utf-8") for p in SKILLS_DIR.rglob("*.md"))
+        for tpl in templates:
+            rel = tpl.relative_to(TEMPLATES_DIR).as_posix()
+            self.assertTrue(
+                rel in skills_corpus or tpl.name in skills_corpus,
+                f"Orphaned template {rel} is never referenced in core/skills/",
             )
 
-        # Templates: 48 .md files (including epic.md and story.md)
-        templates = list(TEMPLATES_DIR.rglob("*.md"))
-        self.assertEqual(len(templates), 48, f"Expected 48 templates, got {len(templates)}")
-
-        # Engine reference: 48 files
+        # Engine reference: 9 packs, 84 files, all modules/*.md <= 180 lines
         engine_refs = [p for p in ENGINE_REF_DIR.rglob("*") if p.is_file()]
-        self.assertEqual(
-            len(engine_refs),
-            48,
-            f"Expected 48 engine reference files, got {len(engine_refs)}",
-        )
-
-        # Gates: 28 gates + INDEX.md
-        gate_files = [p for p in GATES_DIR.glob("*.md") if p.name != "INDEX.md"]
-        self.assertEqual(len(gate_files), 28, f"Expected 28 gate files, got {len(gate_files)}")
-        self.assertTrue((GATES_DIR / "INDEX.md").is_file(), "Missing core/gates/INDEX.md")
-
-        # Agents: 12 core + 15 engine (5x3) + 22+ lenses
-        core_agents = sorted(p.stem for p in (AGENTS_DIR / "core").glob("*.md"))
-        self.assertEqual(set(core_agents), set(EXPECTED_CORE_ROLES))
-        self.assertEqual(len(core_agents), 12)
-
-        for engine in ("godot", "unity", "unreal"):
-            eng_agents = list((AGENTS_DIR / "engines" / engine).glob("*.md"))
-            self.assertEqual(
-                len(eng_agents),
-                5,
-                f"Expected 5 engine agents for {engine}, got {len(eng_agents)}",
+        self.assertEqual(len(engine_refs), 84, f"Expected 84 engine reference files, got {len(engine_refs)}")
+        for pack in TIER1_ENGINE_PACKS:
+            pdir = ENGINE_REF_DIR / pack
+            for req in ("VERSION.md", "PLUGINS.md", "breaking-changes.md", "current-best-practices.md", "deprecated-apis.md"):
+                self.assertTrue((pdir / req).is_file(), f"Missing {pack}/{req}")
+            self.assertEqual(len(list((pdir / "modules").glob("*.md"))), 9)
+        for pack in TIER2_ENGINE_PACKS:
+            pdir = ENGINE_REF_DIR / pack
+            for req in ("VERSION.md", "breaking-changes.md", "current-best-practices.md", "deprecated-apis.md"):
+                self.assertTrue((pdir / req).is_file(), f"Missing {pack}/{req}")
+            self.assertTrue((pdir / "modules" / "core.md").is_file(), f"Missing {pack}/modules/core.md")
+        for mod_md in ENGINE_REF_DIR.glob("*/modules/*.md"):
+            mlines = mod_md.read_text(encoding="utf-8").splitlines()
+            self.assertLessEqual(
+                len(mlines),
+                180,
+                f"{mod_md.relative_to(ROOT)} has {len(mlines)} lines (>180)",
             )
 
-        lenses = list((AGENTS_DIR / "lenses").glob("*.md"))
-        self.assertGreaterEqual(
-            len(lenses),
-            22,
-            f"Expected >= 22 lens files, got {len(lenses)}",
-        )
+        # Gates: 35 gates + INDEX.md, NOT ASSESSED + Special Handling, 0 orphans
+        gate_files = sorted(p for p in GATES_DIR.glob("*.md") if p.name != "INDEX.md")
+        self.assertEqual(len(gate_files), 35, f"Expected 35 gate files, got {len(gate_files)}")
+        index_text = (GATES_DIR / "INDEX.md").read_text(encoding="utf-8")
+        for gpath in gate_files:
+            gtext = gpath.read_text(encoding="utf-8")
+            self.assertIn("NOT ASSESSED", gtext, f"{gpath.name} missing NOT ASSESSED ranking")
+            self.assertIn("Special Handling", gtext, f"{gpath.name} missing Special Handling")
+            self.assertTrue(
+                gpath.name in index_text or gpath.stem in index_text,
+                f"{gpath.name} missing from gates/INDEX.md",
+            )
+            self.assertTrue(
+                gpath.name in skills_corpus or gpath.stem in skills_corpus,
+                f"Orphaned gate {gpath.name} never referenced in core/skills/",
+            )
 
-        # Rules: AGENTS.md + 13 rule files
-        rule_files = [p for p in RULES_DIR.glob("*.md") if p.name != "AGENTS.md"]
-        self.assertEqual(len(rule_files), 13, f"Expected 13 rule files, got {len(rule_files)}")
+        # Agents: 12 core + 33 engine (5x3 + 3x6) <= 2500B; 36 lenses <= 3000B + bidirectional sync
+        core_files = sorted((AGENTS_DIR / "core").glob("*.md"))
+        self.assertEqual({p.stem for p in core_files}, set(EXPECTED_CORE_ROLES))
+        core_to_lenses: dict[str, set[str]] = {}
+        for cmd in core_files:
+            raw = cmd.read_bytes()
+            self.assertLessEqual(len(raw), 2500, f"{cmd.name} exceeds 2500B ({len(raw)}B)")
+            meta, _ = _shared_parse_frontmatter(raw.decode("utf-8"))
+            core_to_lenses[cmd.stem] = set(meta.get("lenses") or [])
 
-        # Workflow catalog
-        self.assertTrue((CORE / "workflow-catalog.yaml").is_file())
+        for pack in TIER1_ENGINE_PACKS:
+            eng_files = list((AGENTS_DIR / "engines" / pack).glob("*.md"))
+            self.assertEqual(len(eng_files), 5, f"Expected 5 specialists for {pack}")
+            for ef in eng_files:
+                self.assertLessEqual(len(ef.read_bytes()), 2500, f"{ef.name} > 2500B")
 
-        # Core role lenses frontmatter must resolve to actual lens files
-        lens_stems = {p.stem for p in (AGENTS_DIR / "lenses").glob("*.md")}
-        for core_md in sorted((AGENTS_DIR / "core").glob("*.md")):
-            meta, _ = _shared_parse_frontmatter(core_md.read_text(encoding="utf-8"))
-            for lens_name in meta.get("lenses") or []:
+        for pack in TIER2_ENGINE_PACKS:
+            eng_files = list((AGENTS_DIR / "engines" / pack).glob("*.md"))
+            self.assertEqual(len(eng_files), 3, f"Expected 3 specialists for {pack}")
+            for ef in eng_files:
+                self.assertLessEqual(len(ef.read_bytes()), 2500, f"{ef.name} > 2500B")
+
+        lens_files = sorted((AGENTS_DIR / "lenses").glob("*.md"))
+        self.assertEqual(len(lens_files), 36, f"Expected 36 lens files, got {len(lens_files)}")
+        lens_to_parents: dict[str, set[str]] = {}
+        for lmd in lens_files:
+            raw = lmd.read_bytes()
+            self.assertLessEqual(len(raw), 3000, f"{lmd.name} exceeds 3000B ({len(raw)}B)")
+            lmeta, _ = _shared_parse_frontmatter(raw.decode("utf-8"))
+            self.assertEqual(lmeta.get("role_kind"), "lens", f"{lmd.name} missing role_kind: lens")
+            self.assertNotIn("sandbox_mode", lmeta, f"{lmd.name} must not declare sandbox_mode")
+            parents = set(lmeta.get("core_parents") or [])
+            self.assertTrue(parents, f"{lmd.name} has empty core_parents")
+            lens_to_parents[lmd.stem] = parents
+
+        # Enforce 100% bidirectional core.lenses <-> lens.core_parents
+        for c_stem, c_lenses in core_to_lenses.items():
+            for l_stem in c_lenses:
+                self.assertIn(l_stem, lens_to_parents, f"{c_stem} references unknown lens {l_stem}")
                 self.assertIn(
-                    lens_name,
-                    lens_stems,
-                    f"{core_md.name} frontmatter references unknown lens {lens_name!r}",
+                    c_stem,
+                    lens_to_parents[l_stem],
+                    f"{c_stem} lists lens {l_stem}, but {l_stem}.core_parents lacks {c_stem}",
+                )
+        for l_stem, l_parents in lens_to_parents.items():
+            for c_stem in l_parents:
+                self.assertIn(c_stem, core_to_lenses, f"{l_stem} references unknown core role {c_stem}")
+                self.assertIn(
+                    l_stem,
+                    core_to_lenses[c_stem],
+                    f"{l_stem} lists parent {c_stem}, but {c_stem}.lenses lacks {l_stem}",
                 )
 
-        # Eval catalog must cover all 21 skills with existing spec files on disk
+        # Rules: AGENTS.md + 20 rule files, each <= 45 lines with paths frontmatter
+        rule_files = sorted(p for p in RULES_DIR.glob("*.md") if p.name != "AGENTS.md")
+        self.assertEqual(len(rule_files), 20, f"Expected 20 rule files, got {len(rule_files)}")
+        for rfile in rule_files:
+            rtext = rfile.read_text(encoding="utf-8")
+            rlines = rtext.splitlines()
+            self.assertLessEqual(len(rlines), 45, f"{rfile.name} has {len(rlines)} lines (>45)")
+            rmeta, _ = _shared_parse_frontmatter(rtext)
+            self.assertTrue(rmeta.get("paths"), f"{rfile.name} missing paths frontmatter")
+
+        # Eval catalog must cover all 24 skills and 81 roles
         eval_cat = load_yaml(ROOT / "tests" / "eval" / "catalog.yaml").data
         cat_skills = eval_cat.get("skills") or []
-        self.assertEqual(len(cat_skills), 21)
+        self.assertEqual(len(cat_skills), 24)
         for entry in cat_skills:
             spec_rel = entry.get("spec")
             self.assertTrue(spec_rel, f"Skill {entry.get('name')} has empty spec in catalog.yaml")
-            self.assertTrue(
-                (ROOT / spec_rel).is_file(),
-                f"Skill {entry.get('name')} spec missing on disk: {spec_rel}",
-            )
+            self.assertTrue((ROOT / spec_rel).is_file(), f"Missing spec: {spec_rel}")
+        cat_agents = eval_cat.get("agents") or []
+        self.assertEqual(len(cat_agents), 81)
+        for aentry in cat_agents:
+            rpath = aentry.get("role_path")
+            self.assertTrue((ROOT / rpath).is_file(), f"Missing role_path: {rpath}")
 
     def test_all_core_markdown_files_clean_and_linked(self) -> None:
-        """Scan ALL core/**/*.md (including references/, CONTRACT.md, agents/, gates/, rules/, templates/)."""
+        """Scan ALL core/**/*.md (including references/, CONTRACT.md, genres/, agents/, gates/, rules/, templates/)."""
         role_stems = _all_role_stems()
         skill_set = set(EXPECTED_SKILLS)
-        allowed_non_skill_ags = {"ags-hooks", "ags-rules", "ags-rotate", "ags-bundle", "ags-v2"}
+        allowed_non_skill_ags = {"ags-hooks", "ags-rules", "ags-rotate", "ags-bundle", "ags-v2", "ags-v3"}
 
         all_core_mds = sorted(CORE.rglob("*.md"))
-        self.assertGreaterEqual(len(all_core_mds), 300)
+        self.assertGreaterEqual(len(all_core_mds), 350)
 
         for md_path in all_core_mds:
             rel = str(md_path.relative_to(ROOT)).replace("\\", "/")
