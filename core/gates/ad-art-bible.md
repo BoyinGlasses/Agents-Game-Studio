@@ -23,4 +23,8 @@ Core role: `art-ux-director` | Lens role: `art-director` | Model effort: `medium
 > sections needing clarification], or REJECT [fundamental inconsistencies that must
 > be resolved before asset production begins]."
 
-**Verdicts**: APPROVE / CONCERNS / REJECT
+**Verdicts**: APPROVE / CONCERNS / REJECT / NOT ASSESSED *(precedence: `REJECT > CONCERNS > NOT ASSESSED > APPROVE`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `AD-ART-BIBLE: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

@@ -22,4 +22,8 @@ any workflow that produces an MVP definition and timeline estimate)
 > Return REALISTIC (scope matches capacity), OPTIMISTIC [specific adjustments
 > recommended], or UNREALISTIC [blockers — timeline or MVP must be revised]."
 
-**Verdicts**: REALISTIC / OPTIMISTIC / UNREALISTIC
+**Verdicts**: REALISTIC / CONCERNS (alias: OPTIMISTIC) / UNREALISTIC / NOT ASSESSED *(precedence: `UNREALISTIC > CONCERNS > NOT ASSESSED > REALISTIC`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `PR-SCOPE: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

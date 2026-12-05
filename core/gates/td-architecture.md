@@ -21,4 +21,8 @@ Phase 7), and after any major architecture revision
 > Foundation layer ADR gaps resolved before implementation begins? Return APPROVE,
 > CONCERNS [list], or REJECT [blockers that must be resolved before coding starts]."
 
-**Verdicts**: APPROVE / CONCERNS / REJECT
+**Verdicts**: APPROVE / CONCERNS / REJECT / NOT ASSESSED *(precedence: `REJECT > CONCERNS > NOT ASSESSED > APPROVE`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `TD-ARCHITECTURE: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

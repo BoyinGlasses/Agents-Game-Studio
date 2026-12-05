@@ -21,4 +21,8 @@ Core role: `technical-director` | Model effort: `high` | Domain: Architecture, e
 > developers. Return VIABLE (risks are manageable), CONCERNS [list with mitigation
 > suggestions], or HIGH RISK [blockers that require concept or scope revision]."
 
-**Verdicts**: VIABLE / CONCERNS / HIGH RISK
+**Verdicts**: APPROVE (alias: VIABLE) / CONCERNS / REJECT (alias: HIGH RISK) / NOT ASSESSED *(precedence: `REJECT > CONCERNS > NOT ASSESSED > APPROVE`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `TD-FEASIBILITY: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

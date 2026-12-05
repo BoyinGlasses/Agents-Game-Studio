@@ -27,4 +27,8 @@ is invoked
 > structural adjustments before stories are written], or UNREALISTIC [epics must
 > be split, merged, or reordered — story breakdown cannot begin until resolved]."
 
-**Verdicts**: REALISTIC / CONCERNS / UNREALISTIC
+**Verdicts**: REALISTIC / CONCERNS / UNREALISTIC / NOT ASSESSED *(precedence: `UNREALISTIC > CONCERNS > NOT ASSESSED > REALISTIC`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `PR-EPIC: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

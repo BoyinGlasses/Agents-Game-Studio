@@ -22,4 +22,8 @@ Core role: `art-ux-director` | Lens role: `art-director` | Model effort: `medium
 > primary design pillar. Name each direction. Recommend which best serves the stated
 > pillars and explain why."
 
-**Verdicts**: CONCEPTS (multiple valid options — user selects) / STRONG (one direction clearly dominant) / CONCERNS (pillars don't provide enough direction to differentiate visual identity yet)
+**Verdicts**: CONCEPTS / STRONG / CONCERNS / REJECT / NOT ASSESSED *(precedence: `REJECT > CONCERNS > NOT ASSESSED > STRONG/CONCEPTS`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `AD-CONCEPT-VISUAL: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

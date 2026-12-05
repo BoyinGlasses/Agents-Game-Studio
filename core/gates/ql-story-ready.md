@@ -24,4 +24,8 @@ Core role: `qa-lead` | Model effort: `high` | Domain: Acceptance criteria testab
 > GAPS [specific criteria needing refinement], or INADEQUATE [criteria are too
 > vague — story must be revised before sprint inclusion]."
 
-**Verdicts**: ADEQUATE / GAPS / INADEQUATE
+**Verdicts**: READY (alias: ADEQUATE) / CONCERNS (alias: GAPS) / NOT READY (alias: INADEQUATE) / NOT ASSESSED *(precedence: `NOT READY > CONCERNS > NOT ASSESSED > READY`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `QL-STORY-READY: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

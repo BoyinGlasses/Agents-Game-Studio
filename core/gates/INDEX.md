@@ -33,6 +33,13 @@ Role dispatch by prefix (`.ags/roles/`):
 | `LP-` | `technical-director` (`LP-FEASIBILITY`) / `code-reviewer` (`LP-CODE-REVIEW`) | `lead-programmer` | `high` |
 | `QL-` | `qa-lead` | — | `high` |
 | `ND-` | `game-designer` | `narrative-director` | `high` |
+| `AU-` | `tech-artist` | `audio-director` | `medium` |
+| `UX-` | `art-ux-director` | `ux-designer` | `medium` |
+| `EC-` | `game-designer` | `economy-designer` | `high` |
+| `NT-` | `technical-director` | `network-programmer` | `high` |
+| `PF-` | `technical-director` | `performance-analyst` | `high` |
+| `SE-` | `code-reviewer` | `security-engineer` | `high` |
+| `CERT-` | `technical-director` | `platform-cert-engineer` | `high` |
 
 Definition files below live in `.ags/gates/`.
 
@@ -66,6 +73,13 @@ Definition files below live in `.ags/gates/`.
 | QL-TEST-COVERAGE | Test coverage review before epic done / advance | ql-test-coverage.md |
 | ND-CONSISTENCY | Narrative consistency of writer deliverables | nd-consistency.md |
 | AD-VISUAL | Visual consistency of art/tech-art decisions | ad-visual.md |
+| AU-SOUND-BIBLE | Sonic identity, bus/LUFS mix, and DSP clock sign-off | au-sound-bible.md |
+| UX-FLOW | Screen flows, HUD clarity, multi-input & WCAG AA UX check | ux-flow.md |
+| EC-ECONOMY | Faucet/sink inflation, odds/pity math & monetization ethics | ec-economy.md |
+| NT-NETCODE | Netcode topology, server authority & lag/rollback invariants | nt-netcode.md |
+| PF-PERF-PSO | CPU/GPU/VRAM budgets, hot-path zero-alloc & PSO warmup | pf-perf-pso.md |
+| SE-SECURITY | Safe save deserialization, anti-cheat, mod sandbox & privacy | se-security.md |
+| CERT-READINESS | Store TRC/XR/Lotcheck/VRC, Steam Deck, rating & AI provenance | cert-readiness.md |
 
 ---
 
@@ -132,11 +146,12 @@ for results; collect all verdicts before proceeding.
 
 ## Standard Verdict Format
 
-All gates return one of three verdicts. Skills must handle all three:
+All gates return one of four verdicts (`REJECT/NOT READY > CONCERNS > NOT ASSESSED > APPROVE/READY`). Skills must handle all four:
 
 | Verdict | Meaning | Default action |
 |---------|---------|----------------|
 | **APPROVE / READY** | No issues. Proceed. | Continue the workflow |
+| **NOT ASSESSED [missing]** | Required artifact, measurement, or runner absent. Outranks `APPROVE/READY`, ranks below `CONCERNS`/`REJECT`. | Surface exact missing input — never treat as `APPROVE` |
 | **CONCERNS [list]** | Issues present but not blocking. | Surface to the user — options: `Revise flagged items` / `Accept and proceed` / `Discuss further` |
 | **REJECT / NOT READY [blockers]** | Blocking issues. Do not proceed. | Surface blockers to the user. Do not write files or advance stage until resolved. |
 

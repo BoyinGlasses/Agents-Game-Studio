@@ -20,4 +20,8 @@ done, or at `ags-gate` Production → Polish
 > Return ADEQUATE (coverage meets standards), GAPS [specific missing tests], or
 > INADEQUATE [critical logic is untested — do not advance]."
 
-**Verdicts**: ADEQUATE / GAPS / INADEQUATE
+**Verdicts**: READY (alias: ADEQUATE) / CONCERNS (alias: GAPS) / NOT READY (alias: INADEQUATE) / NOT ASSESSED *(precedence: `NOT READY > CONCERNS > NOT ASSESSED > READY`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `QL-TEST-COVERAGE: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

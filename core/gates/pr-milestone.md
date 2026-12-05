@@ -21,4 +21,8 @@ or when a scope change is proposed that affects the milestone
 > [specific mitigations], or OFF TRACK [date must slip or scope must cut — provide
 > both options]."
 
-**Verdicts**: ON TRACK / AT RISK / OFF TRACK
+**Verdicts**: ON TRACK (alias: REALISTIC) / CONCERNS (alias: AT RISK) / OFF TRACK (alias: UNREALISTIC) / NOT ASSESSED *(precedence: `OFF TRACK > CONCERNS > NOT ASSESSED > ON TRACK`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `PR-MILESTONE: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

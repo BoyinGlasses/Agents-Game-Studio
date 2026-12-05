@@ -24,4 +24,8 @@ complete system set before GDD authoring begins
 > the decomposition misses critical design intent and must be revised before GDD
 > authoring begins]."
 
-**Verdicts**: APPROVE / CONCERNS / REJECT
+**Verdicts**: APPROVE / CONCERNS / REJECT / NOT ASSESSED *(precedence: `REJECT > CONCERNS > NOT ASSESSED > APPROVE`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `CD-SYSTEMS: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

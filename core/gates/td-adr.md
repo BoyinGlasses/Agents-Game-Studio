@@ -20,4 +20,8 @@ it is marked Accepted
 > it covers? Return APPROVE, CONCERNS [specific gaps], or REJECT [the decision is
 > underspecified or makes unsound technical assumptions]."
 
-**Verdicts**: APPROVE / CONCERNS / REJECT
+**Verdicts**: APPROVE / CONCERNS / REJECT / NOT ASSESSED *(precedence: `REJECT > CONCERNS > NOT ASSESSED > APPROVE`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `TD-ADR: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

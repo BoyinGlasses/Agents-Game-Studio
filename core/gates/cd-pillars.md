@@ -21,4 +21,8 @@ or any time pillars are revised)
 > specific feedback for each pillar and an overall verdict: APPROVE (strong), CONCERNS
 > [list] (needs sharpening), or REJECT (weak — pillars do not carry weight)."
 
-**Verdicts**: APPROVE / CONCERNS / REJECT
+**Verdicts**: APPROVE / CONCERNS / REJECT / NOT ASSESSED *(precedence: `REJECT > CONCERNS > NOT ASSESSED > APPROVE`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `CD-PILLARS: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

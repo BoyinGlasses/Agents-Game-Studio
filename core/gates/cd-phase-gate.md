@@ -18,4 +18,8 @@ Core role: `creative-director` | Model effort: `high` | Domain: Vision, pillars,
 > any design decisions across GDDs or architecture that compromise the intended
 > player experience? Return READY, CONCERNS [list], or NOT READY [blockers]."
 
-**Verdicts**: READY / CONCERNS / NOT READY
+**Verdicts**: READY / CONCERNS / NOT READY / NOT ASSESSED *(precedence: `NOT READY > CONCERNS > NOT ASSESSED > READY`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `CD-PHASE-GATE: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

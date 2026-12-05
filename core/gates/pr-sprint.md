@@ -21,4 +21,8 @@ mid-sprint scope change
 > achievable), CONCERNS [specific risks], or UNREALISTIC [sprint must be
 > descoped — identify which stories to defer]."
 
-**Verdicts**: REALISTIC / CONCERNS / UNREALISTIC
+**Verdicts**: REALISTIC / CONCERNS / UNREALISTIC / NOT ASSESSED *(precedence: `UNREALISTIC > CONCERNS > NOT ASSESSED > REALISTIC`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `PR-SPRINT: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

@@ -20,4 +20,8 @@ create-architecture Phase 7b), or when a new architectural pattern is proposed
 > that contradict standard [engine] idioms. Return FEASIBLE, CONCERNS [list], or
 > INFEASIBLE [blockers that make this architecture unimplementable as written]."
 
-**Verdicts**: FEASIBLE / CONCERNS / INFEASIBLE
+**Verdicts**: APPROVE (alias: FEASIBLE) / CONCERNS / REJECT (alias: INFEASIBLE) / NOT ASSESSED *(precedence: `REJECT > CONCERNS > NOT ASSESSED > APPROVE`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `LP-FEASIBILITY: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.

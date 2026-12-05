@@ -22,4 +22,8 @@ Core role: `technical-director` | Model effort: `high` | Domain: Architecture, e
 > revisit], or REJECT [the assessment must be re-analyzed before resolution
 > begins — say what was missed]."
 
-**Verdicts**: APPROVE / CONCERNS / REJECT
+**Verdicts**: APPROVE / CONCERNS / REJECT / NOT ASSESSED *(precedence: `REJECT > CONCERNS > NOT ASSESSED > APPROVE`)*
+
+**Special Handling**:
+- Strictly read-only gate evaluation: never mutate files under inspection; emit `TD-CHANGE-IMPACT: <VERDICT>` on line 1.
+- Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.
