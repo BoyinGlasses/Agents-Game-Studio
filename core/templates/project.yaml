@@ -1,23 +1,34 @@
-# Agents Game Studio (AGS v3) project configuration — single source of truth.
+# Agents Game Studio (AGS v4) project configuration — single source of truth.
 # Local personal overrides belong in `project.local.yaml` (gitignored).
 # Run `python .ags/cli.py preflight ags-start` or `ags-settings` to inspect resolved config.
 
-schema_version: 2
+schema_version: 3
 
 framework:
-  version: 3.0.0
-  last_upgraded: 2026-12-05
+  version: 4.0.0
+  last_upgraded: 2026-12-06
 
 genres: []
 # Composable genre cartridges (mounted into `.ags/genres/` on `ags sync`):
 # fighting | rts-4x-sim | rhythm | shooter | open-world-survival | roguelike-arpg |
 # racing-sports | puzzle-imsim | narrative-cozy | mobile-idle-gacha | coop-social-mmo | vr-spatial
 
-# Optional v3 studio topology & store certification targets:
+# Optional v4 creative studio lock & visual QA settings:
+# creative:
+#   dimension: "2d"  # 2d | 2.5d | 3d
+#   style_bible: "design/art/style-bible.yaml"
+#   # strict_visual_gate: true | false  # omitted = auto by rigor/stage/testing.strict
+#   allow_placeholders_in_stages: [concept, systems-design, technical-setup, pre-production]
+
+# Optional v3/v4 studio topology & store certification targets:
 # network:
 #   topology: offline  # offline | dedicated-server | listen-host-migration | lockstep | rollback | mmo-sharded
 # platform:
 #   cert_targets: []   # steam | steam_deck | itch | ps5_trc | xbox_xr | switch_lotcheck | ios_appstore | google_play | meta_quest_vrc | web_instant
+# testing:
+#   strict:
+#     asset: true
+#     audio: true
 
 # NOTE: This template ships with no `modes:` block, and the six knobs below
 # must never be pre-seeded here unless explicitly chosen by the developer.
