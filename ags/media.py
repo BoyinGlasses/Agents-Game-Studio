@@ -9,15 +9,14 @@ import math
 import os
 import re
 import shutil
-import struct
 import subprocess
 from pathlib import Path
 from typing import Any
 
 from ags._media_codecs import (
-    LSTAR_LUT, SRGB_TO_LIN, analyze_wav_metrics, compute_frame_stats, count_bright_halo_pixels,
-    decode_png_rgba, delta_e76, detect_sprite_grid, extract_gltf_summary, hex_to_lab, read_png_dimensions,
-    rgb_to_lab, strip_font_comments, turntable_quadrant_occupancy,
+    LSTAR_LUT, SRGB_TO_LIN, analyze_wav_metrics, check_pbr_data_map, check_turntable_png,
+    compute_frame_stats, count_bright_halo_pixels, decode_png_rgba, delta_e76, detect_sprite_grid,
+    extract_gltf_summary, fast_file_digest, hex_to_lab, read_png_dimensions, rgb_to_lab, strip_font_comments,
 )
 from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
@@ -31,8 +30,6 @@ MEDIA_HASH_EXTS: frozenset[str] = frozenset(
 _SKIP_DIRS: frozenset[str] = frozenset(
     {".git", ".ags", ".godot", "Library", "Temp", "Obj", "Binaries", "Intermediate", "DerivedDataCache", "Saved", "node_modules", "__pycache__", "target"}
 )
-_FAST_HASH_LIMIT = 4 * 1024 * 1024
-_WINDOW_CHUNK = 65536
 _PBR_DATA_MAP_RE = re.compile(r"(?:^|_)(?:normal|nrm|roughness|metallic|orm|ao|height|mask)(?:_|$)", re.I)
 _SPRITE_NAME_RE = re.compile(r"(?:^spr_|^sheet_|_(?:sheet|strip|anim)(?:_|$))", re.I)
 _VIEWPORT_NAME_RE = re.compile(r"(?:_screenshot|_capture|_viewport)", re.I)
@@ -72,22 +69,6 @@ def _sb_num(sb: dict[str, Any], path: str, default: float) -> float:
         return default
 
 
-def _fast_file_digest(fpath: Path) -> tuple[int, str]:
-    size = fpath.stat().st_size
-    h = hashlib.sha256()
-    if size <= _FAST_HASH_LIMIT:
-        h.update(fpath.read_bytes())
-        return size, h.hexdigest()
-    h.update(struct.pack("<Q", size))
-    with fpath.open("rb") as fh:
-        h.update(fh.read(_WINDOW_CHUNK))
-        fh.seek(max(0, (size // 2) - (_WINDOW_CHUNK // 2)))
-        h.update(fh.read(_WINDOW_CHUNK))
-        fh.seek(max(0, size - _WINDOW_CHUNK))
-        h.update(fh.read(_WINDOW_CHUNK))
-    return size, h.hexdigest()
-
-
 def is_media_hash_path(rel: str) -> bool:
     """Return True if repo-relative path contributes to two-speed `media_hash`."""
     low = rel.replace("\\", "/").lstrip("./").lower()
@@ -117,7 +98,7 @@ def compute_media_hash(root: Path | None = None) -> str:
                 rel = f"{rel_dir}/{fn}" if rel_dir else fn
                 if is_media_hash_path(rel):
                     try:
-                        sz, dig = _fast_file_digest(dp / fn)
+                        sz, dig = fast_file_digest(dp / fn)
                         entries.append(f"{rel}:{sz}:{dig}")
                     except OSError:
                         pass
@@ -506,30 +487,6 @@ def check_shader(target: str | Path, root: Path | None = None) -> dict[str, Any]
     return check_shader_text(rel, tpath.read_text(encoding="utf-8-sig", errors="replace"))
 
 
-def _check_pbr_data_map(fpath: Path, rel: str) -> dict[str, Any]:
-    issues: list[str] = []
-    dims = read_png_dimensions(fpath)
-    if dims is None:
-        issues.append(f"{rel}: invalid PNG header")
-    for suffix, pat, label in (
-        (".import", r"(?:^|\n)\s*[a-z0-9_/]*srgb\s*=\s*1\b", "Godot .import has srgb=1 on PBR data map"),
-        (".meta", r"\bsRGBTexture\s*:\s*1\b", "Unity .meta has sRGBTexture: 1 on PBR data map"),
-    ):
-        side = Path(str(fpath) + suffix)
-        if side.is_file() and re.search(pat, side.read_text(encoding="utf-8-sig", errors="replace"), re.I):
-            issues.append(f"{rel}: {label} (must be Linear/Non-Color)")
-    return {"kind": "pbr_map", "target": rel, "status": "FAIL" if issues else "PASS", "metrics": {"dims": list(dims) if dims else None}, "issues": issues}
-
-
-def _check_turntable_png(fpath: Path, rel: str) -> dict[str, Any]:
-    try:
-        occ = turntable_quadrant_occupancy(fpath)
-    except Exception as exc:
-        return {"kind": "turntable", "target": rel, "status": "FAIL", "metrics": {}, "issues": [f"PNG decode failed: {exc}"]}
-    issues = [f"{rel}: turntable quadrant {i} silhouette occupancy {pct:.1f}% < 5.0%" for i, pct in enumerate(occ) if pct < 5.0]
-    return {"kind": "turntable", "target": rel, "status": "FAIL" if issues else "PASS", "metrics": {"quadrant_occupancy_pct": [round(v, 2) for v in occ]}, "issues": issues}
-
-
 def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dict[str, Any]:
     """Run whole-project media QA and emit `.ags/state/media-receipt.json` (scope='project')."""
     proj_root = find_project_root(root)
@@ -550,9 +507,9 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
             if ext == ".png":
                 in_ev = low.startswith("production/qa/evidence/")
                 if _PBR_DATA_MAP_RE.search(stem_l):
-                    checks.append(_check_pbr_data_map(fp, rel))
+                    checks.append(check_pbr_data_map(fp, rel))
                 elif stem_l.endswith("_turntable"):
-                    res = _check_turntable_png(fp, rel)
+                    res = check_turntable_png(fp, rel)
                     checks.append(res)
                     if in_ev and res["status"] != "FAIL":
                         evidence_pngs.append(rel)

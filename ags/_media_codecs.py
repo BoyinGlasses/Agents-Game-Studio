@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import array
 import base64
+import hashlib
 import io
 import json
 import math
+import os
+import re
 import struct
 import sys
 import zlib
@@ -14,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
+_FAST_HASH_LIMIT = 4 * 1024 * 1024
+_WINDOW_CHUNK = 65536
 
 SRGB_TO_LIN: tuple[float, ...] = tuple(
     (c / 255.0) / 12.92 if (c / 255.0) <= 0.04045 else (((c / 255.0) + 0.055) / 1.055) ** 2.4
@@ -840,3 +845,46 @@ def detect_sprite_grid(
         if w > 2 * g and h > 2 * g and (w - 2 * g) % cw == 0 and (h - 2 * g) % ch == 0 and _has_transparent_border(w, h, rgba, g):
             return (w - 2 * g) // cw, (h - 2 * g) // ch, g, g, cw, ch
     return None
+
+
+def fast_file_digest(fpath: Path) -> tuple[int, str]:
+    """Compute full SHA-256 for <=4MB files or windowed (head+mid+tail) SHA-256 for larger binaries."""
+    size = fpath.stat().st_size
+    h = hashlib.sha256()
+    if size <= _FAST_HASH_LIMIT:
+        h.update(fpath.read_bytes())
+        return size, h.hexdigest()
+    h.update(struct.pack("<Q", size))
+    with fpath.open("rb") as fh:
+        h.update(fh.read(_WINDOW_CHUNK))
+        fh.seek(max(0, (size // 2) - (_WINDOW_CHUNK // 2)))
+        h.update(fh.read(_WINDOW_CHUNK))
+        fh.seek(max(0, size - _WINDOW_CHUNK))
+        h.update(fh.read(_WINDOW_CHUNK))
+    return size, h.hexdigest()
+
+
+def check_pbr_data_map(fpath: Path, rel: str) -> dict[str, Any]:
+    """Verify PBR data-map PNG header and Linear/Non-Color companion .import/.meta flags."""
+    issues: list[str] = []
+    dims = read_png_dimensions(fpath)
+    if dims is None:
+        issues.append(f"{rel}: invalid PNG header")
+    for suffix, pat, label in (
+        (".import", r"(?:^|\n)\s*[a-z0-9_/]*srgb\s*=\s*1\b", "Godot .import has srgb=1 on PBR data map"),
+        (".meta", r"\bsRGBTexture\s*:\s*1\b", "Unity .meta has sRGBTexture: 1 on PBR data map"),
+    ):
+        side = Path(str(fpath) + suffix)
+        if side.is_file() and re.search(pat, side.read_text(encoding="utf-8-sig", errors="replace"), re.I):
+            issues.append(f"{rel}: {label} (must be Linear/Non-Color)")
+    return {"kind": "pbr_map", "target": rel, "status": "FAIL" if issues else "PASS", "metrics": {"dims": list(dims) if dims else None}, "issues": issues}
+
+
+def check_turntable_png(fpath: Path, rel: str) -> dict[str, Any]:
+    """Verify 4-quadrant silhouette occupancy (>=5% per view) on `*_turntable.png`."""
+    try:
+        occ = turntable_quadrant_occupancy(fpath)
+    except Exception as exc:
+        return {"kind": "turntable", "target": rel, "status": "FAIL", "metrics": {}, "issues": [f"PNG decode failed: {exc}"]}
+    issues = [f"{rel}: turntable quadrant {i} silhouette occupancy {pct:.1f}% < 5.0%" for i, pct in enumerate(occ) if pct < 5.0]
+    return {"kind": "turntable", "target": rel, "status": "FAIL" if issues else "PASS", "metrics": {"quadrant_occupancy_pct": [round(v, 2) for v in occ]}, "issues": issues}
