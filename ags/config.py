@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -64,7 +66,10 @@ LOCALLY_OVERRIDABLE: frozenset[str] = frozenset(
         "testing.strict.integration",
         "testing.strict.visual",
         "testing.strict.ui",
+        "testing.strict.asset",
+        "testing.strict.audio",
         "testing.strict.config",
+        "creative.strict_visual_gate",
         "performance.enforce",
         "features.session_state",
         "features.token_budget_warn_at",
@@ -256,7 +261,11 @@ ENUMS: dict[str, tuple[str, ...]] = {
     "testing.strict.integration": ("true", "false"),
     "testing.strict.visual": ("true", "false"),
     "testing.strict.ui": ("true", "false"),
+    "testing.strict.asset": ("true", "false"),
+    "testing.strict.audio": ("true", "false"),
     "testing.strict.config": ("true", "false"),
+    "creative.dimension": ("2d", "2.5d", "3d"),
+    "creative.strict_visual_gate": ("true", "false"),
     "features.session_state": ("on", "off"),
     "platform.online": ("true", "false"),
     "workflow_overrides.edge_cases": ("true", "false"),
@@ -271,6 +280,30 @@ _BLOCK_SCALAR_RE = re.compile(r"^[|>](?:[+-]?[1-9]?|[1-9][+-])?$")
 RESERVED_KEYS: tuple[str, ...] = (
     "accessibility.target",
     "features.token_budget_warn_at",
+)
+
+DEFAULT_ALLOW_PLACEHOLDER_STAGES: tuple[str, ...] = (
+    "concept",
+    "systems-design",
+    "technical-setup",
+    "pre-production",
+)
+
+DEFAULT_BANNED_DEFAULT_FONTS: tuple[str, ...] = (
+    "Arial",
+    "Roboto",
+    "Inter",
+    "Helvetica",
+    "Segoe UI",
+    "Times New Roman",
+    "Comic Sans MS",
+    "Liberation Sans",
+    "Space Grotesk",
+    "Plus Jakarta Sans",
+    "DM Sans",
+    "Poppins",
+    "Montserrat",
+    "FiraSans",
 )
 
 
@@ -1261,16 +1294,16 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
     values["genres"] = genres
     sources["genres"] = "project.yaml" if genres else "default"
 
-    # schema_version
+    # schema_version (1, 2, or 3)
     sv_raw = get_yaml_key(base_diag.data, "schema_version") if base_diag.data else None
-    schema_version = int(sv_raw) if sv_raw in ("1", "2") else 1
+    schema_version = int(sv_raw) if sv_raw in ("1", "2", "3") else 1
 
     # testing.strict.* (intentionally no central default)
     testing_strict: dict[str, str | None] = {}
     bare_strict = get_yaml_key(base_diag.data, "testing.strict") if base_diag.data else None
     if bare_strict not in ("true", "false"):
         bare_strict = None
-    for kind in ("logic", "integration", "visual", "ui", "config"):
+    for kind in ("logic", "integration", "visual", "ui", "asset", "audio", "config"):
         path = f"testing.strict.{kind}"
         lv = get_yaml_key(local_diag.data, path) if local_diag.data else None
         if lv is not None and validate_enum_value(path, lv) is None:
@@ -1281,6 +1314,60 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
             testing_strict[kind] = bv
             continue
         testing_strict[kind] = bare_strict
+
+    # creative.* settings & tri-state strict_visual_gate
+    dim_raw = get_yaml_key(base_diag.data, "creative.dimension") if base_diag.data else None
+    creative_dim = (
+        dim_raw.strip().lower()
+        if isinstance(dim_raw, str) and validate_enum_value("creative.dimension", dim_raw.strip().lower()) is None
+        else None
+    )
+    style_bible_rel = (
+        (get_yaml_key(base_diag.data, "creative.style_bible") if base_diag.data else None)
+        or "design/art/style-bible.yaml"
+    )
+    raw_allow_stages = get_yaml_array(base_diag.data, "creative.allow_placeholders_in_stages") if base_diag.data else None
+    allow_stages = (
+        [s.strip().lower().replace("_", "-").replace(" ", "-") for s in raw_allow_stages if s.strip()]
+        if raw_allow_stages is not None
+        else list(DEFAULT_ALLOW_PLACEHOLDER_STAGES)
+    )
+    raw_banned_fonts = get_yaml_array(base_diag.data, "creative.banned_default_fonts") if base_diag.data else None
+    banned_fonts = raw_banned_fonts if raw_banned_fonts is not None else list(DEFAULT_BANNED_DEFAULT_FONTS)
+
+    svg_raw: str | None = None
+    svg_src = "auto"
+    svg_local = get_yaml_key(local_diag.data, "creative.strict_visual_gate") if local_diag.data else None
+    if svg_local is not None and validate_enum_value("creative.strict_visual_gate", svg_local) is None:
+        svg_raw = svg_local
+        svg_src = "project.local.yaml"
+    else:
+        svg_base = get_yaml_key(base_diag.data, "creative.strict_visual_gate") if base_diag.data else None
+        if svg_base is not None and validate_enum_value("creative.strict_visual_gate", svg_base) is None:
+            svg_raw = svg_base
+            svg_src = "project.yaml"
+
+    if svg_raw == "false":
+        strict_visual_gate_effective = False
+    elif svg_raw == "true":
+        strict_visual_gate_effective = True
+    else:
+        norm_stage = str(values.get("project.stage") or "").strip().lower().replace("_", "-").replace(" ", "-")
+        creative_strict_any = any(testing_strict.get(k) == "true" for k in ("visual", "ui", "asset", "audio"))
+        strict_visual_gate_effective = (
+            values.get("rigor") in ("standard", "full")
+            and norm_stage in ("production", "polish", "release")
+        ) or creative_strict_any
+
+    creative_info: dict[str, Any] = {
+        "dimension": creative_dim,
+        "style_bible": style_bible_rel,
+        "strict_visual_gate": svg_raw,
+        "strict_visual_gate_source": svg_src,
+        "strict_visual_gate_effective": strict_visual_gate_effective,
+        "allow_placeholders_in_stages": allow_stages,
+        "banned_default_fonts": banned_fonts,
+    }
 
     # system_overrides
     raw_so = get_nested(base_diag.data, "workflow_overrides.system_overrides")
@@ -1341,6 +1428,7 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
         "effective_workflow": eff_workflow,
         "effective_workflow_source": eff_workflow_src,
         "testing_strict": testing_strict,
+        "creative": creative_info,
         "system_overrides": system_overrides,
         "engine": engine_info,
         "notes": notes,
@@ -1398,11 +1486,42 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
         except (OSError, ValueError):
             sim_info = {"exists": True, "verdict": "INVALID"}
 
+    media_receipt_path = resolved_root / ".ags" / "state" / "media-receipt.json"
+    media_receipt_status = "NONE"
+    if media_receipt_path.is_file():
+        try:
+            mdata = json.loads(media_receipt_path.read_text(encoding="utf-8"))
+            media_receipt_status = str(mdata.get("verdict") or "UNKNOWN")
+        except (OSError, ValueError):
+            media_receipt_status = "INVALID"
+
+    try:
+        from ags.media_workshop import detect_workshop_tools as _detect_wt
+
+        workshop_tools = _detect_wt()["available"]
+    except Exception:
+        workshop_tools = {
+            "pillow": importlib.util.find_spec("PIL") is not None,
+            "imagemagick": bool(shutil.which("magick") or (os.name != "nt" and shutil.which("convert"))),
+            "ffmpeg": bool(shutil.which("ffmpeg")),
+            "blender": bool(shutil.which("blender")),
+        }
+
+    creative_cfg = dict(cfg.get("creative") or {})
+    style_bible_path = resolved_root / str(creative_cfg.get("style_bible") or "design/art/style-bible.yaml")
+    creative_summary = {
+        **creative_cfg,
+        "style_bible_exists": style_bible_path.is_file(),
+        "media_receipt_status": media_receipt_status,
+        "workshop_tools": workshop_tools,
+    }
+
     return {
         "skill": skill,
         "target": target,
         "system": system,
         **cfg,
+        "creative": creative_summary,
         "genre_choices": list(GENRE_CHOICES),
         "cert_target_choices": list(CERT_TARGET_CHOICES),
         "reserved_keys": list(RESERVED_KEYS),
