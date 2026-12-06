@@ -3,7 +3,7 @@
 Multi-harness workspace rules for Codex, Antigravity, OpenCode, Claude Code, and universal Markdown agents.
 
 ## Session, Config & Verification
-- Read `project.yaml` (`schema_version: 2`, overridden by `project.local.yaml`) and `production/session-state/active.md` at session start and after compaction or context resets; `active.md` is the cross-harness durable checkpoint.
+- Read `project.yaml` (`schema_version: 3`, backward-compatible with `v1`/`v2`, overridden by `project.local.yaml`) and `production/session-state/active.md` at session start and after compaction or context resets; `active.md` is the cross-harness durable checkpoint.
 - Before executing any workflow skill in `.agents/skills/ags-*/SKILL.md`, run `python .ags/cli.py preflight <skill>`. If `genres:` are configured in `project.yaml`, load matching `.ags/genres/*.md` cartridges for relevant systems.
 - Before citing engine APIs, read `docs/engine-reference/<pack>/VERSION.md`; resolve code root strictly from `project.yaml` (`src/`, `Assets/`, `Source/`, `scripts/`, or `Content/`).
 - Roles live in `.ags/roles/*.md`; director gates live in `.ags/gates/*.md` (`.ags/gates/INDEX.md`). Never claim a role, engine binary, or test ran when it did not — report `NOT VERIFIED`, `STATIC_ONLY`, or `NOT ASSESSED`.
@@ -11,7 +11,7 @@ Multi-harness workspace rules for Codex, Antigravity, OpenCode, Claude Code, and
 ## Story Checkpoint Harness
 1. **Checkpoint 1 (Pre-Implementation)**: Present goal, scope, acceptance criteria, story type, and verification method; wait for approval before coding. Under `rigor: full`, production code requires an `In Progress` story (or `.ags/state/hotfix.lock`).
 2. **In-Scope Execution**: Routine code, test, and evidence edits proceed without per-file permission. Stop and surface `STATUS: BLOCKED_ON_DECISION` only when scope, criteria, governing ADRs, or engine choice change.
-3. **Checkpoint 2 (Acceptance)**: Run `python .ags/cli.py verify` (writes `.ags/state/receipt.json` with `verification_tier: FULL` or `STATIC_ONLY`), present evidence matching story type (playable run for Player-facing/Mixed; build/tests for Technical), and wait for game-maker acceptance before marking `Status: Complete`.
+3. **Checkpoint 2 (Acceptance)**: Run `python .ags/cli.py verify` (writes `.ags/state/receipt.json` with `verification_tier: FULL` or `STATIC_ONLY`) and `python .ags/cli.py media check all` (writes `.ags/state/media-receipt.json` for `Visual/Feel`, `UI`, `Asset`, `Audio`, or `Player-facing` stories), present evidence matching story type (with `visual-critic` sign-off where required), and wait for game-maker acceptance before marking `Status: Complete`.
 
 ## Intent -> Skill -> Primary/Review Roles Routing Table
 
@@ -23,8 +23,10 @@ Multi-harness workspace rules for Codex, Antigravity, OpenCode, Claude Code, and
 | Audit or reverse-doc an existing codebase | `ags-adopt` | `scout`, `technical-director` | `game-designer` |
 | Brainstorm pillars, prototype, vertical slice | `ags-ideate` | `creative-director`, `prototyper` | `art-ux-director` |
 | Map systems, author GDDs or quick specs | `ags-gdd` | `game-designer` | `creative-director`, `technical-director` |
-| Author/audit Art Bible, asset specs, UX, a11y | `ags-art-ux` | `art-ux-director`, `tech-artist` | `creative-director` |
-| Author Sound Bible, adaptive music, spatial SFX, VO | `ags-audio` | `tech-artist`, `creative-director` | `qa-lead` |
+| Author/audit Art Bible, style lock, asset specs, UX, a11y | `ags-art-ux` | `art-ux-director`, `tech-artist` | `visual-critic`, `creative-director` |
+| Author Sound Bible, synth/master SFX, adaptive music, DSP | `ags-audio` | `tech-artist`, `creative-director` | `qa-lead` |
+| Author lighting/color scripts, NaN-safe shaders, VFX, juice | `ags-vfx` | `tech-artist`, `gameplay-coder` | `visual-critic` |
+| Design cameras, cutscenes, level metrics, FTUE, voice craft | `ags-world` | `game-designer`, `art-ux-director` | `creative-director`, `visual-critic` |
 | Run Monte Carlo economy, TTK, odds, curve, graph sims | `ags-simulate` | `game-designer`, `test-engineer` | `technical-director` |
 | Review GDDs, consistency, balance, change impact | `ags-design-review` | `game-designer`, `creative-director` | `technical-director` |
 | Create architecture, ADRs, control manifest | `ags-architect` | `technical-director` | `code-reviewer` |
@@ -36,7 +38,7 @@ Multi-harness workspace rules for Codex, Antigravity, OpenCode, Claude Code, and
 | Report or triage bugs with severity and owner | `ags-bugs` | `qa-lead`, `test-engineer` | `gameplay-coder` |
 | Profile performance or run security audit | `ags-diagnose` | `test-engineer`, `code-reviewer` | `technical-director` |
 | Run multi-discipline feature/domain team workflow | `ags-team` | `producer`, `gameplay-coder` | `qa-lead` |
-| Evaluate phase-transition readiness gates | `ags-gate` | `producer`, `creative-director` | `technical-director`, `art-ux-director` |
+| Evaluate phase-transition readiness gates | `ags-gate` | `producer`, `creative-director` | `technical-director`, `visual-critic` |
 | Extract strings, validate i18n, prep locales | `ags-localize` | `producer`, `gameplay-coder` | `qa-lead` |
 | Store pages, cert TRCs/XRs, ratings, monetization, ops | `ags-gtm` | `producer`, `creative-director` | `qa-lead` |
 | Release/launch checklists, notes, day-one, hotfix | `ags-release` | `producer`, `qa-lead` | `code-reviewer` |
@@ -54,13 +56,15 @@ Load the matching rule before reading/writing files in these scopes:
 - `.ags/rules/engine-code.md` -> `src/core/**`, `Assets/Scripts/Core/**`, `Source/*/Core/**`
 - `.ags/rules/gameplay-code.md` -> `src/gameplay/**`, `Assets/Scripts/Gameplay/**`, `Source/*/Gameplay/**`, `**/Features/**`
 - `.ags/rules/input-controls.md` -> `src/input/**`, `Assets/Scripts/Input/**`, `Source/*/Input/**`
+- `.ags/rules/lighting-postprocess.md` -> `**/lighting/**`, `**/environments/**`, `**/*postprocess*`, `**/*.tres`, `**/*.mat`
 - `.ags/rules/narrative.md` -> `design/narrative/**`
 - `.ags/rules/network-code.md` -> `src/networking/**`, `Assets/Scripts/Networking/**`, `Source/*/Networking/**`
 - `.ags/rules/prototype-code.md` -> `prototypes/**`
 - `.ags/rules/save-persistence.md` -> `src/save/**`, `Assets/Scripts/Save/**`, `Source/*/Save/**`
 - `.ags/rules/scenes-levels-l10n.md` -> `**/*.tscn`, `**/*.unity`, `**/*.prefab`, `localization/**`
-- `.ags/rules/shader-code.md` -> `assets/shaders/**`, `Assets/Shaders/**`, `Shaders/**`
+- `.ags/rules/shader-code.md` -> `assets/shaders/**`, `Assets/Shaders/**`, `Shaders/**`, `**/*.wgsl`, `**/*.glsl`
 - `.ags/rules/skill-authoring.md` -> `.agents/skills/**`, `.ags/roles/**`, `.ags/gates/**`
 - `.ags/rules/test-standards.md` -> `tests/**`, `Assets/Tests/**`, `Source/*/Tests/**`
 - `.ags/rules/ui-code.md` -> `src/ui/**`, `Assets/Scripts/UI/**`, `Source/*/UI/**`
+- `.ags/rules/ui-typography-motion.md` -> `src/ui/**`, `assets/fonts/**`, `assets/ui/**`, `**/*.css`, `**/*.uss`, `**/*.uxml`, `**/*.theme`
 - `.ags/rules/vfx-particles.md` -> `assets/vfx/**`, `Assets/VFX/**`, `Content/VFX/**`
