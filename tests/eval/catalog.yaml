@@ -398,10 +398,10 @@ skills:
     category: authoring
     last_static: "2026-12-06"
     last_static_result: "COMPLIANT"
-    last_spec: "2026-12-06"
-    last_spec_result: "PASS"
-    last_category: "2026-12-06"
-    last_category_result: "PASS"
+    last_spec: null
+    last_spec_result: null
+    last_category: null
+    last_category_result: null
 
   - name: ags-world
     skill_path: core/skills/ags-world/SKILL.md
@@ -410,10 +410,10 @@ skills:
     category: authoring
     last_static: "2026-12-06"
     last_static_result: "COMPLIANT"
-    last_spec: "2026-12-06"
-    last_spec_result: "PASS"
-    last_category: "2026-12-06"
-    last_category_result: "PASS"
+    last_spec: null
+    last_spec_result: null
+    last_category: null
+    last_category_result: null
 
 agents:
   # Core Read-Only Roles (6)
