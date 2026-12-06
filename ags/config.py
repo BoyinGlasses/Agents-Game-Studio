@@ -297,6 +297,7 @@ DEFAULT_BANNED_DEFAULT_FONTS: tuple[str, ...] = (
     "Segoe UI",
     "Times New Roman",
     "Comic Sans MS",
+    "Comic Sans",
     "Liberation Sans",
     "Space Grotesk",
     "Plus Jakarta Sans",
@@ -304,6 +305,7 @@ DEFAULT_BANNED_DEFAULT_FONTS: tuple[str, ...] = (
     "Poppins",
     "Montserrat",
     "FiraSans",
+    "LegacyRuntime.ttf",
 )
 
 
