@@ -1,7 +1,35 @@
 # Changelog
 
 All notable changes to **Agents Game Studio (AGS)** are documented here.
-See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x or AGS v2.0 projects, and [docs/PARITY-LEDGER.md](docs/PARITY-LEDGER.md) for full 1-to-1 capability traceability.
+See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS v2.0, or AGS v3.0 projects, and [docs/PARITY-LEDGER.md](docs/PARITY-LEDGER.md) for full 1-to-1 capability traceability.
+
+---
+
+## [4.0.0] — 2026-12-06
+
+**Agents Game Studio v4.0 ("Creativity Update")**: End-to-end creative game studio OS across all 5 layers (Skills + Tools + Hooks + MCP + Personas) for both 2D and 3D games — eliminating greybox placeholders, asset style drift, SaaS-slop UI, `NaN` shaders, hitstop deadlocks, and author self-grading while maintaining zero runtime PyPI dependencies (`dependencies = []`).
+
+### Added
+
+- **2 New Canonical Creative Skills (`24 -> 26`) & 3 New Contracts (`10 -> 13`)**:
+  - `ags-vfx` (`SKILL.md`, `CONTRACT.md`, `lighting-and-color-script.md`, `shader-recipes.md`, `juice-timing-matrix.md`): 2D sRGB vs 3D HDR lighting & biome color scripts, 11 branchless `NaN`-safe multi-engine shader blueprints, particle/overdraw budgets, kinesthetic 3Cs (coyote, buffer, asymmetric jump gravity, corner nudge), Local Entity Hitstop law, and 6-channel synchronized Juice Matrix.
+  - `ags-world` (`SKILL.md`, `CONTRACT.md`, `camera-and-cutscenes.md`, `level-metrics-and-ftue.md`, `narrative-voice-craft.md`): anti-whip look-ahead & ground-latch Y cameras, zero-softlock Cutscene Sandbox Contract, `hero = 1u` Spatial Metric Kit, 3-tier landmarks, Kishotenketsu 6-beat pacing, zero-modal FTUE, character voice matrices, and Anti-AI-Cliché Lexicon.
+  - Added `core/skills/ags-art-ux/CONTRACT.md`, upgraded `ags-art-ux` (`style-lock`, `asset-produce`, `asset-2d-pipeline.md`, `asset-3d-pipeline.md`, `ui-craft-and-typography.md`), and upgraded `ags-audio` (`produce-sfx`, `sfx-synthesis-and-mastering.md`).
+- **Pure-Stdlib Media QA (`ags/media.py <= 650L`) & Hybrid Workshop (`ags/media_workshop.py <= 450L`)**:
+  - `ags media check <sprite|value|gltf|audio|font|shader|all>`: 3-band sprite color/scale/pivot/mixel/CIE Lab $\Delta E_{76}$ drift, 3x3 Rule-of-Thirds grayscale squint & `#4D4D4D`/`#314D79` clear-color void check, column-major `.glb`/`.gltf` world-AABB & 4K texture cap inspection, Linear PBR data-map verification, C-speed `array` PCM + `32`-bit `IEEE_FLOAT` WAV & `.ogg` analyzer, property-scoped font scanner, and `NaN`-safe shader validator emitting `.ags/state/media-receipt.json` (`< 25ms` two-speed `media_hash`).
+  - `ags media synth-sfx` (14 zero-dep procedural SFX presets with 4-segment studio naming), `svg-icon`, `contact-sheet`, plus auto-detected optional local post-processing (`clean-sprite`, split-duration `master-audio`, Blender 3.6/4.x UV-preserving `clean-3d`) returning honest `TOOL_MISSING` when absent.
+- **Independent Read-Only Visual Critique & Creative Governance**:
+  - Added strictly `read-only` core persona `visual-critic` (`12 -> 13` core roles: `6 RO / 7 WW`), 2 domain lenses (`lighting-artist`, `asset-pipeline-artist`, `36 -> 38` lenses with bidirectional sync), 3 director gates (`VC-VISUAL-QA`, `LF-LOOKDEV-JUICE`, `LD-LEVEL-FLOW`, `35 -> 38` gates), 2 hybrid rules (`lighting-postprocess.md`, `ui-typography-motion.md`, `20 -> 22` rules), and 4 templates (`style-bible-template.md` using `style_bible_version: 1`, `lookdev-shader-spec.md`, `juice-matrix.md`, `cutscene-shotlist.md`, `42 -> 46` templates, 0 orphans).
+- **Schema v3, Creativity Check, 2 New MCP Tools (`6 -> 8`) & Compressed Bundle**:
+  - `schema_version: 3` (`creative.dimension`, `creative.style_bible`, tri-state `creative.strict_visual_gate`, `testing.strict.{asset,audio}`) with CLI-only `ags check migrate-v3` and `ags check creativity`.
+  - Added `ags_media_check` (single-target `write_receipt=False` anti-spoof lock) and `ags_media_process` to `ags mcp`, plus `"creative_workshop"` reporting in `ags doctor`.
+  - Compressed standalone `.ags/cli.py` bundler via `zlib + base85` (`< 240 KB`).
+
+### Changed & Fixed
+
+- **Zero Self-Grading Gate Reassignment**: Moved `AD-VISUAL`, `UX-FLOW`, and `AD-PHASE-GATE` (including `ags-gate` 4-director panel and `core/gates/INDEX.md` Parallel Gate Protocol) from `workspace-write` `art-ux-director` to strictly `read-only` `visual-critic`.
+- **4-Branch Story Taxonomy & Anti-Forgery Hooks (`ags/hooks.py`)**: Added `Asset | Audio` story types across `story.md`, `test-evidence.md`, `test-plan.md`, `ags-plan`, `ags-qa`, `ags-dev`, `ags-verify`, `ags-arch-review`, `ags-team`, and `ql-story-ready.md`; hardened `hook_pre_edit` and `hook_pre_command` to block direct/shell/MCP tampering on `.ags/state/*receipt.json`; expanded `_VALIDATED_EDIT_EXTS` and MCP hook matchers; enforced backticked Markdown `Status` parsing and non-waivable `media-receipt.json` `FAIL` verdicts.
+- **Repo Hygiene & Naming Fixes**: Fixed stale `[category]_[name]_[variant]_[size]` naming in `tech-artist.md` and `asset-audit.md`, added Unreal `Content/` official PascalCase naming + `.uasset`/`.umap` support in `ags check assets`, protected `.ttf`/`.otf`/`.woff2`/`.hdr`/`.exr`/`.ktx2` in `.gitattributes`, and fixed all 6 broken `.ags/templates/guidance/*` links in UX/HUD/pattern templates.
 
 ---
 
