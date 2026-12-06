@@ -343,7 +343,7 @@ def build_clean_3d_bpy_script(
         "            mod.ratio = max(0.05, MAX_TRIS / float(tris)); mod.delimit = {'UV', 'MATERIAL', 'SEAM'}\n"
         "            bpy.ops.object.modifier_apply(modifier=mod.name)\n"
         "        if not obj.data.uv_layers and not has_base_tex:\n"
-        "            bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.uv.smart_project(angle_limit=1.15); bpy.ops.object.mode_set(mode='OBJECT')\n"
+        "            bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.smart_project(angle_limit=1.15); bpy.ops.object.mode_set(mode='OBJECT')\n"
         "        if len(obj.data.uv_layers) < 2: obj.data.uv_layers.new(name='TEXCOORD_1')\n"
         "    if bpy.app.version >= (4, 1, 0): bpy.ops.object.shade_smooth_by_angle(angle=0.523599)\n"
         "    else: obj.data.use_auto_smooth = True; obj.data.auto_smooth_angle = 0.523599\n"
@@ -360,10 +360,10 @@ def build_clean_3d_bpy_script(
         "_export_glb(OUT_PATH)\n"
         "sc = bpy.context.scene; cam_d = bpy.data.cameras.new('AGS_Cam'); cam_d.type = 'ORTHO'\n"
         "cam = bpy.data.objects.new('AGS_Cam', cam_d); sc.collection.objects.link(cam); sc.camera = cam\n"
-        "sun = bpy.data.objects.new('AGS_Sun', bpy.data.lights.new('AGS_Sun', type='SUN')); sun.data.energy = 3.0; sc.collection.objects.link(sun)\n"
+        "sun = bpy.data.objects.new('AGS_Sun', bpy.data.lights.new('AGS_Sun', type='SUN')); sun.data.energy = 3.0; sun.rotation_euler = (0.7, 0.2, 0.6); sc.collection.objects.link(sun)\n"
         "pts = [o.matrix_world @ mathutils.Vector(c) for o in meshes for c in o.bound_box] or [mathutils.Vector((0, 0, 0)), mathutils.Vector((1, 1, 1))]\n"
         "ctr = sum(pts, mathutils.Vector()) / len(pts); span = max(0.5, max((p - ctr).length for p in pts) * 2.4); cam_d.ortho_scale = span\n"
-        "sc.render.image_settings.file_format = 'PNG'; sc.render.resolution_x = sc.render.resolution_y = 256\n"
+        "sc.world = sc.world or bpy.data.worlds.new('AGS_W'); sc.world.color = (0.12, 0.13, 0.16); sc.render.image_settings.file_format = 'PNG'; sc.render.resolution_x = sc.render.resolution_y = 256\n"
         "try:\n    sc.render.engine = 'CYCLES'\n    if hasattr(sc, 'cycles'): sc.cycles.device = 'CPU'; sc.cycles.samples = 16\nexcept Exception: pass\n"
         "tiles = []\n"
         "views = [(math.radians(a), math.radians(15)) for a in (0, 90, 180, 270)] + [(0.0, math.radians(89))]\n"
@@ -421,17 +421,17 @@ def clean_3d(
     tt_path.parent.mkdir(parents=True, exist_ok=True)
     sb, _ = load_style_bible(proj_root)
     a3 = sb.get("assets_3d") if isinstance(sb.get("assets_3d"), dict) else {}
-    max_tris = int(a3.get(f"{category}_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}.get(category, 3000)))
+    max_tris = int(a3.get("env_chunk_max_tris" if category == "env" else f"{category}_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}.get(category, 3000)))
     script = build_clean_3d_bpy_script(backup, dst, tt_path, max_tris=max_tris, pivot_rule=str(a3.get("pivot_rule", "bottom_center")), make_lods=make_lods)
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tf:
         tf.write(script)
         script_path = Path(tf.name)
     try:
-        proc = subprocess.run([str(tools["paths"]["blender"]), "--background", "--python", str(script_path)], capture_output=True, text=True, timeout=180, check=False)
+        proc = subprocess.run([str(tools["paths"]["blender"]), "--background", "--python-exit-code", "1", "--python", str(script_path)], capture_output=True, text=True, timeout=180, check=False)
     finally:
         script_path.unlink(missing_ok=True)
-    if proc.returncode != 0:
-        return {"status": "FAIL", "operation": "clean-3d", "error": (proc.stderr or proc.stdout).strip()}
+    if proc.returncode != 0 or not dst.is_file():
+        return {"status": "FAIL", "operation": "clean-3d", "error": (proc.stderr or proc.stdout or f"Expected output not created: {dst}").strip()}
     return {"status": "PASS", "operation": "clean-3d", "backup": str(backup).replace("\\", "/"), "path": str(dst).replace("\\", "/"), "turntable": str(tt_path).replace("\\", "/")}
 
 
