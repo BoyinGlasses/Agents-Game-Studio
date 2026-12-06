@@ -148,7 +148,7 @@ Deterministically inspect 2D/3D/audio/font/shader craft with zero PyPI dependenc
 python .ags/cli.py media tools
 python .ags/cli.py media check all
 python .ags/cli.py media synth-sfx ui_hover --out assets/audio/sfx_ui_hover_01.wav --variations 4
-python .ags/cli.py media process contact-sheet --inputs assets/art/spr_hero_walk_01.png --out production/qa/evidence/hero_contact.png
+python .ags/cli.py media process contact-sheet --input assets/art/spr_hero_walk_01.png --out production/qa/evidence/hero_contact.png
 ```
 
 ### Deterministic simulation lab (`ags simulate`)
