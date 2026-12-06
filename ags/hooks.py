@@ -1421,7 +1421,8 @@ def _find_matching_evidence_pngs(
         dims = read_png_dimensions(fpath)
         if dims is None:
             continue
-        min_w, min_h = (320, 180) if require_viewport else (128, 128)
+        is_contact_or_turntable = low_p.endswith("_contact.png") or low_p.endswith("_turntable.png")
+        min_w, min_h = (320, 180) if require_viewport else ((32, 32) if is_contact_or_turntable else (128, 128))
         if dims[0] >= min_w and dims[1] >= min_h:
             valid.append(rel_p)
     return valid
