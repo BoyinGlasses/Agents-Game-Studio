@@ -13,14 +13,17 @@ Orchestrates narrative, lore, visual direction, spatial layout, encounter system
   - Regional/faction world-building docs
 - **Active-set (`team.size`)**:
   - **`individual`** (default): `game-designer` (`level-designer` lens) + `gameplay-coder`. Other roles routed through these two.
-  - **`small`**: + `systems-designer` + `art-director` (via `art-ux-director`).
-  - **`studio`**: + `narrative-director` + `world-builder` + `accessibility-specialist`.
+  - **`small`**: + `systems-designer` + `art-director` (via `art-ux-director`) + `lighting-artist`.
+  - **`studio`**: + `narrative-director` + `world-builder` + `accessibility-specialist` + `asset-pipeline-artist` + `visual-critic`.
 - **Role map**:
   - `narrative-director` lens -> `game-designer` (`.ags/roles/narrative-director.md`)
   - `world-builder` lens -> `game-designer` (`.ags/roles/world-builder.md`)
   - `level-designer` lens -> `game-designer` (`.ags/roles/level-designer.md`)
   - `systems-designer` lens -> `game-designer` (`.ags/roles/systems-designer.md`)
   - `art-director` lens -> `art-ux-director` (`.ags/roles/art-director.md`)
+  - `lighting-artist` lens -> `art-ux-director` / `tech-artist` (`.ags/roles/lighting-artist.md`)
+  - `asset-pipeline-artist` lens -> `art-ux-director` / `tech-artist` (`.ags/roles/asset-pipeline-artist.md`)
+  - `visual-critic` -> `.ags/roles/visual-critic.md` (read-only `VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`)
   - `accessibility-specialist` lens -> `art-ux-director` (`.ags/roles/accessibility-specialist.md`)
   - `test-engineer` -> `.ags/roles/test-engineer.md`
 
@@ -96,4 +99,4 @@ Delegate to `test-engineer` to write critical-path test cases, boundary/edge cas
 - **CONCERNS**: Completed with logged `UNRESOLVED` adjacent areas or user-accepted accessibility gaps.
 - **NOT ASSESSED**: Accessibility or art-bible alignment could not be checked due to missing baseline specs.
 - **BLOCKED**: Unresolved prerequisite or user-halted `BLOCKING` accessibility/lore issue.
-- **Next Skills**: `ags-design-review` on `design/levels/[level-name].md`, `ags-dev` to implement level stories, `ags-qa qa-plan` for level QA planning.
+- **Next Skills**: `ags-world` (`LD-LEVEL-FLOW` spatial metric & FTUE check), `ags-vfx` (biome lighting & color script), `ags-design-review` on `design/levels/[level-name].md`, `ags-dev` to implement level stories, `ags-qa qa-plan` for level QA planning.
