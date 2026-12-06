@@ -33,7 +33,7 @@ Multi-harness workspace rules for Codex, Antigravity, OpenCode, Claude Code, and
 | Review architecture, tech debt, or scope | `ags-arch-review` | `technical-director`, `code-reviewer` | `producer` |
 | Plan epics, stories, estimates, sprints, retros | `ags-plan` | `producer` | `qa-lead` |
 | Validate readiness & implement approved story | `ags-dev` | `gameplay-coder`, `tech-artist` | `qa-lead` |
-| Code review, test evidence audit, story done | `ags-verify` | `code-reviewer`, `test-engineer` | `qa-lead` |
+| Code review, test evidence audit, story done | `ags-verify` | `code-reviewer`, `test-engineer` | `qa-lead`, `visual-critic` |
 | Setup tests/helpers, QA plan, smoke, soak, playtest | `ags-qa` | `qa-lead`, `test-engineer` | `gameplay-coder` |
 | Report or triage bugs with severity and owner | `ags-bugs` | `qa-lead`, `test-engineer` | `gameplay-coder` |
 | Profile performance or run security audit | `ags-diagnose` | `test-engineer`, `code-reviewer` | `technical-director` |
