@@ -62,6 +62,25 @@ def hex_to_lab(hex_str: str) -> tuple[float, float, float] | None:
         return None
 
 
+def parse_palette_entries(sb: dict[str, Any]) -> list[tuple[tuple[int, int, int], tuple[float, float, float]]]:
+    """Extract `((r,g,b), lab)` pairs from a parsed `style-bible.yaml` dict."""
+    pal = sb.get("palette") if isinstance(sb.get("palette"), dict) else {}
+    entries: list[tuple[tuple[int, int, int], tuple[float, float, float]]] = []
+    for k, vals in pal.items():
+        if k == "max_delta_e" or not isinstance(vals, list):
+            continue
+        for hx in vals:
+            s = str(hx).strip().lstrip("#")
+            if len(s) == 3:
+                s = "".join(c * 2 for c in s)
+            if len(s) >= 6 and (lab := hex_to_lab(s)) is not None:
+                try:
+                    entries.append(((int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)), lab))
+                except ValueError:
+                    pass
+    return entries
+
+
 def read_png_dimensions(source: Path | bytes) -> tuple[int, int] | None:
     """Read `(width, height)` from a PNG header; return None if invalid PNG."""
     try:
@@ -613,3 +632,89 @@ def count_bright_halo_pixels(fpath: Path, skip_emissive: bool = False) -> tuple[
                 if rgba[p] > 220 and rgba[p + 1] > 220 and rgba[p + 2] > 220:
                     halo += 1
     return w, h, halo, semi, dw
+
+
+def clean_sprite_rgba(
+    w: int, h: int, rgba: bytearray, gutter: int = 2, render_mode: str = "hd_hand_painted",
+    pal_entries: list[tuple[tuple[int, int, int], tuple[float, float, float]]] | None = None,
+    max_de: float = 28.0,
+) -> tuple[int, int, bytearray]:
+    """Opaque-corner flood-fill bg removal, fringe/pixel_art alpha cleanup, CIE Lab quantize, gutter + 1px extrusion."""
+    buf = bytearray(rgba)
+    # 1) Corner flood-fill ONLY from opaque corners (never traverse transparent bg into dark outlines)
+    for cx0, cy0 in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        p0 = (cy0 * w + cx0) * 4
+        if buf[p0 + 3] <= 128:
+            continue
+        bg = (buf[p0], buf[p0 + 1], buf[p0 + 2])
+        stack = [(cx0, cy0)]
+        visited = {(cx0, cy0)}
+        while stack:
+            cx, cy = stack.pop()
+            p = (cy * w + cx) * 4
+            if buf[p + 3] > 0 and (abs(buf[p] - bg[0]) + abs(buf[p + 1] - bg[1]) + abs(buf[p + 2] - bg[2])) <= 24:
+                buf[p : p + 4] = b"\x00\x00\x00\x00"
+                for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                    if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in visited:
+                        visited.add((nx, ny))
+                        stack.append((nx, ny))
+    # 2) pixel_art binary alpha OR hd dark-matte 1px white-fringe cleanup
+    if render_mode == "pixel_art":
+        for p in range(0, len(buf), 4):
+            a = buf[p + 3]
+            if 0 < a < 128:
+                buf[p : p + 4] = b"\x00\x00\x00\x00"
+            elif 128 <= a < 255:
+                buf[p + 3] = 255
+    else:
+        for y in range(h):
+            for x in range(w):
+                p = (y * w + x) * 4
+                r, g, b, a = buf[p], buf[p + 1], buf[p + 2], buf[p + 3]
+                if 0 < a < 180 and r > 220 and g > 220 and b > 220:
+                    rep: tuple[int, int, int] | None = None
+                    for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                        if 0 <= nx < w and 0 <= ny < h:
+                            np = (ny * w + nx) * 4
+                            if buf[np + 3] >= 180 and not (buf[np] > 220 and buf[np + 1] > 220 and buf[np + 2] > 220):
+                                rep = (buf[np], buf[np + 1], buf[np + 2])
+                                break
+                    buf[p], buf[p + 1], buf[p + 2] = rep if rep else ((r * a) // 255, (g * a) // 255, (b * a) // 255)
+    # 3) CIE Lab palette quantization for opaque pixels exceeding max_delta_e
+    if pal_entries:
+        qcache: dict[tuple[int, int, int], tuple[int, int, int]] = {}
+        for p in range(0, len(buf), 4):
+            if buf[p + 3] >= 128:
+                key = (buf[p], buf[p + 1], buf[p + 2])
+                mapped = qcache.get(key)
+                if mapped is None:
+                    lab = rgb_to_lab(*key)
+                    best_d, best_rgb = 1e9, key
+                    for prgb, plab in pal_entries:
+                        d = delta_e76(lab, plab)
+                        if d < best_d:
+                            best_d, best_rgb = d, prgb
+                    mapped = best_rgb if best_d > max_de else key
+                    qcache[key] = mapped
+                buf[p], buf[p + 1], buf[p + 2] = mapped
+    # 4) >=2px transparent gutter padding + 1px RGB edge extrusion (a=0 prevents UV bleed)
+    pad = max(2, int(gutter))
+    ow, oh = w + pad * 2, h + pad * 2
+    out = bytearray(ow * oh * 4)
+    for y in range(h):
+        src_o, dst_o = y * w * 4, ((y + pad) * ow + pad) * 4
+        out[dst_o : dst_o + w * 4] = buf[src_o : src_o + w * 4]
+    extrusions: list[tuple[int, int, int, int]] = []
+    for y in range(oh):
+        for x in range(ow):
+            p = (y * ow + x) * 4
+            if out[p + 3] == 0:
+                for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                    if 0 <= nx < ow and 0 <= ny < oh:
+                        np = (ny * ow + nx) * 4
+                        if out[np + 3] >= 128:
+                            extrusions.append((p, out[np], out[np + 1], out[np + 2]))
+                            break
+    for p, r, g, b in extrusions:
+        out[p], out[p + 1], out[p + 2] = r, g, b
+    return ow, oh, out
