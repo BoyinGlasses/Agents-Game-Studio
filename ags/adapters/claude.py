@@ -99,8 +99,8 @@ def apply_claude(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = Fal
         },
         "hooks": {
             "SessionStart": [_entry("", "SessionStart", timeout=10)],
-            "PreToolUse": [_entry("Bash|Edit|MultiEdit|Write", "PreToolUse", timeout=15)],
-            "PostToolUse": [_entry("Edit|MultiEdit|Write", "PostToolUse", timeout=10)],
+            "PreToolUse": [_entry("Bash|Edit|MultiEdit|Write|mcp__.*(?:apply_edits|run_checks)", "PreToolUse", timeout=15)],
+            "PostToolUse": [_entry("Edit|MultiEdit|Write|mcp__.*apply_edits", "PostToolUse", timeout=10)],
             "PreCompact": [_entry("", "PreCompact", timeout=10)],
             "PostCompact": [_entry("", "PostCompact", timeout=10)],
             "Stop": [_entry("", "Stop", timeout=10)],
