@@ -3,8 +3,8 @@
 ## Agent Summary
 **Domain owned:** Visual identity, art bible authorship and enforcement, asset quality standards, UI/UX visual design, visual phase gate, concept art evaluation.
 **Does NOT own:** UX interaction flows and information architecture (ux-designer's domain), audio direction (audio-director), code implementation.
-**Model tier:** medium reasoning (`model_reasoning_effort: medium` — consolidated into `art-ux-director` in AGS v2 core, with `art-director` lens preserved at `.ags/roles/art-director.md`).
-**Gate IDs handled:** AD-CONCEPT-VISUAL, AD-ART-BIBLE, AD-PHASE-GATE.
+**Model tier:** medium reasoning (`model_reasoning_effort: medium` — lens attached to `art-ux-director` for authoring/AD-CONCEPT-VISUAL/AD-ART-BIBLE, `creative-director`, and strictly read-only `visual-critic` for independent `AD-VISUAL`/`AD-PHASE-GATE`/`VC-VISUAL-QA` review; preserved at `.ags/roles/art-director.md`).
+**Gate IDs handled:** `AD-CONCEPT-VISUAL`, `AD-ART-BIBLE` (via `art-ux-director`); `AD-VISUAL`, `AD-PHASE-GATE`, `VC-VISUAL-QA` (via read-only `visual-critic` — zero self-grading).
 
 ---
 
