@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "agents-game-studio",
-  "version": "3.0.0",
-  "description": "Agents Game Studio (AGS v3): universal 9-engine, 12-genre multi-harness game studio OS, simulation lab, MCP server, specialist roles, project scaffold, and validation hooks.",
+  "version": "4.0.0",
+  "description": "Agents Game Studio (AGS v4): universal 9-engine, 12-genre creative multi-harness game studio OS, pure-stdlib media QA & workshop, simulation lab, MCP server, specialist roles, project scaffold, and validation hooks.",
   "author": {
     "name": "BoyinGlasses"
   },
@@ -25,7 +25,7 @@
       "interface": {
         "displayName": "Agents Game Studio",
         "shortDescription": "Build games across Codex, Antigravity, OpenCode, and Claude Code",
-        "longDescription": "Universal multi-harness game studio OS with 24 workflow skills, 12 genre cartridges, 9 engine packs, deterministic simulation lab, MCP server, director gates, and verification hooks.",
+        "longDescription": "Universal end-to-end creative multi-harness game studio OS with 26 workflow skills, 12 genre cartridges, 9 engine packs, pure-stdlib media QA & workshop, deterministic simulation lab, MCP server, director gates, and verification hooks.",
         "developerName": "BoyinGlasses",
         "category": "Productivity",
         "capabilities": [

@@ -1,7 +1,7 @@
 {
   "name": "agents-game-studio",
-  "version": "3.0.0",
-  "description": "Agents Game Studio (AGS v3): universal multi-harness game studio workflows and project template.",
+  "version": "4.0.0",
+  "description": "Agents Game Studio (AGS v4): universal creative multi-harness game studio workflows and project template.",
   "author": {
     "name": "Donchitos / Codex port"
   },
@@ -9,7 +9,7 @@
   "interface": {
     "displayName": "Agents Game Studio",
     "shortDescription": "Build games across Codex, Antigravity, OpenCode, and Claude Code",
-    "longDescription": "Universal multi-harness game studio OS with 24 workflow skills, 12 genre cartridges, 9 engine packs, deterministic simulation lab, MCP server, director gates, and verification hooks.",
+    "longDescription": "Universal end-to-end creative multi-harness game studio OS with 26 workflow skills, 12 genre cartridges, 9 engine packs, pure-stdlib media QA & workshop, deterministic simulation lab, MCP server, director gates, and verification hooks.",
     "developerName": "Donchitos / Codex port",
     "category": "Productivity",
     "capabilities": [

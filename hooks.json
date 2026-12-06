@@ -10,7 +10,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|mcp_.*apply_edits",
+        "matcher": "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_call_tool|mcp_.*(?:apply_edits|run_checks)",
         "hooks": [
           {
             "type": "command",
@@ -22,7 +22,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|mcp_.*apply_edits",
+        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_call_tool|mcp_.*apply_edits",
         "hooks": [
           {
             "type": "command",
