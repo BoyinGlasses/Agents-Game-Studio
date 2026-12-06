@@ -1434,6 +1434,11 @@ class TestHooksUnified(unittest.TestCase):
                 "cd .ags/state && cd ../.. && cd - && rm -f *",
                 "cd -P -- .ags/state && cd -L . && rm -f -- *",
                 r"Set-Location -Path .ags\state; sl .; Remove-Item *",
+                "cd .ags/state && cd /nonexistent || rm -f *",
+                "cd .ags/state; cd /nonexistent; rm -f *",
+                "cd .ags/state && (cd /tmp) && rm -f *",
+                "cd .ags/state && (echo ok && cd /tmp) && rm -f *",
+                "cd .ags/state\ncd /nonexistent\nrm -f *",
             )
             for cmd in blocked_cmds:
                 rc, _, err = run_hook_cli(
