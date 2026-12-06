@@ -740,44 +740,54 @@ def _deobfuscate_shell(text: str) -> str:
     return text.replace('"', "").replace("'", "").replace("`", "")
 
 
-def _check_shell_receipt_tamper(cmd_norm: str) -> str | None:
+def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> str | None:
     """Block `.ags/state` wipes, `session-rules-seen.json` writes, and any non-readonly access to studio receipts."""
     norm = _norm_eol(cmd_norm)
+    raw = _norm_eol(cmd_raw if cmd_raw is not None else cmd_norm)
     deobf = _deobfuscate_shell(norm)
-    if _STATE_DIR_WIPE_RE.search(norm) or _STATE_DIR_WIPE_RE.search(deobf):
+    deobf_no_bs = _deobfuscate_shell(raw.replace("\\", ""))
+    if _STATE_DIR_WIPE_RE.search(norm) or _STATE_DIR_WIPE_RE.search(deobf) or _STATE_DIR_WIPE_RE.search(deobf_no_bs):
         return (
             "BLOCKED: Deleting or moving the `.ags/state` directory is prohibited. "
             "Use explicit collaborative commands (e.g., `rm .ags/state/hotfix.lock`) for non-receipt locks."
         )
-    if (_INLINE_EVAL_RE.search(norm) or _INLINE_EVAL_RE.search(deobf)) and (
-        _RECEIPT_FILE_RE.search(deobf) or _SESSION_RULES_SEEN_RE.search(deobf) or _STATE_DIR_REF_RE.search(deobf)
+    if (
+        _INLINE_EVAL_RE.search(norm) or _INLINE_EVAL_RE.search(deobf) or _INLINE_EVAL_RE.search(deobf_no_bs)
+    ) and any(
+        rx.search(cand)
+        for rx in (_RECEIPT_FILE_RE, _SESSION_RULES_SEEN_RE, _STATE_DIR_REF_RE)
+        for cand in (deobf, deobf_no_bs)
     ):
         return (
             "BLOCKED: Inline script or API mutation of `.ags/state/` or studio receipts is prohibited. "
             "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
         )
-    segments = [s for s in re.split(r"(?:&&|\|\||(?<![<>])&(?!>)|[;|\n])", norm) if s.strip()]
+    raw_segments = [s for s in re.split(r"(?:&&|\|\||(?<![<>])&(?!>)|[;|\n])", raw) if s.strip()]
     in_state_dir = False
-    for seg in segments:
+    for seg_raw in raw_segments:
+        seg = seg_raw.replace("\\", "/")
         seg_deobf = _deobfuscate_shell(seg).strip()
-        if _CD_STATE_DIR_RE.match(seg_deobf):
+        seg_no_bs = _deobfuscate_shell(seg_raw.replace("\\", "")).strip()
+        if _CD_STATE_DIR_RE.match(seg_deobf) or _CD_STATE_DIR_RE.match(seg_no_bs):
             in_state_dir = True
             continue
-        if _CD_ANY_RE.match(seg_deobf):
+        if _CD_ANY_RE.match(seg_deobf) or _CD_ANY_RE.match(seg_no_bs):
             in_state_dir = False
             continue
-        if in_state_dir and _IN_STATE_WILDCARD_WIPE_RE.search(seg_deobf):
+        if in_state_dir and (
+            _IN_STATE_WILDCARD_WIPE_RE.search(seg_deobf) or _IN_STATE_WILDCARD_WIPE_RE.search(seg_no_bs)
+        ):
             return (
                 "BLOCKED: Wildcard or directory deletion inside `.ags/state` is prohibited. "
                 "Use explicit collaborative commands (e.g., `rm .ags/state/hotfix.lock`) for non-receipt locks."
             )
-        if _RECEIPT_FILE_RE.search(seg_deobf) and not _is_readonly_protected_segment(seg):
+        if (_RECEIPT_FILE_RE.search(seg_deobf) or _RECEIPT_FILE_RE.search(seg_no_bs)) and not _is_readonly_protected_segment(seg):
             return (
                 "BLOCKED: Direct shell modification of `.ags/state/*receipt.json` "
                 "(receipt.json, media-receipt.json, sim-receipt.json, perf-receipt.json) is prohibited. "
                 "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
             )
-        if _SESSION_RULES_SEEN_RE.search(seg_deobf) and not _is_readonly_protected_segment(seg):
+        if (_SESSION_RULES_SEEN_RE.search(seg_deobf) or _SESSION_RULES_SEEN_RE.search(seg_no_bs)) and not _is_readonly_protected_segment(seg):
             return "BLOCKED: Direct shell modification of `.ags/state/session-rules-seen.json` is prohibited."
     return None
 
@@ -789,7 +799,7 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
         return HookOutcome()
 
     cmd_norm = cmd.replace("\\", "/")
-    tamper_msg = _check_shell_receipt_tamper(cmd_norm)
+    tamper_msg = _check_shell_receipt_tamper(cmd_norm, cmd_raw=cmd)
     if tamper_msg:
         return HookOutcome(blocked=True, message=tamper_msg)
 
