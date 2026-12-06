@@ -15,6 +15,7 @@ from ags.checks import (
     artifact_check,
     assets_check,
     compliance_check,
+    creativity_check,
     gdd_structure_check,
     l10n_check,
     lfs_check,
@@ -25,6 +26,8 @@ from ags.checks import (
 )
 from ags.config import find_project_root, preflight
 from ags.doctor import run_doctor
+from ags.media import MEDIA_CHECK_KINDS, run_media_check
+from ags.media_workshop import WORKSHOP_OPERATIONS, run_media_process
 from ags.sim import SIM_ENGINES, run_simulation
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -58,7 +61,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "ags_check",
-        "description": "Run deterministic studio observation checks (adr-graph, gdd, artifacts, coherence, review-scope, lfs, save-compat, l10n, assets, compliance).",
+        "description": "Run read-only deterministic studio observation checks (adr-graph, gdd, artifacts, coherence, review-scope, lfs, save-compat, l10n, assets, compliance, creativity).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -75,6 +78,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
                         "l10n",
                         "assets",
                         "compliance",
+                        "creativity",
                     ],
                 },
                 "target": {"type": "string"},
@@ -120,6 +124,38 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "engine": {"type": "string"},
                 "root": {"type": "string"},
             },
+        },
+    },
+    {
+        "name": "ags_media_check",
+        "description": "Run pure-stdlib deterministic media QA (sprite, value, gltf, audio, font, shader, or whole-project all). Only kind='all' may write media-receipt.json.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": list(MEDIA_CHECK_KINDS)},
+                "target": {"type": "string"},
+                "anchor": {"type": "string"},
+                "cols": {"type": "integer"},
+                "rows": {"type": "integer"},
+                "category": {"type": "string"},
+                "loop": {"type": "boolean"},
+                "write_receipt": {"type": "boolean"},
+                "root": {"type": "string"},
+            },
+            "required": ["kind"],
+        },
+    },
+    {
+        "name": "ags_media_process",
+        "description": "Run hybrid Tier-A/Tier-B media workshop operations (tools, synth-sfx, svg-icon, contact-sheet, clean-sprite, master-audio, clean-3d).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "operation": {"type": "string", "enum": list(WORKSHOP_OPERATIONS)},
+                "params": {"type": "object"},
+                "root": {"type": "string"},
+            },
+            "required": ["operation"],
         },
     },
 ]
@@ -175,6 +211,8 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
             res = assets_check(root=root)
         elif sub == "compliance":
             res = compliance_check(root=root)
+        elif sub == "creativity":
+            res = creativity_check(root=root)
         else:
             raise ValueError(f"Unknown ags_check subcommand: {sub}")
         return res.returncode != 0, {
@@ -203,6 +241,30 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
             return False, bridge_status(root=root, engine_override=eng)
         params = args.get("params") if isinstance(args.get("params"), dict) else None
         return False, bridge_probe(action=action, params=params, root=root, engine_override=eng)
+
+    if name == "ags_media_check":
+        kind = str(args.get("kind") or "").strip().lower()
+        # Security invariant: single-target checks NEVER write .ags/state/media-receipt.json
+        wr = bool(args.get("write_receipt", True)) if kind == "all" else False
+        res = run_media_check(
+            kind=kind,
+            target=args.get("target"),
+            root=root,
+            anchor=args.get("anchor"),
+            cols=int(args["cols"]) if args.get("cols") is not None else None,
+            rows=int(args["rows"]) if args.get("rows") is not None else None,
+            category=str(args["category"]) if args.get("category") else None,
+            loop=bool(args.get("loop", False)),
+            write_receipt=wr,
+        )
+        verdict = res.get("verdict") or res.get("status")
+        return verdict == "FAIL", res
+
+    if name == "ags_media_process":
+        op = str(args.get("operation") or "").strip().lower()
+        params = args.get("params") if isinstance(args.get("params"), dict) else {}
+        res = run_media_process(op, params=params, root=root)
+        return res.get("status") == "FAIL", res
 
     raise KeyError(f"Unknown MCP tool: {name}")
 
