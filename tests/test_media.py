@@ -979,6 +979,52 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             res_bad = check_sprite(bad_p, root=root)
             self.assertEqual(res_bad["status"], "FAIL", res_bad)
 
+    def test_asset_story_gate_allows_contact_sheet_below_128px_and_blocks_spoofs(self) -> None:
+        from ags.hooks import evaluate_hook
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nengine:\n  name: Godot\nproject:\n  stage: Production\n"
+                "modes:\n  rigor: full\ncommands:\n  test: \"python -c \\\"print(1)\\\"\"\n",
+                encoding="utf-8",
+            )
+            ev_dir = root / "production" / "qa" / "evidence" / "story-002-hero"
+            ev_dir.mkdir(parents=True, exist_ok=True)
+            sp = root / "assets" / "sprites" / "spr_hero_idle_01.png"
+            sp.parent.mkdir(parents=True, exist_ok=True)
+            buf = _make_rgba_canvas(64, 64, (0, 0, 0, 0))
+            _fill_rect(buf, 64, 16, 12, 48, 56, (217, 160, 91, 255))
+            sp.write_bytes(encode_png_rgba(64, 64, buf))
+
+            cs_path = ev_dir / "hero_contact.png"
+            cs = build_contact_sheet([str(sp)], str(cs_path), root=root)
+            self.assertEqual(cs["status"], "PASS")
+            self.assertLess(cs["width"], 128)  # 72x72 real contact sheet for single 64x64 sprite
+
+            verify_project(root)
+            mres = check_media_all(root, write_receipt=True)
+            mhash8 = mres["media_hash"][:8]
+            st_rel = "production/epics/art/story-002-hero.md"
+            st_p = root / st_rel
+            st_p.parent.mkdir(parents=True, exist_ok=True)
+            st_p.write_text("- **Type**: `Asset`\n- **Status**: `In Progress`\n- **Handoff Class**: `Technical`\n", encoding="utf-8")
+
+            # Valid 72x72 *_contact.png recorded in media-receipt.json -> ALLOW
+            ok_txt = (
+                "- **Type**: `Asset`\n- **Status**: `Complete`\n- **Handoff Class**: `Technical`\n"
+                f"## Completion Notes\n- VC-VISUAL-QA: APPROVE ({mhash8}) — production/qa/evidence/story-002-hero/hero_contact.png\n"
+            )
+            out_ok, _ = evaluate_hook("claude", "PreToolUse", {"tool_name": "write_file", "tool_input": {"path": st_rel, "content": ok_txt}}, root=root)
+            self.assertFalse(out_ok.blocked, out_ok.message)
+
+            # Tiny 16x16 *_contact.png spoof -> BLOCKED
+            cs_path.write_bytes(encode_png_rgba(16, 16, _make_rgba_canvas(16, 16, (217, 160, 91, 255))))
+            mres2 = check_media_all(root, write_receipt=True)
+            bad_txt = ok_txt.replace(mhash8, mres2["media_hash"][:8])
+            out_bad, _ = evaluate_hook("claude", "PreToolUse", {"tool_name": "write_file", "tool_input": {"path": st_rel, "content": bad_txt}}, root=root)
+            self.assertTrue(out_bad.blocked)
+
 
 if __name__ == "__main__":
     unittest.main()
