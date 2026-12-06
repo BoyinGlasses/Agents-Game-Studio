@@ -16,11 +16,13 @@ from ags.checks import (
     artifact_check,
     assets_check,
     compliance_check,
+    creativity_check,
     gdd_structure_check,
     l10n_check,
     lfs_check,
     migrate_v1_config,
     migrate_v2_check,
+    migrate_v3_check,
     project_coherence,
     review_receipts,
     review_scope,
@@ -31,6 +33,8 @@ from ags.checks import (
 from ags.config import find_project_root, preflight
 from ags.doctor import format_doctor_report, run_doctor
 from ags.hooks import HARNESSES, run_hook_cli
+from ags.media import MEDIA_CHECK_KINDS, run_media_check
+from ags.media_workshop import SFX_PRESETS, detect_workshop_tools, run_media_process, synth_sfx
 from ags.sim import SIM_ENGINES, format_sim_markdown, load_sim_spec, run_simulation
 
 
@@ -59,7 +63,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     # init
-    p_init = sub.add_parser("init", help="Initialize a new AGS v3 game project from core/.")
+    p_init = sub.add_parser("init", help="Initialize a new AGS v4 game project from core/.")
     p_init.add_argument("target", nargs="?", default=".", help="Target game project directory (default: .)")
     p_init.add_argument("--engine", default="none", choices=list(ENGINE_CHOICES), help="Target game engine pack.")
     p_init.add_argument(
@@ -152,6 +156,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mig2.add_argument("--dry-run", action="store_true", help="Preview migration without writing.")
     p_mig2.add_argument("project_root", nargs="?", default=None, help="Optional project root directory.")
 
+    p_mig3 = chk_sub.add_parser("migrate-v3", help="Upgrade project.yaml idempotently to schema_version: 3 (AGS v4.0.0).")
+    p_mig3.add_argument("--dry-run", action="store_true", help="Preview migration without writing.")
+    p_mig3.add_argument("project_root", nargs="?", default=None, help="Optional project root directory.")
+
+    p_crt = chk_sub.add_parser("creativity", help="Scan code/UI/scenes for placeholders, scoped slop fonts, and hitstop deadlocks.")
+    p_crt.add_argument("project_root", nargs="?", default=None)
+
     p_lfs = chk_sub.add_parser("lfs", help="Check large/binary files against Git LFS rules in .gitattributes.")
     p_lfs.add_argument("project_root", nargs="?", default=None)
 
@@ -166,6 +177,51 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_cmp = chk_sub.add_parser("compliance", help="Scan GDDs, config, and manifests for rating/privacy/AI triggers.")
     p_cmp.add_argument("project_root", nargs="?", default=None)
+
+    # media
+    p_med = sub.add_parser("media", help="Pure-stdlib media QA and hybrid Tier-A/Tier-B creative workshop.")
+    med_sub = p_med.add_subparsers(dest="media_cmd", required=True)
+
+    p_mt = med_sub.add_parser("tools", help="Detect installed optional local media tools (Pillow/ImageMagick/FFmpeg/Blender).")
+    p_mt.add_argument("--json", action="store_true", help="Emit JSON output.")
+
+    p_mc = med_sub.add_parser("check", help="Run deterministic media QA checks (`all` writes media-receipt.json).")
+    p_mc.add_argument("kind", choices=list(MEDIA_CHECK_KINDS))
+    p_mc.add_argument("target", nargs="?", default=None, help="Target file or directory.")
+    p_mc.add_argument("--anchor", default=None, help="Reference Master Anchor PNG for sprite checks.")
+    p_mc.add_argument("--cols", type=int, default=None)
+    p_mc.add_argument("--rows", type=int, default=None)
+    p_mc.add_argument("--cell", default=None, help="Sprite cell size WxH (e.g. 64x64).")
+    p_mc.add_argument("--category", default=None, choices=["hero", "prop", "env"])
+    p_mc.add_argument("--loop", action="store_true", help="Verify seamless audio loop seam.")
+    p_mc.add_argument("--allow-burst", action="store_true", help="Exempt VFX bursts from sprite scale-drift failures.")
+    p_mc.add_argument("--no-receipt", action="store_true", help="Skip writing .ags/state/media-receipt.json for `all`.")
+    p_mc.add_argument("--root", default=None)
+    p_mc.add_argument("--json", action="store_true")
+
+    p_ms = med_sub.add_parser("synth-sfx", help="Synthesize 48kHz clip-free WAV SFX presets with pure stdlib.")
+    p_ms.add_argument("preset", choices=list(SFX_PRESETS))
+    p_ms.add_argument("--out", required=True, help="Output WAV path (e.g. assets/audio/sfx_ui_hover_01.wav).")
+    p_ms.add_argument("--variations", type=int, default=1)
+    p_ms.add_argument("--seed", type=int, default=42)
+    p_ms.add_argument("--duration", type=float, default=None)
+    p_ms.add_argument("--root", default=None)
+    p_ms.add_argument("--json", action="store_true")
+
+    p_mp = med_sub.add_parser("process", help="Run Tier-A (contact-sheet, svg-icon) or Tier-B (clean-sprite, master-audio, clean-3d) workshop ops.")
+    p_mp.add_argument("operation", choices=["contact-sheet", "svg-icon", "clean-sprite", "master-audio", "clean-3d"])
+    p_mp.add_argument("--input", dest="inputs", action="append", default=None, help="Input file path(s).")
+    p_mp.add_argument("--out", default=None, help="Output file path.")
+    p_mp.add_argument("--kind", default=None, help="SVG icon kind or audio mastering kind (sfx|ui|music|ambience|auto).")
+    p_mp.add_argument("--cols", type=int, default=4)
+    p_mp.add_argument("--pad", type=int, default=4)
+    p_mp.add_argument("--size", type=int, default=64)
+    p_mp.add_argument("--gutter", type=int, default=2)
+    p_mp.add_argument("--loop-fade-ms", type=int, default=0)
+    p_mp.add_argument("--category", default="prop", choices=["hero", "prop", "env"])
+    p_mp.add_argument("--no-lods", action="store_true")
+    p_mp.add_argument("--root", default=None)
+    p_mp.add_argument("--json", action="store_true")
 
     # simulate
     p_sim = sub.add_parser("simulate", help="Run deterministic pure-stdlib simulation engines and write sim-receipt.json.")
@@ -320,6 +376,11 @@ def main(argv: list[str] | None = None) -> int:
         if ccmd == "migrate-v2":
             root = Path(args.project_root) if args.project_root else None
             return _emit_check_result(migrate_v2_check(dry_run=args.dry_run, root=root))
+        if ccmd == "migrate-v3":
+            root = Path(args.project_root) if args.project_root else None
+            return _emit_check_result(migrate_v3_check(dry_run=args.dry_run, root=root))
+        if ccmd == "creativity":
+            return _emit_check_result(creativity_check(root=Path(args.project_root) if args.project_root else None))
         if ccmd == "lfs":
             return _emit_check_result(lfs_check(root=Path(args.project_root) if args.project_root else None))
         if ccmd == "save-compat":
@@ -330,6 +391,70 @@ def main(argv: list[str] | None = None) -> int:
             return _emit_check_result(assets_check(root=Path(args.project_root) if args.project_root else None))
         if ccmd == "compliance":
             return _emit_check_result(compliance_check(root=Path(args.project_root) if args.project_root else None))
+
+    if cmd == "media":
+        mcmd = args.media_cmd
+        if mcmd == "tools":
+            rep = detect_workshop_tools()
+            sys.stdout.write(json.dumps(rep, indent=2) + "\n")
+            return 0
+        if mcmd == "check":
+            root = Path(args.root) if args.root else None
+            try:
+                res = run_media_check(
+                    kind=args.kind,
+                    target=args.target,
+                    root=root,
+                    anchor=args.anchor,
+                    cols=args.cols,
+                    rows=args.rows,
+                    cell=args.cell,
+                    category=args.category,
+                    loop=args.loop,
+                    allow_burst=args.allow_burst,
+                    write_receipt=(args.kind == "all" and not args.no_receipt),
+                )
+            except (ValueError, FileNotFoundError) as exc:
+                sys.stderr.write(f"ags media check error: {exc}\n")
+                return 2
+            sys.stdout.write(json.dumps(res, indent=2) + "\n")
+            verdict = res.get("verdict") or res.get("status")
+            return 1 if verdict == "FAIL" else 0
+        if mcmd == "synth-sfx":
+            root = Path(args.root) if args.root else None
+            res = synth_sfx(
+                args.preset,
+                args.out,
+                variations=args.variations,
+                seed=args.seed,
+                duration=args.duration,
+                root=root,
+            )
+            sys.stdout.write(json.dumps(res, indent=2) + "\n")
+            return 0 if res.get("status") != "FAIL" else 1
+        if mcmd == "process":
+            root = Path(args.root) if args.root else None
+            in_list = list(args.inputs or [])
+            params = {
+                "inputs": in_list,
+                "input": in_list[0] if in_list else "",
+                "out": args.out,
+                "kind": args.kind,
+                "cols": args.cols,
+                "pad": args.pad,
+                "size": args.size,
+                "gutter": args.gutter,
+                "loop_fade_ms": args.loop_fade_ms,
+                "category": args.category,
+                "make_lods": not args.no_lods,
+            }
+            try:
+                res = run_media_process(args.operation, params=params, root=root)
+            except (ValueError, FileNotFoundError) as exc:
+                sys.stderr.write(f"ags media process error: {exc}\n")
+                return 2
+            sys.stdout.write(json.dumps(res, indent=2) + "\n")
+            return 0 if res.get("status") not in ("FAIL",) else 1
 
     if cmd == "simulate":
         try:
