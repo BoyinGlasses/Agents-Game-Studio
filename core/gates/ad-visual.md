@@ -2,7 +2,7 @@
 
 # AD-VISUAL — Art Director Visual Consistency Review
 
-Core role: `art-ux-director` | Lens role: `art-director` | Model effort: `medium` | Domain: Visual identity, art bible, visual production readiness (domain lens invoked when visual consistency or feasibility sign-off is needed)
+Core role: `visual-critic` | Lens role: `art-director` | Model effort: `high` | Domain: Visual identity, art bible, visual production readiness (independent read-only review)
 
 **Trigger**: After art direction decisions are made, when new asset types are
 introduced, or when a tech art decision affects visual style
