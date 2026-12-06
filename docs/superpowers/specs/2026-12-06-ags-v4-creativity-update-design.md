@@ -349,39 +349,41 @@ python .ags/cli.py media process <contact-sheet|svg-icon|clean-sprite|master-aud
 
 ---
 
-### 3.6 Anti-Laziness Hooks, Dual-Receipt `story_gate`, Studio Check & MCP Server
+### 3.6 Context-Aware Anti-Laziness Hooks, Anti-Forgery `story_gate` & MCP
 
-#### A. Anti-Placeholder & Anti-Default-Font Enforcement (`ags/studio_checks.py` + `ags/hooks.py`)
-- New check subcommand **`python .ags/cli.py check creativity [root]`** (and `ags_check(subcommand="creativity")` in MCP):
-  - Scans `code_root` for:
-    1. Engine placeholder primitives (`ColorRect.new`, `PlaceholderTexture2D`, `PlaceholderMesh`, `CreatePrimitive(PrimitiveType.`, `/Engine/BasicShapes/`, `WorldGridMaterial`, `Default-Material`, untextured `BoxMesh`/`BoxGeometry` without material assignment).
-    2. Banned default fonts from `style-bible.yaml` / `project.yaml` (`Arial`, `Roboto`, `Inter`, `Helvetica`, `Segoe UI`, `Liberation Sans`, `LegacyRuntime.ttf`, `Comic Sans`).
-  - **Exemption Guarantees (Unified Across `check creativity`, `hook_pre_edit`, `hook_pre_command`)**:
-    - Automatically skips `prototypes/**`, `tests/**`, `Assets/Tests/**`, `Source/*/Tests/**`, `addons/ags_bridge/**`.
-    - Skips any line (or preceding line) containing `ags-allow-placeholder:` followed by a real non-placeholder reason (`>= 4` chars, rejects `<reason>`).
-    - Exempt when `project.stage` is unset/`None`, OR `project.stage` is in `creative.allow_placeholders_in_stages` (default `["concept", "systems-design", "technical-setup", "pre-production"]`), OR `modes.rigor == "minimal"` (`jam`).
-  - **Enforcement in Active Production Stages (`production`, `polish`, `release`)**:
-    - `modes.rigor == "standard"` (`indie`): emits `CREATIVITY_ADVISORY` warning (non-blocking exit `0` in hooks; `WARN` in `check creativity`).
-    - `modes.rigor == "full"` (`studio`): **blocks** the edit/commit (`CREATIVITY_BLOCKER`, exit `1` in `check creativity`) until replaced with real art/font assets or explicitly annotated `// ags-allow-placeholder: <reason>`.
+#### A. Zero-False-Positive Creativity Check (`ags/studio_checks.py` + `ags/hooks.py`)
+- New check subcommand **`python .ags/cli.py check creativity [root]`** (and `ags_check(subcommand="creativity")` in MCP) scans `code_root` with **strict context-aware rules** so legitimate shaders/UI/identifiers NEVER false-positive:
+  1. **Visible Gameplay Placeholder Primitives (Post-Process & Collider Safe)**:
+     - Flags `PlaceholderTexture2D`, `PlaceholderMesh`, `WorldGridMaterial`, `Default-Material`, `/Engine/BasicShapes/` on visible mesh components, `GameObject.CreatePrimitive(PrimitiveType.` without custom material assignment, and untextured `BoxMesh`/`SphereMesh`/`CapsuleMesh`/`BoxGeometry` on visible actor meshes.
+     - **`ColorRect` Post-Process & Fade Exemption**: `ColorRect` is flagged ONLY when instantiated/attached under gameplay actor/world nodes (`CharacterBody2D`, `RigidBody2D`, `Area2D`, `StaticBody2D`, `Node2D` outside `ui`/`hud`/`postprocess`/`transition`) WITHOUT a `ShaderMaterial`! Fullscreen `CanvasLayer` post-process `ColorRect` shaders and UI modal dimmers pass 100% cleanly. Invisible collision shapes/triggers (`visible = false`, `BoxShape3D`, `BoxCollider`, `UBoxComponent`) are never flagged.
+  2. **Property-Scoped Banned Default Fonts (Zero `"Inter"` -> `"Interaction"` False Positives)**:
+     - Matches banned default font names (`Arial`, `Roboto` incl. `Engine/Content/Slate/Fonts/Roboto`, `Inter`, `Space Grotesk`, `Plus Jakarta Sans`, `DM Sans`, `Poppins`, `Helvetica`, `Segoe UI`, `Liberation Sans`, `LegacyRuntime.ttf`, `FiraSans`, `Comic Sans`) **ONLY inside explicit font-assignment contexts** (`font-family:`, `font_names`, `SystemFont`, `CreateDynamicFontFromOSFont`, `Resources.GetBuiltinResource<Font>`, `.ttf`/`.otf` font paths, or exact quoted `"Inter"` assigned to a `*font*` key/setter) — NEVER matching bare code identifiers (`Interface`, `Interaction`, `Interpolate`, `Internal`).
+  3. **Hitstop `time_scale = 0` Infinite-Deadlock Guard & Gamepad Focus Check**:
+     - Flags `Engine.time_scale = 0` / `Time.timeScale = 0` when paired in the same function/coroutine with a scaled timer (`create_timer(` lacking `true` `process_always`/`ignore_time_scale`, or Unity `new WaitForSeconds(` instead of `WaitForSecondsRealtime`) — catching infinite game-freeze hitstop bugs pre-commit!
+     - Warns on main/pause menu scripts lacking an initial gamepad focus call (`grab_focus`, `firstSelectedGameObject`, `SetSelectedGameObject`, `GetDesiredFocusTarget`) when desktop/console/Steam Deck targets are active.
+- **Unified Exemption Guarantees (`check creativity`, `hook_pre_edit`, `hook_pre_command`)**:
+  - Automatically skips `prototypes/**`, `tests/**`, `Assets/Tests/**`, `Source/*/Tests/**`, `addons/ags_bridge/**`.
+  - Skips lines (or immediately preceding comment lines) carrying `ags-allow-placeholder: <real reason >= 4 chars>` (rejecting `<reason>` / `todo` / `placeholder`).
+  - Exempt when `project.stage` is unset/`None`, OR in `creative.allow_placeholders_in_stages` (`concept`, `systems-design`, `technical-setup`, `pre-production`), OR `modes.rigor == "minimal"` (`jam`).
+  - **Active Production (`production`, `polish`, `release`)**: `modes.rigor == "standard"` (`indie`) -> non-blocking `CREATIVITY_ADVISORY` (`WARN`); `modes.rigor == "full"` (`studio`) -> blocking `CREATIVITY_BLOCKER` (exit `1` / hook `deny`).
 
-#### B. Dual-Receipt `hook_story_gate` (`ags/hooks.py`)
+#### B. Anti-Forgery Dual-Receipt `hook_story_gate` (`ags/hooks.py`)
 - Detects story metadata (`Type:` and `Handoff Class:`) when transitioning a story to `Status: Complete`:
-  - **Visual/Audio/UI/Player-facing Story Trigger**: Fires when `Type:` is `Visual/Feel`, `UI`, or `Audio` (for ANY `Handoff Class`, including `Mixed`), OR when `Handoff Class:` is `Player-facing` (for any `Type`). Pure `Technical` stories and `Mixed` stories of `Type: Logic | Integration | Config/Data` remain gated by `receipt.json` alone.
-  - **Activation** (uses tri-state `creative.strict_visual_gate` from Section 3.1A):
-    - When active, `hook_story_gate` does NOT short-circuit after validating `receipt.json` — it ALSO validates:
-      1. `.ags/state/media-receipt.json` exists with `"scope": "project"`, matching whole-project `media_hash`, and `verdict` in `("PASS", "WARN")` — **a `verdict == "FAIL"` receipt is ALWAYS HARD-BLOCKED and CANNOT be waived by text rationale!**
-      2. Story `## Test Evidence` or `## Completion Notes` cites a `VC-VISUAL-QA` or `LF-LOOKDEV-JUICE` review (or `AU-SOUND-BIBLE` for pure `Type: Audio` stories).
-    - **Bounded Waiver Semantics**: Explicit non-placeholder `WAIVED_VISUAL: <reason>` or `NOT VERIFIED: <reason>` may waive ONLY: (a) a missing visual/audio gate citation (e.g., headless CI lacking multimodal viewer), or (b) an absent/`NOT_ASSESSED` `media-receipt.json` when zero project media files exist yet. It NEVER waives `media-receipt.json` `verdict == "FAIL"`.
-  - **Tamper Protection**: Extend `_RECEIPT_TAMPER_RE` in `ags/hooks.py` to block direct shell writes/truncates/deletes to `.ags/state/media-receipt.json` alongside `.ags/state/receipt.json`.
-  - **Tree-Hash Alignment**: `media_hash` hashes `design/art/style-bible.yaml` + discovered visual/audio/font/shader media files (paths + sizes + content sha256) so stale media receipts are caught immediately when an agent swaps a sprite, `.glb`, `.wav`, or `.ogg` without re-running `ags media check all`.
+  - **Trigger**: Fires when `Type:` is `Visual/Feel`, `UI`, or `Audio` (any `Handoff Class`, incl. `Mixed`), OR when `Handoff Class:` is `Player-facing` (any `Type`). Pure `Technical` stories and `Mixed` stories of `Type: Logic | Integration | Config/Data` require `receipt.json` alone.
+  - **Mechanical Anti-Forgery Validation** (when `creative.strict_visual_gate` resolves active per Section 3.1A):
+    1. `.ags/state/media-receipt.json` exists with `"scope": "project"`, fresh two-speed `media_hash`, and `verdict` in `("PASS", "WARN")` — **`verdict == "FAIL"` is ALWAYS HARD-BLOCKED and NEVER waivable by text!**
+    2. **Real Disk Evidence Proof** (for `Visual/Feel`, `UI`, and `Player-facing` stories): At least one real screenshot/contact-sheet/turntable PNG (`>= 1024` bytes, valid `\x89PNG\r\n\x1a\n` signature, recorded in `media-receipt.json` `evidence_pngs`) MUST exist under `production/qa/evidence/<story-slug>/` (or explicitly cited `production/qa/evidence/*.png` in the story) so an agent cannot rubber-stamp a gate verdict over zero visual captures.
+    3. **Hash-Anchored Gate Citation**: Story `## Test Evidence` or `## Completion Notes` cites `VC-VISUAL-QA` or `LF-LOOKDEV-JUICE` (or `AU-SOUND-BIBLE` for pure `Type: Audio`) **AND** includes the current `media_hash[:8]` prefix from `media-receipt.json`, proving the critique ran against the current asset state rather than pre-typed boilerplate.
+  - **Bounded Waiver Semantics**: Non-placeholder `WAIVED_VISUAL: <reason>` / `NOT VERIFIED: <reason>` may waive ONLY missing multimodal gate/screenshot evidence (e.g., headless CI without display) or absent/`NOT_ASSESSED` `media-receipt.json` when zero media files exist. It NEVER waives `media-receipt.json` `verdict == "FAIL"`.
+  - **Cross-Platform Receipt Tamper Protection**: Upgrade `_RECEIPT_TAMPER_RE` in `ags/hooks.py` to block POSIX redirects/mutations (`>`, `>>`, `tee`, `rm`, `mv`, `cp`, `sed`, `touch`, `truncate`), **PowerShell cmdlets/aliases** (`Set-Content`, `Add-Content`, `Out-File`, `Copy-Item`, `Move-Item`, `Remove-Item`, `Clear-Content`, `sc`, `ni`, `ri`), and inline interpreter writes (`python -c`, `python3 -c`, `py -c`, `node -e`, `pwsh -c`) targeting `.ags/state/receipt.json` or `.ags/state/media-receipt.json`.
 
 #### C. MCP Server & Doctor Upgrades (`ags/mcp.py`, `ags/doctor.py`)
 - **`ags/mcp.py` (`6 -> 8` tools; `ags_check` stays strictly read-only)**:
-  - `ags_media_check`: `{ kind: "sprite|value|gltf|audio|font|shader|all", target?, anchor?, cols?, rows?, category?, loop?, write_receipt?, root? }`
+  - `ags_media_check`: `{ kind: "sprite|value|gltf|audio|font|shader|all", target?, anchor?, cols?, rows?, category?, loop?, write_receipt?, root? }` — **`write_receipt` is honored ONLY when `kind == "all"`** (single-target calls force `write_receipt=False` so agents cannot spoof `.ags/state/media-receipt.json` via MCP).
   - `ags_media_process`: `{ operation: "tools|synth-sfx|svg-icon|contact-sheet|clean-sprite|master-audio|clean-3d", params?, root? }`
-  - Expand `ags_check` enum with `"creativity"` ONLY (`10 -> 11` read-only checks; keep `migrate-v1/v2/v3` CLI-only to preserve `ags_check`'s read-only contract).
+  - Expand `ags_check` enum with `"creativity"` ONLY (`10 -> 11` read-only checks; `migrate-v1/v2/v3` stay CLI-only).
 - **`ags/doctor.py`**:
-  - Add `"creative_workshop"` check reporting `style_bible_found`, `media_receipt_status`, and `workshop_tools` (`pillow`, `imagemagick`, `ffmpeg`, `blender`). Missing optional Tier-B tools emit `INFO`/`WARN`, never `FAIL`, preserving `doctor.ok == True` in zero-dep environments.
+  - Add `"creative_workshop"` check reporting `style_bible_found`, `media_receipt_status`, `.ags/cli.py` bundle byte size (`< 280 KB`), and `workshop_tools` (`pillow`, `imagemagick`, `ffmpeg`, `blender`). Missing optional Tier-B tools emit `INFO`/`WARN`, never `FAIL`, preserving `doctor.ok == True` in zero-dep environments.
 
 ---
 
