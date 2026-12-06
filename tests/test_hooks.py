@@ -1190,6 +1190,95 @@ class TestHooksUnified(unittest.TestCase):
                 rc, _, err = run_hook_cli("claude", "PreToolUse", json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}), root=root)
                 self.assertEqual((rc, err), (0, ""), f"Expected ALLOW for {cmd!r}")
 
+    def test_v4_move_rename_and_custom_mcp_edit_state_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            (root / "production" / "stories").mkdir(parents=True)
+            (root / "production" / "stories" / "story-1.md").write_text(
+                "- **Status**: `Complete`\n- **Type**: `Logic`\n", encoding="utf-8"
+            )
+
+            blocked_payloads = [
+                {"tool_name": "move_file", "tool_input": {"source": ".ags/state/receipt.json", "destination": "tmp.json"}},
+                {"tool_name": "move_file", "tool_input": {"source": "tmp.json", "destination": ".ags/state/receipt.json"}},
+                {"tool_name": "rename_file", "tool_input": {"old_path": ".ags/state/media-receipt.json", "new_path": "bak.json"}},
+                {"tool_name": "rename_file", "tool_input": {"oldPath": "tmp.json", "newPath": ".ags/state/perf-receipt.json"}},
+                {"tool_name": "move_file", "tool_input": {"src": ".ags/state/sim-receipt.json", "dest": "out.json"}},
+                {"tool_name": "move_file", "tool_input": {"from": "tmp.json", "to": ".ags/state/receipt.json"}},
+                {"tool_name": "move_file", "tool_input": {"cwd": ".ags/state", "source": "receipt.json", "destination": "receipt.bak"}},
+                {"tool_name": "mcp_fs_put_file", "tool_input": {"path": ".ags/state/receipt.json", "content": "{}"}},
+                {
+                    "tool_name": "call_mcp_tool",
+                    "tool_input": {
+                        "ServerName": "fs",
+                        "ToolName": "put_file",
+                        "Arguments": {"path": ".ags/state/media-receipt.json", "content": "{}"},
+                    },
+                },
+                {"tool_name": "mcp_fs_relocate", "tool_input": {"source": "tmp.json", "destination": ".ags/state/receipt.json"}},
+                {"tool_name": "mcp_fs_relocate", "tool_input": {"old_path": ".ags/state/receipt.json", "new_path": "tmp.json"}},
+                {"tool_name": "mcp_custom_copy", "tool_input": {"from": ".ags/state/receipt.json", "to": "leak.json"}},
+            ]
+            for payload in blocked_payloads:
+                _, out, _ = run_hook_cli("antigravity", "PreToolUse", json.dumps(payload), root=root)
+                self.assertEqual(json.loads(out)["decision"], "deny", f"Expected deny for {payload}")
+
+            # Benign move outside .ags/state and code_root is allowed
+            ok_move = json.dumps({"tool_name": "move_file", "tool_input": {"source": "prototypes/a.gd", "destination": "prototypes/b.gd"}})
+            _, out_ok, _ = run_hook_cli("antigravity", "PreToolUse", ok_move, root=root)
+            self.assertEqual(json.loads(out_ok)["decision"], "allow")
+
+            # Read-only MCP query tools remain allowed on PreToolUse & PostToolUse when no edit/move keys are present
+            ro_payloads = [
+                {"tool_name": "mcp_agy-fast_fast_batch_search", "tool_input": {"path": ".ags/state/receipt.json"}},
+                {"tool_name": "mcp_ags_ags_media_check", "tool_input": {"path": ".ags/state/receipt.json"}},
+                {"tool_name": "mcp_ags_ags_check", "tool_input": {"path": ".ags/state/receipt.json"}},
+                {"tool_name": "mcp_ags_ags_preflight", "tool_input": {"path": ".ags/state/receipt.json"}},
+                {"tool_name": "mcp_agy-fast_fast_read_slices", "tool_input": {"path": ".ags/state/receipt.json", "from": 1, "to": 20}},
+                {"tool_name": "mcp_agy-fast_fast_quick_outline", "tool_input": {"path": "production/stories/story-1.md"}},
+            ]
+            for payload in ro_payloads:
+                raw = json.dumps(payload)
+                _, out_pre, _ = run_hook_cli("antigravity", "PreToolUse", raw, root=root)
+                self.assertEqual(json.loads(out_pre)["decision"], "allow", payload)
+                rc_post, out_post, err_post = run_hook_cli("antigravity", "PostToolUse", raw, root=root)
+                self.assertEqual((rc_post, json.loads(out_post), err_post), (0, {}, ""), payload)
+
+    def test_v4_shell_brace_dot_backslash_and_multiline_heredoc_bypasses(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Godot\n", encoding="utf-8")
+
+            blocked_cmds = (
+                "rm -f .ags/state/{receipt,media-receipt}.json",
+                "rm -rf .ags/state/.",
+                "rm -rf .ags/state/./",
+                'rm -rf ".ags/state/."',
+                "cd .ags/state && rm -f {receipt,media-receipt}.json",
+                r"rm .ags/state/r\eceipt.json",
+                r"echo '{}' > .ags/state/media-\receipt.json",
+                r"rm .ags/state/session-rules-\seen.json",
+                r"rm -rf .ags/st\ate",
+                r'''python -c "open('.ags/state/r\eceipt.json','w').write('{}')"''',
+                "cat << EOF > production/stories/story-01.md\nStatus: Complete\nEOF",
+                "cat << 'EOF' > production/stories/story-01.md\n- **Status**: `Complete`\nEOF",
+            )
+            for cmd in blocked_cmds:
+                rc, _, err = run_hook_cli("claude", "PreToolUse", json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}), root=root)
+                self.assertEqual(rc, 2, f"Expected BLOCKED for {cmd!r}, got rc={rc} err={err!r}")
+
+            for ok_cmd in (
+                "rm .ags/state/hotfix.lock",
+                "cat .ags/state/receipt.json",
+                r"Get-Content .ags\state\media-receipt.json",
+            ):
+                rc, _, err = run_hook_cli("claude", "PreToolUse", json.dumps({"tool_name": "Bash", "tool_input": {"command": ok_cmd}}), root=root)
+                self.assertEqual((rc, err), (0, ""), f"Expected ALLOW for {ok_cmd!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
