@@ -12,7 +12,7 @@ Owns 2D/3D lighting and biome color scripts (`lookdev-lighting`), branchless `Na
 - **Inputs**: `project.yaml`, `design/art/style-bible.yaml`, `design/art/art-bible.md`, `design/gdd/*.md`, `docs/engine-reference/<engine>/VERSION.md`, `.ags/templates/lookdev-shader-spec.md`, `.ags/templates/juice-matrix.md`, `.ags/rules/shader-code.md`, `.ags/rules/lighting-postprocess.md`, `.ags/rules/vfx-particles.md`, `.ags/rules/animation-3cs.md`.
 - **Roles**: `tech-artist` (lenses: `vfx-specialist`, `lighting-artist`, `tech-animator`), `gameplay-coder` (lens: `combat-feel-designer`), `art-ux-director` (color script alignment), `visual-critic` (independent review: `LF-LOOKDEV-JUICE`, `VC-VISUAL-QA`).
 - **Outputs**: `design/art/lookdev-shader-spec.md`, `design/art/juice-matrix.md`, `design/art/color-script.md`, read-only Look-Dev & Shader Audit Report, `production/qa/evidence/<slug>/*.png`, `production/session-state/active.md`.
-- **Verification**: `python .ags/cli.py media check shader`, `python .ags/cli.py media check value <viewport.png>`, `python .ags/cli.py check creativity`, `python .ags/cli.py media check all`, and independent `visual-critic` verdicts on `.ags/gates/lf-lookdev-juice.md` (`LF-LOOKDEV-JUICE`) and `.ags/gates/vc-visual-qa.md` (`VC-VISUAL-QA`).
+- **Verification**: `python .ags/cli.py media check shader [target]` (single file or project sweep), `python .ags/cli.py media check value <viewport.png>`, `python .ags/cli.py check creativity`, `python .ags/cli.py media check all` (writes `.ags/state/media-receipt.json`), and independent `visual-critic` verdicts on `.ags/gates/lf-lookdev-juice.md` (`LF-LOOKDEV-JUICE`) and `.ags/gates/vc-visual-qa.md` (`VC-VISUAL-QA`).
 - **Next Skill**: `ags-plan` (Visual/Feel stories), `ags-dev` (shader/VFX/3Cs implementation), `ags-verify` (evidence review), `ags-world` (camera/cutscene framing), or `ags-gate`.
 
 ## Preflight
@@ -47,7 +47,7 @@ python .ags/cli.py preflight ags-vfx [mode]
 - Confirm file writes per `modes.automation` (`collaborative` confirms structure first; `guided`/`autonomous` writes design specs and summarizes). Never write engine gameplay source code inside `ags-vfx` — hand implementation off to `ags-dev`.
 
 ### 3. Read-Only Audit & Independent Visual Critique
-- **`audit`** (strictly read-only): Run `python .ags/cli.py media check shader`, `python .ags/cli.py media check value <viewport.png>`, and `python .ags/cli.py check creativity`. Never invent measurements for absent shaders or screenshots — report `NOT ASSESSED`.
+- **`audit`** (strictly read-only): Run `python .ags/cli.py media check shader [target]` (single file or project sweep), `python .ags/cli.py media check value <viewport.png>`, `python .ags/cli.py media check all --no-receipt` (run `media check all` without `--no-receipt` to write `media-receipt.json`), and `python .ags/cli.py check creativity`. Never invent measurements for absent shaders or screenshots — report `NOT ASSESSED`.
 - **Independent Gate**: In `full` review mode (or `production`+ polish), dispatch `visual-critic` (strictly `read-only`, never self-graded by `tech-artist` or `art-ux-director`) against `.ags/gates/lf-lookdev-juice.md` (`LF-LOOKDEV-JUICE`) and `.ags/gates/vc-visual-qa.md` (`VC-VISUAL-QA`) with fresh viewport captures and `media-receipt.json` `media_hash[:8]`.
 - Update `production/session-state/active.md` and route to `ags-plan` or `ags-dev` ([CONTRACT.md](CONTRACT.md)).
 

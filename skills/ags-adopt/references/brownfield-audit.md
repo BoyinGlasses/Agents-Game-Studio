@@ -1,6 +1,6 @@
 # Brownfield Format Audit & Migration Reference (`ags-adopt`)
 
-Audits existing project artifacts for format compatibility with AGS v3 skills, detects legacy v1/v2 config needing migration (`migrate-v1` / `migrate-v2`), and writes a prioritized remediation plan (`docs/adoption-plan-[date].md`).
+Audits existing project artifacts for format compatibility with AGS v4 skills, detects legacy v1/v2/v3 config needing migration (`migrate-v1` / `migrate-v2` / `migrate-v3`), and writes a prioritized remediation plan (`docs/adoption-plan-[date].md`).
 
 ## Audit Scopes
 
