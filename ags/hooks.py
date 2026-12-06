@@ -203,15 +203,16 @@ _GIT_ADD_SEGMENT_RE = re.compile(
 _RECEIPT_FILE_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:media-|sim-|perf-)?receipt\.json\b", re.I)
 _SESSION_RULES_SEEN_RE = re.compile(r"(?<![A-Za-z0-9_.-])session-rules-seen\.json\b", re.I)
 _DESTRUCTIVE_VERBS = r"(?:rm(?:\s+-[A-Za-z]+)*|rmdir|rd|remove-item|ri|del|erase|mv|move-item|mi|ren|rename-item|rni)"
+_STATE_DIR_TAIL = r"(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]|/\.{1,2}(?:/|\s|[\"'`;|&]|$)|/[^\s;&|]*[*?\[{])"
 _STATE_DIR_WIPE_RE = re.compile(
-    rf"(?:\b{_DESTRUCTIVE_VERBS}\b[^\n;&|]*\.ags(?:/state(?:(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]|/[^\s;&|]*[*?\[])|$)|(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]))"
+    rf"(?:\b{_DESTRUCTIVE_VERBS}\b[^\n;&|]*\.ags(?:/state(?:{_STATE_DIR_TAIL}|$)|{_STATE_DIR_TAIL})"
     r"|\bfind\b[^\n;&|]*\.ags(?:/state)?(?:/|\b)[^\n;&|]*-(?:delete|exec|execdir)\b)",
     re.I,
 )
 _CD_STATE_DIR_RE = re.compile(r"^(?:cd|chdir|pushd|set-location|sl)\s+[^\n;&|]*\.ags(?:/state)?(?:/|\s|$)", re.I)
 _CD_ANY_RE = re.compile(r"^(?:cd|chdir|pushd|popd|set-location|sl)\b", re.I)
 _IN_STATE_WILDCARD_WIPE_RE = re.compile(
-    rf"\b{_DESTRUCTIVE_VERBS}\b[^\n;&|]*(?:[*?\[]|(?:^|\s)\.(?:/|\s|$)|(?:^|\s)state(?:/|\s|$))",
+    rf"\b{_DESTRUCTIVE_VERBS}\b[^\n;&|]*(?:[*?\[{{]|(?:^|\s)\.(?:/|\s|$)|(?:^|\s)state(?:/|\s|$))",
     re.I,
 )
 _STATE_DIR_REF_RE = re.compile(r"\.ags/state(?:/|\b)", re.I)
