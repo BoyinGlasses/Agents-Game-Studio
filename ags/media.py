@@ -17,7 +17,7 @@ from typing import Any
 from ags._media_codecs import (
     LSTAR_LUT, SRGB_TO_LIN, analyze_wav_metrics, compute_frame_stats, count_bright_halo_pixels,
     decode_png_rgba, delta_e76, extract_gltf_summary, hex_to_lab, read_png_dimensions, rgb_to_lab,
-    turntable_quadrant_occupancy,
+    strip_font_comments, turntable_quadrant_occupancy,
 )
 from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
@@ -401,10 +401,10 @@ def check_audio(target: str | Path, root: Path | None = None, loop: bool = False
 
 
 def scan_banned_fonts_in_text(rel: str, text: str, banned_fonts: list[str] | None = None) -> list[str]:
-    """Scan UI/code text for banned default fonts strictly inside font-assignment contexts."""
+    """Scan UI/code text for banned default fonts strictly inside font-assignment contexts (ignoring comments)."""
     fonts = banned_fonts or list(DEFAULT_BANNED_DEFAULT_FONTS)
     hits: list[str] = []
-    for lineno, line in enumerate(text.splitlines(), 1):
+    for lineno, line in enumerate(strip_font_comments(text, Path(rel).suffix), 1):
         for m_ctx in _FONT_CONTEXT_RE.finditer(line):
             span = m_ctx.group(0)
             for fname in fonts:
