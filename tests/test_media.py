@@ -942,6 +942,43 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertIn("bpy.data.worlds.new('AGS_W')", script_txt)
             self.assertIn("select_all(action='SELECT'); bpy.ops.uv.smart_project", script_txt)
 
+    def test_clean_sprite_gutter_roundtrip_passes_check_sprite(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            sb = root / "design" / "art" / "style-bible.yaml"
+            sb.parent.mkdir(parents=True, exist_ok=True)
+            sb.write_text(
+                "style_bible_version: 1\n"
+                "palette:\n"
+                "  foreground: [\"#D9A05B\"]\n"
+                "  max_delta_e: 28\n"
+                "sprites_2d:\n"
+                "  render_mode: \"hd_hand_painted\"\n"
+                "  cell_px: [64, 64]\n",
+                encoding="utf-8",
+            )
+            # 128x64 2-frame strip padded with gutter=2 -> 132x68 transparent border -> PASS with 2 frames
+            strip = _make_rgba_canvas(128, 64, (0, 0, 0, 0))
+            _fill_rect(strip, 128, 16, 12, 48, 58, (217, 160, 91, 255))
+            _fill_rect(strip, 128, 80, 12, 112, 58, (217, 160, 91, 255))
+            ow, oh, cleaned = clean_sprite_rgba(128, 64, strip, gutter=2)
+            self.assertEqual((ow, oh), (132, 68))
+            cleaned_p = root / "assets" / "sprites" / "spr_hero_walk_01.png"
+            cleaned_p.parent.mkdir(parents=True, exist_ok=True)
+            cleaned_p.write_bytes(encode_png_rgba(ow, oh, cleaned))
+            res_ok = check_sprite(cleaned_p, root=root)
+            self.assertEqual(res_ok["status"], "PASS", res_ok)
+            self.assertEqual(res_ok["metrics"]["active_frames"], 2)
+            self.assertEqual(res_ok["metrics"]["cols"], 2)
+
+            # Malformed 68x68 sprite with OPAQUE outer border (not a transparent gutter) MUST still FAIL
+            bad_buf = _make_rgba_canvas(68, 68, (217, 160, 91, 255))
+            bad_p = root / "assets" / "sprites" / "spr_hero_bad_01.png"
+            bad_p.write_bytes(encode_png_rgba(68, 68, bad_buf))
+            res_bad = check_sprite(bad_p, root=root)
+            self.assertEqual(res_bad["status"], "FAIL", res_bad)
+
 
 if __name__ == "__main__":
     unittest.main()
