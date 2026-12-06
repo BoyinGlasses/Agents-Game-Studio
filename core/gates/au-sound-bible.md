@@ -4,18 +4,20 @@
 
 Core role: `tech-artist` | Lens role: `audio-director` | Model effort: `medium` | Domain: Sonic identity, bus/LUFS mix hierarchy, adaptive music, DSP clock
 
-**Trigger**: After `design/audio/sound-bible.md` is authored or updated (`ags-audio` sound-bible mode) before production SFX/music asset creation
+**Trigger**: After `design/audio/sound-bible.md` is authored or updated (`ags-audio` `sound-bible` mode) before production SFX/music asset creation, OR when closing `Type: Audio` stories (`ags-audio` `produce-sfx`/`audit`, `ags-dev`, `ags-verify`)
 
 **Context to pass**:
 - `design/audio/sound-bible.md` path
 - `design/gdd/game-concept.md` or `design/gdd/game-pillars.md`
 - Active `genres` and `engine` from `project.yaml`
+- Fresh `.ags/state/media-receipt.json` (`scope: "project"`, `verdict`, `media_hash[:8]`, audio waveform check entries — required for `Type: Audio` story closure)
+- Generated/mastered `.wav`/`.ogg` audio files and wired event polyphony/voice-stealing configuration (for `Type: Audio` story closure or audio audit)
 
 **Prompt**:
-> "Audit `design/audio/sound-bible.md` against the game's pillars, active genres, and `.ags/rules/audio-code.md`. Does it define a distinct sonic palette, `Master <- Music | SFX_Gameplay | SFX_UI | VO | Ambience` sidechain ducking hierarchy, `-14` to `-16 LUFS` loudness targets, voice polyphony/stealing limits, `[category]_[context]_[name]_[variant].[ext]` naming, and Streamer/DMCA + closed-caption accessibility rules? If `rhythm` is active, is master song time locked to the hardware DSP clock? Return `APPROVE`, `CONCERNS [gaps]`, `REJECT [blockers]`, or `NOT ASSESSED [missing inputs]`."
+> "Audit `design/audio/sound-bible.md` against the game's pillars, active genres, and `.ags/rules/audio-code.md`. Verify: (1) a distinct sonic palette, `Master <- Music | SFX_Gameplay | SFX_UI | VO | Ambience` sidechain ducking hierarchy, `-14` to `-16 LUFS` integrated loudness targets (`-1.0 dBTP` true peak, split `<1.5s` Peak/HPF vs `>=1.5s` LUFS mastering), `[category]_[context]_[name]_[variant].[ext]` naming, Streamer/DMCA + closed-caption accessibility rules, and hardware DSP clock authority if `rhythm` is active; (2) for `Type: Audio` story closure or audio audit, verify `ags media check audio` / `ags media check all` waveform metrics in `.ags/state/media-receipt.json` (headroom, RMS, DC offset, sample rate, leading silence, loop seams), `max_event_polyphony <= 4`, `min_retrigger_ms >= 40ms` (or AoE micro-stagger), and voice-stealing priority (`Critical > High > Normal > Low`). On `Type: Audio` story closure, you MUST cite the current `media_hash[:8]` prefix from `.ags/state/media-receipt.json` in any passing verdict so `story_gate` can verify closure. Return `APPROVE [media_hash[:8]]`, `CONCERNS [gaps]`, `REJECT [blockers]`, or `NOT ASSESSED [missing inputs or media-receipt.json]`."
 
 **Verdicts**: APPROVE / CONCERNS / REJECT / NOT ASSESSED *(precedence: `REJECT > CONCERNS > NOT ASSESSED > APPROVE`)*
 
 **Special Handling**:
-- Strictly read-only: never edit `sound-bible.md` during gate review; start line 1 with `AU-SOUND-BIBLE: <VERDICT>`.
-- Emit `NOT ASSESSED` (never `APPROVE`) if `design/audio/sound-bible.md` or pillar context is missing or contains placeholder sections.
+- Strictly read-only: never edit `sound-bible.md`, audio assets, or receipts during gate review; start line 1 with `AU-SOUND-BIBLE: <VERDICT>`.
+- Never waive a `FAIL` verdict in `.ags/state/media-receipt.json`; emit `NOT ASSESSED` (never `APPROVE`) if `design/audio/sound-bible.md`, pillar context, or (for `Type: Audio` story closure) `.ags/state/media-receipt.json` / wired audio evidence is missing or contains placeholder sections.
