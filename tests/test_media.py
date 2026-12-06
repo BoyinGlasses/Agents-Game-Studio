@@ -503,8 +503,10 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertEqual(json.loads(out_dg)["decision"], "deny")
 
             # 4) Contact sheet ONLY (no viewport_pngs >= 320x180) -> BLOCKED for UI/Player-facing
+            cs_buf = _make_rgba_canvas(128, 128, (26, 29, 38, 255))
+            _fill_rect(cs_buf, 128, 16, 16, 112, 112, (180, 120, 60, 255))
             (root / "production" / "qa" / "evidence" / "hero-slash" / "icon_contact.png").write_bytes(
-                encode_png_rgba(128, 128, _make_rgba_canvas(128, 128, (180, 120, 60, 255)))
+                encode_png_rgba(128, 128, cs_buf)
             )
             mrec = check_media_all(root=root, write_receipt=True)
             mh8 = mrec["media_hash"][:8]
