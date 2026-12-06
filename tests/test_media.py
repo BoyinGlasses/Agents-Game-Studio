@@ -1,0 +1,681 @@
+"""Comprehensive Wave 1 creative kernel, media QA, workshop, and red-team anti-bypass test suite."""
+
+from __future__ import annotations
+
+import array
+import json
+import math
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import zlib
+from pathlib import Path
+from unittest import mock
+
+from ags._media_codecs import decode_png_stdlib, encode_png_rgba
+from ags.adapters.common import bundle_standalone_cli
+from ags.checks import verify_project
+from ags.config import resolve_config
+from ags.hooks import run_hook_cli
+from ags.mcp import handle_mcp_request
+from ags.media import (
+    check_audio,
+    check_font,
+    check_gltf,
+    check_media_all,
+    check_shader_text,
+    check_sprite,
+    check_value,
+    compute_media_hash,
+)
+from ags.media_workshop import (
+    SFX_PRESETS,
+    build_clean_3d_bpy_script,
+    build_contact_sheet,
+    clean_3d,
+    clean_sprite,
+    generate_svg_icon,
+    master_audio,
+    synth_sfx,
+)
+from ags.studio_checks import run_check_assets
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _make_rgba_canvas(w: int, h: int, fill: tuple[int, int, int, int] = (0, 0, 0, 0)) -> bytearray:
+    return bytearray(bytes(fill) * (w * h))
+
+
+def _fill_rect(buf: bytearray, w: int, x0: int, y0: int, x1: int, y1: int, color: tuple[int, int, int, int]) -> None:
+    pix = bytes(color)
+    for y in range(y0, y1):
+        ro = y * w * 4
+        for x in range(x0, x1):
+            buf[ro + x * 4 : ro + x * 4 + 4] = pix
+
+
+def _make_16bit_rgba_png(w: int, h: int, color: tuple[int, int, int, int]) -> bytes:
+    raw = bytearray()
+    r, g, b, a = (c << 8 | c for c in color)
+    px = struct.pack(">HHHH", r, g, b, a)
+    for _ in range(h):
+        raw.append(0)
+        raw.extend(px * w)
+    def ck(t: bytes, d: bytes) -> bytes:
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", w, h, 16, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + ck(b"IHDR", ihdr) + ck(b"IDAT", zlib.compress(bytes(raw))) + ck(b"IEND", b"")
+
+
+def _make_indexed_plte_trns_png(w: int, h: int) -> bytes:
+    plte = bytes([0, 0, 0, 220, 40, 40, 40, 200, 120])
+    trns = bytes([0, 255, 255])
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        for x in range(w):
+            raw.append(1 if (4 <= x < w - 4 and 4 <= y < h - 4) else 0)
+    def ck(t: bytes, d: bytes) -> bytes:
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 3, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + ck(b"IHDR", ihdr) + ck(b"PLTE", plte) + ck(b"tRNS", trns) + ck(b"IDAT", zlib.compress(bytes(raw))) + ck(b"IEND", b"")
+
+
+def _build_glb(gltf_obj: dict, bin_blob: bytes = b"") -> bytes:
+    jbytes = json.dumps(gltf_obj, separators=(",", ":")).encode("utf-8")
+    jpad = (4 - (len(jbytes) % 4)) % 4
+    jbytes += b" " * jpad
+    chunks = struct.pack("<II", len(jbytes), 0x4E4F534A) + jbytes
+    if bin_blob:
+        bpad = (4 - (len(bin_blob) % 4)) % 4
+        bbytes = bin_blob + (b"\x00" * bpad)
+        chunks += struct.pack("<II", len(bbytes), 0x004E4942) + bbytes
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
+
+
+def _write_wav(path: Path, samples: list[float], sr: int = 48000, fmt: int = 1) -> None:
+    if fmt == 3:
+        arr = array.array("f", samples)
+        raw = arr.tobytes()
+        bits = 32
+    else:
+        arr = array.array("h", [max(-32767, min(32767, int(round(s * 32767.0)))) for s in samples])
+        raw = arr.tobytes()
+        bits = 16
+    hdr = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(raw), b"WAVE", b"fmt ", 16, fmt, 1, sr, sr * (bits // 8), bits // 8, bits, b"data", len(raw))
+    path.write_bytes(hdr + raw)
+
+
+class TestMediaQaAndWorkshop(unittest.TestCase):
+    """Test pure-stdlib PNG/glTF/WAV/OGG/Font/Shader QA + Tier-A/Tier-B workshop."""
+
+    def test_sprite_2d_drift_scale_pixel_art_palette_and_16bit_indexed_decoders(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) 3-frame strip (96x32): frames 0 & 1 red hair -> PASS; frame 2 white hair -> FAIL top band
+            buf = _make_rgba_canvas(64, 32)
+            for fx in (0, 32):
+                _fill_rect(buf, 64, fx + 8, 4, fx + 24, 12, (210, 40, 40, 255))
+                _fill_rect(buf, 64, fx + 8, 12, fx + 24, 22, (60, 80, 140, 255))
+                _fill_rect(buf, 64, fx + 8, 22, fx + 24, 30, (40, 40, 50, 255))
+            ok_sheet = root / "spr_hero_ok.png"
+            ok_sheet.write_bytes(encode_png_rgba(64, 32, buf))
+            res_ok = check_sprite(ok_sheet, cols=2, rows=1, force_stdlib=True)
+            self.assertEqual(res_ok["status"], "PASS", res_ok)
+
+            buf3 = _make_rgba_canvas(96, 32)
+            for idx, fx in enumerate((0, 32, 64)):
+                hair = (245, 245, 245, 255) if idx == 2 else (210, 40, 40, 255)
+                _fill_rect(buf3, 96, fx + 8, 4, fx + 24, 12, hair)
+                _fill_rect(buf3, 96, fx + 8, 12, fx + 24, 22, (60, 80, 140, 255))
+                _fill_rect(buf3, 96, fx + 8, 22, fx + 24, 30, (40, 40, 50, 255))
+            drift_sheet = root / "spr_hero_drift.png"
+            drift_sheet.write_bytes(encode_png_rgba(96, 32, buf3))
+            res_drift = check_sprite(drift_sheet, cols=3, rows=1)
+            self.assertEqual(res_drift["status"], "FAIL")
+            self.assertTrue(any("frame 2" in i and "top" in i for i in res_drift["issues"]), res_drift)
+
+            # 2) 35% height collapse -> FAIL max_scale_drift_pct
+            buf_sh = _make_rgba_canvas(64, 32)
+            _fill_rect(buf_sh, 64, 8, 4, 24, 30, (200, 60, 60, 255))
+            _fill_rect(buf_sh, 64, 40, 13, 56, 30, (200, 60, 60, 255))
+            shrink_sheet = root / "spr_hero_shrink.png"
+            shrink_sheet.write_bytes(encode_png_rgba(64, 32, buf_sh))
+            res_sh = check_sprite(shrink_sheet, cols=2, rows=1)
+            self.assertEqual(res_sh["status"], "FAIL")
+            self.assertTrue(any("max_scale_drift_pct" in i for i in res_sh["issues"]), res_sh)
+
+            # 3) pixel_art blurry semi-alpha edge -> FAIL
+            buf_pa = _make_rgba_canvas(32, 32)
+            _fill_rect(buf_pa, 32, 6, 6, 26, 26, (180, 60, 60, 255))
+            _fill_rect(buf_pa, 32, 4, 6, 6, 26, (180, 60, 60, 120))
+            pa_sheet = root / "spr_pixel_blur.png"
+            pa_sheet.write_bytes(encode_png_rgba(32, 32, buf_pa))
+            res_pa = check_sprite(pa_sheet, cols=1, rows=1, style_bible={"sprites_2d": {"render_mode": "pixel_art"}})
+            self.assertEqual(res_pa["status"], "FAIL")
+            self.assertTrue(any("semi-transparent" in i for i in res_pa["issues"]), res_pa)
+
+            # 4) CIE Lab Delta-E76 out-of-palette -> FAIL
+            sb_pal = {"palette": {"foreground": ["#141622", "#1E2233"], "max_delta_e": 20}}
+            res_pal = check_sprite(ok_sheet, cols=2, rows=1, style_bible=sb_pal)
+            self.assertIn(res_pal["status"], ("WARN", "FAIL"))
+            self.assertTrue(any("Delta-E76" in i for i in res_pal["issues"]), res_pal)
+
+            # 5) 16-bit RGBA & indexed PLTE+tRNS decode cleanly in pure-stdlib mode
+            p16 = root / "spr_16bit.png"
+            p16.write_bytes(_make_16bit_rgba_png(16, 16, (200, 80, 40, 255)))
+            w16, h16, rgba16, _ = decode_png_stdlib(p16.read_bytes())
+            self.assertEqual((w16, h16, rgba16[0], rgba16[3]), (16, 16, 200, 255))
+            self.assertEqual(check_sprite(p16, cols=1, rows=1, force_stdlib=True)["status"], "PASS")
+
+            pidx = root / "spr_indexed.png"
+            pidx.write_bytes(_make_indexed_plte_trns_png(16, 16))
+            wi, hi, rgbai, _ = decode_png_stdlib(pidx.read_bytes())
+            self.assertEqual((wi, hi, rgbai[3]), (16, 16, 0))
+            self.assertEqual(check_sprite(pidx, cols=1, rows=1, force_stdlib=True)["status"], "PASS")
+
+    def test_viewport_value_squint_dark_mood_clear_color_void_and_bloom_clipping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) Asymmetric Rule-of-Thirds menu -> PASS
+            buf_menu = _make_rgba_canvas(320, 180, (24, 28, 44, 255))
+            _fill_rect(buf_menu, 320, 12, 20, 108, 160, (215, 200, 170, 255))
+            _fill_rect(buf_menu, 320, 120, 50, 290, 140, (55, 65, 92, 255))
+            p_menu = root / "menu_capture.png"
+            p_menu.write_bytes(encode_png_rgba(320, 180, buf_menu))
+            self.assertEqual(check_value(p_menu)["status"], "PASS")
+
+            # 2) dark_mood: true gothic #141622 scene (~60% deep shadows + midground + crisp focal contrast) -> PASS (while dark_mood: false warns)
+            buf_dark = _make_rgba_canvas(320, 180, (8, 9, 14, 255))
+            _fill_rect(buf_dark, 320, 40, 20, 280, 110, (20, 22, 34, 255))
+            _fill_rect(buf_dark, 320, 130, 50, 190, 130, (232, 223, 209, 255))
+            p_dark = root / "gothic_capture.png"
+            p_dark.write_bytes(encode_png_rgba(320, 180, buf_dark))
+            res_dark_off = check_value(p_dark, style_bible={"lighting": {"dark_mood": False}})
+            self.assertEqual(res_dark_off["status"], "WARN", res_dark_off)
+            res_dark = check_value(p_dark, style_bible={"lighting": {"dark_mood": True}})
+            self.assertEqual(res_dark["status"], "PASS", res_dark)
+
+            # 3) Unity #314D79 & Godot #4D4D4D clear-color greybox -> FAIL
+            for name, col in (("unity.png", (49, 77, 121, 255)), ("godot.png", (77, 77, 77, 255))):
+                p_clr = root / name
+                p_clr.write_bytes(encode_png_rgba(320, 180, _make_rgba_canvas(320, 180, col)))
+                res_c = check_value(p_clr)
+                self.assertEqual(res_c["status"], "FAIL", name)
+
+            # 4) Clipped bloom whiteout -> FAIL
+            buf_bl = _make_rgba_canvas(320, 180, (30, 34, 48, 255))
+            _fill_rect(buf_bl, 320, 40, 20, 220, 140, (254, 254, 254, 255))
+            p_bl = root / "bloom_capture.png"
+            p_bl.write_bytes(encode_png_rgba(320, 180, buf_bl))
+            res_bl = check_value(p_bl)
+            self.assertEqual(res_bl["status"], "FAIL")
+            self.assertTrue(any("clipping" in i.lower() for i in res_bl["issues"]))
+
+    def test_gltf_world_matrix_cm_m_bounds_embedded_4k_texture_pbr_srgb_and_turntable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) Grounded mesh mixing parent column-major matrix (m[13]=0.3) + child TRS (ty=0.2) offsetting local -0.5 -> world min_y=0.0
+            gltf_ok = {
+                "asset": {"version": "2.0"},
+                "scenes": [{"nodes": [0]}],
+                "nodes": [
+                    {"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.3, 0, 1], "children": [1]},
+                    {"translation": [0, 0.2, 0], "mesh": 0},
+                ],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3, "material": 0}]}],
+                "accessors": [
+                    {"count": 24, "min": [-0.5, -0.5, -0.5], "max": [0.5, 1.3, 0.5]},
+                    {"count": 24},
+                    {"count": 24},
+                    {"count": 36},
+                ],
+            }
+            p_ok = root / "hero_knight.glb"
+            p_ok.write_bytes(_build_glb(gltf_ok))
+            res_ok = check_gltf(p_ok, category="hero")
+            self.assertEqual(res_ok["status"], "PASS", res_ok)
+            self.assertAlmostEqual(res_ok["metrics"]["world_min_y"], 0.0, places=3)
+            self.assertAlmostEqual(res_ok["metrics"]["height_m"], 1.8, places=3)
+
+            # 2) 100x FBX cm/m 180m tall hero -> FAIL unit_height_range_m
+            gltf_cm = json.loads(json.dumps(gltf_ok))
+            gltf_cm["accessors"][0] = {"count": 24, "min": [-50.0, -0.5, -50.0], "max": [50.0, 179.5, 50.0]}
+            p_cm = root / "hero_giant.glb"
+            p_cm.write_bytes(_build_glb(gltf_cm))
+            res_cm = check_gltf(p_cm, category="hero")
+            self.assertEqual(res_cm["status"], "FAIL")
+            self.assertTrue(any("unit_height_range_m" in i for i in res_cm["issues"]), res_cm)
+
+            # 3) Embedded 4096x4096 PNG header inside prop .glb -> FAIL max_texture_px
+            fake_4k_png = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", 4096, 4096, 8, 6, 0, 0, 0) + b"\x00" * 16
+            gltf_4k = json.loads(json.dumps(gltf_ok))
+            gltf_4k["bufferViews"] = [{"buffer": 0, "byteOffset": 0, "byteLength": len(fake_4k_png)}]
+            gltf_4k["images"] = [{"bufferView": 0, "mimeType": "image/png"}]
+            p_4k = root / "prop_crate.glb"
+            p_4k.write_bytes(_build_glb(gltf_4k, fake_4k_png))
+            res_4k = check_gltf(p_4k, category="prop")
+            self.assertEqual(res_4k["status"], "FAIL")
+            self.assertTrue(any("max_texture_px" in i for i in res_4k["issues"]), res_4k)
+
+            # 4) Missing TEXCOORD_0 & tri-budget overflow -> FAIL
+            gltf_bad = json.loads(json.dumps(gltf_ok))
+            del gltf_bad["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]
+            gltf_bad["accessors"][3]["count"] = 12000 * 3
+            p_bad = root / "prop_bad.glb"
+            p_bad.write_bytes(_build_glb(gltf_bad))
+            res_bad = check_gltf(p_bad, category="prop")
+            self.assertEqual(res_bad["status"], "FAIL")
+            self.assertTrue(any("TEXCOORD_0" in i for i in res_bad["issues"]))
+            self.assertTrue(any("Triangle count" in i for i in res_bad["issues"]))
+
+            # 5) *_normal.png with Unity .meta sRGBTexture: 1 / Godot .import srgb=1 + empty 0%-silhouette _turntable.png -> FAIL in check_media_all
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            (root / "assets" / "tex").mkdir(parents=True)
+            (root / "production" / "qa" / "evidence").mkdir(parents=True)
+            nrm_u = root / "assets" / "tex" / "hero_normal.png"
+            nrm_u.write_bytes(encode_png_rgba(16, 16, _make_rgba_canvas(16, 16, (128, 128, 255, 255))))
+            Path(str(nrm_u) + ".meta").write_text("TextureImporter:\n  sRGBTexture: 1\n", encoding="utf-8")
+            nrm_g = root / "assets" / "tex" / "rock_orm.png"
+            nrm_g.write_bytes(encode_png_rgba(16, 16, _make_rgba_canvas(16, 16, (128, 128, 128, 255))))
+            Path(str(nrm_g) + ".import").write_text("[params]\nflags/srgb=1\n", encoding="utf-8")
+            tt = root / "production" / "qa" / "evidence" / "prop_turntable.png"
+            tt.write_bytes(encode_png_rgba(128, 128, _make_rgba_canvas(128, 128, (30, 30, 35, 255))))
+
+            rec = check_media_all(root=root, write_receipt=False)
+            self.assertEqual(rec["verdict"], "FAIL")
+            all_issues = [i for c in rec["checks"] for i in c.get("issues", [])]
+            self.assertTrue(any("sRGBTexture: 1" in i for i in all_issues), all_issues)
+            self.assertTrue(any("srgb=1" in i for i in all_issues), all_issues)
+            self.assertTrue(any("turntable quadrant" in i for i in all_issues), all_issues)
+
+    def test_audio_pcm16_ieee_float32_clipping_leading_silence_loop_seam_and_ogg(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sr = 48000
+            n = sr // 2
+            amp = 10 ** (-14.0 / 20.0)
+            clean_wave = [amp * math.sin(2.0 * math.pi * 440.0 * i / sr) for i in range(n)]
+
+            # 1) 16-bit PCM & 32-bit IEEE_FLOAT (-14 dBFS) -> PASS fast
+            w16 = root / "sfx_ok_16.wav"
+            _write_wav(w16, clean_wave, sr=sr, fmt=1)
+            self.assertEqual(check_audio(w16)["status"], "PASS")
+
+            w32f = root / "sfx_ok_32f.wav"
+            _write_wav(w32f, clean_wave, sr=sr, fmt=3)
+            t0 = time.perf_counter()
+            res32 = check_audio(w32f)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            self.assertEqual(res32["status"], "PASS", res32)
+            self.assertEqual(res32["metrics"]["format_tag"], 3)
+            self.assertLess(dt_ms, 100.0)
+
+            # 2) 0 dBFS clipping -> FAIL
+            w_clip = root / "sfx_clip.wav"
+            _write_wav(w_clip, [1.0 * math.sin(2.0 * math.pi * 440.0 * i / sr) for i in range(n)], sr=sr, fmt=3)
+            self.assertEqual(check_audio(w_clip)["status"], "FAIL")
+
+            # 3) 80ms leading silence on one-shot SFX -> FAIL
+            w_lead = root / "sfx_lead.wav"
+            _write_wav(w_lead, [0.0] * int(sr * 0.08) + clean_wave, sr=sr, fmt=1)
+            res_lead = check_audio(w_lead, loop=False)
+            self.assertEqual(res_lead["status"], "FAIL")
+            self.assertTrue(any("Leading silence" in i for i in res_lead["issues"]))
+
+            # 4) --loop boundary step jump -> FAIL
+            w_loop = root / "bgm_jump_loop.wav"
+            bad_loop = [0.25 if i == 0 else (-0.25 if i == n - 1 else amp * math.sin(2.0 * math.pi * 220.0 * i / sr)) for i in range(n)]
+            _write_wav(w_loop, bad_loop, sr=sr, fmt=3)
+            res_loop = check_audio(w_loop, loop=True)
+            self.assertEqual(res_loop["status"], "FAIL")
+            self.assertTrue(any("Loop wrap-boundary" in i for i in res_loop["issues"]))
+
+            # 5) Valid OggS Vorbis & Opus headers -> PASS
+            for name, hdr in (("v.ogg", b"OggS" + b"\x00" * 24 + b"\x01vorbis" + b"\x00" * 64), ("o.ogg", b"OggS" + b"\x00" * 24 + b"OpusHead" + b"\x00" * 64)):
+                op = root / name
+                op.write_bytes(hdr)
+                res_o = check_audio(op)
+                self.assertEqual(res_o["status"], "PASS", res_o)
+                self.assertTrue(res_o["metrics"]["ogg_container_verified"])
+
+    def test_shaders_fonts_workshop_bpy_script_tool_missing_and_fast_windowed_hash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) Shaders (.gdshader, .usf, .ush, .wgsl)
+            gd_res = check_shader_text("shaders/rim.gdshader", "shader_type spatial;\nuniform vec4 rim_color;\nvoid fragment() { float f = pow(1.0 - dot(NORMAL, VIEW), 3.0); }\n")
+            self.assertEqual(gd_res["status"], "FAIL")
+            self.assertTrue(any("source_color" in w for w in gd_res["warnings"]))
+            self.assertTrue(any("unguarded pow" in e for e in gd_res["errors"]))
+
+            usf_res = check_shader_text("Shaders/Rim.usf", "float fresnel(float3 N, float3 V) { return pow(1.0 - dot(N, V), 3.0); }\n")
+            self.assertEqual(usf_res["status"], "FAIL")
+            ush_ok = check_shader_text("Shaders/Common.ush", "float safe_fresnel(float3 N, float3 V) { return pow(saturate(1.0 - dot(N, V)), 3.0); }\n")
+            self.assertEqual(ush_ok["status"], "PASS")
+            wgsl_bad = check_shader_text("shaders/rim.wgsl", "fn rim(n: vec3<f32>, v: vec3<f32>) -> f32 { return pow(1.0 - dot(n, v), 3.0); }\n")
+            self.assertEqual(wgsl_bad["status"], "FAIL")
+
+            # 2) Font magic headers + context-scoped scanner
+            (root / "assets" / "fonts").mkdir(parents=True)
+            (root / "assets" / "fonts" / "good.ttf").write_bytes(b"\x00\x01\x00\x00" + b"\x00" * 32)
+            (root / "assets" / "fonts" / "good.otf").write_bytes(b"OTTO" + b"\x00" * 32)
+            (root / "assets" / "fonts" / "good.woff2").write_bytes(b"wOF2" + b"\x00" * 32)
+            self.assertEqual(check_font(root / "assets" / "fonts")["status"], "PASS")
+
+            # 3) Workshop Tier-A: synth-sfx passes check_audio & run_check_assets; svg-icon; contact-sheet
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            sfx_res = synth_sfx("ui_hover", root / "assets" / "audio" / "sfx_ui_hover_01.wav", variations=3, root=root)
+            self.assertEqual(sfx_res["status"], "PASS", sfx_res)
+            self.assertEqual(len(sfx_res["files"]), 3)
+            for idx in (1, 2, 3):
+                self.assertTrue((root / "assets" / "audio" / f"sfx_ui_hover_0{idx}.wav").is_file())
+            rc_ast, out_ast = run_check_assets(root=root)
+            self.assertEqual(rc_ast, 0, out_ast)
+            self.assertNotIn("sfx_ui_hover", out_ast)
+            self.assertEqual(len(SFX_PRESETS), 14)
+
+            svg_res = generate_svg_icon("shield", root / "assets" / "ui" / "icon_shield.svg", root=root)
+            self.assertEqual(svg_res["status"], "PASS")
+            self.assertIn("<svg ", (root / "assets" / "ui" / "icon_shield.svg").read_text(encoding="utf-8"))
+
+            f1 = root / "f1.png"
+            f2 = root / "f2.png"
+            f1.write_bytes(encode_png_rgba(16, 16, _make_rgba_canvas(16, 16, (200, 60, 60, 255))))
+            f2.write_bytes(encode_png_rgba(16, 16, _make_rgba_canvas(16, 16, (60, 200, 80, 255))))
+            cs_res = build_contact_sheet([f1, f2], root / "production" / "qa" / "evidence" / "hero_contact.png", cols=2, root=root)
+            self.assertEqual(cs_res["status"], "PASS")
+            self.assertTrue((root / "production" / "qa" / "evidence" / "hero_contact.png").is_file())
+
+            # 4) clean-3d embedded bpy worker assertions + honest TOOL_MISSING
+            bpy_script = build_clean_3d_bpy_script(root / "in.glb", root / "out.glb", root / "tt.png")
+            self.assertIn("delimit = {'UV', 'MATERIAL', 'SEAM'}", bpy_script)
+            self.assertIn("bpy.app.version >= (4, 1, 0)", bpy_script)
+            self.assertEqual(clean_sprite(f1, root / "o.png", force_missing=True)["status"], "TOOL_MISSING")
+            self.assertEqual(master_audio(root / "assets" / "audio" / "sfx_ui_hover_01.wav", root / "o.ogg", force_missing=True)["status"], "TOOL_MISSING")
+            self.assertEqual(clean_3d(root / "in.glb", force_missing=True)["status"], "TOOL_MISSING")
+
+            # 5) > 4 MB synthetic binary hashes fast via windowed media_hash
+            big_dir = root / "assets" / "models"
+            big_dir.mkdir(parents=True, exist_ok=True)
+            (big_dir / "hero_big.glb").write_bytes(b"\x01" * (5 * 1024 * 1024))
+            t0 = time.perf_counter()
+            h1 = compute_media_hash(root)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            self.assertEqual(len(h1), 64)
+            self.assertLess(dt_ms, 50.0)
+
+    def test_red_team_4branch_dual_receipt_story_gate_and_expanded_hook_exts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Web\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            (root / "src").mkdir()
+            (root / "src" / "game.ts").write_text("export const ok = 1;\n", encoding="utf-8")
+            (root / "production" / "stories").mkdir(parents=True)
+            (root / "production" / "qa" / "evidence" / "hero-slash").mkdir(parents=True)
+
+            # Active story unlocks rigor=full edits
+            story = root / "production" / "stories" / "story-hero-slash.md"
+            story.write_text(
+                "- **Status**: `In Progress`\n- **Type**: `UI`\n- **Handoff Class**: `Player-facing`\n",
+                encoding="utf-8",
+            )
+
+            # 1) Expanded _VALIDATED_EDIT_EXTS catches Web .ts BoxGeometry + .css font-family: Inter & Unreal .cpp/.usf
+            ts_bad = json.dumps({"tool_name": "write_file", "tool_input": {"Path": "src/box.ts", "Content": "const g = new THREE.BoxGeometry(1,1,1);\n"}})
+            _, out_ts, _ = run_hook_cli("antigravity", "PreToolUse", ts_bad, root=root)
+            self.assertEqual(json.loads(out_ts)["decision"], "deny")
+
+            css_bad = json.dumps({"tool_name": "write_file", "tool_input": {"Path": "src/ui.css", "Content": "body { font-family: Inter, sans-serif; }\n"}})
+            _, out_css, _ = run_hook_cli("antigravity", "PreToolUse", css_bad, root=root)
+            self.assertEqual(json.loads(out_css)["decision"], "deny")
+
+            cpp_bad = json.dumps({"tool_name": "write_file", "tool_input": {"Path": "src/Hero.cpp", "Content": 'auto m = TEXT("/Engine/BasicShapes/Cube");\n'}})
+            _, out_cpp, _ = run_hook_cli("antigravity", "PreToolUse", cpp_bad, root=root)
+            self.assertEqual(json.loads(out_cpp)["decision"], "deny")
+
+            usf_bad = json.dumps({"tool_name": "write_file", "tool_input": {"Path": "src/Rim.usf", "Content": "float f(float3 N, float3 V){ return pow(1.0 - dot(N,V), 3.0); }\n"}})
+            _, out_usf, _ = run_hook_cli("antigravity", "PreToolUse", usf_bad, root=root)
+            self.assertEqual(json.loads(out_usf)["decision"], "deny")
+
+            # Clean .cs InteractionController -> ALLOW (no substring false positive on "Inter")
+            cs_ok = json.dumps({"tool_name": "write_file", "tool_input": {"Path": "src/InteractionController.cs", "Content": "public class InteractionController {}\n"}})
+            _, out_cs, _ = run_hook_cli("antigravity", "PreToolUse", cs_ok, root=root)
+            self.assertEqual(json.loads(out_cs)["decision"], "allow")
+
+            # 2) WAIVED_VISUAL CANNOT waive missing receipt.json!
+            waive_no_rec = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {
+                    "Path": "production/stories/story-hero-slash.md",
+                    "Target": "- **Status**: `In Progress`",
+                    "Replacement": "- **Status**: `Complete`\n## Completion Notes\nWAIVED_VISUAL: headless CI without GPU",
+                },
+            })
+            _, out_wnr, _ = run_hook_cli("antigravity", "PreToolUse", waive_no_rec, root=root)
+            self.assertEqual(json.loads(out_wnr)["decision"], "deny")
+
+            # Generate FULL PASS receipt.json (via commands.test)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Web\nmodes:\n  rigor: full\ncommands:\n  test: \"python -c \\\"print('ok')\\\"\"\n",
+                encoding="utf-8",
+            )
+            verify_project(root=root, write_receipt=True)
+
+            # 3) Same-edit downgrade Type: UI -> Logic MUST still be BLOCKED!
+            downgrade = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {
+                    "Path": "production/stories/story-hero-slash.md",
+                    "Target": "- **Status**: `In Progress`\n- **Type**: `UI`\n- **Handoff Class**: `Player-facing`",
+                    "Replacement": "- **Status**: `Complete`\n- **Type**: `Logic`\n- **Handoff Class**: `Technical`",
+                },
+            })
+            _, out_dg, _ = run_hook_cli("antigravity", "PreToolUse", downgrade, root=root)
+            self.assertEqual(json.loads(out_dg)["decision"], "deny")
+
+            # 4) Contact sheet ONLY (no viewport_pngs >= 320x180) -> BLOCKED for UI/Player-facing
+            (root / "production" / "qa" / "evidence" / "hero-slash" / "icon_contact.png").write_bytes(
+                encode_png_rgba(128, 128, _make_rgba_canvas(128, 128, (180, 120, 60, 255)))
+            )
+            mrec = check_media_all(root=root, write_receipt=True)
+            mh8 = mrec["media_hash"][:8]
+            close_contact_only = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {
+                    "Path": "production/stories/story-hero-slash.md",
+                    "Target": "- **Status**: `In Progress`",
+                    "Replacement": f"- **Status**: `Complete`\n## Test Evidence\nVC-VISUAL-QA: APPROVE ({mh8})\n",
+                },
+            })
+            _, out_co, _ = run_hook_cli("antigravity", "PreToolUse", close_contact_only, root=root)
+            self.assertEqual(json.loads(out_co)["decision"], "deny")
+
+            # 5) Real >= 320x180 viewport PNG passing value squint -> ALLOW with hash-anchored VC-VISUAL-QA, BLOCKED without hash or with simultaneous evidence edit!
+            vp_buf = _make_rgba_canvas(320, 180, (24, 28, 44, 255))
+            _fill_rect(vp_buf, 320, 16, 20, 112, 160, (220, 200, 165, 255))
+            _fill_rect(vp_buf, 320, 130, 50, 290, 130, (60, 72, 102, 255))
+            (root / "production" / "qa" / "evidence" / "hero-slash" / "hud_capture.png").write_bytes(encode_png_rgba(320, 180, vp_buf))
+            mrec2 = check_media_all(root=root, write_receipt=True)
+            mh8_2 = mrec2["media_hash"][:8]
+            self.assertEqual(mrec2["verdict"], "PASS")
+            self.assertTrue(mrec2["viewport_pngs"])
+
+            # Missing media_hash[:8] -> BLOCKED
+            close_no_hash = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {
+                    "Path": "production/stories/story-hero-slash.md",
+                    "Target": "- **Status**: `In Progress`",
+                    "Replacement": "- **Status**: `Complete`\n## Test Evidence\nVC-VISUAL-QA: APPROVE\n",
+                },
+            })
+            _, out_nh, _ = run_hook_cli("antigravity", "PreToolUse", close_no_hash, root=root)
+            self.assertEqual(json.loads(out_nh)["decision"], "deny")
+
+            # Concurrent apply_edits modifying evidence PNG in same batch -> BLOCKED
+            same_batch_ev = json.dumps({
+                "tool_name": "mcp_agy-fast_fast_apply_edits",
+                "tool_input": {
+                    "edits": [
+                        {"path": "production/qa/evidence/hero-slash/shot.png", "create": "fake"},
+                        {"path": "production/stories/story-hero-slash.md", "hunks": [{"target": "- **Status**: `In Progress`", "replacement": f"- **Status**: `Complete`\n## Test Evidence\nVC-VISUAL-QA: APPROVE ({mh8_2})"}]},
+                    ]
+                },
+            })
+            _, out_sb, _ = run_hook_cli("antigravity", "PreToolUse", same_batch_ev, root=root)
+            self.assertEqual(json.loads(out_sb)["decision"], "deny")
+
+            # Valid viewport_pngs + VC-VISUAL-QA + media_hash[:8] -> ALLOW!
+            close_ok = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {
+                    "Path": "production/stories/story-hero-slash.md",
+                    "Target": "- **Status**: `In Progress`",
+                    "Replacement": f"- **Status**: `Complete`\n## Test Evidence\nVC-VISUAL-QA: APPROVE ({mh8_2})\n",
+                },
+            })
+            _, out_ok, _ = run_hook_cli("antigravity", "PreToolUse", close_ok, root=root)
+            self.assertEqual(json.loads(out_ok)["decision"], "allow", out_ok)
+
+            # 6) Branch 2 (Type: Asset + Technical) with turntable in evidence_pngs -> ALLOW!
+            tt_buf = _make_rgba_canvas(128, 128, (24, 28, 36, 255))
+            for qx, qy in ((16, 16), (80, 16), (16, 80), (80, 80)):
+                _fill_rect(tt_buf, 128, qx, qy, qx + 32, qy + 32, (200, 150, 90, 255))
+            (root / "production" / "qa" / "evidence" / "prop-crate").mkdir(parents=True)
+            (root / "production" / "qa" / "evidence" / "prop-crate" / "hero_turntable.png").write_bytes(encode_png_rgba(128, 128, tt_buf))
+            mrec3 = check_media_all(root=root, write_receipt=True)
+            mh8_3 = mrec3["media_hash"][:8]
+            asset_story = root / "production" / "stories" / "story-prop-crate.md"
+            asset_story.write_text("- **Status**: `In Progress`\n- **Type**: `Asset`\n- **Handoff Class**: `Technical`\n", encoding="utf-8")
+            close_asset = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {
+                    "Path": "production/stories/story-prop-crate.md",
+                    "Target": "- **Status**: `In Progress`",
+                    "Replacement": f"- **Status**: `Complete`\n## Test Evidence\nVC-VISUAL-QA: APPROVE ({mh8_3})\n",
+                },
+            })
+            _, out_as, _ = run_hook_cli("antigravity", "PreToolUse", close_asset, root=root)
+            self.assertEqual(json.loads(out_as)["decision"], "allow", out_as)
+
+            # 7) Branch 3 (Type: Audio + Technical) with AU-SOUND-BIBLE + media_hash[:8] -> ALLOW (no PNG required)!
+            audio_story = root / "production" / "stories" / "story-sfx-pack.md"
+            audio_story.write_text("- **Status**: `In Progress`\n- **Type**: `Audio`\n- **Handoff Class**: `Technical`\n", encoding="utf-8")
+            close_audio = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {
+                    "Path": "production/stories/story-sfx-pack.md",
+                    "Target": "- **Status**: `In Progress`",
+                    "Replacement": f"- **Status**: `Complete`\n## Test Evidence\nAU-SOUND-BIBLE: APPROVE ({mh8_3})\n",
+                },
+            })
+            _, out_au, _ = run_hook_cli("antigravity", "PreToolUse", close_audio, root=root)
+            self.assertEqual(json.loads(out_au)["decision"], "allow", out_au)
+
+            # 8) Non-waivable FAIL media-receipt.json blocks even with WAIVED_VISUAL!
+            (root / ".ags" / "state" / "media-receipt.json").write_text(
+                json.dumps({"schema_version": 1, "scope": "project", "media_hash": mrec3["media_hash"], "verdict": "FAIL"}),
+                encoding="utf-8",
+            )
+            waive_on_fail = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {
+                    "Path": "production/stories/story-hero-slash.md",
+                    "Target": "- **Status**: `In Progress`",
+                    "Replacement": "- **Status**: `Complete`\n## Completion Notes\nWAIVED_VISUAL: headless CI runner",
+                },
+            })
+            _, out_wf, _ = run_hook_cli("antigravity", "PreToolUse", waive_on_fail, root=root)
+            self.assertEqual(json.loads(out_wf)["decision"], "deny")
+
+            # 9) MCP ags_media_check(kind="sprite", write_receipt=True) does NOT overwrite media-receipt.json
+            before_mr = (root / ".ags" / "state" / "media-receipt.json").read_text(encoding="utf-8")
+            handle_mcp_request(
+                {
+                    "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+                    "params": {"name": "ags_media_check", "arguments": {"kind": "sprite", "target": "production/qa/evidence/hero-slash/icon_contact.png", "write_receipt": True}},
+                },
+                default_root=root,
+            )
+            self.assertEqual((root / ".ags" / "state" / "media-receipt.json").read_text(encoding="utf-8"), before_mr)
+
+    def test_wave1_hard_line_and_bundle_size_budgets(self) -> None:
+        self.assertLessEqual(len((ROOT / "ags" / "media.py").read_text(encoding="utf-8").splitlines()), 650)
+        self.assertLessEqual(len((ROOT / "ags" / "media_workshop.py").read_text(encoding="utf-8").splitlines()), 450)
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = Path(tmp) / "cli.py"
+            bundle_standalone_cli(cli)
+            self.assertLess(cli.stat().st_size, 240 * 1024)
+
+    def test_all_14_synth_sfx_presets_and_cli_media_subcommands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 2\nengine:\n  name: Godot\n", encoding="utf-8")
+            seen_bytes: set[bytes] = set()
+            for preset in SFX_PRESETS:
+                out_wav = root / "assets" / "audio" / f"sfx_core_{preset}_01.wav"
+                res = synth_sfx(preset, out_wav, variations=1, seed=42, root=root)
+                self.assertEqual(res["status"], "PASS", f"{preset}: {res}")
+                m = res["files"][0]["metrics"]
+                self.assertEqual(m["sample_rate_hz"], 48000)
+                self.assertLess(m["peak_dbfs"], -0.3)
+                self.assertLess(m["leading_silence_ms"], 10.0)
+                seen_bytes.add(out_wav.read_bytes())
+            self.assertEqual(len(seen_bytes), 14, "All 14 SFX presets must emit distinct waveforms")
+
+            cli_path = ROOT / "ags_cli.py"
+            for argv in (
+                ["media", "tools", "--json"],
+                ["media", "check", "all", "--root", str(root), "--json"],
+                ["media", "process", "svg-icon", "--kind", "badge", "--out", str(root / "assets" / "ui" / "b.svg"), "--root", str(root), "--json"],
+                ["check", "creativity", str(root)],
+                ["check", "migrate-v3", "--dry-run", str(root)],
+            ):
+                p = subprocess.run([sys.executable, "-B", str(cli_path), *argv], cwd=ROOT, capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.returncode, 0, f"{argv} failed:\n{p.stdout}\n{p.stderr}")
+            self.assertTrue((root / ".ags" / "state" / "media-receipt.json").is_file())
+
+    def test_png_stdlib_filters_adam7_warning_and_24bit_pcm_wav(self) -> None:
+        # 1) PNG with Paeth/Sub/Up/Average filter scanlines & Adam7 interlace warning
+        def ck(t: bytes, d: bytes) -> bytes:
+            return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+        raw_rows = bytearray()
+        for ftype in (0, 1, 2, 3, 4):
+            raw_rows.append(ftype)
+            raw_rows.extend(bytes([10, 20, 30, 255] * 4))
+        ihdr = struct.pack(">IIBBBBB", 4, 5, 8, 6, 0, 0, 0)
+        png_filt = b"\x89PNG\r\n\x1a\n" + ck(b"IHDR", ihdr) + ck(b"IDAT", zlib.compress(bytes(raw_rows))) + ck(b"IEND", b"")
+        w, h, rgba, warns = decode_png_stdlib(png_filt)
+        self.assertEqual((w, h, len(rgba), warns), (4, 5, 80, []))
+
+        ihdr_a7 = struct.pack(">IIBBBBB", 4, 4, 8, 6, 0, 0, 1)
+        png_a7 = b"\x89PNG\r\n\x1a\n" + ck(b"IHDR", ihdr_a7) + ck(b"IDAT", zlib.compress(b"\x00" * 16)) + ck(b"IEND", b"")
+        _, _, _, a7_warns = decode_png_stdlib(png_a7)
+        self.assertTrue(any("Adam7" in w for w in a7_warns))
+
+        # 2) 24-bit PCM WAV decoded cleanly via chunked byte-shift array path
+        with tempfile.TemporaryDirectory() as tmp:
+            wav24 = Path(tmp) / "sfx_24bit.wav"
+            sr = 48000
+            n = sr // 4
+            amp = int((10 ** (-12.0 / 20.0)) * 8388607)
+            pcm24 = bytearray()
+            for i in range(n):
+                s = int(amp * math.sin(2.0 * math.pi * 440.0 * i / sr))
+                pcm24.extend(struct.pack("<i", s)[:3])
+            hdr = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(pcm24), b"WAVE", b"fmt ", 16, 1, 1, sr, sr * 3, 3, 24, b"data", len(pcm24))
+            wav24.write_bytes(hdr + bytes(pcm24))
+            res24 = check_audio(wav24)
+            self.assertEqual(res24["status"], "PASS", res24)
+            self.assertEqual(res24["metrics"]["bits"], 24)
+
+
+if __name__ == "__main__":
+    unittest.main()
