@@ -28,23 +28,24 @@ Key v4 behavioral upgrades to note:
 
 ---
 
-## Scenario 0B: Upgrading AGS v2.0 -> AGS v3.0 (`schema_version: 2`)
+## Scenario 0B: Upgrading AGS v2.0 -> AGS v3.0 / AGS v4.0 (`schema_version: 1 -> 2 -> 3`)
 
 If your repository already uses AGS v2.0 (`project.yaml` with `schema_version: 1`):
 
 ```bash
-# 1. Preview project.yaml upgrade (schema_version: 1 -> 2, genres, cert_targets, network.topology)
+# 1. Preview intermediate v2 upgrade (schema_version: 1 -> 2, genres, cert_targets, network.topology)
 ags check migrate-v2 --dry-run
 
-# 2. Apply project.yaml upgrade
+# 2. Apply schema_version: 1 -> 2 upgrade (or run `ags check migrate-v3` directly to chain v1 -> v3 for AGS v4)
 ags check migrate-v2
+ags check migrate-v3
 
-# 3. Non-destructively sync AGS v3 skills (24), roles, gates (35), rules (20), and standalone .ags/cli.py
+# 3. Non-destructively sync AGS v4 skills (26), roles, gates (38), rules (22), and standalone .ags/cli.py
 #    User-created custom skills/agents and locally edited files are preserved via .ags/manifest.json!
 ags sync . --genre roguelike,shooter --mcp
 ```
 
-Key v3 behavioral upgrades to note:
+Key v3+ behavioral upgrades preserved in AGS v4:
 1. **Non-destructive `ags sync`**: Custom files inside `.agents/skills/`, `.claude/agents/`, `.codex/agents/`, and `.opencode/agents/` are never wiped. Locally modified AGS-managed files emit `[PRESERVED LOCAL EDIT]` unless `--force` is passed.
 2. **Two-tier `receipt.json`**: `ags verify` now records `verification_tier: "FULL"` (when your engine CLI, compiler, or `commands.test` executes and passes) vs `"STATIC_ONLY"`. Under `modes.rigor: full`, closing a story requires `FULL` (or an explicit `NOT VERIFIED: <reason>` line in the story).
 3. **`rigor: full` Checkpoint #1 `code_root` guard**: Editing production code under `code_root` in `full` rigor requires at least one story in `production/` with `Status: In Progress` (or an emergency `.ags/state/hotfix.lock`). `prototypes/` and `tests/` remain exempt.
@@ -86,7 +87,7 @@ ags check migrate-v1 --finalize
 
 ---
 
-## Scenario B: CCGS v1.1 / Codex Port -> AGS v3 Structure
+## Scenario B: CCGS v1.1 / Codex Port -> AGS v4 Structure
 
 If you already use `project.yaml` with `.claude/`, `.codex/hooks/bridge.py`, and the 74 `.agents/skills/ccgs-*` directories:
 
@@ -99,7 +100,7 @@ git log --oneline -- .claude .codex AGENTS.md CLAUDE.md
 
 Back up or note any project-specific edits you made to `.claude/agents/*.md`, `.claude/rules/*.md`, or `.claude/docs/director-gates/*.md`.
 
-### 2. Install AGS v3 Core & Selected Harness Adapters
+### 2. Install AGS v4 Core & Selected Harness Adapters
 
 From your game repository root, run `ags sync` (or `ags init . --force` on a legacy v1 repo) choosing **only your engine**, **genres**, and **desired harnesses**:
 
@@ -113,9 +114,9 @@ ags sync . --engine godot --genre roguelike --harness codex,antigravity
 What changes on disk:
 - **Standalone CLI & manifest added**: `.ags/cli.py` + `.ags/manifest.json` replace `.claude/scripts/*.sh`, `.claude/hooks/*.sh`, `yaml-helper.sh`, and `.codex/hooks/bridge.py`.
 - **Single-engine & genre isolation**: Only `docs/engine-reference/<engine>/`, the matching engine specialists (`5` Tier-1 or `3` Tier-2) in `.ags/roles/`, and selected `.ags/genres/*.md` cartridges are installed.
-- **Consolidated skills**: `.agents/skills/` moves from 74 `ccgs-*` directories to the 24 canonical `ags-*` skills (see [PARITY-LEDGER.md](./PARITY-LEDGER.md)).
+- **Consolidated skills**: `.agents/skills/` moves from 74 `ccgs-*` directories to the 26 canonical `ags-*` skills (see [PARITY-LEDGER.md](./PARITY-LEDGER.md)).
 - **Harness configs regenerated**: `.codex/{config.toml,agents/*.toml,hooks.json}`, `.agents/{hooks.json,rules/ags-*.md}`, `opencode.json` + `.opencode/`, and/or `CLAUDE.md` + `.claude/{agents/*.md,rules/ags-*.md,settings.json}` (+ `.mcp.json`).
-- **No eval bloat in game repos**: `tests/eval/` stays in the AGS v3 framework repository and is never copied into your game repo.
+- **No eval bloat in game repos**: `tests/eval/` stays in the AGS v4 framework repository and is never copied into your game repo.
 
 ### 3. Clean Up Removed v1 / Codex-Port Artifacts
 
@@ -135,7 +136,7 @@ If you are adopting an **existing game codebase that has no GDDs, ADRs, or `proj
 
 ## Scenario C: Habit & Command Cheat Sheet
 
-| Legacy `/cmd` or `$ccgs-*` | AGS v3 Skill / CLI | Notes |
+| Legacy `/cmd` or `$ccgs-*` | AGS v4 Skill / CLI | Notes |
 |---|---|---|
 | `/start`, `/help`, `/onboard`, `/project-stage-detect` | `ags-start` | Onboarding, stage check, next-step guide |
 | `/settings`, `/setup-engine` | `ags-settings` | Config + engine setup + docs pin |
