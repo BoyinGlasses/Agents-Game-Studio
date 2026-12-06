@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ags._media_codecs import decode_png_rgba, encode_png_rgba
+from ags._media_codecs import clean_sprite_rgba, decode_png_rgba, encode_png_rgba, parse_palette_entries
 from ags.config import find_project_root
 from ags.media import check_audio, load_style_bible
 
@@ -248,7 +248,7 @@ def clean_sprite(
     input_path: str | Path, out_path: str | Path, root: Path | None = None,
     gutter: int = 2, force_missing: bool = False,
 ) -> dict[str, Any]:
-    """Tier-B sprite cleanup (corner bg removal, fringe matte, gutter padding) via Pillow or ImageMagick."""
+    """Tier-B sprite cleanup (opaque-corner flood-fill, fringe/pixel_art alpha, CIE Lab quantize, gutter+extrusion)."""
     tools = detect_workshop_tools()
     if force_missing or (not tools["available"]["pillow"] and not tools["available"]["imagemagick"]):
         return {"status": "TOOL_MISSING", "operation": "clean-sprite", "missing_tool": "pillow|imagemagick", "install_hint": tools["install_hints"].get("clean-sprite", "pip install pillow")}
@@ -258,30 +258,17 @@ def clean_sprite(
     if not src.is_file():
         return {"status": "FAIL", "operation": "clean-sprite", "error": f"Input not found: {input_path}"}
     dst.parent.mkdir(parents=True, exist_ok=True)
+    sb, _ = load_style_bible(proj_root)
+    render_mode = str(((sb.get("sprites_2d") or {}) if isinstance(sb.get("sprites_2d"), dict) else {}).get("render_mode") or "hd_hand_painted").lower()
+    max_de = float(((sb.get("palette") or {}) if isinstance(sb.get("palette"), dict) else {}).get("max_delta_e") or 28.0)
     if tools["available"]["pillow"]:
         from PIL import Image
 
         with Image.open(src) as im:
             rgba = im.convert("RGBA")
-            w, h = rgba.size
-            px = rgba.load()
-            bg = px[0, 0]
-            stack = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
-            visited = set(stack)
-            while stack:
-                cx, cy = stack.pop()
-                r, g, b, a = px[cx, cy]
-                if a == 0 or (abs(r - bg[0]) + abs(g - bg[1]) + abs(b - bg[2])) <= 24:
-                    px[cx, cy] = (0, 0, 0, 0)
-                    for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
-                        if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in visited:
-                            visited.add((nx, ny))
-                            stack.append((nx, ny))
-            pad = max(2, int(gutter))
-            padded = Image.new("RGBA", (w + pad * 2, h + pad * 2), (0, 0, 0, 0))
-            padded.paste(rgba, (pad, pad))
-            padded.save(dst, "PNG")
-        return {"status": "PASS", "operation": "clean-sprite", "tool": "pillow", "path": str(dst).replace("\\", "/")}
+            ow, oh, cleaned = clean_sprite_rgba(*rgba.size, bytearray(rgba.tobytes()), gutter=gutter, render_mode=render_mode, pal_entries=parse_palette_entries(sb), max_de=max_de)
+            Image.frombytes("RGBA", (ow, oh), bytes(cleaned)).save(dst, "PNG")
+        return {"status": "PASS", "operation": "clean-sprite", "tool": "pillow", "path": str(dst).replace("\\", "/"), "width": ow, "height": oh}
     magick = tools["paths"]["imagemagick"]
     proc = subprocess.run([str(magick), str(src), "-fuzz", "6%", "-fill", "none", "-draw", "color 0,0 floodfill", "-bordercolor", "none", "-border", str(max(2, int(gutter))), str(dst)], capture_output=True, text=True, timeout=60, check=False)
     if proc.returncode != 0:
@@ -293,7 +280,7 @@ def master_audio(
     input_path: str | Path, out_path: str | Path, kind: str = "auto",
     loop_fade_ms: int = 0, root: Path | None = None, force_missing: bool = False,
 ) -> dict[str, Any]:
-    """Tier-B duration-aware FFmpeg mastering (<1.5s Peak+HPF+fade vs >=1.5s EBU R128 loudnorm)."""
+    """Tier-B duration-aware FFmpeg mastering (<1.5s Peak+HPF+5ms fade vs >=1.5s EBU R128 loudnorm)."""
     tools = detect_workshop_tools()
     if force_missing or not tools["available"]["ffmpeg"]:
         return {"status": "TOOL_MISSING", "operation": "master-audio", "missing_tool": "ffmpeg", "install_hint": tools["install_hints"].get("master-audio", "Install FFmpeg")}
@@ -302,19 +289,25 @@ def master_audio(
     dst = Path(out_path) if Path(out_path).is_absolute() else (proj_root / out_path)
     if not src.is_file():
         return {"status": "FAIL", "operation": "master-audio", "error": f"Input not found: {input_path}"}
+    qa = check_audio(src, root=proj_root)
+    qmetrics = qa.get("metrics") or {}
     eff_kind = kind.lower()
     if eff_kind == "auto":
-        qa = check_audio(src, root=proj_root)
-        dur = float((qa.get("metrics") or {}).get("duration_ms") or 0.0)
+        dur = float(qmetrics.get("duration_ms") or 0.0)
         eff_kind = "sfx" if (dur > 0 and dur < 1500.0) else "music"
     if eff_kind in ("sfx", "ui"):
-        lim = "-6dB" if eff_kind == "ui" else "-3dB"
-        af = f"highpass=f=60,silenceremove=start_periods=1:start_threshold=-45dB,alimiter=limit={lim}"
+        target_pk = -6.0 if eff_kind == "ui" else -3.0
+        lim_lin = 0.501 if eff_kind == "ui" else 0.708
+        meas_pk = qmetrics.get("peak_dbfs")
+        gain_db = max(-18.0, min(24.0, target_pk - float(meas_pk))) if isinstance(meas_pk, (int, float)) and meas_pk > -60.0 else 0.0
+        vol_flt = f",volume={gain_db:.2f}dB" if abs(gain_db) >= 0.1 else ""
+        af = f"highpass=f=60,silenceremove=start_periods=1:start_threshold=-45dB{vol_flt},alimiter=limit={lim_lin}:level=false,areverse,afade=t=in:d=0.005,areverse"
     else:
         target_lufs = -22.0 if eff_kind == "ambience" else -16.0
         af = f"loudnorm=I={target_lufs}:TP=-1.0:LRA=11"
         if loop_fade_ms > 0:
-            af += f",afade=t=in:d={loop_fade_ms / 1000.0:.3f}"
+            fd = f"{loop_fade_ms / 1000.0:.3f}"
+            af += f",afade=t=in:d={fd},areverse,afade=t=in:d={fd},areverse"
     dst.parent.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run([str(tools["paths"]["ffmpeg"]), "-y", "-i", str(src), "-af", af, "-ar", "48000", str(dst)], capture_output=True, text=True, timeout=90, check=False)
     if proc.returncode != 0:
@@ -326,53 +319,79 @@ def build_clean_3d_bpy_script(
     in_path: Path, out_path: Path, turntable_path: Path, max_tris: int = 3000,
     pivot_rule: str = "bottom_center", make_lods: bool = True,
 ) -> str:
-    """Build Blender 3.6 LTS & 4.x LTS compatible headless `bpy` script preserving UV0 & Armature rigs."""
+    """Build Blender 3.6 LTS & 4.x LTS headless `bpy` script preserving UV0 & Armature, plus LODs + turntable."""
     return (
-        "import bpy, math, mathutils, sys\n"
-        f"IN_PATH = {str(in_path)!r}\n"
-        f"OUT_PATH = {str(out_path)!r}\n"
-        f"TURNTABLE_PATH = {str(turntable_path)!r}\n"
-        f"MAX_TRIS = {int(max_tris)}\n"
-        f"PIVOT_RULE = {pivot_rule!r}\n"
-        f"MAKE_LODS = {bool(make_lods)!r}\n"
+        "import bpy, math, mathutils, os, tempfile\n"
+        f"IN_PATH, OUT_PATH, TURNTABLE_PATH = {str(in_path)!r}, {str(out_path)!r}, {str(turntable_path)!r}\n"
+        f"MAX_TRIS, PIVOT_RULE, MAKE_LODS = {int(max_tris)}, {pivot_rule!r}, {bool(make_lods)!r}\n"
         "bpy.ops.wm.read_factory_settings(use_empty=True)\n"
-        "if IN_PATH.lower().endswith('.fbx'): bpy.ops.import_scene.fbx(filepath=IN_PATH)\n"
-        "else: bpy.ops.import_scene.gltf(filepath=IN_PATH)\n"
+        "bpy.ops.import_scene.fbx(filepath=IN_PATH) if IN_PATH.lower().endswith('.fbx') else bpy.ops.import_scene.gltf(filepath=IN_PATH)\n"
         "meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']\n"
         "has_armature = any(o.type == 'ARMATURE' for o in bpy.context.scene.objects)\n"
         "for obj in meshes:\n"
-        "    bpy.context.view_layer.objects.active = obj\n"
-        "    obj.select_set(True)\n"
+        "    bpy.ops.object.select_all(action='DESELECT')\n"
+        "    bpy.context.view_layer.objects.active = obj; obj.select_set(True)\n"
         "    has_base_tex = any(getattr(n, 'type', '') == 'TEX_IMAGE' for m in obj.data.materials if m and m.use_nodes for n in m.node_tree.nodes)\n"
         "    if not has_armature:\n"
+        "        bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')\n"
+        "        bpy.ops.mesh.remove_doubles(threshold=0.0001); bpy.ops.mesh.normals_make_consistent(inside=False)\n"
+        "        bpy.ops.object.mode_set(mode='OBJECT')\n"
         "        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)\n"
         "        tris = sum(max(1, len(p.vertices) - 2) for p in obj.data.polygons)\n"
         "        if tris > MAX_TRIS:\n"
         "            mod = obj.modifiers.new('AGS_Decimate', 'DECIMATE')\n"
-        "            mod.ratio = max(0.05, MAX_TRIS / float(tris))\n"
-        "            mod.delimit = {'UV', 'MATERIAL', 'SEAM'}\n"
+        "            mod.ratio = max(0.05, MAX_TRIS / float(tris)); mod.delimit = {'UV', 'MATERIAL', 'SEAM'}\n"
         "            bpy.ops.object.modifier_apply(modifier=mod.name)\n"
         "        if not obj.data.uv_layers and not has_base_tex:\n"
-        "            bpy.ops.object.mode_set(mode='EDIT')\n"
-        "            bpy.ops.uv.smart_project(angle_limit=1.15)\n"
-        "            bpy.ops.object.mode_set(mode='OBJECT')\n"
-        "        if len(obj.data.uv_layers) < 2:\n"
-        "            obj.data.uv_layers.new(name='TEXCOORD_1')\n"
-        "    if bpy.app.version >= (4, 1, 0):\n"
-        "        bpy.ops.object.shade_smooth_by_angle(angle=0.523599)\n"
-        "    else:\n"
-        "        obj.data.use_auto_smooth = True\n"
-        "        obj.data.auto_smooth_angle = 0.523599\n"
+        "            bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.uv.smart_project(angle_limit=1.15); bpy.ops.object.mode_set(mode='OBJECT')\n"
+        "        if len(obj.data.uv_layers) < 2: obj.data.uv_layers.new(name='TEXCOORD_1')\n"
+        "    if bpy.app.version >= (4, 1, 0): bpy.ops.object.shade_smooth_by_angle(angle=0.523599)\n"
+        "    else: obj.data.use_auto_smooth = True; obj.data.auto_smooth_angle = 0.523599\n"
         "    if not has_armature and PIVOT_RULE == 'bottom_center':\n"
         "        bb = [obj.matrix_world @ mathutils.Vector(c) for c in obj.bound_box]\n"
-        "        min_y = min(v.z for v in bb)\n"
-        "        cx = 0.5 * (min(v.x for v in bb) + max(v.x for v in bb))\n"
-        "        cy = 0.5 * (min(v.y for v in bb) + max(v.y for v in bb))\n"
-        "        obj.location.x -= cx; obj.location.y -= cy; obj.location.z -= min_y\n"
+        "        obj.location.x -= 0.5 * (min(v.x for v in bb) + max(v.x for v in bb))\n"
+        "        obj.location.y -= 0.5 * (min(v.y for v in bb) + max(v.y for v in bb)); obj.location.z -= min(v.z for v in bb)\n"
+        "        bpy.ops.object.transform_apply(location=True, rotation=False, scale=False)\n"
         "rna_props = {p.identifier for p in bpy.ops.export_scene.gltf.get_rna_type().properties}\n"
-        "exp_kw = {'filepath': OUT_PATH, 'export_format': 'GLB'}\n"
-        "if 'export_tangents' in rna_props: exp_kw['export_tangents'] = True\n"
-        "bpy.ops.export_scene.gltf(**exp_kw)\n"
+        "def _export_glb(fp):\n"
+        "    kw = {'filepath': fp, 'export_format': 'GLB'}\n"
+        "    if 'export_tangents' in rna_props: kw['export_tangents'] = True\n"
+        "    bpy.ops.export_scene.gltf(**kw)\n"
+        "_export_glb(OUT_PATH)\n"
+        "sc = bpy.context.scene; cam_d = bpy.data.cameras.new('AGS_Cam'); cam_d.type = 'ORTHO'\n"
+        "cam = bpy.data.objects.new('AGS_Cam', cam_d); sc.collection.objects.link(cam); sc.camera = cam\n"
+        "sun = bpy.data.objects.new('AGS_Sun', bpy.data.lights.new('AGS_Sun', type='SUN')); sun.data.energy = 3.0; sc.collection.objects.link(sun)\n"
+        "pts = [o.matrix_world @ mathutils.Vector(c) for o in meshes for c in o.bound_box] or [mathutils.Vector((0, 0, 0)), mathutils.Vector((1, 1, 1))]\n"
+        "ctr = sum(pts, mathutils.Vector()) / len(pts); span = max(0.5, max((p - ctr).length for p in pts) * 2.4); cam_d.ortho_scale = span\n"
+        "sc.render.image_settings.file_format = 'PNG'; sc.render.resolution_x = sc.render.resolution_y = 256\n"
+        "tiles = []\n"
+        "views = [(math.radians(a), math.radians(15)) for a in (0, 90, 180, 270)] + [(0.0, math.radians(89))]\n"
+        "with tempfile.TemporaryDirectory() as td:\n"
+        "    for vi, (yaw, pitch) in enumerate(views):\n"
+        "        cam.location = ctr + mathutils.Vector((math.sin(yaw)*math.cos(pitch), -math.cos(yaw)*math.cos(pitch), math.sin(pitch))) * span\n"
+        "        cam.rotation_euler = (ctr - cam.location).to_track_quat('-Z', 'Y').to_euler()\n"
+        "        fp = os.path.join(td, f'v{vi}.png'); sc.render.filepath = fp; bpy.ops.render.render(write_still=True)\n"
+        "        im = bpy.data.images.load(fp); tiles.append(list(im.pixels[:])); bpy.data.images.remove(im)\n"
+        "out_im = bpy.data.images.new('AGS_TT', width=512, height=512, alpha=True)\n"
+        "px = [0.12, 0.13, 0.16, 1.0] * (512 * 512)\n"
+        "for qi, (qx, qy) in enumerate(((0, 256), (256, 256), (0, 0), (256, 0))):\n"
+        "    t = tiles[qi]\n"
+        "    for y in range(256):\n"
+        "        o0, o1 = y * 256 * 4, ((qy + y) * 512 + qx) * 4; px[o1 : o1 + 1024] = t[o0 : o0 + 1024]\n"
+        "top_t = tiles[4]\n"
+        "for y in range(128):\n"
+        "    for x in range(128):\n"
+        "        s0, d0 = ((y * 2) * 256 + (x * 2)) * 4, ((192 + y) * 512 + (192 + x)) * 4; px[d0 : d0 + 4] = top_t[s0 : s0 + 4]\n"
+        "out_im.pixels.foreach_set(px); out_im.filepath_raw = TURNTABLE_PATH; out_im.file_format = 'PNG'; out_im.save()\n"
+        "bpy.data.objects.remove(cam, do_unlink=True); bpy.data.objects.remove(sun, do_unlink=True)\n"
+        "if MAKE_LODS and not has_armature:\n"
+        "    stem, ext = os.path.splitext(OUT_PATH)\n"
+        "    for tag, ratio in (('_lod1', 0.5), ('_lod2', 0.5)):\n"
+        "        for obj in meshes:\n"
+        "            bpy.ops.object.select_all(action='DESELECT'); bpy.context.view_layer.objects.active = obj; obj.select_set(True)\n"
+        "            m = obj.modifiers.new('AGS_LOD', 'DECIMATE'); m.ratio = ratio; m.delimit = {'UV', 'MATERIAL', 'SEAM'}\n"
+        "            bpy.ops.object.modifier_apply(modifier=m.name)\n"
+        "        _export_glb(f'{stem}{tag}{ext}')\n"
     )
 
 
@@ -419,18 +438,11 @@ def run_media_process(operation: str, params: dict[str, Any] | None = None, root
     """Unified dispatcher for CLI & MCP `ags_media_process`."""
     op = operation.strip().lower()
     p = params or {}
-    if op == "tools":
-        return {"status": "PASS", "operation": "tools", **detect_workshop_tools()}
-    if op == "synth-sfx":
-        return synth_sfx(str(p.get("preset") or "ui_confirm"), str(p.get("out") or "assets/audio/sfx_ui_confirm_01.wav"), variations=int(p.get("variations", 1)), seed=int(p.get("seed", 42)), duration=p.get("duration"), root=root)
-    if op == "svg-icon":
-        return generate_svg_icon(str(p.get("kind") or "badge"), str(p.get("out") or "assets/ui/icon_badge.svg"), root=root, size=int(p.get("size", 64)))
-    if op == "contact-sheet":
-        return build_contact_sheet(list(p.get("inputs") or []), str(p.get("out") or "production/qa/evidence/sheet_contact.png"), cols=int(p.get("cols", 4)), pad=int(p.get("pad", 4)), root=root)
-    if op == "clean-sprite":
-        return clean_sprite(str(p.get("input") or ""), str(p.get("out") or ""), root=root, gutter=int(p.get("gutter", 2)))
-    if op == "master-audio":
-        return master_audio(str(p.get("input") or ""), str(p.get("out") or ""), kind=str(p.get("kind") or "auto"), loop_fade_ms=int(p.get("loop_fade_ms", 0)), root=root)
-    if op == "clean-3d":
-        return clean_3d(str(p.get("input") or ""), p.get("out"), category=str(p.get("category") or "prop"), make_lods=bool(p.get("make_lods", True)), root=root)
+    if op == "tools": return {"status": "PASS", "operation": "tools", **detect_workshop_tools()}
+    if op == "synth-sfx": return synth_sfx(str(p.get("preset") or "ui_confirm"), str(p.get("out") or "assets/audio/sfx_ui_confirm_01.wav"), variations=int(p.get("variations", 1)), seed=int(p.get("seed", 42)), duration=p.get("duration"), root=root)
+    if op == "svg-icon": return generate_svg_icon(str(p.get("kind") or "badge"), str(p.get("out") or "assets/ui/icon_badge.svg"), root=root, size=int(p.get("size", 64)))
+    if op == "contact-sheet": return build_contact_sheet(list(p.get("inputs") or []), str(p.get("out") or "production/qa/evidence/sheet_contact.png"), cols=int(p.get("cols", 4)), pad=int(p.get("pad", 4)), root=root)
+    if op == "clean-sprite": return clean_sprite(str(p.get("input") or ""), str(p.get("out") or ""), root=root, gutter=int(p.get("gutter", 2)))
+    if op == "master-audio": return master_audio(str(p.get("input") or ""), str(p.get("out") or ""), kind=str(p.get("kind") or "auto"), loop_fade_ms=int(p.get("loop_fade_ms", 0)), root=root)
+    if op == "clean-3d": return clean_3d(str(p.get("input") or ""), p.get("out"), category=str(p.get("category") or "prop"), make_lods=bool(p.get("make_lods", True)), root=root)
     raise ValueError(f"Unknown media process operation: {operation}")
