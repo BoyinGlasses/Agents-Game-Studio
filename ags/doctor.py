@@ -13,6 +13,7 @@ from ags.bridge import bridge_status
 from ags.checks import tomllib, _validate_toml_fallback
 from ags.config import find_project_root, parse_frontmatter, resolve_config
 from ags.hooks import run_hook_cli
+from ags.media_workshop import detect_workshop_tools
 
 
 def _check_json_file(path: Path) -> str | None:
@@ -248,6 +249,35 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
             "mcp_server_ready": True,
             "bridge_status": bst["status"],
             "bridge_port": bst["port"],
+        }
+    )
+
+    # Creative Workshop & Media QA status (optional Tier-B tools never fail doctor)
+    creative_cfg = cfg.get("creative") or {}
+    sb_rel = str(creative_cfg.get("style_bible") or "design/art/style-bible.yaml")
+    sb_found = (proj_root / sb_rel).is_file()
+    mr_path = proj_root / ".ags" / "state" / "media-receipt.json"
+    mr_status = "NONE"
+    if mr_path.is_file():
+        try:
+            mr_status = str(json.loads(mr_path.read_text(encoding="utf-8")).get("verdict") or "UNKNOWN")
+        except (OSError, ValueError):
+            mr_status = "INVALID"
+    cli_bundle_bytes = cli_py.stat().st_size if cli_py.is_file() else None
+    wt = detect_workshop_tools()
+    cw_status = "PASS" if all(wt["available"].values()) else "INFO"
+    if cli_bundle_bytes is not None and cli_bundle_bytes >= 240 * 1024:
+        cw_status = "WARN"
+        warnings.append(f".ags/cli.py bundle size {cli_bundle_bytes} bytes >= 240 KB budget")
+    checks.append(
+        {
+            "name": "creative_workshop",
+            "status": cw_status,
+            "style_bible_found": sb_found,
+            "media_receipt_status": mr_status,
+            "cli_bundle_bytes": cli_bundle_bytes,
+            "workshop_tools": wt["available"],
+            "install_hints": wt["install_hints"],
         }
     )
 
