@@ -210,7 +210,7 @@ class TestMcpStdioAndProtocol(unittest.TestCase):
             (root / "src").mkdir()
 
             init_resp = handle_mcp_request({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, default_root=root)
-            self.assertEqual(init_resp["result"]["serverInfo"]["version"], "3.0.0")
+            self.assertEqual(init_resp["result"]["serverInfo"]["version"], "4.0.0")
 
             # Notification (no id) returns None
             self.assertIsNone(handle_mcp_request({"jsonrpc": "2.0", "method": "notifications/initialized"}, default_root=root))
@@ -219,8 +219,15 @@ class TestMcpStdioAndProtocol(unittest.TestCase):
             tool_names = {t["name"] for t in tools_resp["result"]["tools"]}
             self.assertEqual(
                 tool_names,
-                {"ags_preflight", "ags_verify", "ags_check", "ags_simulate", "ags_doctor", "ags_bridge_call"},
+                {
+                    "ags_preflight", "ags_verify", "ags_check", "ags_simulate",
+                    "ags_doctor", "ags_bridge_call", "ags_media_check", "ags_media_process",
+                },
             )
+            chk_tool = next(t for t in tools_resp["result"]["tools"] if t["name"] == "ags_check")
+            chk_enum = chk_tool["inputSchema"]["properties"]["subcommand"]["enum"]
+            self.assertIn("creativity", chk_enum)
+            self.assertNotIn("migrate-v3", chk_enum)
 
             # Call ags_preflight & ags_simulate & ags_bridge_call
             pf_resp = handle_mcp_request(
@@ -242,6 +249,28 @@ class TestMcpStdioAndProtocol(unittest.TestCase):
                 default_root=root,
             )
             self.assertEqual(json.loads(br_resp["result"]["content"][0]["text"])["status"], "BRIDGE_HEADLESS_ONLY")
+
+            # Call ags_check(creativity), ags_media_process(tools), and ags_media_check single-target receipt lock
+            crt_resp = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 51, "method": "tools/call", "params": {"name": "ags_check", "arguments": {"subcommand": "creativity"}}},
+                default_root=root,
+            )
+            self.assertFalse(crt_resp["result"]["isError"])
+            self.assertIn("CREATIVITY_CHECK:", json.loads(crt_resp["result"]["content"][0]["text"])["stdout"])
+
+            mp_resp = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 52, "method": "tools/call", "params": {"name": "ags_media_process", "arguments": {"operation": "tools"}}},
+                default_root=root,
+            )
+            self.assertFalse(mp_resp["result"]["isError"])
+            self.assertIn("available", json.loads(mp_resp["result"]["content"][0]["text"]))
+
+            mc_resp = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 53, "method": "tools/call", "params": {"name": "ags_media_check", "arguments": {"kind": "font", "write_receipt": True}}},
+                default_root=root,
+            )
+            self.assertFalse(mc_resp["result"]["isError"])
+            self.assertFalse((root / ".ags" / "state" / "media-receipt.json").exists())
 
             # Unknown tool -> JSON-RPC -32601
             unk = handle_mcp_request(
