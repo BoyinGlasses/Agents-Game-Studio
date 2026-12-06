@@ -8,6 +8,8 @@ paths:
   - "**/*.hlsl"
   - "**/*.usf"
   - "**/*.ush"
+  - "**/*.wgsl"
+  - "**/*.glsl"
 ---
 
 # Shader Code Rules
@@ -25,4 +27,5 @@ paths:
 - Replace magic numbers with named constants or uniforms; comment non-obvious math.
 - Document target platform complexity budgets; use `half`/`mediump` precision where full float32 precision is unnecessary.
 - Minimize fragment texture samples; avoid dynamic branching where `step()`, `mix()`, and `smoothstep()` suffice; never sample textures inside dynamic loops; use two-pass separable blurs.
-- Test on minimum-spec hardware with simplified quality-tier fallbacks and actively track/strip shader variants.
+- **Color-space & `NaN` safety (`ags media check shader`)**: Tag color uniforms (`: source_color` in `.gdshader`, `[MainColor]` in URP), lock `filter_nearest` on pixel-art samplers, and clamp every `pow()` base/exponent (`pow(clamp(x, 0.0, 1.0), max(0.001, p))` / `saturate`) so grazing angles never emit `NaN` bloom boxes.
+- Test on minimum-spec hardware with simplified quality-tier fallbacks, pre-warm PSO/shader caches, and actively track/strip shader variants.
