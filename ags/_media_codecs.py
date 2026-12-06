@@ -723,3 +723,54 @@ def clean_sprite_rgba(
     for p, r, g, b in extrusions:
         out[p], out[p + 1], out[p + 2] = r, g, b
     return ow, oh, out
+
+
+def strip_font_comments(text: str, ext: str) -> list[str]:
+    """Strip single- and multi-line comments while preserving 1:1 line numbers, CSS `#id` selectors, and `res://` URIs."""
+    ext_l = ext.lower()
+    hash_comment = ext_l not in (".css", ".uss", ".uxml")
+    lua_comment = ext_l in (".lua", ".luau")
+    out: list[str] = []
+    in_block = False
+    for line in text.splitlines():
+        buf: list[str] = []
+        i, n = 0, len(line)
+        quote: str | None = None
+        while i < n:
+            ch = line[i]
+            if in_block:
+                if ch == "*" and i + 1 < n and line[i + 1] == "/":
+                    in_block = False
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if quote is not None:
+                buf.append(ch)
+                if ch == "\\" and i + 1 < n:
+                    buf.append(line[i + 1])
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                i += 1
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == "/" and i + 1 < n and line[i + 1] == "*":
+                in_block = True
+                i += 2
+                continue
+            if ch == "/" and i + 1 < n and line[i + 1] == "/" and (i == 0 or line[i - 1] != ":"):
+                break
+            if hash_comment and ch == "#":
+                break
+            if lua_comment and ch == "-" and i + 1 < n and line[i + 1] == "-":
+                break
+            buf.append(ch)
+            i += 1
+        out.append("".join(buf))
+    return out
