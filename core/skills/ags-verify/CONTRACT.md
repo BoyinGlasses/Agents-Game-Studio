@@ -15,6 +15,11 @@ Owns final quality verification (`code-review` via read-only `code-reviewer` + G
 - Never infer `NOT VERIFIED` passed from file existence alone; require executed command output or `python .ags/cli.py verify` receipt (`.ags/state/receipt.json`).
 - A screenshot proves appearance only; `Player-facing` and `Mixed` stories require explicit game-maker play confirmation before closure regardless of `qa.level` or `testing.strict.visual`.
 - `code-reviewer` and `visual-critic` run strictly with `sandbox_mode: read-only`; authors (`art-ux-director`, `tech-artist`) never self-approve `VC-VISUAL-QA` or `LF-LOOKDEV-JUICE`; specialist claims require independent file:line/evidence verification (`VERIFIED` vs `UNVERIFIED — specialist claim`).
+- **4-Branch Story-Type Evidence Matrix** (when `creative.strict_visual_gate` is active):
+  - `Visual/Feel | UI` (any handoff) or `Player-facing` (any type): fresh `receipt.json` + fresh `media-receipt.json` (`scope: project`) + `>= 1` `>= 320x180` viewport PNG in `viewport_pngs` + read-only `visual-critic` (`VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`) citing `media_hash[:8]`.
+  - `Asset` (`Technical | Mixed`): fresh `receipt.json` + fresh `media-receipt.json` + `>= 1` `_contact`/`_turntable` PNG in `evidence_pngs` + `visual-critic` (`VC-VISUAL-QA`) citing `media_hash[:8]`.
+  - `Audio` (`Technical | Mixed`): fresh `receipt.json` + fresh `media-receipt.json` + `AU-SOUND-BIBLE` citing `media_hash[:8]` (no PNG required).
+  - `Logic | Integration | Config/Data` (`Technical | Mixed`): fresh `receipt.json` alone.
 - `.ags/state/media-receipt.json` `verdict == "FAIL"` is strictly non-waivable; `WAIVED_VISUAL: <reason>` applies ONLY after a valid `receipt.json` has already passed and waives only missing multimodal display/screenshot capture or `NOT_ASSESSED` zero-media cases.
 
 ## Outputs & Immutability
