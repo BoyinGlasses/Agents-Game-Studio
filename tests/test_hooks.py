@@ -1183,7 +1183,7 @@ class TestHooksUnified(unittest.TestCase):
                 "Get-Content '.ags/state/media-receipt.json'",
                 "cd .ags/state && cat receipt.json",
                 "cd .ags/state && rm hotfix.lock",
-                "cd .ags/state && cd .. && rm -f *.tmp",
+                "cd .ags/state && cd ../.. && rm -f *.tmp",
                 'find .ags/state -name "*.json"',
             )
             for cmd in allowed_cmds:
