@@ -654,7 +654,7 @@ def _check_shell_receipt_tamper(cmd_norm: str) -> str | None:
             "BLOCKED: Inline script or API mutation of `.ags/state/` or studio receipts is prohibited. "
             "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
         )
-    segments = [s for s in re.split(r"(?:&&|\|\||[;|\n])", cmd_norm) if s.strip()]
+    segments = [s for s in re.split(r"(?:&&|\|\||(?<![<>])&(?!>)|[;|\n])", cmd_norm) if s.strip()]
     for seg in segments:
         if _RECEIPT_FILE_RE.search(seg) and not _is_readonly_protected_segment(seg):
             return (
