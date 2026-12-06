@@ -212,7 +212,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mp.add_argument("operation", choices=["contact-sheet", "svg-icon", "clean-sprite", "master-audio", "clean-3d"])
     p_mp.add_argument("--input", dest="inputs", action="append", default=None, help="Input file path(s).")
     p_mp.add_argument("--out", default=None, help="Output file path.")
-    p_mp.add_argument("--kind", default=None, help="SVG icon kind or audio mastering kind (sfx|ui|music|ambience|auto).")
+    p_mp.add_argument("--kind", default=None, help="SVG icon kind or audio mastering kind (sfx|ui|music|vo|ambience|auto).")
     p_mp.add_argument("--cols", type=int, default=4)
     p_mp.add_argument("--pad", type=int, default=4)
     p_mp.add_argument("--size", type=int, default=64)
