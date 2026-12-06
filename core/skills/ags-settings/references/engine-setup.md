@@ -1,6 +1,6 @@
 # Engine Setup, Refresh & Upgrade Reference (`ags-settings engine`)
 
-Configures the game engine, installed version pin, `project.yaml` (`engine`, `specialists`, `naming`, `commands`), and `docs/engine-reference/<engine>/`. (`AGENTS.md` remains a thin static router in AGS v3 and is not rewritten with engine markers.)
+Configures the game engine, installed version pin, `project.yaml` (`schema_version: 3`, `engine`, `specialists`, `naming`, `commands`, `creative.dimension`), and `docs/engine-reference/<engine>/`. (`AGENTS.md` remains a thin static router in AGS v4 and is not rewritten with engine markers.)
 
 > Engine setup is a project-wide irreversible commitment and always runs interactively/collaboratively regardless of `modes.automation`.
 
@@ -46,7 +46,7 @@ Configures the game engine, installed version pin, `project.yaml` (`engine`, `sp
 
 ## 5. Populate `project.yaml` (Primary Store)
 
-Confirm and write four blocks (`engine`, `specialists`, `naming`, `commands`) while preserving all existing blocks (`schema_version`, `framework`, `project`, `modes`). Omit `modes.review_mode` when creating a new file.
+Confirm and write four blocks (`engine`, `specialists`, `naming`, `commands`) while preserving all existing blocks (`schema_version`, `framework`, `project`, `modes`, `creative`, `testing`). Omit `modes.review_mode` when creating a new file.
 
 ### `engine` Block & Godot 2D/3D/Web Matrix
 
