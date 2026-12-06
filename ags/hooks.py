@@ -209,8 +209,6 @@ _STATE_DIR_WIPE_RE = re.compile(
     r"|\bfind\b[^\n;&|]*\.ags(?:/state)?(?:/|\b)[^\n;&|]*-(?:delete|exec|execdir)\b)",
     re.I,
 )
-_CD_STATE_DIR_RE = re.compile(r"^(?:cd|chdir|pushd|set-location|sl)\s+[^\n;&|]*\.ags(?:/state)?(?:/|\s|$)", re.I)
-_CD_ANY_RE = re.compile(r"^(?:cd|chdir|pushd|popd|set-location|sl)\b", re.I)
 _IN_STATE_WILDCARD_WIPE_RE = re.compile(
     rf"\b{_DESTRUCTIVE_VERBS}\b[^\n;&|]*(?:[*?\[{{]|(?:^|\s)\.(?:/|\s|$)|(?:^|\s)state(?:/|\s|$))",
     re.I,
@@ -905,16 +903,23 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
             "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
         )
     raw_segments = [s for s in re.split(r"(?:&&|\|\||(?<![<>])&(?!>)|[;|\n])", raw) if s.strip()]
-    in_state_dir = False
+    vdir_s: str | None = "."
+    stack_s: list[tuple[str | None, bool]] = []
+    old_s: tuple[str | None, bool] | None = None
+    prot_s = False
+    vdir_b: str | None = "."
+    stack_b: list[tuple[str | None, bool]] = []
+    old_b: tuple[str | None, bool] | None = None
+    prot_b = False
     for seg_raw in raw_segments:
         seg = seg_raw.replace("\\", "/")
+        seg_bs = seg_raw.replace("\\", "")
         seg_deobf = _deobfuscate_shell(seg).strip()
-        seg_no_bs = _deobfuscate_shell(seg_raw.replace("\\", "")).strip()
-        if _CD_STATE_DIR_RE.match(seg_deobf) or _CD_STATE_DIR_RE.match(seg_no_bs):
-            in_state_dir = True
-            continue
-        if _CD_ANY_RE.match(seg_deobf) or _CD_ANY_RE.match(seg_no_bs):
-            in_state_dir = False
+        seg_no_bs = _deobfuscate_shell(seg_bs).strip()
+        vdir_s, stack_s, old_s, prot_s, is_cd_s = _step_virtual_dir(vdir_s, stack_s, old_s, prot_s, seg)
+        vdir_b, stack_b, old_b, prot_b, is_cd_b = _step_virtual_dir(vdir_b, stack_b, old_b, prot_b, seg_bs)
+        in_state_dir = prot_s or prot_b
+        if (is_cd_s or is_cd_b) and not _SEGMENT_UNSAFE_RE.search(seg):
             continue
         if in_state_dir and (
             _IN_STATE_WILDCARD_WIPE_RE.search(seg_deobf) or _IN_STATE_WILDCARD_WIPE_RE.search(seg_no_bs)
