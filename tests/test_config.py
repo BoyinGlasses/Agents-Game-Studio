@@ -385,6 +385,62 @@ class TestConfigResolution(unittest.TestCase):
             self.assertEqual(pf["bridge"]["port"], 7099)
             self.assertEqual(pf["bridge"]["host"], "127.0.0.1")
 
+    def test_v4_schema_v3_creative_enums_strict_visual_gate_and_preflight(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\n"
+                "project:\n"
+                "  stage: Production\n"
+                "modes:\n"
+                "  rigor: full\n"
+                "creative:\n"
+                "  dimension: 3d\n"
+                "  strict_visual_gate: invalid_val\n"
+                "testing:\n"
+                "  strict:\n"
+                "    asset: true\n"
+                "    audio: true\n",
+                encoding="utf-8",
+            )
+            cfg = resolve_config(root)
+            self.assertEqual(cfg["schema_version"], 3)
+            self.assertEqual(cfg["creative"]["dimension"], "3d")
+            self.assertEqual(cfg["testing_strict"]["asset"], "true")
+            self.assertEqual(cfg["testing_strict"]["audio"], "true")
+            self.assertTrue(cfg["creative"]["strict_visual_gate_effective"])
+            self.assertTrue(any("creative.strict_visual_gate" in n for n in cfg["notes"]))
+
+            # Local override strict_visual_gate: false disables blocking even in Production+full
+            (root / "project.local.yaml").write_text("creative:\n  strict_visual_gate: false\n", encoding="utf-8")
+            cfg_off = resolve_config(root)
+            self.assertFalse(cfg_off["creative"]["strict_visual_gate_effective"])
+
+            # Explicit true overrides Concept + minimal
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Concept\nmodes:\n  rigor: minimal\n",
+                encoding="utf-8",
+            )
+            (root / "project.local.yaml").unlink()
+            self.assertFalse(resolve_config(root)["creative"]["strict_visual_gate_effective"])
+
+            (root / "project.local.yaml").write_text("creative:\n  strict_visual_gate: true\n", encoding="utf-8")
+            self.assertTrue(resolve_config(root)["creative"]["strict_visual_gate_effective"])
+
+            # testing.strict.asset=true activates strict_visual_gate even when omitted in Concept+minimal
+            (root / "project.local.yaml").write_text("testing:\n  strict:\n    asset: true\n", encoding="utf-8")
+            self.assertTrue(resolve_config(root)["creative"]["strict_visual_gate_effective"])
+
+            # Preflight includes full creative summary block
+            pf = preflight("ags-art-ux", root=root)
+            self.assertIn("creative", pf)
+            self.assertFalse(pf["creative"]["style_bible_exists"])
+            self.assertEqual(pf["creative"]["media_receipt_status"], "NONE")
+            self.assertIn("workshop_tools", pf["creative"])
+            self.assertIn("creative.strict_visual_gate", pf["locally_overridable"])
+            self.assertIn("testing.strict.asset", pf["locally_overridable"])
+            self.assertIn("testing.strict.audio", pf["locally_overridable"])
+
 
 if __name__ == "__main__":
     unittest.main()
