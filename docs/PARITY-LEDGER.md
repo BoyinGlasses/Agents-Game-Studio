@@ -23,7 +23,7 @@ Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS
 
 ## 1. Skills Parity Matrix (75 Original `ccgs-*` -> 21 Preserved + 5 New = 26 `ags-*` Skills)
 
-| # | Original Skill (`skills/`) | AGS v3 Skill (`core/skills/`) | Preserved Sub-Mode / Reference Location |
+| # | Original Skill (`skills/`) | AGS v4 Skill (`core/skills/`) | Preserved Sub-Mode / Reference Location |
 |---|---|---|---|
 | 1 | `ccgs-new-game` | `ags-new-game` | `core/skills/ags-new-game/SKILL.md`, `references/multi-harness-setup.md` |
 | 2 | `ccgs-start` | `ags-start` | `core/skills/ags-start/SKILL.md`, `references/onboard-flow.md` |
@@ -146,7 +146,7 @@ Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS
 
 Every one of the 25 original specialist roles PLUS 13 v3/v4 domain lenses is under `core/agents/lenses/*.md` (`role_kind: lens`, `<= 3.0KB`, 100% bidirectional `core_parents` sync) and mounted into `.ags/roles/`:
 
-| # | Original / v3 Role | AGS v3 Lens (`core/agents/lenses/`) | Primary Core Parent |
+| # | Original / v3–v4 Role | AGS v4 Lens (`core/agents/lenses/`) | Primary Core Parent |
 |---|---|---|---|
 | 1 | `accessibility-specialist.md` | `core/agents/lenses/accessibility-specialist.md` | `art-ux-director` |
 | 2 | `ai-programmer.md` | `core/agents/lenses/ai-programmer.md` | `gameplay-coder` |
@@ -195,7 +195,7 @@ All 28 legacy gates plus 10 new v3/v4 domain & creative gates live in `core/gate
 
 ## 4. Deterministic Scripts, Sim, MCP & Validators (`ags/`)
 
-| Original Script / v3 Addition | AGS v3 Implementation | CLI Subcommand |
+| Original Script / v3–v4 Addition | AGS v4 Implementation | CLI Subcommand |
 |---|---|---|
 | `adr-dep-graph.sh` | `ags/checks.py:adr_dep_graph` | `ags check adr-graph` |
 | `gdd-structure-check.sh` | `ags/checks.py:gdd_structure_check` (genre `system_type:` + placeholder scan) | `ags check gdd` |
@@ -218,7 +218,7 @@ All 28 legacy gates plus 10 new v3/v4 domain & creative gates live in `core/gate
 
 ### 5A. 14 Original Hooks + Codex Bridge -> 5 Hardened Unified Hooks (`ags/hooks.py`)
 
-| Legacy Hook(s) | Unified AGS v3 Hook | Purpose |
+| Legacy Hook(s) | Unified AGS v4 Hook | Purpose |
 |---|---|---|
 | `session-start.sh`, `detect-gaps.sh` | `hook_session_start` | O(1) <=12-line Dynamic Compass (`project.yaml` + `active.md` CHECKPOINT); graceful no-op outside game repo |
 | `validate-commit.sh`, `validate-push.sh` | `hook_pre_command` | Blocks receipt tampering, forced generated-dir git commits, un-LFS'd `>5MB` binaries, invalid JSON |
@@ -248,5 +248,5 @@ All 13 legacy rules plus 9 new v3/v4 domain rules (`<= 45` lines each) live in `
 ### 6B. 84 Engine Reference Docs Across 9 Packs (`core/engine-reference/`)
 
 - **Index (1)**: `README.md`
-- **Tier-1 Max (52)**: `godot/` (18: incl. `PLUGINS.md`, `modules/serialization.md`, and `plugins/{gdunit4,limboai,phantom-camera,dialogic}.md`), `unity/` (17: incl. `modules/serialization.md`), `unreal/` (18: incl. `modules/serialization.md` — total `18 + 17 + 18 = 53` Tier-1 files)
+- **Tier-1 Max (53)**: `godot/` (18: incl. `PLUGINS.md`, `modules/serialization.md`, and `plugins/{gdunit4,limboai,phantom-camera,dialogic}.md`), `unity/` (17: incl. `modules/serialization.md`), `unreal/` (18: incl. `modules/serialization.md` — total `18 + 17 + 18 = 53` Tier-1 files)
 - **Tier-2 Packs (30)**: `web/`, `bevy/`, `love2d-defold/`, `gamemaker/`, `custom/`, `ugc/` (`5` files each: `VERSION.md`, `breaking-changes.md`, `current-best-practices.md`, `deprecated-apis.md`, `modules/core.md` = `30` files; `1 + 53 + 30 = 84` total)
