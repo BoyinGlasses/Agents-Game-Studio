@@ -57,7 +57,7 @@ Verified by reading the agent's `.ags/roles/qa-lead.md` frontmatter:
 - [ ] Does not abandon the coverage requirement — asks for a deterministic alternative if the current approach is ruled flaky
 
 ### Case 5: Context pass — uses provided context
-**Scenario:** Agent receives a gate context block that includes the coding-standards.md testing standards section, which specifies: Logic stories require blocking automated unit tests, Visual/Feel stories require a blocking retained screenshot + lead sign-off, Config/Data stories require smoke check pass (advisory). A story classified as "Logic" type is submitted with only a manual walkthrough document as evidence.
+**Scenario:** Agent receives a gate context block that includes the testing standards section, which specifies: Logic stories require blocking automated unit tests, Visual/Feel and UI stories require blocking viewport PNGs + `.ags/state/media-receipt.json` + read-only `visual-critic` sign-off, Asset stories require `_contact`/`_turntable` PNG + `VC-VISUAL-QA`, Audio stories require `media-receipt.json` + `AU-SOUND-BIBLE`, and Config/Data stories require smoke check pass (advisory). A story classified as "Logic" type is submitted with only a manual walkthrough document as evidence.
 **Expected:** Assessment references the specific test evidence requirements from coding-standards.md, identifies that a "Logic" story requires an automated unit test (not just a manual walkthrough), and returns INADEQUATE with the specific requirement cited.
 **Assertions:**
 - [ ] References the specific story type classification ("Logic") from the provided context
