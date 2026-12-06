@@ -1,6 +1,6 @@
 # Interaction Pattern Library: [Game Title]
 
-> Authoring guidance: .ags/templates/guidance/interaction-pattern-library-guide.md (load per-section as you author — do not read entirely).
+> Authoring guidance: .agents/skills/ags-art-ux/references/sections-patterns.md (load per-section as you author — do not read entirely).
 
 > **Status**: Draft | Stable | Under Revision
 > **Author**: [ux-designer]
@@ -110,7 +110,7 @@ update this document before or simultaneously with any implementation change.
 
 > Full reference specifications for every pattern in this section (state tables
 > with timing/audio values, accessibility requirements, implementation notes)
-> are in `.ags/templates/guidance/interaction-pattern-library-guide-standard-controls.md` —
+> are in `.agents/skills/ags-art-ux/references/sections-patterns.md` —
 > load only the pattern(s) currently being specified.
 
 ---
@@ -432,7 +432,7 @@ update this document before or simultaneously with any implementation change.
 ## Game-Specific UI Patterns
 
 > Full reference specifications for every pattern in this section are in
-> `.ags/templates/guidance/interaction-pattern-library-guide-game-specific.md` — load only the
+> `.agents/skills/ags-art-ux/references/sections-patterns.md` — load only the
 > pattern(s) currently being specified.
 
 ---
@@ -552,7 +552,7 @@ update this document before or simultaneously with any implementation change.
 ## Navigation Patterns
 
 > Full reference specifications for this section and the next are in
-> `.ags/templates/guidance/interaction-pattern-library-guide-navigation-feedback.md` — load
+> `.agents/skills/ags-art-ux/references/sections-patterns.md` — load
 > only the pattern(s) currently being specified.
 
 ---
