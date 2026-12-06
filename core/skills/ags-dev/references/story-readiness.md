@@ -67,15 +67,16 @@ Apply workflow tier adjustment (`full` baseline; `standard` keeps Design Complet
 - [ ] **Referenced assets exist**: Extract paths containing `assets/` or `.png`, `.jpg`, `.svg`, `.wav`, `.ogg`, `.mp3`, `.glb`, `.gltf`, `.tres`, `.tscn`, `.res` and verify existence (normalize separators across Windows/POSIX). Missing -> **NEEDS WORK**; none referenced -> note skip and auto-pass.
 
 ### Definition of Done
-- [ ] **Minimum testable acceptance criteria**: `Logic`/`Integration` >= 3; `Visual/Feel`/`UI` >= 2; `Config/Data` >= 1.
+- [ ] **Minimum testable acceptance criteria**: `Logic`/`Integration` >= 3; `Visual/Feel`/`UI`/`Asset`/`Audio` >= 2; `Config/Data` >= 1.
 - [ ] **Performance budget noted**: Budget or `"no performance impact expected — [reason]"` if touching gameplay loop/rendering/physics.
-- [ ] **Story Type declared**: `Type: [Logic|Integration|Visual/Feel|UI|Config/Data]`.
+- [ ] **Story Type declared**: `Type: [Logic|Integration|Visual/Feel|UI|Asset|Audio|Config/Data]`.
+- [ ] **Style lock check (`Visual/Feel`/`UI`/`Asset`/`Audio`)**: Confirm `design/art/style-bible.yaml` (and Master Anchors for `Asset`) exist when `creative.strict_visual_gate` is active, or flag gap.
 - [ ] **Handoff class and verification method**:
   - `Handoff Class:` must be `Player-facing`, `Technical`, or `Mixed`. Never infer `Technical` solely from `Type: Logic`.
-  - `Verification Method:` must name a concrete build/test command (configured command when `project.yaml` provides one) or manual check, an expected evidence path, and playable setup/steps for `Player-facing`/`Mixed`.
+  - `Verification Method:` must name a concrete build/test command (configured command when `project.yaml` provides one) or manual/media check (`ags media check all`), an expected evidence path (`production/qa/evidence/<story-slug>/*.png`), and playable setup/steps for `Player-facing`/`Mixed`.
   - Present-but-invalid class or vague method ("test it") -> **NEEDS WORK**.
   - Missing on a legacy story -> emit `ADVISORY: classify at the dev-story approval checkpoint` without downgrading an otherwise `READY` story.
-- [ ] **Test evidence requirement clear** *(auto-pass at `qa.level: minimal`)*: `## Test Evidence` states concrete path. Resolve gate level from `preflight` resolved `testing.strict.<key>` (`logic`, `integration`, `visual`, `ui`, `config`; valid values `true`/`false` case-insensitive; invalid value -> treat unset and surface warning; fallback plain boolean `testing.strict`; default strict for Logic/Integration/Visual/Feel/UI and advisory for Config/Data). Strict missing -> **NEEDS WORK**; advisory missing -> list gap without blocking `READY`.
+- [ ] **Test evidence requirement clear** *(auto-pass at `qa.level: minimal`)*: `## Test Evidence` states concrete path. Resolve gate level from `preflight` resolved `testing.strict.<key>` (`logic`, `integration`, `visual`, `ui`, `asset`, `audio`, `config`; valid values `true`/`false` case-insensitive; invalid value -> treat unset and surface warning; fallback plain boolean `testing.strict`; default strict for Logic/Integration/Visual/Feel/UI/Asset/Audio and advisory for Config/Data). Strict missing -> **NEEDS WORK**; advisory missing -> list gap without blocking `READY`.
 
 ## 5. Output, Sprint Escalation & Gate
 
