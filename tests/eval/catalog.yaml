@@ -1,6 +1,6 @@
-version: 3
-framework: agents-game-studio-v3
-last_updated: "2026-12-05"
+version: 4
+framework: agents-game-studio-v4
+last_updated: "2026-12-06"
 
 skills:
   - name: ags-gate
@@ -391,8 +391,32 @@ skills:
     last_category: "2026-12-05"
     last_category_result: "PASS"
 
+  - name: ags-vfx
+    skill_path: core/skills/ags-vfx/SKILL.md
+    spec: tests/eval/skills/authoring/vfx.md
+    priority: high
+    category: authoring
+    last_static: "2026-12-06"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-12-06"
+    last_spec_result: "PASS"
+    last_category: "2026-12-06"
+    last_category_result: "PASS"
+
+  - name: ags-world
+    skill_path: core/skills/ags-world/SKILL.md
+    spec: tests/eval/skills/authoring/world.md
+    priority: high
+    category: authoring
+    last_static: "2026-12-06"
+    last_static_result: "COMPLIANT"
+    last_spec: "2026-12-06"
+    last_spec_result: "PASS"
+    last_category: "2026-12-06"
+    last_category_result: "PASS"
+
 agents:
-  # Core Read-Only Roles (5)
+  # Core Read-Only Roles (6)
   - name: scout
     role_path: core/agents/core/scout.md
     spec: tests/eval/agents/core/scout.md
@@ -436,6 +460,15 @@ agents:
     sandbox_mode: read-only
     model_reasoning_effort: high
     last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
+
+  - name: visual-critic
+    role_path: core/agents/core/visual-critic.md
+    spec: tests/eval/agents/core/visual-critic.md
+    role_kind: core
+    sandbox_mode: read-only
+    model_reasoning_effort: high
+    last_static: "2026-12-06"
     last_static_result: "COMPLIANT"
 
   # Core Workspace-Write Roles (7)
@@ -1025,4 +1058,16 @@ agents:
     role_path: core/agents/lenses/xr-specialist.md
     role_kind: lens
     last_static: "2026-12-05"
+    last_static_result: "COMPLIANT"
+
+  - name: lighting-artist
+    role_path: core/agents/lenses/lighting-artist.md
+    role_kind: lens
+    last_static: "2026-12-06"
+    last_static_result: "COMPLIANT"
+
+  - name: asset-pipeline-artist
+    role_path: core/agents/lenses/asset-pipeline-artist.md
+    role_kind: lens
+    last_static: "2026-12-06"
     last_static_result: "COMPLIANT"
