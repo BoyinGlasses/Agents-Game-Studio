@@ -225,9 +225,9 @@ _INLINE_EVAL_RE = re.compile(
 )
 _SEGMENT_UNSAFE_RE = re.compile(r"(?:>>?|\|>|[<$]\(|`|\b(?:out-file|set-content|add-content|clear-content|tee)\b)", re.I)
 _STORY_SHELL_COMPLETE_RE = re.compile(
-    r"Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?[^\n]*(?:story-[^\s'\"/]*\.md|production/stories/)"
-    r"|(?:story-[^\s'\"/]*\.md|production/stories/)[^\n]*Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?",
-    re.I,
+    r"Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?.*(?:story-[^\s'\"/]*\.md|production/stories/)"
+    r"|(?:story-[^\s'\"/]*\.md|production/stories/).*Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?",
+    re.I | re.S,
 )
 _FORCE_GENERATED_ADD_RE = re.compile(
     r"\bgit\s+add\b[^\n]*(?:-f|--force)[^\n]*(?:\.godot/|Library/|Temp/|Binaries/|Intermediate/|Saved/|target/|dist/|\.ags/state/)",
