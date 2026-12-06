@@ -1173,6 +1173,151 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
         self.assertAlmostEqual(0.5 * (min(all_xs) + max(all_xs)), 0.0, places=5)
         self.assertAlmostEqual(0.5 * (min(all_ys) + max(all_ys)), 0.0, places=5)
 
+    def test_clean_3d_world_space_root_shift_preserves_rotated_scaled_hierarchy(self) -> None:
+        bpy_code = build_clean_3d_bpy_script(Path("in.glb"), Path("out.glb"), Path("tt.png"))
+        compile(bpy_code, "<bpy>", "exec")
+        self.assertIn("view_layer.update()", bpy_code)
+        self.assertIn("while r.parent:", bpy_code)
+        self.assertIn("Matrix.Translation((dx, dy, dz)) @ r.matrix_world", bpy_code)
+        self.assertNotIn("obj.location.x += dx", bpy_code)
+
+        lines = bpy_code.splitlines()
+        start = next(i for i, ln in enumerate(lines) if ln.startswith("if meshes and not has_armature and PIVOT_RULE == 'bottom_center':"))
+        end = start + 1
+        while end < len(lines) and lines[end].startswith(" "):
+            end += 1
+        pivot_block = "\n".join(lines[start:end])
+
+        class _Vec:
+            def __init__(self, xyz: tuple[float, float, float]) -> None:
+                self.x, self.y, self.z = float(xyz[0]), float(xyz[1]), float(xyz[2])
+
+        class _Mat4:
+            def __init__(self, rows: tuple[tuple[float, float, float, float], ...]) -> None:
+                self.m = rows
+
+            @staticmethod
+            def Translation(d: tuple[float, float, float]) -> "_Mat4":
+                return _Mat4((
+                    (1.0, 0.0, 0.0, float(d[0])),
+                    (0.0, 1.0, 0.0, float(d[1])),
+                    (0.0, 0.0, 1.0, float(d[2])),
+                    (0.0, 0.0, 0.0, 1.0),
+                ))
+
+            def __matmul__(self, other: object) -> object:
+                if isinstance(other, _Mat4):
+                    a, b = self.m, other.m
+                    return _Mat4(tuple(
+                        tuple(sum(a[r][k] * b[k][c] for k in range(4)) for c in range(4))
+                        for r in range(4)
+                    ))
+                assert isinstance(other, _Vec)
+                m = self.m
+                return _Vec((
+                    m[0][0] * other.x + m[0][1] * other.y + m[0][2] * other.z + m[0][3],
+                    m[1][0] * other.x + m[1][1] * other.y + m[1][2] * other.z + m[1][3],
+                    m[2][0] * other.x + m[2][1] * other.y + m[2][2] * other.z + m[2][3],
+                ))
+
+        class _Node:
+            def __init__(
+                self,
+                name: str,
+                obj_type: str,
+                local_mat: _Mat4,
+                parent: "_Node | None" = None,
+                bbox: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None,
+            ) -> None:
+                self.name = name
+                self.type = obj_type
+                self.parent = parent
+                self.children: list["_Node"] = []
+                self.matrix_local = local_mat
+                self.matrix_world = local_mat
+                self.selected = False
+                self.bound_box = (
+                    [(x, y, z) for x in (bbox[0][0], bbox[1][0]) for y in (bbox[0][1], bbox[1][1]) for z in (bbox[0][2], bbox[1][2])]
+                    if bbox is not None
+                    else []
+                )
+                if parent is not None:
+                    parent.children.append(self)
+
+            def select_set(self, val: bool) -> None:
+                self.selected = val
+
+        # Parent Empty rotated 90 deg around Z, scaled 2.0x, and translated to (3.0, -4.0, 1.5)
+        cos_z, sin_z, scale = math.cos(math.pi / 2.0), math.sin(math.pi / 2.0), 2.0
+        root_mat = _Mat4((
+            (cos_z * scale, -sin_z * scale, 0.0, 3.0),
+            (sin_z * scale, cos_z * scale, 0.0, -4.0),
+            (0.0, 0.0, scale, 1.5),
+            (0.0, 0.0, 0.0, 1.0),
+        ))
+        root_empty = _Node("PropRoot", "EMPTY", root_mat)
+        child_a = _Node("ChildA", "MESH", _Mat4.Translation((1.0, 0.5, 0.25)), parent=root_empty, bbox=((-0.2, -0.2, 0.0), (0.2, 0.2, 0.5)))
+        child_b = _Node("ChildB", "MESH", _Mat4.Translation((-0.5, 1.5, 0.75)), parent=root_empty, bbox=((-0.3, -0.1, 0.0), (0.3, 0.1, 0.4)))
+        grandchild = _Node("Grandchild", "MESH", _Mat4.Translation((0.25, -0.4, 0.5)), parent=child_a, bbox=((-0.1, -0.1, 0.0), (0.1, 0.1, 0.3)))
+        all_nodes = [root_empty, child_a, child_b, grandchild]
+        meshes = [child_a, child_b, grandchild]
+        update_calls = 0
+        applied: list[str] = []
+
+        def _propagate_world() -> None:
+            nonlocal update_calls
+            update_calls += 1
+            for node in all_nodes:
+                if node.parent is not None:
+                    node.matrix_world = node.parent.matrix_world @ node.matrix_local
+
+        _propagate_world()
+        origin = _Vec((0.0, 0.0, 0.0))
+        a0, b0, g0 = child_a.matrix_world @ origin, child_b.matrix_world @ origin, grandchild.matrix_world @ origin
+        rel_ab_before = (b0.x - a0.x, b0.y - a0.y, b0.z - a0.z)
+        rel_ag_before = (g0.x - a0.x, g0.y - a0.y, g0.z - a0.z)
+        update_calls = 0
+
+        class _ObjOps:
+            def select_all(self, action: str = "DESELECT") -> None:
+                for n in all_nodes:
+                    n.selected = action == "SELECT"
+
+            def transform_apply(self, location: bool = False, rotation: bool = False, scale: bool = False) -> None:
+                for n in all_nodes:
+                    if n.selected:
+                        applied.append(n.name)
+
+        ns = {
+            "meshes": meshes,
+            "has_armature": False,
+            "PIVOT_RULE": "bottom_center",
+            "mathutils": type("M", (), {"Vector": _Vec, "Matrix": _Mat4})(),
+            "bpy": type("B", (), {
+                "ops": type("O", (), {"object": _ObjOps()})(),
+                "context": type("C", (), {"view_layer": type("V", (), {"objects": type("VL", (), {"active": None})(), "update": staticmethod(_propagate_world)})()})(),
+            })(),
+        }
+        exec(pivot_block, ns)
+
+        self.assertGreaterEqual(update_calls, 2)
+        self.assertEqual(applied, [])
+        world_pts = [o.matrix_world @ _Vec(c) for o in meshes for c in o.bound_box]
+        world_min_z = min(v.z for v in world_pts)
+        world_center_x = 0.5 * (min(v.x for v in world_pts) + max(v.x for v in world_pts))
+        world_center_y = 0.5 * (min(v.y for v in world_pts) + max(v.y for v in world_pts))
+        self.assertLess(abs(world_min_z), 1e-6)
+        self.assertLess(abs(world_center_x), 1e-6)
+        self.assertLess(abs(world_center_y), 1e-6)
+
+        a1, b1, g1 = child_a.matrix_world @ origin, child_b.matrix_world @ origin, grandchild.matrix_world @ origin
+        rel_ab_after = (b1.x - a1.x, b1.y - a1.y, b1.z - a1.z)
+        rel_ag_after = (g1.x - a1.x, g1.y - a1.y, g1.z - a1.z)
+        for before, after in zip(rel_ab_before, rel_ab_after):
+            self.assertLess(abs(after - before), 1e-6)
+        for before, after in zip(rel_ag_before, rel_ag_after):
+            self.assertLess(abs(after - before), 1e-6)
+
     def test_clean_sprite_per_cell_gutter_and_extrusion_roundtrip(self) -> None:
         # 1) Direct clean_sprite_rgba per-cell isolation: adjacent cell edges must never bleed across tiles
         strip = _make_rgba_canvas(32, 16, (0, 0, 0, 0))
