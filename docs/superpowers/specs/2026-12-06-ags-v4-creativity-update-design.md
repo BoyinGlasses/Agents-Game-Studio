@@ -2,9 +2,9 @@
 
 - **Date**: 2026-12-06
 - **Target Version**: `4.0.0` (`schema_version: 3` in `project.yaml`, 100% backward-compatible with `schema_version: 1` and `schema_version: 2`)
-- **Runtime Constraint**: Python `>= 3.10` pure standard library (`dependencies = []` in `pyproject.toml`; standalone offline `.ags/cli.py` bundler preserved `< 280 KB`, startup `< 40ms`)
+- **Runtime Constraint**: Python `>= 3.10` pure standard library (`dependencies = []` in `pyproject.toml`; standalone offline `.ags/cli.py` bundler upgraded to `zlib + base85` payload compression `< 240 KB`, startup `< 40ms`)
 - **Scope Size**: Full Project (Big Update — Multi-Wave `/boost` Execution)
-- **Status**: **LOCKED (Revision 2 — Veteran Game Director, Principal Tech-Art & Harness Red-Team Audited; Ready for User Approval -> `/boost`)**
+- **Status**: **LOCKED (Revision 3 — Independent Red-Team Reviewed & Verified Against Live Codebase; Ready for User Approval -> `/boost`)**
 
 ---
 
@@ -37,7 +37,7 @@ AGS v3.0 ("Max-Out") built an industry-grade engineering, architecture, simulati
 - Slowing down greybox prototyping or game jams — `prototypes/**`, `tests/**`, `concept` stage, and `modes.rigor == "minimal"` (`jam`) bypass all production anti-placeholder and visual-gate blocks.
 
 ### Anti-Goals (Failure Conditions Even If Tests Pass)
-- Violating structural or bundle budgets: `AGENTS.md >= 110` lines, any `SKILL.md > 220` lines, any `CONTRACT.md > 80` lines, any core/engine agent `> 2.5 KB`, any lens `> 3.0 KB`, any rule `> 45` lines, `ags/media.py > 650` lines, `ags/media_workshop.py > 450` lines, or standalone `.ags/cli.py >= 280 KB`.
+- Violating structural or bundle budgets: `AGENTS.md >= 110` lines, any `SKILL.md > 220` lines, any `CONTRACT.md > 80` lines, any core/engine agent `> 2.5 KB`, any lens `> 3.0 KB`, any rule `> 45` lines, `ags/media.py > 650` lines, `ags/media_workshop.py > 450` lines, or standalone `zlib + base85`-bundled `.ags/cli.py >= 240 KB` (note: raw uncompressed JSON bundling in v3.0 is already `420.4 KB`, so `bundle_standalone_cli()` MUST compress `_BUNDLED_MODULES`).
 - Tripping `test_cohesion.py`'s `^schema_version:\s*1\b` guard by putting `schema_version: 1` inside `core/**/*.md` templates/references (`style-bible.yaml` MUST use `style_bible_version: 1`).
 - Shipping fake "passing" media post-processing when an optional local tool (`blender`/`ffmpeg`/`pillow`) is missing — MUST return explicit `TOOL_MISSING` status and degrade honestly.
 - Allowing an authoring agent to self-approve `VC-VISUAL-QA`, rubber-stamp fake gate citations without real disk PNGs in `production/qa/evidence/`, spoof `media-receipt.json` via single-file MCP `write_receipt`, or tamper with receipts via PowerShell/`python -c`.
@@ -57,7 +57,7 @@ AGS v3.0 ("Max-Out") built an industry-grade engineering, architecture, simulati
 | **6. Audio Director & DSP** | FFmpeg `loudnorm=I=-16` breaks `<1.5s` footsteps/clicks; 12 same-frame AoE hits sum `+21.5 dB` and clip Master; Python `wave` crashes on 32-bit `IEEE_FLOAT` (`format=3`) WAVs; `ui_hover_01.wav` (`3` segments) fails `check assets` 4-segment regex. | Split `master-audio` (`<1.5s` Peak `-3/-6 dBFS` + `60Hz` HPF + `5ms` fade vs `>=1.5s` `-16/-22 LUFS`); mandated per-event polyphony cap (`<=4`) + `40ms` cooldown/stagger; wrote custom pure-stdlib RIFF `fmt`/`data` parser supporting `IEEE_FLOAT`; standardized `sfx_<ctx>_<name>_<var>.wav`. |
 | **7. Camera & Cutscene** | Velocity look-ahead whips nauseatingly on Left-Right taps; platformer Y-camera bobs on every jump; stray projectiles/DoT kill the player mid-cutscene; skipping cutscenes leaves input locked. | Added turnaround hysteresis (`0.2s`) + ground-latch Y-platforming rule; locked **Cutscene Sandbox Contract** (enter: invulnerable + clear threats + zero velocity; skip/exit: atomic transform snap + `0.5s` grace + `finally` HUD/input unlock). |
 | **8. Level & Game-Feel ("3Cs")** | Agents ship unforgiving ledge/jump detection and implement Hitstop via `Engine.time_scale = 0.0` + scaled timers (`create_timer` / `WaitForSeconds`), freezing the game in an infinite deadlock! | Locked Coyote Time (`80–120ms`), Input Buffer (`100–150ms`), Apex Hang + `1.8x` Fall Gravity, Corner Nudge; mandated **Local Entity Hitstop** and added static detector flagging `time_scale = 0` paired with scaled timers. |
-| **9. AI Harness Architect** | `style-bible.yaml` `schema_version: 1` trips `test_cohesion.py:639`; PowerShell/`python -c` bypasses `_RECEIPT_TAMPER_RE`; primary agent types fake `VC-VISUAL-QA` text with zero screenshots; `media_hash` times out `PreToolUse` on GB repos; `ags-dev`/`ags-verify`/`common.py` unwired. | Renamed to `style_bible_version: 1`; expanded tamper guard to PowerShell/`python -c` & locked MCP `write_receipt` to `kind=="all"`; required disk PNG evidence + `media_hash` prefix in gate citations; added `<25ms` windowed `media_hash` for `>4MB` files; wired `ags-dev`, `ags-verify`, `ags-team`, `common.py`, `.gitattributes`, and `build.py`. |
+| **9. AI Harness Architect** | `style-bible.yaml` `schema_version: 1` trips `test_cohesion.py:639`; raw JSON `.ags/cli.py` is already `420.4 KB` in v3.0 (blowing `<280 KB` cap); `.ags\state` backslashes/`WriteAllText` bypass tamper regex; `_contact.png` skips `value` squint in `story_gate`; `.ts`/`.cpp`/`.wgsl` missing from `_VALIDATED_EDIT_EXTS`. | Renamed to `style_bible_version: 1`; compressed `.ags/cli.py` via `zlib+base85` (`~155 KB`, `<20ms` decode, `<240 KB` cap); default-deny receipt tamper guard; required viewport PNG (`>=320x180`) passing `value` check; expanded hook extensions & wired all skills/adapters. |
 
 ---
 
@@ -273,7 +273,7 @@ Owns **Gameplay Cameras, In-Engine Cutscenes, Spatial Level Craft, Kishotenketsu
 
 ### 3.5 Pure-Stdlib Media QA (`ags/media.py <= 650L`) & Hybrid Workshop (`ags/media_workshop.py <= 450L`)
 
-Both modules live under `ags/` (auto-bundled into standalone `.ags/cli.py` by `collect_ags_sources()`, keeping `.ags/cli.py < 280 KB` and startup `< 40ms`) and use **100% Python 3.10+ stdlib**.
+Both modules live under `ags/` and use **100% Python 3.10+ stdlib**. In `ags/adapters/common.py`, `bundle_standalone_cli()` upgrades `_BUNDLE_TEMPLATE` from raw uncompressed JSON (`420.4 KB` in v3.0) to `base64.b85encode(zlib.compress(json_bytes, level=9))` (hydrating `_BUNDLED_MODULES` + `ags._EMBEDDED_MODULES` in `~15ms` on startup so offline `ags sync` stays 100% intact while keeping `.ags/cli.py < 240 KB` and total startup `< 40ms`).
 
 #### A. CLI Interface (`ags/__main__.py`)
 ```text
@@ -383,7 +383,7 @@ python .ags/cli.py media process <contact-sheet|svg-icon|clean-sprite|master-aud
   - `ags_media_process`: `{ operation: "tools|synth-sfx|svg-icon|contact-sheet|clean-sprite|master-audio|clean-3d", params?, root? }`
   - Expand `ags_check` enum with `"creativity"` ONLY (`10 -> 11` read-only checks; `migrate-v1/v2/v3` stay CLI-only).
 - **`ags/doctor.py`**:
-  - Add `"creative_workshop"` check reporting `style_bible_found`, `media_receipt_status`, `.ags/cli.py` bundle byte size (`< 280 KB`), and `workshop_tools` (`pillow`, `imagemagick`, `ffmpeg`, `blender`). Missing optional Tier-B tools emit `INFO`/`WARN`, never `FAIL`, preserving `doctor.ok == True` in zero-dep environments.
+  - Add `"creative_workshop"` check reporting `style_bible_found`, `media_receipt_status`, `.ags/cli.py` compressed bundle byte size (`< 240 KB`), and `workshop_tools` (`pillow`, `imagemagick`, `ffmpeg`, `blender`). Missing optional Tier-B tools emit `INFO`/`WARN`, never `FAIL`, preserving `doctor.ok == True` in zero-dep environments.
 
 ---
 
@@ -439,7 +439,7 @@ Before v4.0.0 can be declared complete, all of the following MUST pass cleanly w
 2. **Cohesion-Safe `style_bible_version: 1` & Inline YAML Grammar**: Avoids `test_cohesion.py:639`'s `^schema_version: 1` check and stays 100% compatible with `ags/config.py`'s pure-stdlib YAML parser (`key: [...]` same-line inline lists or `- item` sequences).
 3. **Zero-False-Positive Creativity & Squint Checks**: `ColorRect` allowed for post-process `ShaderMaterial` & UI fades; `"Inter"` scoped strictly to font properties; `dark_mood: true` + 3x3 Rule-of-Thirds focal salience protects Gothic/Horror & asymmetric UIs while auto-failing flat `#314D79`/`#4D4D4D` clear-color voids.
 4. **Production-Grade 2D/3D/Shader/Audio/3Cs Realities**: Hierarchy-composed `.glb` world transforms + 100x cm/m bounds + embedded texture px caps; static-vs-skinned `clean-3d` branching (`design/assets/raw/` out-of-engine backups, preserved `UV0`); `32`-bit `IEEE_FLOAT` WAV RIFF parser + split `<1.5s` Peak/HPF vs `>=1.5s` `-16/-22 LUFS` mastering + polyphony anti-clipping; `NaN`-safe `clamp` `pow` + `source_color` shaders; Local Entity Hitstop (banning `time_scale = 0` scaled-timer freezes) + Cutscene Sandbox Contract.
-5. **Fast `< 25ms` Two-Speed `media_hash` & `< 280 KB` Bundle Budget**: Windowed `size + 3x64KB` hashing on `> 4 MB` binaries prevents `PreToolUse` hook timeouts on multi-GB projects; hard line/byte caps keep `.ags/cli.py` lightweight and `dependencies = []`.
+5. **Fast `< 25ms` Two-Speed `media_hash` & `< 240 KB` `zlib+base85` Bundle Budget**: Windowed `size + 3x64KB` hashing on `> 4 MB` binaries prevents `PreToolUse` hook timeouts on multi-GB projects; `zlib.compress + base64.b85encode` in `bundle_standalone_cli()` shrinks `.ags/cli.py` from `420.4 KB` (v3 raw JSON) down to `~155 KB` (`< 240 KB` hard cap, `~15ms` decode) while preserving `dependencies = []` and offline `ags sync`.
 
 ### Left to the Builder (Implementation Latitude)
 - Internal private helper split under `ags/` (e.g., `ags/media.py` + `ags/media_workshop.py`, provided line/bundle caps hold and `collect_ags_sources()` bundles cleanly).
