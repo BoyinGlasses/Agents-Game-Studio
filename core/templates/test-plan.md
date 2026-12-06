@@ -14,11 +14,13 @@
 |-------|------|------------------------|------------------------------|
 | [story title] | Logic | Unit test — `tests/unit/[system]/` | None |
 | [story title] | Integration | Integration test — `tests/integration/[system]/` | Smoke check |
-| [story title] | Visual/Feel | None (not automatable) | Screenshot + lead sign-off |
-| [story title] | UI | None (not automatable) | Manual step-through |
+| [story title] | Visual/Feel | `ags media check all` + `check creativity` | Viewport PNG (`>=320x180`) + `visual-critic` (`VC-VISUAL-QA`/`LF-LOOKDEV-JUICE`) |
+| [story title] | UI | `ags media check font/value/all` | Viewport PNG + gamepad focus + `visual-critic` (`VC-VISUAL-QA`/`UX-FLOW`) |
+| [story title] | Asset | `ags media check sprite/gltf/all` | `_contact`/`_turntable` PNG + `visual-critic` (`VC-VISUAL-QA`) |
+| [story title] | Audio | `ags media check audio/all` | Waveform/polyphony audit + `AU-SOUND-BIBLE` |
 | [story title] | Config/Data | Data validation (optional) | Spot-check in-game values |
 
-**Totals**: [N] Logic, [N] Integration, [N] Visual/Feel, [N] UI, [N] Config/Data
+**Totals**: [N] Logic, [N] Integration, [N] Visual/Feel, [N] UI, [N] Asset, [N] Audio, [N] Config/Data
 
 ---
 
@@ -57,19 +59,33 @@
 
 ### [Story Title] — Visual/Feel
 
-**Verification method**: Screenshot + [designer / art-lead] sign-off
+**Verification method**: `ags media check all` + viewport PNG (`>=320x180`) + read-only `visual-critic` (`VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`)
 **Evidence file**: `production/qa/evidence/[story-slug]-evidence.md`
-**Who must sign off**: [designer / lead-programmer / art-lead]
+**Who must sign off**: `visual-critic` + `qa-lead`
 
 - [ ] [Specific observable condition — e.g., "hit flash appears on frame of impact, not the frame after"]
 - [ ] [Another falsifiable condition]
 
 ### [Story Title] — UI
 
-**Verification method**: Manual step-through
+**Verification method**: `ags media check font/value/all` + viewport PNG + gamepad focus check + `visual-critic` (`VC-VISUAL-QA` / `UX-FLOW`)
 **Evidence file**: `production/qa/evidence/[story-slug]-evidence.md`
 
 - [ ] [Every acceptance criterion translated into a manual check item]
+
+### [Story Title] — Asset
+
+**Verification method**: `ags media check sprite/gltf/all` + `_contact`/`_turntable` PNG + `visual-critic` (`VC-VISUAL-QA`)
+**Evidence file**: `production/qa/evidence/[story-slug]-evidence.md`
+
+- [ ] [Style lock, anchor consistency, pivot/scale/polycount budgets pass]
+
+### [Story Title] — Audio
+
+**Verification method**: `ags media check audio/all` + `AU-SOUND-BIBLE` citation + `media_hash[:8]`
+**Evidence file**: `production/qa/evidence/[story-slug]-evidence.md`
+
+- [ ] [Peak/LUFS/DC/silence/loop-seam & polyphony `<= 4` pass]
 
 ---
 
@@ -104,7 +120,7 @@ A story is DONE when ALL of the following are true:
 
 - [ ] All acceptance criteria verified — automated test result OR documented manual evidence
 - [ ] Test file exists for all Logic and Integration stories and passes
-- [ ] Manual evidence document exists for all Visual/Feel and UI stories
+- [ ] Evidence document + `.ags/state/media-receipt.json` + independent sign-off exist for all Visual/Feel, UI, Asset, and Audio stories
 - [ ] Smoke check passes (run `ags-qa smoke-check sprint` before QA hand-off)
 - [ ] No regressions introduced — previous sprint's features still pass
 - [ ] Code reviewed (via `ags-verify` or documented peer review)
