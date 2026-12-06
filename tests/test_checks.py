@@ -878,12 +878,18 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
                 encoding="utf-8",
             )
             (root / "src" / "main_menu.gd").write_text("extends Control\nfunc _ready():\n\tpass\n", encoding="utf-8")
+            (root / "src" / "unity_hud.cs").write_text(
+                'var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");\n', encoding="utf-8"
+            )
+            (root / "src" / "hud.css").write_text('body { font-family: "Comic Sans"; }\n', encoding="utf-8")
             rc_fail, out_fail = run_check_creativity(root=root)
             self.assertEqual(rc_fail, 1)
             self.assertIn("BodyRect", out_fail)
             self.assertIn("hitstop deadlock", out_fail)
             self.assertIn("sameline_hitstop.gd", out_fail)
             self.assertIn("gamepad focus", out_fail)
+            self.assertIn("LegacyRuntime.ttf", out_fail)
+            self.assertIn("Comic Sans", out_fail)
 
 
 if __name__ == "__main__":
