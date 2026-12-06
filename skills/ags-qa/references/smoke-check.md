@@ -61,7 +61,7 @@ Extract total run, passing count, failing count, failing test names (up to 10 pl
 
 Load stories from the latest `qa-plan-*.md` (else latest `production/sprints/` file). For each story, match `tests/{unit,integration}/[system]/` and story `Test file:` / `## Test Evidence`:
 - `COVERED`: matching automated test file found
-- `MANUAL`: `Visual/Feel`, `UI`, `Asset`, or `Audio` story with verified evidence / `.ags/state/media-receipt.json` in `production/qa/evidence/`
+- `MANUAL`: `Visual/Feel`, `UI`, `Asset`, or `Audio` story with verified evidence / `.ags/state/media-receipt.json` in `production/qa/evidence/` (`visual-critic` sign-off for Visual/Feel/UI/Asset; `AU-SOUND-BIBLE` for Audio)
 - `MISSING`: `Logic` or `Integration` story lacking a test file (advisory gap; blocks `ags-verify` closure)
 - `EXPECTED`: `Config/Data` story
 - `UNKNOWN`: story file missing or unreadable (forces `NOT ASSESSED` verdict)
