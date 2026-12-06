@@ -971,8 +971,8 @@ def validate_yaml_enums(diag: YamlDiagnostics) -> list[str]:
     """Return all tab, enum, genre, and cert_targets validation errors for a parsed YAML document."""
     errors = list(diag.errors)
     sv = get_yaml_key(diag.data, "schema_version")
-    if sv is not None and sv not in ("1", "2"):
-        errors.append(f"schema_version: '{sv}' is not supported (expected: 1|2)")
+    if sv is not None and sv not in ("1", "2", "3"):
+        errors.append(f"schema_version: '{sv}' is not supported (expected: 1|2|3)")
     for dotted_path in ENUMS:
         val = get_yaml_key(diag.data, dotted_path)
         if val is None:
