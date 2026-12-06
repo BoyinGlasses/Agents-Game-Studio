@@ -138,9 +138,10 @@ _GIT_ADD_SEGMENT_RE = re.compile(
 _RECEIPT_FILE_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:media-|sim-|perf-)?receipt\.json\b", re.I)
 _SESSION_RULES_SEEN_RE = re.compile(r"(?<![A-Za-z0-9_.-])session-rules-seen\.json\b", re.I)
 _STATE_DIR_WIPE_RE = re.compile(
-    r"\b(?:rm(?:\s+-[A-Za-z]+)*|rmdir|remove-item|ri|del|erase|mv|move-item|mi)\b[^\n;&|]*\.ags/state(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]|/\*)",
+    r"\b(?:rm(?:\s+-[A-Za-z]+)*|rmdir|rd|remove-item|ri|del|erase|mv|move-item|mi|ren|rename-item|rni)\b[^\n;&|]*\.ags/state(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]|/[?*])",
     re.I,
 )
+_STATE_DIR_REF_RE = re.compile(r"\.ags/state(?:/|\b)", re.I)
 _READONLY_VIEWERS = frozenset(
     {"cat", "type", "get-content", "gc", "select-string", "head", "tail", "less", "more", "jq", "test-path", "ls", "dir", "get-item", "stat"}
 )
@@ -646,13 +647,13 @@ def _check_shell_receipt_tamper(cmd_norm: str) -> str | None:
             "BLOCKED: Deleting or moving the `.ags/state` directory is prohibited. "
             "Use explicit collaborative commands (e.g., `rm .ags/state/hotfix.lock`) for non-receipt locks."
         )
-    if _RECEIPT_FILE_RE.search(cmd_norm) and _INLINE_EVAL_RE.search(cmd_norm):
+    if _INLINE_EVAL_RE.search(cmd_norm) and (
+        _RECEIPT_FILE_RE.search(cmd_norm) or _SESSION_RULES_SEEN_RE.search(cmd_norm) or _STATE_DIR_REF_RE.search(cmd_norm)
+    ):
         return (
-            "BLOCKED: Inline script or API mutation of `.ags/state/*receipt.json` is prohibited. "
+            "BLOCKED: Inline script or API mutation of `.ags/state/` or studio receipts is prohibited. "
             "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
         )
-    if _SESSION_RULES_SEEN_RE.search(cmd_norm) and _INLINE_EVAL_RE.search(cmd_norm):
-        return "BLOCKED: Inline script mutation of `.ags/state/session-rules-seen.json` is prohibited."
     segments = [s for s in re.split(r"(?:&&|\|\||[;|\n])", cmd_norm) if s.strip()]
     for seg in segments:
         if _RECEIPT_FILE_RE.search(seg) and not _is_readonly_protected_segment(seg):
@@ -1255,14 +1256,16 @@ def _clean_story_field(raw: str) -> str:
 
 def _extract_story_meta(text: str) -> tuple[str, str]:
     """Return `(story_type, handoff_class)` stripped of Markdown formatting."""
+    story_type = ""
     m_type = re.search(r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Type(?:\*\*)?\s*:\s*([^\n]+)", text, re.I)
-    if not m_type:
-        m_type = re.search(r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Story\s+Type(?:\*\*)?\s*:\s*([^\n]+)", text, re.I)
+    if m_type:
+        story_type = _clean_story_field(m_type.group(1))
+    if not story_type:
+        m_stype = re.search(r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Story\s+Type(?:\*\*)?\s*:\s*([^\n]+)", text, re.I)
+        if m_stype:
+            story_type = _clean_story_field(m_stype.group(1))
     m_hc = re.search(r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Handoff\s+Class(?:\*\*)?\s*:\s*([^\n]+)", text, re.I)
-    return (
-        _clean_story_field(m_type.group(1)) if m_type else "",
-        _clean_story_field(m_hc.group(1)) if m_hc else "",
-    )
+    return story_type, (_clean_story_field(m_hc.group(1)) if m_hc else "")
 
 
 def _creative_branch(story_type: str, handoff_class: str) -> tuple[int, str, bool]:
@@ -1429,20 +1432,24 @@ def hook_story_gate(
         disk_branch = _creative_branch(*_extract_story_meta(disk_text)) if disk_text else (0, "non_creative", False)
         eff_branch = _creative_branch(*_extract_story_meta(effective_text))
         # Anti-downgrade: enforce stricter of (disk_text, effective_text) when transitioning to Complete
-        rank, branch_id, also_audio = max(disk_branch, eff_branch, key=lambda b: b[0])
+        rank, branch_id, _ = max(disk_branch, eff_branch, key=lambda b: (b[0], b[2]))
+        also_audio = disk_branch[2] or eff_branch[2]
         if rank == 0:
             continue
 
         media_receipt_path = root / ".ags" / "state" / "media-receipt.json"
+        media_file_exists = media_receipt_path.is_file()
         mdata: dict[str, Any] | None = None
         media_err: str | None = None
         waivable = False
 
-        if media_receipt_path.is_file():
+        if media_file_exists:
             try:
                 loaded = json.loads(media_receipt_path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
                     mdata = loaded
+                else:
+                    media_err = "media-receipt.json is unreadable or invalid JSON"
             except (OSError, ValueError):
                 mdata = None
                 media_err = "media-receipt.json is unreadable or invalid JSON"
@@ -1466,7 +1473,7 @@ def hook_story_gate(
             waivable = False
         elif mdata is None:
             media_err = media_err or ".ags/state/media-receipt.json does not exist (run `python .ags/cli.py media check all`)"
-            waivable = True
+            waivable = not media_file_exists
         else:
             m_scope = str(mdata.get("scope") or "")
             m_verdict = str(mdata.get("verdict") or "")
@@ -1678,7 +1685,11 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
     if ev_low in ("pre_command", "pretooluse"):
         edits = _extract_edits(tool_input, root=proj_root)
         cmds = _extract_commands(tool_input)
-        is_edit_tool = t_low in _EDIT_TOOL_NAMES or t_low.endswith("apply_edits")
+        is_edit_tool = (
+            t_low in _EDIT_TOOL_NAMES
+            or t_low.endswith("apply_edits")
+            or any(t_low.endswith(f"_{n}") for n in _EDIT_TOOL_NAMES)
+        )
         has_edits = is_edit_tool or (bool(edits) and not cmds and not t_low.startswith("mcp_"))
         edit_out = (
             hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input, harness=harness.lower())
