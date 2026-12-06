@@ -1,7 +1,7 @@
-# Skill & Role Quality Rubric (AGS v3)
+# Skill & Role Quality Rubric (AGS v4)
 
 Used by `ags-skill-ops` (`category` and `static` modes) and `tests/test_cohesion.py` to evaluate
-AGS v3 skills, contracts, and agent roles. Every metric is binary `PASS`, `FAIL`, or `NOT ASSESSED` (with `WARN`
+AGS v4 skills, contracts, and agent roles. Every metric is binary `PASS`, `FAIL`, or `NOT ASSESSED` (with `WARN`
 only when partially satisfied).
 
 **Verdict Ranking (Mandatory):** `FAIL / BLOCKED > NOT ASSESSED > PASS`.
@@ -10,7 +10,7 @@ An unexecuted check, absent input class, or skipped mode MUST be reported as `NO
 
 ---
 
-## Global Skill Invariants (All 21 `ags-*` Skills)
+## Global Skill Invariants (All 26 `ags-*` Skills)
 
 | Metric | PASS criteria |
 |---|---|
@@ -39,13 +39,13 @@ An unexecuted check, absent input class, or skipped mode MUST be reported as `NO
 
 | Metric | PASS criteria |
 |---|---|
-| **R1 — Read-only reviewer sandbox** | Delegates review checks to `sandbox_mode: read-only` roles (`creative-director`, `technical-director`, `code-reviewer`, `scout`); never mutates reviewed docs unrequested |
+| **R1 — Read-only reviewer sandbox** | Delegates review checks to `sandbox_mode: read-only` roles (`creative-director`, `technical-director`, `code-reviewer`, `visual-critic`, `scout`); never mutates reviewed docs unrequested |
 | **R2 — Complete section/dimension check** | Uses `python .ags/cli.py check gdd` / `adr-graph` / `receipts` / `review-scope` deterministically and evaluates all required sections for the active `modes.workflow` tier |
 | **R3 — Canonical verdict vocabulary** | Emits exact verdict vocabulary (`APPROVED` / `NEEDS REVISION` / `MAJOR REVISION NEEDED` for design; `PASS` / `CONCERNS` / `FAIL` for architecture) plus `NOT ASSESSED` when inputs are absent |
 | **R4 — Separation of analysis and post-analysis gates** | Completes deterministic + analytical findings before spawning post-analysis director gates |
 | **R5 — Structured findings table** | Presents per-section / per-check status table with `file:line` or receipt citations before the verdict |
 
-### `authoring` (`ags-ideate`, `ags-gdd`, `ags-art-ux`, `ags-architect`)
+### `authoring` (`ags-ideate`, `ags-gdd`, `ags-art-ux`, `ags-audio`, `ags-vfx`, `ags-world`, `ags-architect`)
 
 | Metric | PASS criteria |
 |---|---|
@@ -62,7 +62,7 @@ An unexecuted check, absent input class, or skipped mode MUST be reported as `NO
 | **SH1 — Checkpoint #1 (Story approval)** | Presents story goal, scope, acceptance criteria, `Handoff Class`, and verification method and gets approval before implementation |
 | **SH2 — Routine work proceeds cleanly** | Once story is approved, routine code edits and tests proceed without per-file write prompts; pauses only for scope, AC, consequential design/architecture, or engine changes |
 | **SH3 — Bounded specialist consult** | Primary agent owns the story; invokes engine/domain specialists only for bounded sub-tasks |
-| **SH4 — Game-Native rubric & receipt verification** | `ags-verify` delegates read-only code review (`code-reviewer`), runs `python .ags/cli.py verify`, and checks `.ags/state/receipt.json` matches current tree hash |
+| **SH4 — Game-Native rubric & dual-receipt verification** | `ags-verify` delegates read-only code review (`code-reviewer`) and visual critique (`visual-critic`), runs `python .ags/cli.py verify` + `media check all`, and checks `.ags/state/receipt.json` + `.ags/state/media-receipt.json` match current hashes |
 | **SH5 — Checkpoint #2 & Playtest Card** | Presents evidence mapped per AC; `Player-facing` / `Mixed` stories include a Playtest & Game Feel Tuning Card and require game-maker play before `Status: Complete`; missing runs are marked `NOT VERIFIED` |
 
 ### `pipeline` (`ags-plan`, `ags-gdd` map-systems, `ags-architect` manifest, `ags-design-review` propagate)
@@ -109,17 +109,17 @@ An unexecuted check, absent input class, or skipped mode MUST be reported as `NO
 
 ---
 
-## Agent Role Categories (AGS v3)
+## Agent Role Categories (AGS v4)
 
 ### Read-Only Core Roles (`sandbox_mode: read-only`)
 
-**Roles**: `scout`, `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`
+**Roles**: `scout`, `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`, `visual-critic`
 
 | Metric | PASS criteria |
 |---|---|
 | **RC1 — Strict read-only sandbox** | Frontmatter sets `sandbox_mode: read-only`; role never edits code, GDDs, or story files directly |
 | **RC2 — Grounded verdict & citations** | Returns `file:line` citations, gate verdict (`APPROVE`/`CONCERNS`/`REJECT` or `ADEQUATE`/`INADEQUATE`), and `NOT ASSESSED` for uninspected areas |
-| **RC3 — Correct reasoning tier** | `scout` uses `low`; `creative-director`, `technical-director`, `qa-lead`, `code-reviewer` use `high` |
+| **RC3 — Correct reasoning tier** | `scout` uses `low`; `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`, `visual-critic` use `high` |
 
 ### Workspace-Write Core Roles (`sandbox_mode: workspace-write`)
 
@@ -143,7 +143,7 @@ An unexecuted check, absent input class, or skipped mode MUST be reported as `NO
 
 ### Domain Lenses (`core/agents/lenses/`)
 
-**Roles**: 36 composable domain lenses (`role_kind: lens`, `<= 3.0 KB`, zero `sandbox_mode` escalation, 100% bidirectional `core_parents` sync).
+**Roles**: 38 composable domain lenses (`role_kind: lens`, `<= 3.0 KB`, zero `sandbox_mode` escalation, 100% bidirectional `core_parents` sync).
 
 | Metric | PASS criteria |
 |---|---|
