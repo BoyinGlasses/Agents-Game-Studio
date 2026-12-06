@@ -75,8 +75,8 @@ AGS v3.0 ("Max-Out") built an industry-grade engineering, architecture, simulati
 
 ### 3.1 `project.yaml` v4 (`schema_version: 3`) & Machine-Readable `design/art/style-bible.yaml`
 
-#### A. `project.yaml` (`schema_version: 3`)
-`ags/config.py` resolves `schema_version: 1`, `2`, and `3` seamlessly, and adds **CLI-only** `python .ags/cli.py check migrate-v3 [--dry-run]` (chains `v1 -> v3` or upgrades `v2 -> v3` idempotently; writes commented `# dimension: "2d"  # set to 2d | 2.5d | 3d` so existing 3D projects are never silently misconfigured as `2d`). New optional config keys in `project.yaml` (safe defaults when omitted):
+#### A. `project.yaml` (`schema_version: 3`) & Scaffold Binary Hygiene
+`ags/config.py` resolves `schema_version: 1`, `2`, and `3` seamlessly (`ENUMS["creative.dimension"] = ("2d", "2.5d", "3d")`, `"creative.strict_visual_gate"` added to `LOCALLY_OVERRIDABLE`), updates `_DEFAULT_PROJECT_YAML` + `core/templates/project.yaml` to `schema_version: 3` (`version: 4.0.0`), protects `*.ttf`, `*.otf`, `*.woff2`, `*.hdr`, `*.exr`, `*.ktx2` as `binary` in `_DEFAULT_GITATTRIBUTES` / `_LFS_GITATTRIBUTES` (preventing Windows CRLF binary corruption), and adds **CLI-only** `python .ags/cli.py check migrate-v3 [--dry-run]` (chains `v1 -> v3` or upgrades `v2 -> v3` idempotently; writes commented `# dimension: "2d"  # set to 2d | 2.5d | 3d` so existing 3D projects are never silently misconfigured as `2d`). New optional config keys in `project.yaml` (safe defaults when omitted):
 ```yaml
 schema_version: 3
 framework:
@@ -86,7 +86,8 @@ creative:
   style_bible: "design/art/style-bible.yaml"
   # strict_visual_gate: true | false  # tri-state: omitted = auto by rigor/stage/testing.strict
   allow_placeholders_in_stages: [concept, systems-design, technical-setup, pre-production]
-  banned_default_fonts: [Arial, Roboto, Inter, Helvetica, "Segoe UI", "Times New Roman", "Comic Sans MS", "Liberation Sans"]
+  banned_default_fonts:
+    [Arial, Roboto, Inter, Helvetica, "Segoe UI", "Times New Roman", "Comic Sans MS", "Liberation Sans", "Space Grotesk", "Plus Jakarta Sans", "DM Sans", Poppins, Montserrat, FiraSans]
 ```
 - **Tri-State `creative.strict_visual_gate` Resolution** (`LOCALLY_OVERRIDABLE` in `project.local.yaml`):
   - Explicit `"false"` (e.g., local override in `project.local.yaml`) **always disables** strict dual-receipt blocking (downgrades to non-blocking advisory).
@@ -95,9 +96,9 @@ creative:
 - `ags preflight <skill>` includes a `"creative"` summary block (`dimension`, `style_bible_exists`, `strict_visual_gate_effective`, `media_receipt_status`, `workshop_tools`).
 
 #### B. Machine-Readable Style Lock: `design/art/style-bible.yaml`
-Prose `art-bible.md` stays the human creative narrative; `design/art/style-bible.yaml` is the **executable contract** read by `ags media check`, `ags media process`, `ags-art-ux`, `ags-vfx`, `ags-world`, and `visual-critic`:
+Prose `art-bible.md` stays the human creative narrative; `design/art/style-bible.yaml` is the **executable contract** read by `ags media check`, `ags media process`, `ags-art-ux`, `ags-vfx`, `ags-world`, and `visual-critic` (uses `style_bible_version: 1` — never `schema_version: 1` — so `core/**/*.md` templates/examples never collide with `test_cohesion.py`'s `^schema_version: 1` v1-config leak check):
 ```yaml
-schema_version: 1
+style_bible_version: 1
 dimension: "2d"               # 2d | 2.5d | 3d
 art_style: "hand-painted inkcel gothic"
 palette:
@@ -107,44 +108,59 @@ palette:
   accent:     ["#FF6B35", "#FFD166"]
   danger:     ["#E63946", "#FF2A54"]
   ui:         ["#0F111A", "#F4EFE6", "#C89B3C"]
-  max_delta_e: 28             # palette drift tolerance for sprite/UI checks
+  max_delta_e: 28             # true CIE Lab Delta-E76 tolerance for sprite/UI checks
 typography:
-  display_font: "assets/fonts/cinzel_decorative_bold.ttf"
-  body_font:    "assets/fonts/source_serif_4_regular.ttf"
-  mono_font:    "assets/fonts/jetbrains_mono_medium.ttf"
-  min_body_px:  16
-  banned_defaults: [Arial, Roboto, Inter, Helvetica, "Segoe UI", "Liberation Sans"]
+  display_font:  "assets/fonts/cinzel_decorative_bold.ttf"
+  body_font:     "assets/fonts/source_serif_4_regular.ttf"
+  mono_font:     "assets/fonts/jetbrains_mono_medium.ttf"
+  fallback_fonts: ["assets/fonts/noto_sans_cjk_regular.otf"]  # prevents CJK/VN tofu boxes
+  min_body_px:   16
+  banned_defaults:
+    [Arial, Roboto, Inter, Helvetica, "Segoe UI", "Liberation Sans", "Space Grotesk", "Plus Jakarta Sans", "DM Sans", Poppins, FiraSans]
 lighting:
   key_temp_k: 4200
   fill_temp_k: 7800
-  tonemapper: "AgX"           # ACES | AgX | Filmic
-  bloom_threshold: 1.05       # must be >= 1.0 so non-emissives never glow
-  min_fg_bg_luma_delta: 0.14  # grayscale squint separation target (0..1)
+  tonemapper: "AgX"           # LINEAR (2D pixel-art sRGB lock) | AgX | ACES | Filmic
+  pipeline_2d_hdr: true       # Godot hdr_2d / 2D selective emissive bloom
+  dark_mood: true             # horror/gothic/space low-key canvas (allows up to 70% dark shadow canvas)
+  bloom_threshold: 1.05       # must be >= 1.0 so non-emissives never whitewash
+  min_fg_bg_luma_delta: 0.14  # Rule-of-Thirds focal vs background median separation (0..1)
   max_clipped_highlight_pct: 5.0
-  max_crushed_shadow_pct: 25.0
+  max_crushed_shadow_pct: 35.0
 sprites_2d:
+  render_mode: "hd_hand_painted"  # pixel_art | hd_hand_painted | vector_clean
   cell_px: [64, 64]
   outline_px: 2
-  pivot_rule: "bottom_center" # bottom_center | center
+  pivot_rule: "bottom_center"     # bottom_center | center
   max_pivot_jitter_px: 3
-  max_band_color_drift: 0.28  # 0..1 L1 histogram distance vs frame 0 / anchor
+  max_scale_drift_pct: 18.0       # catches mid-cycle character shrink/expansion
+  max_band_color_drift: 0.28      # 0..1 L1 3-band histogram distance vs frame 0 / anchor
 assets_3d:
   hero_max_tris: 15000
   prop_max_tris: 3000
   env_chunk_max_tris: 40000
+  max_texture_px: { hero: 2048, prop: 1024, env: 2048 }
+  max_materials_per_mesh: { hero: 4, prop: 2, env: 6 }
+  max_skin_joints: 128
+  unit_height_range_m: { hero: [0.4, 4.5], prop: [0.05, 15.0] }  # catches 100x cm/m FBX bugs
   texel_density_ppm: 512
   pbr_workflow: "metallic_roughness"
   pivot_rule: "bottom_center"
   require_lods: true
 audio:
-  integrated_lufs: -16.0
+  sample_rate_hz: 48000
+  sfx_peak_dbfs: -3.0         # < 1.5s one-shot SFX peak target (-6.0 dBFS for UI hover)
+  music_lufs: -16.0           # >= 1.5s music/VO integrated EBU R128 loudness
+  ambience_lufs: -22.0        # >= 1.5s bed ambience so combat cues cut through
   true_peak_dbtp: -1.0
   max_leading_silence_ms: 25
+  max_event_polyphony: 4      # prevents 12x same-frame AoE phase-sum clipping
+  min_retrigger_ms: 40
 ```
 
 ---
 
-### 3.2 Anti-Drift Asset Production & Anti-Slop UI Craft (`ags-art-ux` + `ags-audio` Upgrades)
+### 3.2 Anti-Drift Asset Production, Animation Craft & Anti-Slop UI (`ags-art-ux` + `ags-audio`)
 
 #### A. Upgraded `ags-art-ux` (+ New `CONTRACT.md`, Fixes Stale `guidance/` Links)
 - **Sub-modes**: `art-bible`, `style-lock`, `asset-spec`, `asset-produce`, `asset-audit`, `ux-design`, `ux-review`.
@@ -154,29 +170,32 @@ audio:
     - `anchor_style_board.png` (world palette, lighting mood, material response)
     - `anchor_<entity>_turnaround.png` (front / side / 3-quarter / back silhouette + color swatches)
   - No animation frames or 3D meshes enter production until their Master Anchor receives `VC-VISUAL-QA: APPROVE`.
-- **2D Consistency Workflow (`references/asset-2d-pipeline.md`)**:
-  - **Reference-Locked Generation**: Every animation generation prompt/call MUST pass `anchor_<entity>_turnaround.png` + exact palette hex list from `style-bible.yaml`.
-  - **2D Skeletal Cutout vs Frame-by-Frame Rule**: Recommend modular 2D skeletal rigging (`Skeleton2D` / Unity 2D Animation / Spine / DragonBones) for heroes with `>= 4` animations or swappable gear so hair/outfit/proportions stay mathematically 100% locked across all actions; reserve raster sprite sheets for stylized pixel art, VFX bursts, and compact 4–8 frame cycles.
-  - **Post-Process & Contact-Sheet Loop**: Run `ags media process clean-sprite` (alpha halo cleanup, palette quantization, uniform foot-pivot cell packing) -> `ags media check sprite` (regional top/mid/low histogram drift check) -> `ags media process contact-sheet` -> dispatch `visual-critic` (`VC-VISUAL-QA`).
-- **3D Consistency & Blender Workshop Workflow (`references/asset-3d-pipeline.md`)**:
+- **2D Consistency & Animation Craft (`references/asset-2d-pipeline.md`)**:
+  - **Reference-Locked Generation**: Every animation generation prompt/call MUST pass `anchor_<entity>_turnaround.png` + exact palette hex list + `render_mode` (`pixel_art` vs `hd_hand_painted`) from `style-bible.yaml`.
+  - **Pixel-Art vs HD Alpha Discipline**: `pixel_art` enforces integer texel grids (zero "mixels" / mixed pixel sizes) and crisp binary alpha (`a in {0, 255}`); `hd_hand_painted` / `vector_clean` uses premultiplied or dark-matted anti-aliased edges (zero white `RGB > 220` fringes) + grounded 2D contact drop-shadows under characters so sprites never look like floating stickers.
+  - **2D Skeletal Cutout vs Frame-by-Frame Rule**: Recommend modular 2D skeletal rigging (`Skeleton2D` / Unity 2D Animation / Spine / DragonBones) for heroes with `>= 4` animations or swappable gear so hair/outfit/proportions stay mathematically 100% locked across actions; reserve raster sprite sheets for pixel art, VFX bursts, and compact 4–8 frame cycles.
+  - **2D Animation Principles**: Ban robotic linear tweens; enforce **Combat Frame-Data Law** (`Startup Anticipation -> 1–3f Snappy Active + Motion Smear -> Hitstop Hold -> Ease-Out Recovery with final 35% Cancel Window`), stride-matched walk velocity (zero ice-skating), and volume-conserving squash-and-stretch (`scale_x * scale_y == 1.0`, e.g., jump `(0.82, 1.22)`, land `(1.25, 0.80)`).
+  - **Post-Process & Contact-Sheet Loop**: Run `ags media process clean-sprite` -> `ags media check sprite` (3-band color drift, CIE Lab $\Delta E_{76}$, height/mass stability, pivot jitter, mixel/halo check) -> `ags media process contact-sheet` -> dispatch `visual-critic` (`VC-VISUAL-QA`).
+- **3D Consistency, Animation & Blender Workshop (`references/asset-3d-pipeline.md`)**:
   - **Reference-Locked 3D Generation**: Feed locked turnaround anchor into 3D generator (or Blender MCP / procedural `bpy` modeling).
-  - **Mandatory Post-Process Cleanup**: Never drop raw AI `.glb`/`.fbx` into engine scenes. Run `ags media process clean-3d` (archive untouched `_raw.blend` -> decimate to `style-bible.yaml` tri budget -> recalculate outward normals -> apply transforms `scale=(1,1,1)` -> snap origin to `min_y = 0` floor center -> Smart UV unwrap -> export LOD0/LOD1/LOD2 `.glb` -> render 4-angle + top orthographic turntable PNG).
+  - **Static vs Skinned-Rig Post-Process (`clean-3d`)**: Never drop raw AI `.glb`/`.fbx` into engine scenes, and NEVER dump `_raw` backups inside `assets/`/`Assets/`/`Content/` (where engines double-import them). `ags media process clean-3d` archives untouched originals to `design/assets/raw/<name>_raw.<ext>`, then branches safely:
+    - *Static Prop/Env*: Merge-by-distance -> decimate to `style-bible.yaml` tri budget -> weighted face-area outward normals + auto-smooth sharp edges -> apply Rotation & Scale `(1,1,1)` -> snap origin to world `min_y = 0` bottom-center -> **preserve existing `TEXCOORD_0` whenever `baseColorTexture` is bound** (run Smart UV Project on `UV0` ONLY if missing; generate non-overlapping lightmap UVs on `TEXCOORD_1`) -> export tangents + LOD0/LOD1/LOD2 `.glb` -> render 4-angle + top orthographic turntable PNG.
+    - *Skinned Character Rig*: Preserve `Armature`, vertex groups, shape keys, and baked `TEXCOORD_0`; validate root bone at `(0,0,0)` with uniform `1.0` meter scale (`unit_height_range_m`), cap bone influences (`<= 4` weights/vertex, total bones `<= max_skin_joints`), and enforce 3D blend budgets (`0.12–0.20s` locomotion crossfade, `0.03–0.06s` snappy attack entry, Foot IK / velocity stride sync, breathing + look-at idle life).
   - **Verify**: Run `ags media check gltf` -> dispatch `visual-critic` on turntable PNG (`VC-VISUAL-QA`).
-- **Game UI, Menus & Anti-Slop Typography (`references/ui-craft-and-typography.md`)**:
-  - **Intentional Typography**: Require curated Display + Body + Mono font files (`.ttf`/`.otf`/`.woff2`) committed to `assets/fonts/` with license/provenance recorded in `asset-manifest.md`; explicitly ban system/web defaults (`Arial`, `Roboto`, `Inter`, `Segoe UI`, unmodified engine fallback) in production.
-  - **Live Title Screen Standard**: Main menu MUST run over an animated/living game backdrop (camera pan, parallax layers, subtle ambient particles, themed logo motion) — never a flat solid-color box with stacked default buttons.
-  - **Tactile Menu Juice**: Spring/ease-out hover scale (`1.03–1.06x`, `80–120ms`), distinct focus ring + directional indicator, confirm flash/punch, paired UI audio events (`sfx_ui_hover`, `sfx_ui_confirm`, `sfx_ui_back`, `sfx_ui_deny`).
-  - **Complete Game Settings Suite**: Display (Fullscreen/Borderless/Windowed, Resolution, VSync, FPS cap), Audio (Master/Music/SFX/VO/Ambience sliders), Controls (KBM + Gamepad rebinding + sensitivity + vibration), Accessibility (Subtitles, Colorblind preset, Screen Shake `0–100%`, Flash Reduction, UI Scale).
-  - **Multi-Aspect Proof**: Capture & audit Title, Gameplay HUD, Pause, Settings, and Victory/Game-Over screens across `16:9` (`1920x1080`), `16:10` (`1280x800` Steam Deck), `21:9` ultrawide (or mobile portrait safe-area for mobile targets).
+- **Game UI, Menus & Anti-SaaS-Slop Craft (`references/ui-craft-and-typography.md`)**:
+  - **Intentional Typography & L10n Fallback**: Require curated Display + Body + Mono font files (`.ttf`/`.otf`/`.woff2`) + `fallback_fonts` chain (preventing CJK/Vietnamese `□□□` tofu boxes) committed to `assets/fonts/` with license/provenance in `asset-manifest.md`; ban generic OS/SaaS/engine defaults (`Arial`, `Roboto` incl. Unreal Slate default, `Inter`, `Space Grotesk`, `Plus Jakarta Sans`, `DM Sans`, `Poppins`, `Segoe UI`, `LegacyRuntime.ttf`, `FiraSans`).
+  - **Kill Web-Dashboard SaaS Tropes**: Explicitly ban `border-radius: 12–16px` translucent `slate-900` glass cards, purple-to-cyan AI gradients (`#8B5CF6 -> #06B6D4`), 3-column web pricing cards for upgrade picks, bare floating white HUD text without dark outline/drop-shadow/gradient backplate (`>= 4.5:1` over snow/explosions), and `0ms` `visible = false` pops. Require genre-authentic diegetic/9-slice framing (chamfered tactical plates, inked iron/parchment borders, or angled kinetic banners — *Persona / Hades / Dead Space* bar) and `120–220ms` choreographed stagger transitions.
+  - **Live Title Screen & Mandatory Gamepad Focus**: Main menu MUST run over a living world/animated backdrop and explicitly grab initial controller focus on open (`grab_focus()` in Godot, `EventSystem.firstSelectedGameObject` in Unity, `GetDesiredFocusTarget()` in Unreal CommonUI) so pressing Gamepad `A`/`Cross` works immediately without a mouse.
+  - **Tactile Menu Juice & Complete Settings**: Hover ease-out scale (`1.03–1.06x`, `80–120ms`), directional focus indicator, confirm flash/punch, paired `sfx_ui_hover_01` / `sfx_ui_confirm_01` / `sfx_ui_back_01` / `sfx_ui_deny_01` events, full Display/Audio/Controls/Accessibility settings (incl. Screen Shake `0–100%`, Flash Reduction, Subtitle Size, UI Scale), and multi-aspect proof (`16:9`, `16:10` Steam Deck `1280x800`, `21:9` ultrawide or mobile safe-area).
 - **Hygiene Fix**: Keep `core/templates/guidance/accessibility-requirements-guide.md` intact (preserving `ags/adapters/common.py`'s `jam`/`minimal` skip), and fix the **6 broken** stale `.ags/templates/guidance/*` pointers in `core/templates/hud-design.md`, `core/templates/ux-spec.md`, and `core/templates/interaction-pattern-library.md` to reference `.agents/skills/ags-art-ux/references/sections-{hud,ux-spec,patterns}.md`.
 
 #### B. Upgraded `ags-audio`
 - Add sub-mode `produce-sfx` (alongside `sound-bible`, `middleware`, `adaptive-dsp`, `audit`).
-- **Procedural & Layered Audio Workflow (`references/sfx-synthesis-and-mastering.md`)**:
-  - Zero-dep procedural SFX synthesis via `ags media synth-sfx <preset> --variations 4` so agents NEVER leave actions silent or rely on raw unvaried clicks.
-  - External AI SFX/Music/VO orchestration -> mandatory FFmpeg post-processing (`ags media process master-audio`: `-16 LUFS`, `-1.0 dBTP`, leading silence trim `<25ms`, seamless loop crossfade, `.ogg` export).
-  - **Waveform QA**: `ags media check audio` before closing any audio/player-facing story.
-  - **Silent-Action Coverage Audit**: Cross-check every player verb (move, jump, land, attack, hit, block, hurt, die, interact) and UI interaction (hover, confirm, cancel, tab, error) against registered audio events — flag any silent action.
+- **Procedural, Split-Mastered & Anti-Clipping Audio Workflow (`references/sfx-synthesis-and-mastering.md`)**:
+  - **4-Segment Studio Naming**: Zero-dep `ags media synth-sfx <preset> --out assets/audio/sfx_<context>_<name>_01.wav --variations 4` emits `[category]_[context]_[name]_[variant].wav` (`01..04`) so generated files pass `ags check assets` with zero naming warnings.
+  - **Duration-Aware Mastering (`ags media process master-audio`)**: Never apply EBU R128 gated `loudnorm` to sub-second clicks! Short one-shot SFX (`< 1.5s` or `--kind sfx`) receive Peak normalization (`-3.0 dBFS` gameplay / `-6.0 dBFS` UI hover) + `60 Hz` high-pass rumble cut + `< 15ms` onset trim + `5ms` anti-click tail fade; long streams (`>= 1.5s`, `music`/`vo`/`ambience`) receive EBU R128 `loudnorm` (`-16 LUFS` music/VO, `-22 LUFS` ambience bed, `-1.0 dBTP`), seamless loop crossfade, uniform `48000 Hz` sample rate, and `.ogg` export.
+  - **Anti-Machine-Gun Polyphony Contract**: Every gameplay audio event enforces `max_event_polyphony <= 4`, `min_retrigger_ms >= 40ms` (or `0–15ms` micro-stagger on multi-enemy AoE hits), `±5–8%` pitch randomization, and `±1.5 dB` gain jitter so 12 simultaneous hits never phase-sum into `+21 dB` digital clipping.
+  - **Waveform QA & Silent-Action Audit**: Run `ags media check audio` and cross-check every player verb (move, jump, land, attack, hit, parry, hurt, die, interact) and UI action (hover, confirm, back, tab, deny) against wired audio events.
 
 ---
 
