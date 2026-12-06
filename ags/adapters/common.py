@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -46,14 +48,14 @@ _ENGINE_CODE_ROOT = {
 }
 
 _DEFAULT_PROJECT_YAML = """\
-# Agents Game Studio (AGS v3) project configuration — single source of truth.
+# Agents Game Studio (AGS v4) project configuration — single source of truth.
 # Local personal overrides belong in `project.local.yaml` (gitignored).
 # Run `python .ags/cli.py preflight ags-start` or `ags-settings` to inspect resolved config.
 
-schema_version: 2
+schema_version: 3
 
 framework:
-  version: 3.0.0
+  version: 4.0.0
 """
 
 _DEFAULT_GITIGNORE = """\
@@ -128,6 +130,12 @@ _DEFAULT_GITATTRIBUTES = """\
 *.glb binary
 *.uasset binary
 *.umap binary
+*.ttf binary
+*.otf binary
+*.woff2 binary
+*.hdr binary
+*.exr binary
+*.ktx2 binary
 """
 
 _LFS_GITATTRIBUTES = """\
@@ -148,6 +156,12 @@ _LFS_GITATTRIBUTES = """\
 *.glb filter=lfs diff=lfs merge=lfs -text
 *.uasset filter=lfs diff=lfs merge=lfs -text
 *.umap filter=lfs diff=lfs merge=lfs -text
+*.hdr filter=lfs diff=lfs merge=lfs -text
+*.exr filter=lfs diff=lfs merge=lfs -text
+*.ktx2 filter=lfs diff=lfs merge=lfs -text
+*.ttf binary
+*.otf binary
+*.woff2 binary
 """
 
 
@@ -156,17 +170,22 @@ def _render_gitignore(engine: str) -> str:
 
 
 _BUNDLE_TEMPLATE = '''#!/usr/bin/env python3
-"""Standalone self-contained Agents Game Studio (AGS) v3 CLI."""
+"""Standalone self-contained Agents Game Studio (AGS) v4 CLI."""
 
 from __future__ import annotations
 
+import base64
 import importlib.abc
 import importlib.util
 import json
 import sys
+import zlib
 from types import ModuleType
 
-_BUNDLED_MODULES: dict[str, str] = __MODULES_JSON__
+_BUNDLED_PAYLOAD: str = __MODULES_B85__
+_BUNDLED_MODULES: dict[str, str] = json.loads(
+    zlib.decompress(base64.b85decode(_BUNDLED_PAYLOAD.encode("ascii"))).decode("utf-8")
+)
 
 
 class _BundledLoader(importlib.abc.Loader):
@@ -326,10 +345,12 @@ def collect_ags_sources() -> dict[str, str]:
 
 
 def bundle_standalone_cli(dest_cli: Path) -> None:
-    """Write a self-contained `.ags/cli.py` runnable with zero external repo deps."""
+    """Write a self-contained zlib+base85-compressed `.ags/cli.py` (<240 KB) runnable with zero external deps."""
     sources = collect_ags_sources()
     dest_cli.parent.mkdir(parents=True, exist_ok=True)
-    rendered = _BUNDLE_TEMPLATE.replace("__MODULES_JSON__", json.dumps(sources, ensure_ascii=False))
+    raw_json = json.dumps(sources, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    encoded = base64.b85encode(zlib.compress(raw_json, level=9)).decode("ascii")
+    rendered = _BUNDLE_TEMPLATE.replace("__MODULES_B85__", repr(encoded))
     dest_cli.write_text(rendered, encoding="utf-8")
 
 
@@ -383,8 +404,8 @@ def load_roles_from_mounted(target_dir: Path) -> list[RoleSpec]:
         return []
     core_names = {
         "scout", "creative-director", "technical-director", "qa-lead", "code-reviewer",
-        "producer", "game-designer", "art-ux-director", "prototyper", "gameplay-coder",
-        "tech-artist", "test-engineer",
+        "visual-critic", "producer", "game-designer", "art-ux-director", "prototyper",
+        "gameplay-coder", "tech-artist", "test-engineer",
     }
     roles: list[RoleSpec] = []
     for md_path in sorted(roles_dir.glob("*.md")):
