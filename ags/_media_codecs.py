@@ -645,10 +645,28 @@ def count_bright_halo_pixels(fpath: Path, skip_emissive: bool = False) -> tuple[
     return w, h, halo, semi, dw
 
 
+def _extrude_region_1px(out: bytearray, img_w: int, rx: int, ry: int, rw: int, rh: int) -> None:
+    """Apply 1px RGB edge extrusion (a=0) strictly confined within `(rx, ry, rw, rh)`."""
+    extrusions: list[tuple[int, int, int, int]] = []
+    x1, y1 = rx + rw, ry + rh
+    for y in range(ry, y1):
+        for x in range(rx, x1):
+            p = (y * img_w + x) * 4
+            if out[p + 3] == 0:
+                for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                    if rx <= nx < x1 and ry <= ny < y1:
+                        np = (ny * img_w + nx) * 4
+                        if out[np + 3] >= 128:
+                            extrusions.append((p, out[np], out[np + 1], out[np + 2]))
+                            break
+    for p, r, g, b in extrusions:
+        out[p], out[p + 1], out[p + 2] = r, g, b
+
+
 def clean_sprite_rgba(
     w: int, h: int, rgba: bytearray, gutter: int = 2, render_mode: str = "hd_hand_painted",
     pal_entries: list[tuple[tuple[int, int, int], tuple[float, float, float]]] | None = None,
-    max_de: float = 28.0,
+    max_de: float = 28.0, cell_px: tuple[int, int] | None = None,
 ) -> tuple[int, int, bytearray]:
     """Opaque-corner flood-fill bg removal, fringe/pixel_art alpha cleanup, CIE Lab quantize, gutter + 1px extrusion."""
     buf = bytearray(rgba)
@@ -710,24 +728,33 @@ def clean_sprite_rgba(
                 buf[p], buf[p + 1], buf[p + 2] = mapped
     # 4) >=2px transparent gutter padding + 1px RGB edge extrusion (a=0 prevents UV bleed)
     pad = max(2, int(gutter))
+    cw = ch = 0
+    if cell_px is not None and len(cell_px) == 2:
+        try:
+            cw, ch = int(cell_px[0]), int(cell_px[1])
+        except (TypeError, ValueError):
+            cw = ch = 0
+    if cw > 0 and ch > 0 and w % cw == 0 and h % ch == 0 and (w // cw > 1 or h // ch > 1):
+        cols, rows = w // cw, h // ch
+        tw, th = cw + pad * 2, ch + pad * 2
+        ow, oh = cols * tw, rows * th
+        out = bytearray(ow * oh * 4)
+        for r_i in range(rows):
+            for c_i in range(cols):
+                tx, ty = c_i * tw, r_i * th
+                sx0, sy0 = c_i * cw, r_i * ch
+                for ly in range(ch):
+                    src_o = ((sy0 + ly) * w + sx0) * 4
+                    dst_o = ((ty + pad + ly) * ow + tx + pad) * 4
+                    out[dst_o : dst_o + cw * 4] = buf[src_o : src_o + cw * 4]
+                _extrude_region_1px(out, ow, tx, ty, tw, th)
+        return ow, oh, out
     ow, oh = w + pad * 2, h + pad * 2
     out = bytearray(ow * oh * 4)
     for y in range(h):
         src_o, dst_o = y * w * 4, ((y + pad) * ow + pad) * 4
         out[dst_o : dst_o + w * 4] = buf[src_o : src_o + w * 4]
-    extrusions: list[tuple[int, int, int, int]] = []
-    for y in range(oh):
-        for x in range(ow):
-            p = (y * ow + x) * 4
-            if out[p + 3] == 0:
-                for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
-                    if 0 <= nx < ow and 0 <= ny < oh:
-                        np = (ny * ow + nx) * 4
-                        if out[np + 3] >= 128:
-                            extrusions.append((p, out[np], out[np + 1], out[np + 2]))
-                            break
-    for p, r, g, b in extrusions:
-        out[p], out[p + 1], out[p + 2] = r, g, b
+    _extrude_region_1px(out, ow, 0, 0, ow, oh)
     return ow, oh, out
 
 
