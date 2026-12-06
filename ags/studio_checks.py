@@ -480,7 +480,14 @@ def _scan_tscn_color_rects(rel: str, lines: list[str]) -> list[tuple[int, str]]:
     hits: list[tuple[int, str]] = []
     ui_types = {"CanvasLayer", "Control", "Panel", "MarginContainer", "CenterContainer", "VBoxContainer", "HBoxContainer", "SubViewport"}
     gameplay_types = {"CharacterBody2D", "RigidBody2D", "Area2D", "StaticBody2D", "Node2D"}
-    ui_name_re = re.compile(r"(?:ui|hud|menu|postprocess|post_process|transition|fade|vignette|dim|overlay|backdrop|screen)", re.I)
+    ui_short_tokens = frozenset({"ui", "hud", "dim", "dimmer"})
+    ui_word_re = re.compile(r"[A-Z]+(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Z]?[a-z]+")
+    ui_long_re = re.compile(r"(?:menu|postprocess|post_process|transition|fade|vignette|overlay|backdrop|screen)", re.I)
+
+    def _is_ui_name(label: str) -> bool:
+        if ui_long_re.search(label):
+            return True
+        return any(tok.lower() in ui_short_tokens for tok in ui_word_re.findall(label))
 
     for idx0, nname, ntype, nparent, body in sections:
         if ntype != "ColorRect":
@@ -508,7 +515,7 @@ def _scan_tscn_color_rects(rel: str, lines: list[str]) -> list[tuple[int, str]]:
         anc_types = [node_types.get(p, "") for p in anc_paths]
         if any(t in ui_types for t in anc_types):
             continue
-        if ui_name_re.search(nname) or any(ui_name_re.search(p) for p in anc_paths):
+        if _is_ui_name(nname) or any(_is_ui_name(p) for p in anc_paths):
             continue
         if any(t in gameplay_types for t in anc_types):
             hits.append((idx0 + 1, f"{rel}:{idx0 + 1}: gameplay ColorRect '{nname}' under {anc_types[0] or 'Node2D'} without ShaderMaterial"))
