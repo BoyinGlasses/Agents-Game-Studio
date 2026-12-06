@@ -9,10 +9,10 @@ Routes multi-discipline feature, content, QA, polish, UI, and release pipelines 
 
 ## Contract
 - **Inputs**: Domain sub-mode (`audio`, `combat`, `level`, `live-ops`, `narrative`, `polish`, `qa`, `release`, `ui`), target feature/area/sprint/version, `project.yaml`, and relevant `design/` or `production/` artifacts.
-- **Roles**: `producer`, `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`, `game-designer`, `art-ux-director`, `gameplay-coder`, `tech-artist`, `test-engineer`, `godot-specialist`, `unity-specialist`, `unreal-specialist`
+- **Roles**: `producer`, `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`, `visual-critic`, `game-designer`, `art-ux-director`, `gameplay-coder`, `tech-artist`, `test-engineer`, `godot-specialist`, `unity-specialist`, `unreal-specialist`
 - **Outputs**: Domain artifacts under `design/`, `docs/architecture/`, `production/`, or `docs/patch-notes/`, plus active-roster disclosure and final pipeline verdict.
-- **Verification**: Every phase naming a concrete output file checks disk existence before advancing; run `python .ags/cli.py verify` and `python .ags/cli.py check artifacts` after code or deliverable writes ([CONTRACT.md](CONTRACT.md)).
-- **Next Skill**: `ags-design-review`, `ags-audio`, `ags-simulate`, `ags-dev`, `ags-verify`, `ags-gate`, `ags-localize`, `ags-gtm`, or `ags-release` per domain playbook.
+- **Verification**: Every phase naming a concrete output file checks disk existence before advancing; run `python .ags/cli.py verify`, `python .ags/cli.py media check all` (for creative/visual/asset/audio domains), and `python .ags/cli.py check artifacts` after code or deliverable writes ([CONTRACT.md](CONTRACT.md)).
+- **Next Skill**: `ags-design-review`, `ags-audio`, `ags-vfx`, `ags-world`, `ags-simulate`, `ags-dev`, `ags-verify`, `ags-gate`, `ags-localize`, `ags-gtm`, or `ags-release` per domain playbook.
 
 ## Preflight
 
@@ -53,8 +53,9 @@ Skipped checks / engine status: <list missing engine specialist or absent input 
 
 4. **Role-to-Core & Lens Mapping**: Dispatch core and engine roles from `.ags/roles/<role>.md`. When a playbook invokes a domain lens (`.ags/roles/<lens>.md`), route it according to `team.size` using its core parent:
    - `game-designer` lenses: `systems-designer`, `economy-designer`, `balance-simulator`, `combat-feel-designer`, `camera-designer`, `narrative-director`, `level-designer`, `world-builder`, `pcg-world-specialist`, `writer`
-   - `art-ux-director` lenses: `art-director`, `ux-designer`, `accessibility-specialist`, `cinematic-director`, `xr-specialist`
-   - `tech-artist` lenses: `audio-director`, `sound-designer`, `audio-tech-designer`, `tech-animator`, `vfx-specialist`
+   - `art-ux-director` lenses: `art-director`, `ux-designer`, `accessibility-specialist`, `cinematic-director`, `lighting-artist`, `asset-pipeline-artist`, `xr-specialist`
+   - `visual-critic` (strictly read-only independent review) lenses: `art-director`, `ux-designer`, `lighting-artist`, `asset-pipeline-artist`, `vfx-specialist`, `camera-designer`, `cinematic-director`
+   - `tech-artist` lenses: `audio-director`, `sound-designer`, `audio-tech-designer`, `tech-animator`, `vfx-specialist`, `lighting-artist`, `asset-pipeline-artist`
    - `gameplay-coder` lenses: `ai-programmer`, `network-programmer`, `engine-programmer`, `tools-programmer`, `ui-programmer`, `analytics-engineer`, `camera-designer`, `tech-animator`, `audio-tech-designer`, `pcg-world-specialist`, `modding-ugc-architect`, `xr-specialist`
    - `code-reviewer` / `technical-director` lenses: `lead-programmer`, `security-engineer`, `platform-cert-engineer`, `modding-ugc-architect`
    - `test-engineer` / `qa-lead` lenses: `performance-analyst`, `balance-simulator`, `accessibility-specialist`
