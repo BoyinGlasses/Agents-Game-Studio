@@ -479,7 +479,10 @@ def extract_gltf_summary(tpath: Path) -> dict[str, Any]:
 
     nodes, meshes, accessors, scenes = gltf.get("nodes") or [], gltf.get("meshes") or [], gltf.get("accessors") or [], gltf.get("scenes") or []
     ident = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
-    roots = [int(i) for i in ((scenes[gltf.get("scene", 0)] if scenes and gltf.get("scene", 0) < len(scenes) else (scenes[0] if scenes else {})).get("nodes") or [])]
+    scene_idx = gltf.get("scene")
+    scene_idx = scene_idx if isinstance(scene_idx, int) and not isinstance(scene_idx, bool) else 0
+    active_scene = scenes[scene_idx] if scenes and 0 <= scene_idx < len(scenes) else (scenes[0] if scenes else {})
+    roots = [int(i) for i in ((active_scene if isinstance(active_scene, dict) else {}).get("nodes") or [])]
     if not roots and nodes:
         kids = {int(c) for n in nodes for c in (n.get("children") or [])}
         roots = [i for i in range(len(nodes)) if i not in kids]
