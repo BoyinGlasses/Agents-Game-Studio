@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ags._media_codecs import (
-    LSTAR_LUT, SRGB_TO_LIN, analyze_wav_metrics, check_pbr_data_map, check_turntable_png,
+    LSTAR_LUT, SRGB_TO_LIN, analyze_wav_metrics, check_contact_sheet_png, check_pbr_data_map, check_turntable_png,
     compute_frame_stats, count_bright_halo_pixels, decode_png_rgba, delta_e76, detect_sprite_grid,
     extract_gltf_summary, fast_file_digest, hex_to_lab, read_png_dimensions, rgb_to_lab, strip_font_comments,
 )
@@ -515,9 +515,9 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
                     if in_ev and res["status"] != "FAIL":
                         evidence_pngs.append(rel)
                 elif stem_l.endswith("_contact"):
-                    dims = read_png_dimensions(fp)
-                    checks.append({"kind": "contact_sheet", "target": rel, "status": "PASS" if dims else "FAIL", "metrics": {"dims": list(dims) if dims else None}, "issues": [] if dims else [f"{rel}: invalid PNG"]})
-                    if in_ev and dims:
+                    res = check_contact_sheet_png(fp, rel)
+                    checks.append(res)
+                    if in_ev and res["status"] != "FAIL":
                         evidence_pngs.append(rel)
                 elif (_SPRITE_NAME_RE.search(stem_l) or "/sprites/" in f"/{low}") and not _VIEWPORT_NAME_RE.search(stem_l):
                     res = check_sprite(fp, root=proj_root, style_bible=sb)

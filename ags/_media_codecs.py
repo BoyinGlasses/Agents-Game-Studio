@@ -888,3 +888,29 @@ def check_turntable_png(fpath: Path, rel: str) -> dict[str, Any]:
         return {"kind": "turntable", "target": rel, "status": "FAIL", "metrics": {}, "issues": [f"PNG decode failed: {exc}"]}
     issues = [f"{rel}: turntable quadrant {i} silhouette occupancy {pct:.1f}% < 5.0%" for i, pct in enumerate(occ) if pct < 5.0]
     return {"kind": "turntable", "target": rel, "status": "FAIL" if issues else "PASS", "metrics": {"quadrant_occupancy_pct": [round(v, 2) for v in occ]}, "issues": issues}
+
+
+def check_contact_sheet_png(fpath: Path, rel: str) -> dict[str, Any]:
+    """Decode `*_contact.png` pixels and fail on corrupt IDAT, empty transparent, or flat-uniform spoofs."""
+    try:
+        w, h, rgba, dw = decode_png_rgba(fpath)
+    except Exception as exc:
+        return {"kind": "contact_sheet", "target": rel, "status": "FAIL", "metrics": {}, "issues": [f"{rel}: PNG decode failed ({exc})"]}
+    bg = (rgba[0], rgba[1], rgba[2])
+    bg_trans = rgba[3] <= 20
+    opaque = non_bg = trans = 0
+    for p in range(0, len(rgba), 4):
+        if rgba[p + 3] > 20:
+            opaque += 1
+            if bg_trans or (abs(rgba[p] - bg[0]) + abs(rgba[p + 1] - bg[1]) + abs(rgba[p + 2] - bg[2])) > 18:
+                non_bg += 1
+        else:
+            trans += 1
+    has_content = opaque > 0 and (non_bg > 0 or (not bg_trans and trans > 0))
+    issues = [] if has_content else [f"{rel}: contact sheet is empty or flat-uniform (opaque_px={opaque}, non_bg_px={non_bg})"]
+    status = "FAIL" if issues else ("WARN" if dw else "PASS")
+    return {
+        "kind": "contact_sheet", "target": rel, "status": status,
+        "metrics": {"dims": [w, h], "opaque_px": opaque, "non_bg_px": non_bg},
+        "issues": issues + dw,
+    }
