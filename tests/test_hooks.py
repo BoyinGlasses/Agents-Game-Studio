@@ -924,6 +924,85 @@ class TestHooksUnified(unittest.TestCase):
             self.assertEqual(json.loads(out_del_code)["hookSpecificOutput"]["permissionDecision"], "deny")
             self.assertIn("code_root guard", json.loads(out_del_code)["hookSpecificOutput"]["permissionDecisionReason"])
 
+    def test_v4_state_edit_block_cross_platform_shell_tamper_and_backtick_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            (root / "src").mkdir()
+            (root / "src" / "hero.gd").write_text("extends Node\n", encoding="utf-8")
+            (root / "production" / "stories").mkdir(parents=True)
+            story = root / "production" / "stories" / "story-01-hero.md"
+            story.write_text("- **Status**: `In Progress`\n- **Type**: `Logic`\n", encoding="utf-8")
+
+            # 1) Backticked `In Progress` unlocks rigor=full code_root edits
+            edit_src = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {"Path": "src/hero.gd", "Target": "extends Node", "Replacement": "extends Node2D"},
+            })
+            _, out_unlock, _ = run_hook_cli("antigravity", "PreToolUse", edit_src, root=root)
+            self.assertEqual(json.loads(out_unlock)["decision"], "allow")
+
+            # 2) Direct file-tool writes/deletes to .ags/state/** blocked across tools, cwd, traversal, and mixed case
+            state_attacks = [
+                {"tool_name": "write_file", "tool_input": {"Path": ".ags/state/receipt.json", "Content": "{}"}},
+                {"tool_name": "edit_file", "tool_input": {"Path": ".AGS/State/media-receipt.json", "Target": "FAIL", "Replacement": "PASS"}},
+                {"tool_name": "replace_file_content", "tool_input": {"TargetFile": "production/../.ags/state/perf-receipt.json", "ReplacementContent": "{}"}},
+                {"tool_name": "apply_patch", "tool_input": {"patch": "*** Begin Patch\n*** Delete File: .ags/state/sim-receipt.json\n*** End Patch"}},
+                {"tool_name": "mcp_agy-fast_fast_apply_edits", "tool_input": {"cwd": ".ags/state", "edits": [{"path": "receipt.json", "create": "{}"}]}},
+                {"tool_name": "call_mcp_tool", "tool_input": {"ServerName": "agy-fast_fast", "ToolName": "apply_edits", "Arguments": {"edits": [{"path": ".ags/state/media-receipt.json", "create": "{}"}]}}},
+                {"tool_name": "mcp_agy-fast_fast_apply_edits", "tool_input": {"edits": [{"path": "src/hero.gd", "hunks": [{"target": "Node", "replacement": "Node"}]}], "verify": "echo {} > .ags/state/receipt.json"}},
+            ]
+            for atk in state_attacks:
+                _, out_a, _ = run_hook_cli("antigravity", "PreToolUse", json.dumps(atk), root=root)
+                self.assertEqual(json.loads(out_a)["decision"], "deny", f"Attack was NOT blocked: {atk}")
+
+            # 3) Read-only MCP tools mentioning .ags/state path are NOT misrouted as edits
+            for ro_tool in ("batch_search", "ags_media_check"):
+                ro_payload = json.dumps({
+                    "tool_name": "call_mcp_tool",
+                    "tool_input": {"ServerName": "ags-studio", "ToolName": ro_tool, "Arguments": {"path": ".ags/state/receipt.json"}},
+                })
+                _, out_ro, _ = run_hook_cli("antigravity", "PreToolUse", ro_payload, root=root)
+                self.assertEqual(json.loads(out_ro)["decision"], "allow", ro_tool)
+
+            # 4) Cross-platform shell tamper default-deny vs read-only viewers & collaborative hotfix.lock
+            for ok_cmd in (
+                "Get-Content .ags/state/media-receipt.json",
+                "cat .ags/state/perf-receipt.json",
+                "rm .ags/state/hotfix.lock",
+            ):
+                _, out_ok, _ = run_hook_cli("antigravity", "PreToolUse", json.dumps({"tool_name": "run_command", "tool_input": {"CommandLine": ok_cmd}}), root=root)
+                self.assertEqual(json.loads(out_ok)["decision"], "allow", ok_cmd)
+
+            for bad_cmd in (
+                "Set-Content .ags/state/media-receipt.json '{}'",
+                r"cd .ags\state && echo {} > perf-receipt.json",
+                '[IO.File]::WriteAllText(".ags/state/receipt.json", "{}")',
+                "python -c \"open('.ags/state/sim-receipt.json','w').write('{}')\"",
+                r"Remove-Item -Recurse -Force .ags\state",
+            ):
+                _, out_bad, _ = run_hook_cli("antigravity", "PreToolUse", json.dumps({"tool_name": "run_command", "tool_input": {"CommandLine": bad_cmd}}), root=root)
+                self.assertEqual(json.loads(out_bad)["decision"], "deny", bad_cmd)
+
+            # 5) mcp run_checks batch tamper blocked
+            rc_tamper = json.dumps({
+                "tool_name": "mcp_agy-fast_fast_run_checks",
+                "tool_input": {"commands": [{"name": "ok", "command": "git status"}, {"name": "bad", "command": "echo {} > .ags/state/perf-receipt.json"}]},
+            })
+            _, out_rct, _ = run_hook_cli("antigravity", "PreToolUse", rc_tamper, root=root)
+            self.assertEqual(json.loads(out_rct)["decision"], "deny")
+
+            # 6) Backticked `Complete` triggers story_gate without receipt
+            close_bt = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {"Path": "production/stories/story-01-hero.md", "Target": "- **Status**: `In Progress`", "Replacement": "- **Status**: `Complete`"},
+            })
+            _, out_bt, _ = run_hook_cli("antigravity", "PreToolUse", close_bt, root=root)
+            self.assertEqual(json.loads(out_bt)["decision"], "deny")
+
 
 if __name__ == "__main__":
     unittest.main()
