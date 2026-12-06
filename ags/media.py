@@ -168,28 +168,29 @@ def check_sprite(
     if not frames:
         return {"kind": "sprite", "target": str(tpath), "status": "FAIL", "metrics": {"frames": 0}, "issues": ["All frames are fully transparent"]}
 
-    ref = frames[0][1]
-    if anchor and Path(anchor).is_file():
-        aw, ah, argba, _ = decode_png_rgba(Path(anchor), force_stdlib=force_stdlib)
+    geom_ref = color_ref = frames[0][1]
+    ap = (Path(root) / anchor if (root and not Path(anchor).is_absolute() and (Path(root) / anchor).is_file()) else Path(anchor)) if anchor else None
+    if ap and ap.is_file():
+        aw, ah, argba, _ = decode_png_rgba(ap, force_stdlib=force_stdlib)
         ast = compute_frame_stats(argba, aw, 0, 0, aw, ah, pal_labs, max_de)
         if not ast["empty"]:
-            ref = ast
+            color_ref = ast
 
     max_seen_drift = max_seen_scale = 0.0
     is_emissive = "_emissive" in tpath.stem.lower()
     for fidx, st in frames:
         for bi, bname in enumerate(("top", "mid", "bottom")):
-            dist = 0.5 * sum(abs(a - b) for a, b in zip(st["hists"][bi], ref["hists"][bi]))
+            dist = 0.5 * sum(abs(a - b) for a, b in zip(st["hists"][bi], color_ref["hists"][bi]))
             max_seen_drift = max(max_seen_drift, dist)
             if dist > max_drift:
                 issues.append(f"frame {fidx} {bname} band color drift {dist:.3f} > max_band_color_drift ({max_drift})")
         if not allow_burst:
-            h_drift = abs(st["height"] - ref["height"]) / max(1, ref["height"]) * 100.0
-            m_drift = abs(st["opaque"] - ref["opaque"]) / max(1, ref["opaque"]) * 100.0
+            h_drift = abs(st["height"] - geom_ref["height"]) / max(1, geom_ref["height"]) * 100.0
+            m_drift = abs(st["opaque"] - geom_ref["opaque"]) / max(1, geom_ref["opaque"]) * 100.0
             max_seen_scale = max(max_seen_scale, h_drift, m_drift)
             if h_drift > max_scale or m_drift > max_scale:
                 issues.append(f"frame {fidx} opaque scale drift (h={h_drift:.1f}%, mass={m_drift:.1f}%) > max_scale_drift_pct ({max_scale}%)")
-        if abs(st["foot_y"] - ref["foot_y"]) > max_jitter or abs(st["cx"] - ref["cx"]) > max_jitter * 2.0:
+        if abs(st["foot_y"] - geom_ref["foot_y"]) > max_jitter or abs(st["cx"] - geom_ref["cx"]) > max_jitter * 2.0:
             issues.append(f"frame {fidx} foot-pivot jitter exceeds max_pivot_jitter_px ({max_jitter}px)")
         if render_mode == "pixel_art":
             semi_pct = 100.0 * st["semi"] / max(1, st["opaque"] + st["semi"])
