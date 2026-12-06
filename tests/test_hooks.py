@@ -993,6 +993,13 @@ class TestHooksUnified(unittest.TestCase):
                 "Rename-Item .ags/state state_bak",
                 "rni .ags/state state_bak",
                 "rm .ags/state/?eceipt.json",
+                "cat .ags/state/receipt.json & del .ags/state/receipt.json",
+                r"type .ags\state\receipt.json & del .ags\state\receipt.json",
+                "cat .ags/state/receipt.json & rm .ags/state/receipt.json",
+                "cat .ags/state/receipt.json&rm .ags/state/receipt.json",
+                "cat .ags/state/receipt.json 2>&1",
+                "cat foo &>.ags/state/receipt.json",
+                "rm -f >& cat .ags/state/receipt.json",
             ):
                 _, out_bad, _ = run_hook_cli("antigravity", "PreToolUse", json.dumps({"tool_name": "run_command", "tool_input": {"CommandLine": bad_cmd}}), root=root)
                 self.assertEqual(json.loads(out_bad)["decision"], "deny", bad_cmd)
@@ -1032,6 +1039,79 @@ class TestHooksUnified(unittest.TestCase):
             })
             _, out_corrupt, _ = run_hook_cli("antigravity", "PreToolUse", close_corrupt, root=root)
             self.assertEqual(json.loads(out_corrupt)["decision"], "deny", out_corrupt)
+
+    def test_v4_post_tool_use_ignores_readonly_mcp_queries_but_validates_mcp_edits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            (root / "production" / "stories").mkdir(parents=True)
+            (root / "production" / "stories" / "story-1.md").write_text(
+                "- **Status**: `Complete`\n- **Type**: `Logic`\n", encoding="utf-8"
+            )
+            (root / "assets" / "data").mkdir(parents=True)
+            (root / "assets" / "data" / "broken.json").write_text("{broken", encoding="utf-8")
+
+            readonly_payloads = (
+                {
+                    "tool_name": "call_mcp_tool",
+                    "tool_input": {
+                        "ServerName": "agy-fast_fast",
+                        "ToolName": "batch_search",
+                        "Arguments": {"path": "production/stories/story-1.md"},
+                    },
+                },
+                {
+                    "tool_name": "call_mcp_tool",
+                    "tool_input": {
+                        "ServerName": "ags-studio",
+                        "ToolName": "ags_media_check",
+                        "Arguments": {"path": "assets/data/broken.json"},
+                    },
+                },
+                {
+                    "tool_name": "mcp_agy-fast_fast_batch_search",
+                    "tool_input": {"path": "production/stories/story-1.md"},
+                },
+            )
+            for payload in readonly_payloads:
+                raw = json.dumps(payload)
+                rc_ag, out_ag, err_ag = run_hook_cli("antigravity", "PostToolUse", raw, root=root)
+                self.assertEqual((rc_ag, json.loads(out_ag), err_ag), (0, {}, ""), payload)
+                rc_cl, out_cl, err_cl = run_hook_cli("claude", "PostToolUse", raw, root=root)
+                self.assertEqual((rc_cl, out_cl, err_cl), (0, "", ""), payload)
+                rc_cx, out_cx, err_cx = run_hook_cli("codex", "PostToolUse", raw, root=root)
+                self.assertEqual((rc_cx, out_cx, err_cx), (0, "", ""), payload)
+                rc_oc, out_oc, _ = run_hook_cli("opencode", "PostToolUse", raw, root=root)
+                self.assertEqual(rc_oc, 0)
+                self.assertFalse(json.loads(out_oc)["blocked"], payload)
+
+            # MCP edit tools wrapped via call_mcp_tool MUST still run hook_post_edit & hook_story_gate
+            mcp_edit_json = json.dumps({
+                "tool_name": "call_mcp_tool",
+                "tool_input": {
+                    "ServerName": "agy-fast_fast",
+                    "ToolName": "apply_edits",
+                    "Arguments": {"edits": [{"path": "assets/data/broken.json", "create": "{broken"}]},
+                },
+            })
+            rc_e, out_e, err_e = run_hook_cli("antigravity", "PostToolUse", mcp_edit_json, root=root)
+            self.assertEqual((rc_e, json.loads(out_e)), (0, {}))
+            self.assertIn("not valid JSON", err_e)
+
+            mcp_write_story = json.dumps({
+                "tool_name": "call_mcp_tool",
+                "tool_input": {
+                    "ServerName": "fs",
+                    "ToolName": "write_file",
+                    "Arguments": {"path": "production/stories/story-1.md", "content": "- **Status**: `Complete`\n"},
+                },
+            })
+            rc_s, _, err_s = run_hook_cli("antigravity", "PostToolUse", mcp_write_story, root=root)
+            self.assertEqual(rc_s, 0)
+            self.assertIn("BLOCKED by story_gate", err_s)
 
 
 if __name__ == "__main__":
