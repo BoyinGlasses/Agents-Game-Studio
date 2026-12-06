@@ -845,16 +845,23 @@ def _step_virtual_dir(
     old_state: tuple[str | None, bool] | None,
     protected: bool,
     seg: str,
+    sep_after: str = "&&",
+    in_subshell: bool = False,
 ) -> tuple[str | None, list[tuple[str | None, bool]], tuple[str | None, bool] | None, bool, bool]:
     """Advance normalized virtual directory state for a segment; conservatively retain protection on ambiguity."""
     parsed = _parse_cd_segment(seg)
     if parsed is None:
         return vdir, stack, old_state, protected, False
+    if protected and in_subshell:
+        return vdir, stack, old_state, True, True
     verb, target, ambiguous = parsed
     if verb == "popd":
         if ambiguous or not stack:
             return (None if protected else vdir), stack, old_state, protected, True
-        prev_vdir, prev_prot = stack.pop()
+        prev_vdir, prev_prot = stack[-1]
+        if protected and sep_after != "&&":
+            return None, stack, old_state, True, True
+        stack.pop()
         return prev_vdir, stack, (vdir, protected), prev_prot, True
 
     if target == "-":
@@ -875,9 +882,12 @@ def _step_virtual_dir(
     if vdir is None and protected and not is_abs:
         return None, stack, old_state, True, True
     next_vdir = _resolve_vdir(vdir or ".", target)
+    next_prot = _is_protected_state_dir(next_vdir)
+    if protected and sep_after != "&&":
+        return None, stack, old_state, True, True
     if verb == "pushd":
         stack.append((vdir, protected))
-    return next_vdir, stack, (vdir, protected), _is_protected_state_dir(next_vdir), True
+    return next_vdir, stack, (vdir, protected), next_prot, True
 
 
 def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> str | None:
@@ -902,7 +912,11 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
             "BLOCKED: Inline script or API mutation of `.ags/state/` or studio receipts is prohibited. "
             "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
         )
-    raw_segments = [s for s in re.split(r"(?:&&|\|\||(?<![<>])&(?!>)|[;|\n])", raw) if s.strip()]
+    parts = re.split(r"(&&|\|\||(?<![<>])&(?!>)|[;|\n])", raw)
+    seg_pairs: list[tuple[str, str]] = []
+    for idx in range(0, len(parts), 2):
+        if parts[idx].strip():
+            seg_pairs.append((parts[idx], parts[idx + 1] if idx + 1 < len(parts) else ""))
     vdir_s: str | None = "."
     stack_s: list[tuple[str | None, bool]] = []
     old_s: tuple[str | None, bool] | None = None
@@ -911,13 +925,22 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
     stack_b: list[tuple[str | None, bool]] = []
     old_b: tuple[str | None, bool] | None = None
     prot_b = False
-    for seg_raw in raw_segments:
+    subshell_depth = 0
+    for seg_raw, sep_after in seg_pairs:
         seg = seg_raw.replace("\\", "/")
         seg_bs = seg_raw.replace("\\", "")
+        s_strip = seg.strip()
+        s_unq = re.sub(r'"[^"]*"|\'[^\']*\'', "", s_strip)
+        in_subshell = subshell_depth > 0 or s_unq.startswith("(")
         seg_deobf = _deobfuscate_shell(seg).strip()
         seg_no_bs = _deobfuscate_shell(seg_bs).strip()
-        vdir_s, stack_s, old_s, prot_s, is_cd_s = _step_virtual_dir(vdir_s, stack_s, old_s, prot_s, seg)
-        vdir_b, stack_b, old_b, prot_b, is_cd_b = _step_virtual_dir(vdir_b, stack_b, old_b, prot_b, seg_bs)
+        vdir_s, stack_s, old_s, prot_s, is_cd_s = _step_virtual_dir(
+            vdir_s, stack_s, old_s, prot_s, seg, sep_after=sep_after, in_subshell=in_subshell
+        )
+        vdir_b, stack_b, old_b, prot_b, is_cd_b = _step_virtual_dir(
+            vdir_b, stack_b, old_b, prot_b, seg_bs, sep_after=sep_after, in_subshell=in_subshell
+        )
+        subshell_depth = max(0, subshell_depth + s_unq.count("(") - s_unq.count(")"))
         in_state_dir = prot_s or prot_b
         if (is_cd_s or is_cd_b) and not _SEGMENT_UNSAFE_RE.search(seg):
             continue
