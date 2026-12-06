@@ -774,3 +774,36 @@ def strip_font_comments(text: str, ext: str) -> list[str]:
             i += 1
         out.append("".join(buf))
     return out
+
+
+def _has_transparent_border(w: int, h: int, rgba: bytes | bytearray, g: int) -> bool:
+    """Return True if all pixels within the outer `g`-pixel border are fully transparent (a == 0)."""
+    if g <= 0 or w <= 2 * g or h <= 2 * g:
+        return False
+    for y in range(g):
+        row_t, row_b = y * w, (h - 1 - y) * w
+        for x in range(w):
+            if rgba[(row_t + x) * 4 + 3] != 0 or rgba[(row_b + x) * 4 + 3] != 0:
+                return False
+    for y in range(g, h - g):
+        row = y * w
+        for x in range(g):
+            if rgba[(row + x) * 4 + 3] != 0 or rgba[(row + w - 1 - x) * 4 + 3] != 0:
+                return False
+    return True
+
+
+def detect_sprite_grid(
+    w: int, h: int, rgba: bytes | bytearray, cw: int, ch: int,
+) -> tuple[int, int, int, int, int, int] | None:
+    """Resolve `(cols, rows, ox, oy, fw, fh)` for exact `cw x ch` cells or `>=2px` transparent-guttered sheets."""
+    if cw <= 0 or ch <= 0:
+        return None
+    if w % cw == 0 and h % ch == 0:
+        return w // cw, h // ch, 0, 0, cw, ch
+    for g in (2, 3, 4):
+        if w % (cw + 2 * g) == 0 and h % (ch + 2 * g) == 0 and _has_transparent_border(w, h, rgba, g):
+            return w // (cw + 2 * g), h // (ch + 2 * g), 0, 0, cw + 2 * g, ch + 2 * g
+        if w > 2 * g and h > 2 * g and (w - 2 * g) % cw == 0 and (h - 2 * g) % ch == 0 and _has_transparent_border(w, h, rgba, g):
+            return (w - 2 * g) // cw, (h - 2 * g) // ch, g, g, cw, ch
+    return None
