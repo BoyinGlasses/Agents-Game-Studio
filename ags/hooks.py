@@ -71,8 +71,16 @@ _READONLY_TOOL_NAMES = frozenset(
         "todoread",
         "webfetch",
         "websearch",
+        "batch_search",
+        "ags_media_check",
+        "ags_check",
+        "ags_preflight",
+        "read_slices",
+        "quick_outline",
     }
 )
+
+_MOVE_PAYLOAD_KEYS = frozenset({"destination", "dest", "new_path", "newPath", "to"})
 
 _EDIT_PAYLOAD_KEYS = frozenset(
     {
@@ -1782,18 +1790,21 @@ def _is_edit_tool_call(
     )
     if is_edit_tool:
         return True
-    if not edits or cmds:
+    if not edits:
         return False
-    if (
-        t_low.startswith("mcp_")
-        or t_low in ("call_mcp_tool", "mcp_call_tool")
-        or t_low in _READONLY_TOOL_NAMES
+    is_readonly = (
+        t_low in _READONLY_TOOL_NAMES
         or any(t_low.endswith(f"_{n}") for n in _READONLY_TOOL_NAMES)
-    ):
-        return False
-    if not t_low:
+    )
+    has_edit_payload = isinstance(tool_input, dict) and (
+        any(k in tool_input for k in _EDIT_PAYLOAD_KEYS)
+        or any(isinstance(tool_input.get(k), str) and tool_input[k].strip() for k in _MOVE_PAYLOAD_KEYS)
+    )
+    if has_edit_payload and not is_readonly:
         return True
-    return isinstance(tool_input, dict) and any(k in tool_input for k in _EDIT_PAYLOAD_KEYS)
+    if cmds or is_readonly or t_low.startswith("mcp_") or t_low in ("call_mcp_tool", "mcp_call_tool"):
+        return False
+    return not t_low
 
 
 def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path | None = None) -> tuple[HookOutcome, str]:
