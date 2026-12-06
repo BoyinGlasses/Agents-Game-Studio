@@ -1,27 +1,27 @@
-# AGS v3 Capability Parity & Expansion Ledger
+# AGS v4 Capability Parity & Expansion Ledger
 
-Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS v1 / Codex Port (`skills/ccgs-*` and `assets/template/`) AND documenting all **Agents Game Studio v3.0 (`core/`, `ags/`, `tests/eval/`)** expansions.
+Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS v1 / Codex Port (`skills/ccgs-*` and `assets/template/`) AND documenting all **Agents Game Studio v3.0 & v4.0 (`core/`, `ags/`, `tests/eval/`)** expansions.
 
 ---
 
 ## Summary Counts
 
-| Asset Class | CCGS v1 / Codex Port | AGS v3 Location | Verified Parity & v3 Expansion |
+| Asset Class | CCGS v1 / Codex Port | AGS v4 Location | Verified Parity & v3/v4 Expansion |
 |---|---|---|---|
-| **Skills & Contracts** | 75 (`skills/ccgs-*`) | 24 canonical `ags-*` skills + 10 stateful `CONTRACT.md` + sub-mode `references/*.md` (`core/skills/`) | **75 / 75 legacy + 3 new v3 skills (`ags-audio`, `ags-simulate`, `ags-gtm`)** |
+| **Skills & Contracts** | 75 (`skills/ccgs-*`) | 26 canonical `ags-*` skills + 13 stateful `CONTRACT.md` + sub-mode `references/*.md` (`core/skills/`) | **75 / 75 legacy + 3 v3 (`ags-audio`, `ags-simulate`, `ags-gtm`) + 2 v4 (`ags-vfx`, `ags-world`)** |
 | **Genre Cartridges** | 0 (implicit ARPG bias) | 12 composable genre cartridges (`core/genres/*.md`) | **12 canonical genres + alias resolver** |
-| **Agents / Roles** | 49 (`assets/template/.claude/agents/*.md`) | 81 files: 12 `core/` + 33 `engines/` (9 packs: `5x3` Tier-1 + `3x6` Tier-2) + 36 `lenses/` (`core/agents/`) | **49 / 49 legacy roles + 32 v3 core/engine/lens roles** |
-| **Director Gates** | 28 (`assets/template/.claude/docs/director-gates/*.md`) | 35 gate specs + `INDEX.md` (`core/gates/`) | **28 / 28 legacy + 7 new v3 domain gates** |
-| **Checks, Sim, MCP & Bridge** | 8 (`assets/template/.claude/scripts/*.sh`) | 14 `ags check` subcommands + two-tier `ags verify` + 6-engine `ags simulate` + `ags mcp` + `ags bridge` (`ags/`) | **8 / 8 legacy + 6 v3 checks + Sim/MCP/Bridge** |
-| **Path Rules & Routing** | 13 rules + `CLAUDE.md` / `AGENTS.md` | 20 hybrid path/domain rules + `<110`-line `AGENTS.md` (`core/rules/`) | **13 / 13 legacy + 7 new v3 domain rules** |
-| **Hooks & Sync** | 14 `.claude/hooks/*.sh` + `.codex/hooks/bridge.py` | 5 hardened unified hooks (`ags/hooks.py`) + manifest-tracked non-destructive `ags sync` (`.ags/manifest.json`) | **100% functional parity + multi-hunk/LFS/rigor guards** |
-| **Templates** | 46 `.md` + `project.yaml` (`assets/template/.claude/docs/templates/`) | 42 reconciled `.md` (zero orphans; 6 duplicate UX guides consolidated into `ags-art-ux/references/`, +2 v3 specs) + `core/templates/project.yaml` (`schema_version: 2`) | **100% capability parity, 0 orphaned templates** |
+| **Agents / Roles** | 49 (`assets/template/.claude/agents/*.md`) | 84 files: 13 `core/` (`6 RO / 7 WW`) + 33 `engines/` (9 packs: `5x3` Tier-1 + `3x6` Tier-2) + 38 `lenses/` (`core/agents/`) | **49 / 49 legacy roles + 35 v3/v4 core/engine/lens roles (incl. `visual-critic`, `lighting-artist`, `asset-pipeline-artist`)** |
+| **Director Gates** | 28 (`assets/template/.claude/docs/director-gates/*.md`) | 38 gate specs + `INDEX.md` (`core/gates/`) | **28 / 28 legacy + 7 v3 + 3 v4 creative gates (`VC-VISUAL-QA`, `LF-LOOKDEV-JUICE`, `LD-LEVEL-FLOW`)** |
+| **Checks, Media, Sim, MCP & Bridge** | 8 (`assets/template/.claude/scripts/*.sh`) | 16 `ags check` subcommands + `ags media` QA/Workshop + two-tier `ags verify` + 6-engine `ags simulate` + 8-tool `ags mcp` + `ags bridge` (`ags/`) | **8 / 8 legacy + 8 v3/v4 checks + Media QA/Workshop + Sim/MCP/Bridge** |
+| **Path Rules & Routing** | 13 rules + `CLAUDE.md` / `AGENTS.md` | 22 hybrid path/domain rules + `<110`-line `AGENTS.md` (`core/rules/`) | **13 / 13 legacy + 7 v3 + 2 v4 creative rules (`lighting-postprocess`, `ui-typography-motion`)** |
+| **Hooks & Sync** | 14 `.claude/hooks/*.sh` + `.codex/hooks/bridge.py` | 5 hardened unified hooks (`ags/hooks.py`) + compressed `< 240KB` `.ags/cli.py` + manifest-tracked `ags sync` | **100% parity + creativity/anti-forgery dual-receipt `story_gate` + `.ags/state/**` tamper guards** |
+| **Templates** | 46 `.md` + `project.yaml` (`assets/template/.claude/docs/templates/`) | 46 reconciled `.md` (zero orphans, 0 broken guidance links; +4 v4 creative templates) + `core/templates/project.yaml` (`schema_version: 3`) | **100% capability parity, 0 orphaned templates** |
 | **Engine Reference Docs** | 46 `.md` (`assets/template/docs/engine-reference/`) | 84 `.md` across 9 engine packs (`godot`, `unity`, `unreal`, `web`, `bevy`, `love2d-defold`, `gamemaker`, `custom`, `ugc`) | **46 / 46 legacy + 38 Tier-1/Tier-2 v3 reference docs** |
-| **Eval & Testing Suite** | `assets/template/CCGS Skill Testing Framework/` | `tests/eval/` (`24` skills + `81` roles static-verified in `catalog.yaml`) + `tests/test_*.py` | **100% migrated + expanded** |
+| **Eval & Testing Suite** | `assets/template/CCGS Skill Testing Framework/` | `tests/eval/` (`26` skills + `84` roles `COMPLIANT` in `catalog.yaml`) + `tests/test_*.py` (incl. `test_media.py`) | **100% migrated + expanded for v4.0** |
 
 ---
 
-## 1. Skills Parity Matrix (75 Original `ccgs-*` -> 21 Preserved + 3 New = 24 `ags-*` Skills)
+## 1. Skills Parity Matrix (75 Original `ccgs-*` -> 21 Preserved + 5 New = 26 `ags-*` Skills)
 
 | # | Original Skill (`skills/`) | AGS v3 Skill (`core/skills/`) | Preserved Sub-Mode / Reference Location |
 |---|---|---|---|
@@ -103,20 +103,23 @@ Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS
 | 76 | *New in AGS v3* | `ags-audio` | `core/skills/ags-audio/{SKILL,CONTRACT}.md`, `references/{sound-bible-and-middleware,adaptive-music-and-dsp}.md` |
 | 77 | *New in AGS v3* | `ags-simulate` | `core/skills/ags-simulate/{SKILL,CONTRACT}.md`, `references/sim-engines-guide.md` |
 | 78 | *New in AGS v3* | `ags-gtm` | `core/skills/ags-gtm/{SKILL,CONTRACT}.md`, `references/{store-and-playtest-funnel,compliance-and-provenance}.md` |
+| 79 | *New in AGS v4* | `ags-vfx` | `core/skills/ags-vfx/{SKILL,CONTRACT}.md`, `references/{lighting-and-color-script,shader-recipes,juice-timing-matrix}.md` |
+| 80 | *New in AGS v4* | `ags-world` | `core/skills/ags-world/{SKILL,CONTRACT}.md`, `references/{camera-and-cutscenes,level-metrics-and-ftue,narrative-voice-craft}.md` |
 
 ---
 
-## 2. Agent & Role Parity Matrix (49 Original Roles -> 12 Core + 33 Engine + 36 Lenses = 81 Files)
+## 2. Agent & Role Parity Matrix (49 Original Roles -> 13 Core + 33 Engine + 38 Lenses = 84 Files)
 
-### 2A. 12 Core Roles (`core/agents/core/`)
+### 2A. 13 Core Roles (`core/agents/core/`)
 
-| AGS v3 Core Role | Sandbox Mode | Effort | Engine Overlay | Legacy Source Role(s) |
+| AGS v4 Core Role | Sandbox Mode | Effort | Engine Overlay | Legacy Source Role(s) |
 |---|---|---|---|---|
 | `scout` | `read-only` | `low` | `false` | New fast codebase/GDD/ADR investigator |
 | `creative-director` | `read-only` | `high` | `false` | `creative-director` |
 | `technical-director` | `read-only` | `high` | `true` | `technical-director` |
 | `qa-lead` | `read-only` | `high` | `true` | `qa-lead` (fixed coder prompt contradiction) |
 | `code-reviewer` | `read-only` | `high` | `true` | New read-only reviewer (absorbs `lead-programmer` review) |
+| `visual-critic` | `read-only` | `high` | `false` | *New in AGS v4*: independent multimodal visual/UI/look-dev critic (`VC-VISUAL-QA`, `LF-LOOKDEV-JUICE`, `AD-VISUAL`, `UX-FLOW`, `AD-PHASE-GATE`) |
 | `producer` | `workspace-write` | `medium` | `false` | `producer` |
 | `game-designer` | `workspace-write` | `high` | `false` | `game-designer` |
 | `art-ux-director` | `workspace-write` | `medium` | `false` | Consolidates `art-director` + `ux-designer` + `accessibility-specialist` |
@@ -139,9 +142,9 @@ Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS
 | `custom/` (3) | `custom-specialist.md`, `cpp-sdl3-specialist.md`, `cmake-graphics-specialist.md` |
 | `ugc/` (3) | `ugc-specialist.md`, `roblox-luau-specialist.md`, `uefn-verse-specialist.md` |
 
-### 2C. 36 Domain Lenses (`core/agents/lenses/`)
+### 2C. 38 Domain Lenses (`core/agents/lenses/`)
 
-Every one of the 25 original specialist roles PLUS 11 v3 domain lenses is under `core/agents/lenses/*.md` (`role_kind: lens`, `<= 3.0KB`, 100% bidirectional `core_parents` sync) and mounted into `.ags/roles/`:
+Every one of the 25 original specialist roles PLUS 13 v3/v4 domain lenses is under `core/agents/lenses/*.md` (`role_kind: lens`, `<= 3.0KB`, 100% bidirectional `core_parents` sync) and mounted into `.ags/roles/`:
 
 | # | Original / v3 Role | AGS v3 Lens (`core/agents/lenses/`) | Primary Core Parent |
 |---|---|---|---|
@@ -170,18 +173,20 @@ Every one of the 25 original specialist roles PLUS 11 v3 domain lenses is under 
 | 23 | `ux-designer.md` | `core/agents/lenses/ux-designer.md` | `art-ux-director` |
 | 24 | `world-builder.md` | `core/agents/lenses/world-builder.md` | `game-designer` |
 | 25 | `writer.md` | `core/agents/lenses/writer.md` | `game-designer` |
-| 26–36 | *New in AGS v3 (11 lenses)* | `audio-tech-designer.md`, `balance-simulator.md`, `camera-designer.md`, `cinematic-director.md`, `combat-feel-designer.md`, `modding-ugc-architect.md`, `pcg-world-specialist.md`, `platform-cert-engineer.md`, `tech-animator.md`, `vfx-specialist.md`, `xr-specialist.md` | `tech-artist`, `game-designer`, `art-ux-director`, `gameplay-coder`, `technical-director`, `producer`, `test-engineer` |
+| 26–36 | *New in AGS v3 (11 lenses)* | `audio-tech-designer.md`, `balance-simulator.md`, `camera-designer.md`, `cinematic-director.md`, `combat-feel-designer.md`, `modding-ugc-architect.md`, `pcg-world-specialist.md`, `platform-cert-engineer.md`, `tech-animator.md`, `vfx-specialist.md`, `xr-specialist.md` | `tech-artist`, `game-designer`, `art-ux-director`, `gameplay-coder`, `technical-director`, `producer`, `test-engineer`, `visual-critic` |
+| 37–38 | *New in AGS v4 (2 lenses)* | `lighting-artist.md`, `asset-pipeline-artist.md` | `art-ux-director`, `tech-artist`, `visual-critic` |
 
 ---
 
-## 3. Director Gates Parity (28 Legacy + 7 v3 = 35 Gates -> `core/gates/`)
+## 3. Director Gates Parity (28 Legacy + 10 v3/v4 = 38 Gates -> `core/gates/`)
 
-All 28 legacy gates plus 7 new v3 domain gates live in `core/gates/*.md`, indexed in `core/gates/INDEX.md`:
+All 28 legacy gates plus 10 new v3/v4 domain & creative gates live in `core/gates/*.md`, indexed in `core/gates/INDEX.md`:
 
-- **Creative Director (`CD-`, 6)**: `cd-pillars.md`, `cd-gdd-align.md`, `cd-systems.md`, `cd-narrative.md`, `cd-playtest.md`, `cd-phase-gate.md`
+- **Creative Director (`CD-`, 6 + `LD-`, 1)**: `cd-pillars.md`, `cd-gdd-align.md`, `cd-systems.md`, `cd-narrative.md`, `cd-playtest.md`, `cd-phase-gate.md`, `ld-level-flow.md`
 - **Technical Director (`TD-`, 8)**: `td-system-boundary.md`, `td-feasibility.md`, `td-architecture.md`, `td-adr.md`, `td-engine-risk.md`, `td-phase-gate.md`, `td-manifest.md`, `td-change-impact.md`
 - **Producer (`PR-`, 5)**: `pr-scope.md`, `pr-sprint.md`, `pr-milestone.md`, `pr-epic.md`, `pr-phase-gate.md`
-- **Art / UX Director (`AD-`, 4 + `UX-`, 1)**: `ad-concept-visual.md`, `ad-art-bible.md`, `ad-phase-gate.md`, `ad-visual.md`, `ux-flow.md`
+- **Art / UX Authoring (`AD-`, 2)**: `ad-concept-visual.md`, `ad-art-bible.md`
+- **Visual Critic — Independent Read-Only (`VC-`, 1 + `LF-`, 1 + `AD-`, 2 + `UX-`, 1)**: `vc-visual-qa.md`, `lf-lookdev-juice.md`, `ad-visual.md`, `ad-phase-gate.md`, `ux-flow.md`
 - **Lead Programmer / Code Reviewer (`LP-`, 2 + `SE-`, 1)**: `lp-feasibility.md`, `lp-code-review.md`, `se-security.md`
 - **QA Lead / Perf (`QL-`, 2 + `PF-`, 1)**: `ql-story-ready.md`, `ql-test-coverage.md`, `pf-perf-pso.md`
 - **Domain Specialists (`ND-`, `AU-`, `EC-`, `NT-`, `CERT-`, 5)**: `nd-consistency.md`, `au-sound-bible.md`, `ec-economy.md`, `nt-netcode.md`, `cert-readiness.md`
@@ -202,9 +207,10 @@ All 28 legacy gates plus 7 new v3 domain gates live in `core/gates/*.md`, indexe
 | `migrate-v1-config.sh` | `ags/checks.py:migrate_v1_config` | `ags check migrate-v1` |
 | `yaml-helper.sh` | `ags/config.py` (`parse_yaml`, `resolve_config`, `preflight`) | `ags preflight <skill>` |
 | *New in AGS v2/v3* | `ags/checks.py:verify_project` + `ags/validators.py` (all 9 engine packs, two-tier `FULL` / `STATIC_ONLY`) | `ags verify` |
-| *New in AGS v3* | `ags/studio_checks.py` (`lfs`, `save-compat`, `l10n`, `assets`, `compliance`, `migrate-v2`) | `ags check <lfs\|save-compat\|l10n\|assets\|compliance\|migrate-v2>` |
+| *New in AGS v3/v4* | `ags/studio_checks.py` (`lfs`, `save-compat`, `l10n`, `assets`, `creativity`, `compliance`, `migrate-v2`, `migrate-v3`) | `ags check <lfs\|save-compat\|l10n\|assets\|creativity\|compliance\|migrate-v2\|migrate-v3>` |
+| *New in AGS v4* | `ags/media.py` (`<=650L`) & `ags/media_workshop.py` (`<=450L`) — pure-stdlib media QA & hybrid workshop | `ags media <tools\|check\|synth-sfx\|process>` |
 | *New in AGS v3* | `ags/sim.py` (`economy`, `combat-ttk`, `odds`, `idle-curve`, `graph-solver`, `throughput`) | `ags simulate <engine>` |
-| *New in AGS v3* | `ags/mcp.py` (JSON-RPC 2.0 stdio server) & `ags/bridge.py` (opt-in live Engine Bridge) | `ags mcp`, `ags bridge <status\|probe\|install>` |
+| *New in AGS v3/v4* | `ags/mcp.py` (8-tool JSON-RPC 2.0 stdio server) & `ags/bridge.py` (opt-in live Engine Bridge) | `ags mcp`, `ags bridge <status\|probe\|install>` |
 
 ---
 
@@ -222,21 +228,22 @@ All 28 legacy gates plus 7 new v3 domain gates live in `core/gates/*.md`, indexe
 | `pre-compact.sh`, `post-compact.sh`, `session-stop.sh` | `hook_checkpoint_sync` | Injects `active.md` checkpoint across compaction; content-hash guarded archiving to `production/session-logs/session-log.md` |
 | `log-agent.sh`, `log-agent-stop.sh`, `notify.sh` | Subagent/notification diagnostics | Covered via native harness agent logging (`codex`/`opencode`/`claude`/`antigravity`) and `ags doctor` |
 
-### 5B. 20 Hybrid Path/Domain Rules (`core/rules/*.md`)
+### 5B. 22 Hybrid Path/Domain Rules (`core/rules/*.md`)
 
-All 13 legacy rules plus 7 new v3 domain rules (`<= 45` lines each) live in `core/rules/`:
+All 13 legacy rules plus 9 new v3/v4 domain rules (`<= 45` lines each) live in `core/rules/`:
 - **Preserved 13**: `agent-memory.md`, `ai-code.md`, `data-files.md`, `design-docs.md`, `engine-code.md`, `gameplay-code.md`, `narrative.md`, `network-code.md`, `prototype-code.md`, `shader-code.md`, `skill-authoring.md`, `test-standards.md`, `ui-code.md`.
 - **New in v3 (7)**: `animation-3cs.md`, `audio-code.md`, `build-cert-modding.md`, `input-controls.md`, `save-persistence.md`, `scenes-levels-l10n.md`, `vfx-particles.md`.
+- **New in v4 (2)**: `lighting-postprocess.md`, `ui-typography-motion.md`.
 
 ---
 
-## 6. Templates (42 `.md` + `project.yaml`) & Engine Reference Docs (84 `.md`)
+## 6. Templates (46 `.md` + `project.yaml`) & Engine Reference Docs (84 `.md`)
 
-### 6A. 42 Reconciled Templates (`core/templates/`)
+### 6A. 46 Reconciled Templates (`core/templates/`)
 
-- **Root (41)**: All 39 legacy root templates plus `animation-spec.md` and `vfx-pso-spec.md` (`41` root `.md` files, zero orphans).
-- **Guidance (1)**: `guidance/accessibility-requirements-guide.md` (the 6 duplicate UX/HUD/pattern guides were consolidated into `core/skills/ags-art-ux/references/sections-*.md` per Spec §3.4).
-- **Config template**: `core/templates/project.yaml` (`schema_version: 2`).
+- **Root (45)**: All 39 legacy root templates plus 2 v3 templates (`animation-spec.md`, `vfx-pso-spec.md`) plus 4 v4 templates (`style-bible-template.md`, `lookdev-shader-spec.md`, `juice-matrix.md`, `cutscene-shotlist.md`) — `45` root `.md` files, zero orphans, zero broken guidance links.
+- **Guidance (1)**: `guidance/accessibility-requirements-guide.md` (the 6 duplicate UX/HUD/pattern guides were consolidated into `core/skills/ags-art-ux/references/sections-*.md` and all 6 template links updated).
+- **Config template**: `core/templates/project.yaml` (`schema_version: 3`, `version: 4.0.0`).
 
 ### 6B. 84 Engine Reference Docs Across 9 Packs (`core/engine-reference/`)
 
