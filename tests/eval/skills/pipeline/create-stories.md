@@ -19,11 +19,11 @@ before writing each story file. Stories are written to
 
 Verified automatically by `ags-skill-ops static` — no fixture needed.
 
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
+- [ ] Has exact S2 2-key frontmatter: `name` (`ags-plan`) and `description` (`"Use when ... Do NOT use when ..."`), with no obsolete keys (`argument-hint`, `user-invocable`, `sandbox_mode`)
 - [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: COMPLETE, BLOCKED, NEEDS WORK
+- [ ] Contains verdict keywords: COMPLETE, CONCERNS, NOT ASSESSED, BLOCKED
 - [ ] Contains explicit user confirmation where required collaborative protocol language (per-story approval)
-- [ ] Has a next-step handoff at the end (`ags-dev`, `ags-dev`)
+- [ ] Has a next-step handoff at the end (`ags-dev readiness` / `ags-dev implement`)
 - [ ] Documents story Status: Blocked when governing ADR is Proposed
 - [ ] Documents QL-STORY-READY gate: active in full mode, skipped in lean/solo
 
@@ -51,7 +51,7 @@ In `solo` mode: QL-STORY-READY is skipped with equivalent notes.
 - All governing ADRs have `Status: Accepted`
 - `docs/architecture/control-manifest.md` exists
 - `docs/architecture/tr-registry.yaml` has TR-IDs for all 3 requirements
-- `production/session-state/review-mode.txt` contains `lean`
+- `project.yaml` (`schema_version: 3`) sets `modes.review_mode: lean`
 
 **Input:** `ags-plan [epic-name]`
 
@@ -146,7 +146,7 @@ In `solo` mode: QL-STORY-READY is skipped with equivalent notes.
 **Fixture:**
 - EPIC.md exists with 2 requirements
 - Both governing ADRs are Accepted
-- `production/session-state/review-mode.txt` contains `full`
+- `project.yaml` (`schema_version: 3`) sets `modes.review_mode: full`
 - QL-STORY-READY check finds one story has ambiguous acceptance criteria
 
 **Input:** `ags-plan [epic-name]`
@@ -199,7 +199,7 @@ In `solo` mode: QL-STORY-READY is skipped with equivalent notes.
 - [ ] Blocked stories flagged before write approval — not discovered after writing
 - [ ] TR-IDs reference the registry — requirement text is not embedded inline in story files
 - [ ] Control manifest rules quoted per-story from the manifest, not invented
-- [ ] Ends with next-step handoff: `ags-dev` → `ags-dev`
+- [ ] Ends with next-step handoff: `ags-dev readiness` → `ags-dev implement`
 
 ---
 
