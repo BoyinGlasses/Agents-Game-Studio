@@ -951,6 +951,8 @@ class TestHooksUnified(unittest.TestCase):
                 {"tool_name": "edit_file", "tool_input": {"Path": ".AGS/State/media-receipt.json", "Target": "FAIL", "Replacement": "PASS"}},
                 {"tool_name": "replace_file_content", "tool_input": {"TargetFile": "production/../.ags/state/perf-receipt.json", "ReplacementContent": "{}"}},
                 {"tool_name": "apply_patch", "tool_input": {"patch": "*** Begin Patch\n*** Delete File: .ags/state/sim-receipt.json\n*** End Patch"}},
+                {"tool_name": "apply_patch", "tool_input": {"patch": "*** Begin Patch\n*** Update File: tmp.json\n*** Move to: .ags/state/receipt.json\n@@\n+{}\n*** End Patch"}},
+                {"tool_name": "call_mcp_tool", "tool_input": {"ServerName": "fs", "ToolName": "write_file", "Arguments": {"path": ".ags/state/receipt.json", "content": "{}"}}},
                 {"tool_name": "mcp_agy-fast_fast_apply_edits", "tool_input": {"cwd": ".ags/state", "edits": [{"path": "receipt.json", "create": "{}"}]}},
                 {"tool_name": "call_mcp_tool", "tool_input": {"ServerName": "agy-fast_fast", "ToolName": "apply_edits", "Arguments": {"edits": [{"path": ".ags/state/media-receipt.json", "create": "{}"}]}}},
                 {"tool_name": "mcp_agy-fast_fast_apply_edits", "tool_input": {"edits": [{"path": "src/hero.gd", "hunks": [{"target": "Node", "replacement": "Node"}]}], "verify": "echo {} > .ags/state/receipt.json"}},
@@ -979,10 +981,18 @@ class TestHooksUnified(unittest.TestCase):
 
             for bad_cmd in (
                 "Set-Content .ags/state/media-receipt.json '{}'",
+                "sc .ags/state/receipt.json '{}'",
+                "clc .ags/state/receipt.json",
                 r"cd .ags\state && echo {} > perf-receipt.json",
                 '[IO.File]::WriteAllText(".ags/state/receipt.json", "{}")',
                 "python -c \"open('.ags/state/sim-receipt.json','w').write('{}')\"",
+                "python -c \"import shutil; shutil.rmtree('.ags/state')\"",
                 r"Remove-Item -Recurse -Force .ags\state",
+                r"rd /s /q .ags\state",
+                r"ren .ags\state state_bak",
+                "Rename-Item .ags/state state_bak",
+                "rni .ags/state state_bak",
+                "rm .ags/state/?eceipt.json",
             ):
                 _, out_bad, _ = run_hook_cli("antigravity", "PreToolUse", json.dumps({"tool_name": "run_command", "tool_input": {"CommandLine": bad_cmd}}), root=root)
                 self.assertEqual(json.loads(out_bad)["decision"], "deny", bad_cmd)
@@ -1002,6 +1012,26 @@ class TestHooksUnified(unittest.TestCase):
             })
             _, out_bt, _ = run_hook_cli("antigravity", "PreToolUse", close_bt, root=root)
             self.assertEqual(json.loads(out_bt)["decision"], "deny")
+
+            # 7) Corrupt media-receipt.json cannot be waived via WAIVED_VISUAL; unfilled Type falls back to Story Type
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: standard\ncreative:\n  strict_visual_gate: true\n",
+                encoding="utf-8",
+            )
+            verify_project(root=root, write_receipt=True)
+            (root / ".ags" / "state" / "media-receipt.json").write_text("{broken json", encoding="utf-8")
+            ui_story = root / "production" / "stories" / "story-02-hud.md"
+            ui_story.write_text("- **Status**: `In Progress`\n- **Type**: [Logic | UI]\n- **Story Type**: `UI`\n", encoding="utf-8")
+            close_corrupt = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {
+                    "Path": "production/stories/story-02-hud.md",
+                    "Target": "- **Status**: `In Progress`",
+                    "Replacement": "- **Status**: `Complete`\n## Completion Notes\nWAIVED_VISUAL: headless CI\n",
+                },
+            })
+            _, out_corrupt, _ = run_hook_cli("antigravity", "PreToolUse", close_corrupt, root=root)
+            self.assertEqual(json.loads(out_corrupt)["decision"], "deny", out_corrupt)
 
 
 if __name__ == "__main__":
