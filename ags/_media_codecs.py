@@ -1,0 +1,569 @@
+"""Internal pure-stdlib binary codecs (PNG, CIE Lab LUT, glTF math/headers, WAV RIFF) for AGS v4 media modules."""
+
+from __future__ import annotations
+
+import array
+import base64
+import io
+import json
+import math
+import struct
+import sys
+import zlib
+from pathlib import Path
+from typing import Any
+
+PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+SRGB_TO_LIN: tuple[float, ...] = tuple(
+    (c / 255.0) / 12.92 if (c / 255.0) <= 0.04045 else (((c / 255.0) + 0.055) / 1.055) ** 2.4
+    for c in range(256)
+)
+_LAB_555_CACHE: dict[int, tuple[float, float, float]] = {}
+
+
+def _lab_f(t: float) -> float:
+    return t ** (1.0 / 3.0) if t > 0.008856 else (7.787 * t + 16.0 / 116.0)
+
+
+def rgb_to_lab(r: int, g: int, b: int) -> tuple[float, float, float]:
+    """Convert 8-bit sRGB to CIE Lab via 5-5-5 quantized cache (<=32,768 buckets)."""
+    key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)
+    cached = _LAB_555_CACHE.get(key)
+    if cached is not None:
+        return cached
+    rl, gl, bl = SRGB_TO_LIN[r], SRGB_TO_LIN[g], SRGB_TO_LIN[b]
+    x = (0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl) / 0.95047
+    y = 0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl
+    z = (0.0193339 * rl + 0.1191920 * gl + 0.9503041 * bl) / 1.08883
+    fx, fy, fz = _lab_f(x), _lab_f(y), _lab_f(z)
+    lab = (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+    _LAB_555_CACHE[key] = lab
+    return lab
+
+
+def delta_e76(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
+
+
+def hex_to_lab(hex_str: str) -> tuple[float, float, float] | None:
+    s = hex_str.strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(ch * 2 for ch in s)
+    if len(s) < 6:
+        return None
+    try:
+        return rgb_to_lab(int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+    except ValueError:
+        return None
+
+
+def read_png_dimensions(source: Path | bytes) -> tuple[int, int] | None:
+    """Read `(width, height)` from a PNG header; return None if invalid PNG."""
+    try:
+        raw = source if isinstance(source, (bytes, bytearray)) else source.read_bytes()[:33]
+    except OSError:
+        return None
+    if len(raw) < 24 or raw[:8] != PNG_SIG or raw[12:16] != b"IHDR":
+        return None
+    w, h = struct.unpack(">II", raw[16:24])
+    return (w, h) if (w > 0 and h > 0) else None
+
+
+def _png_chunk(ctype: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", zlib.crc32(ctype + data) & 0xFFFFFFFF)
+
+
+def encode_png_rgba(width: int, height: int, rgba: bytes | bytearray) -> bytes:
+    """Pure-stdlib RGBA PNG encoder."""
+    row_len = width * 4
+    raw = bytearray((row_len + 1) * height)
+    for y in range(height):
+        dst = y * (row_len + 1)
+        raw[dst] = 0
+        src = y * row_len
+        raw[dst + 1 : dst + 1 + row_len] = rgba[src : src + row_len]
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return PNG_SIG + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + _png_chunk(b"IEND", b"")
+
+
+def _paeth(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    return a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+
+
+def decode_png_stdlib(raw: bytes, stride: int = 1) -> tuple[int, int, bytearray, list[str]]:
+    """Pure-stdlib PNG decoder supporting 1/2/4/8/16-bit and color types 0,2,3(PLTE+tRNS),4,6."""
+    if len(raw) < 33 or raw[:8] != PNG_SIG:
+        raise ValueError("Not a valid PNG signature")
+    pos = 8
+    ihdr: bytes | None = None
+    plte = b""
+    trns = b""
+    idats: list[bytes] = []
+    while pos + 12 <= len(raw):
+        clen, ctype = struct.unpack_from(">I4s", raw, pos)
+        cstart, cend = pos + 8, pos + 8 + clen
+        if cend + 4 > len(raw):
+            break
+        chunk = raw[cstart:cend]
+        if ctype == b"IHDR":
+            ihdr = chunk
+        elif ctype == b"PLTE":
+            plte = chunk
+        elif ctype == b"tRNS":
+            trns = chunk
+        elif ctype == b"IDAT":
+            idats.append(chunk)
+        elif ctype == b"IEND":
+            break
+        pos = cend + 4
+    if ihdr is None or len(ihdr) < 13:
+        raise ValueError("Missing PNG IHDR chunk")
+    w, h, bd, ct, _comp, _flt, interlace = struct.unpack(">IIBBBBB", ihdr[:13])
+    stride = max(1, stride)
+    out_w, out_h = (w + stride - 1) // stride, (h + stride - 1) // stride
+    if interlace == 1:
+        return out_w, out_h, bytearray(out_w * out_h * 4), ["Adam7 interlaced PNG: stdlib fallback skips reconstruction"]
+    ch_map = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+    if ct not in ch_map or bd not in (1, 2, 4, 8, 16):
+        raise ValueError(f"Unsupported PNG color_type={ct} bit_depth={bd}")
+    channels = ch_map[ct]
+    bpp = max(1, (channels * bd) // 8)
+    row_bytes = (w * channels * bd + 7) // 8
+    raw_scan = zlib.decompress(b"".join(idats))
+    rgba = bytearray(out_w * out_h * 4)
+    prev = bytearray(row_bytes)
+    trns_gray = struct.unpack(">H", trns[:2])[0] if (ct == 0 and len(trns) >= 2) else None
+    trns_rgb = struct.unpack(">HHH", trns[:6]) if (ct == 2 and len(trns) >= 6) else None
+    max_sub = (1 << bd) - 1 if bd < 8 else 255
+    idx_out = off = 0
+    for y in range(h):
+        if off >= len(raw_scan):
+            break
+        ftype = raw_scan[off]
+        off += 1
+        cur = bytearray(raw_scan[off : off + row_bytes])
+        off += row_bytes
+        if ftype == 1:
+            for i in range(bpp, row_bytes):
+                cur[i] = (cur[i] + cur[i - bpp]) & 0xFF
+        elif ftype == 2:
+            for i in range(row_bytes):
+                cur[i] = (cur[i] + prev[i]) & 0xFF
+        elif ftype == 3:
+            for i in range(row_bytes):
+                cur[i] = (cur[i] + (((cur[i - bpp] if i >= bpp else 0) + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:
+            for i in range(row_bytes):
+                left = cur[i - bpp] if i >= bpp else 0
+                ul = prev[i - bpp] if i >= bpp else 0
+                cur[i] = (cur[i] + _paeth(left, prev[i], ul)) & 0xFF
+        elif ftype != 0:
+            raise ValueError(f"Invalid PNG filter type {ftype}")
+        prev = cur
+        if y % stride != 0:
+            continue
+        if ct == 6 and bd == 8 and stride == 1:
+            rgba[idx_out : idx_out + w * 4] = cur[: w * 4]
+            idx_out += w * 4
+            continue
+        for x in range(0, w, stride):
+            if ct == 6:
+                p = x * (4 if bd == 8 else 8)
+                r, g, b, a = (cur[p], cur[p + 1], cur[p + 2], cur[p + 3]) if bd == 8 else (cur[p], cur[p + 2], cur[p + 4], cur[p + 6])
+            elif ct == 2:
+                if bd == 8:
+                    p = x * 3
+                    r, g, b = cur[p], cur[p + 1], cur[p + 2]
+                    a = 0 if (trns_rgb is not None and (r, g, b) == trns_rgb) else 255
+                else:
+                    r16, g16, b16 = struct.unpack_from(">HHH", cur, x * 6)
+                    r, g, b = r16 >> 8, g16 >> 8, b16 >> 8
+                    a = 0 if (trns_rgb is not None and (r16, g16, b16) == trns_rgb) else 255
+            elif ct == 4:
+                p = x * (2 if bd == 8 else 4)
+                r = g = b = cur[p]
+                a = cur[p + (1 if bd == 8 else 2)]
+            elif ct == 0:
+                if bd == 16:
+                    v16 = struct.unpack_from(">H", cur, x * 2)[0]
+                    r = g = b = v16 >> 8
+                    a = 0 if (trns_gray is not None and v16 == trns_gray) else 255
+                else:
+                    rv = cur[x] if bd == 8 else ((cur[(x * bd) >> 3] >> (8 - bd - ((x * bd) & 7))) & max_sub)
+                    r = g = b = (rv * 255) // max_sub
+                    a = 0 if (trns_gray is not None and rv == trns_gray) else 255
+            else:
+                pi = cur[x] if bd == 8 else ((cur[(x * bd) >> 3] >> (8 - bd - ((x * bd) & 7))) & max_sub)
+                po = pi * 3
+                r, g, b = (plte[po], plte[po + 1], plte[po + 2]) if po + 3 <= len(plte) else (0, 0, 0)
+                a = trns[pi] if pi < len(trns) else 255
+            rgba[idx_out : idx_out + 4] = bytes((r, g, b, a))
+            idx_out += 4
+    return out_w, out_h, rgba, []
+
+
+def decode_png_rgba(source: Path | bytes, stride: int = 1, force_stdlib: bool = False) -> tuple[int, int, bytearray, list[str]]:
+    """Decode PNG to RGBA bytearray using Pillow fast-path if installed, else pure-stdlib fallback."""
+    raw = source if isinstance(source, (bytes, bytearray)) else source.read_bytes()
+    warns: list[str] = []
+    if len(raw) >= 29 and raw[:8] == PNG_SIG and raw[12:16] == b"IHDR" and raw[28] == 1:
+        warns.append("Adam7 interlaced PNG (prefer non-interlaced for runtime streaming)")
+    if not force_stdlib:
+        try:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(raw)) as im:
+                im_rgba = im.convert("RGBA")
+                w, h = im_rgba.size
+                if stride > 1:
+                    im_rgba = im_rgba.resize((max(1, (w + stride - 1) // stride), max(1, (h + stride - 1) // stride)), Image.Resampling.NEAREST)
+                    w, h = im_rgba.size
+                return w, h, bytearray(im_rgba.tobytes()), warns
+        except Exception:
+            pass
+    w, h, rgba, sw = decode_png_stdlib(raw, stride=stride)
+    return w, h, rgba, (sw if sw else warns)
+
+
+def mat4_mul(a: list[float], b: list[float]) -> list[float]:
+    out = [0.0] * 16
+    for c in range(4):
+        bc = c * 4
+        for r in range(4):
+            out[bc + r] = a[r] * b[bc] + a[4 + r] * b[bc + 1] + a[8 + r] * b[bc + 2] + a[12 + r] * b[bc + 3]
+    return out
+
+
+def trs_to_mat4(node: dict[str, Any]) -> list[float]:
+    mat = node.get("matrix")
+    if isinstance(mat, list) and len(mat) == 16:
+        return [float(v) for v in mat]
+    t = node.get("translation") or [0.0, 0.0, 0.0]
+    r = node.get("rotation") or [0.0, 0.0, 0.0, 1.0]
+    s = node.get("scale") or [1.0, 1.0, 1.0]
+    x, y, z, w = float(r[0]), float(r[1]), float(r[2]), float(r[3])
+    sx, sy, sz = float(s[0]), float(s[1]), float(s[2])
+    xx, yy, zz = x * x, y * y, z * z
+    xy, xz, yz = x * y, x * z, y * z
+    wx, wy, wz = w * x, w * y, w * z
+    return [
+        (1.0 - 2.0 * (yy + zz)) * sx, (2.0 * (xy + wz)) * sx, (2.0 * (xz - wy)) * sx, 0.0,
+        (2.0 * (xy - wz)) * sy, (1.0 - 2.0 * (xx + zz)) * sy, (2.0 * (yz + wx)) * sy, 0.0,
+        (2.0 * (xz + wy)) * sz, (2.0 * (yz - wx)) * sz, (1.0 - 2.0 * (xx + yy)) * sz, 0.0,
+        float(t[0]), float(t[1]), float(t[2]), 1.0,
+    ]
+
+
+def transform_pt(m: list[float], p: tuple[float, float, float]) -> tuple[float, float, float]:
+    x, y, z = p
+    return (
+        m[0] * x + m[4] * y + m[8] * z + m[12],
+        m[1] * x + m[5] * y + m[9] * z + m[13],
+        m[2] * x + m[6] * y + m[10] * z + m[14],
+    )
+
+
+def probe_image_dims(data: bytes) -> tuple[int, int] | None:
+    """Inspect PNG, KTX2, WebP, or JPEG image headers for `(width, height)`."""
+    if len(data) >= 24 and data[:8] == PNG_SIG and data[12:16] == b"IHDR":
+        return struct.unpack(">II", data[16:24])
+    if len(data) >= 28 and data[:12] == b"\xabKTX 20\xbb\r\n\x1a\n":
+        return struct.unpack("<II", data[20:28])
+    if len(data) >= 30 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        ck = data[12:16]
+        if ck == b"VP8X":
+            return 1 + (data[24] | (data[25] << 8) | (data[26] << 16)), 1 + (data[27] | (data[28] << 8) | (data[29] << 16))
+        if ck == b"VP8 ":
+            w, h = struct.unpack("<HH", data[26:30])
+            return w & 0x3FFF, h & 0x3FFF
+        if ck == b"VP8L":
+            bits = struct.unpack("<I", data[21:25])[0]
+            return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    if len(data) >= 4 and data[:2] == b"\xff\xd8":
+        pos = 2
+        while pos + 9 < len(data):
+            if data[pos] != 0xFF:
+                pos += 1
+                continue
+            mk = data[pos + 1]
+            if mk in (0xC0, 0xC1, 0xC2, 0xC3, 0xC9, 0xCA, 0xCB):
+                h, w = struct.unpack(">HH", data[pos + 5 : pos + 9])
+                return w, h
+            if mk in (0xD8, 0xD9) or (0xD0 <= mk <= 0xD7):
+                pos += 2
+                continue
+            pos += 2 + max(2, struct.unpack(">H", data[pos + 2 : pos + 4])[0])
+    return None
+
+
+def parse_wav_samples(raw: bytes) -> tuple[int, int, int, int, array.array, float, float]:
+    """Parse RIFF WAV (8/16/24/32 PCM + 32-bit IEEE_FLOAT) into C-speed `array` + `(scale, bias)`."""
+    if len(raw) < 44 or raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+        raise ValueError("Invalid RIFF/WAVE header")
+    fmt_tag = channels = sample_rate = bits = 0
+    pcm = b""
+    pos = 12
+    while pos + 8 <= len(raw):
+        cid = raw[pos : pos + 4]
+        csz = struct.unpack_from("<I", raw, pos + 4)[0]
+        body = raw[pos + 8 : pos + 8 + csz]
+        if cid == b"fmt " and len(body) >= 16:
+            fmt_tag, channels, sample_rate, _, _, bits = struct.unpack_from("<HHIIHH", body, 0)
+            if fmt_tag == 0xFFFE and len(body) >= 26:
+                fmt_tag = struct.unpack_from("<H", body, 24)[0]
+        elif cid == b"data":
+            pcm = body
+        pos += 8 + csz + (csz & 1)
+    if not pcm or channels < 1 or sample_rate < 1:
+        raise ValueError("Missing WAV fmt/data chunk")
+    swap = sys.byteorder != "little"
+    if fmt_tag == 3 and bits == 32:
+        arr = array.array("f")
+        arr.frombytes(pcm[: (len(pcm) // 4) * 4])
+        if swap:
+            arr.byteswap()
+        return fmt_tag, channels, sample_rate, bits, arr, 1.0, 0.0
+    if fmt_tag == 1 and bits == 16:
+        arr = array.array("h")
+        arr.frombytes(pcm[: (len(pcm) // 2) * 2])
+        if swap:
+            arr.byteswap()
+        return fmt_tag, channels, sample_rate, bits, arr, 1.0 / 32768.0, 0.0
+    if fmt_tag == 1 and bits == 8:
+        arr = array.array("B")
+        arr.frombytes(pcm)
+        return fmt_tag, channels, sample_rate, bits, arr, 1.0 / 128.0, -128.0
+    if fmt_tag == 1 and bits == 32:
+        arr = array.array("i")
+        arr.frombytes(pcm[: (len(pcm) // 4) * 4])
+        if swap:
+            arr.byteswap()
+        return fmt_tag, channels, sample_rate, bits, arr, 1.0 / 2147483648.0, 0.0
+    if fmt_tag == 1 and bits == 24:
+        nsamp = len(pcm) // 3
+        buf = bytearray(nsamp * 4)
+        mv = memoryview(pcm[: nsamp * 3])
+        buf[1::4], buf[2::4], buf[3::4] = mv[0::3], mv[1::3], mv[2::3]
+        arr = array.array("i")
+        arr.frombytes(buf)
+        if swap:
+            arr.byteswap()
+        return fmt_tag, channels, sample_rate, bits, arr, 1.0 / 2147483648.0, 0.0
+    raise ValueError(f"Unsupported WAV format={fmt_tag} bits={bits}")
+
+
+def compute_frame_stats(
+    rgba: bytearray, img_w: int, fx: int, fy: int, fw: int, fh: int,
+    pal_labs: list[tuple[float, float, float]], max_de: float,
+) -> dict[str, Any]:
+    """Compute per-frame 3-band RGB histograms, opaque bounds, pivot, semi-alpha/halo, mixels, and Lab palette match."""
+    min_x, min_y, max_x, max_y = fw, fh, -1, -1
+    opaque = semi = halo = sum_x = in_pal = 0
+    coords: list[tuple[int, int, int, int]] = []
+    runs: list[int] = []
+    for ly in range(fh):
+        ro = ((fy + ly) * img_w + fx) * 4
+        prev_c: tuple[int, int, int] | None = None
+        run_len = 0
+        for lx in range(fw):
+            p = ro + lx * 4
+            r, g, b, a = rgba[p], rgba[p + 1], rgba[p + 2], rgba[p + 3]
+            if 1 <= a <= 254:
+                semi += 1
+                if a < 180 and r > 220 and g > 220 and b > 220:
+                    halo += 1
+            if a >= 128:
+                opaque += 1
+                sum_x += lx
+                if lx < min_x: min_x = lx
+                if lx > max_x: max_x = lx
+                if ly < min_y: min_y = ly
+                if ly > max_y: max_y = ly
+                coords.append((ly, r, g, b))
+                if pal_labs and min(delta_e76(rgb_to_lab(r, g, b), pl) for pl in pal_labs) <= max_de:
+                    in_pal += 1
+                c = (r, g, b)
+                if c == prev_c:
+                    run_len += 1
+                else:
+                    if run_len > 0: runs.append(run_len)
+                    prev_c, run_len = c, 1
+            elif run_len > 0:
+                runs.append(run_len)
+                prev_c, run_len = None, 0
+        if run_len > 0:
+            runs.append(run_len)
+    if opaque == 0:
+        return {"empty": True, "opaque": 0, "semi": semi, "halo": halo}
+    bh = max(1, max_y - min_y + 1)
+    hists = [[0] * 64, [0] * 64, [0] * 64]
+    bcnt = [0, 0, 0]
+    for ly, r, g, b in coords:
+        ry = (ly - min_y) / bh
+        bi = 0 if ry < (1.0 / 3.0) else (1 if ry < (2.0 / 3.0) else 2)
+        hists[bi][((r >> 6) << 4) | ((g >> 6) << 2) | (b >> 6)] += 1
+        bcnt[bi] += 1
+    even_runs = sum(1 for rn in runs if rn >= 2 and rn % 2 == 0)
+    odd_1px = sum(1 for rn in runs if rn == 1)
+    mixel_ratio = (odd_1px / len(runs)) if (len(runs) >= 8 and even_runs >= len(runs) * 0.5) else 0.0
+    return {
+        "empty": False, "opaque": opaque, "semi": semi, "halo": halo, "height": bh, "foot_y": max_y,
+        "cx": sum_x / opaque, "hists": [[c / max(1, bcnt[i]) for c in hists[i]] for i in range(3)],
+        "in_pal_pct": (100.0 * in_pal / opaque) if pal_labs else 100.0, "mixel_ratio": mixel_ratio,
+    }
+
+
+def extract_gltf_summary(tpath: Path) -> dict[str, Any]:
+    """Parse .glb/.gltf 2.0 scene hierarchy, world AABB, attributes, skins, and embedded image dimensions."""
+    raw = tpath.read_bytes()
+    bin_chunk = b""
+    if tpath.suffix.lower() == ".glb":
+        if len(raw) < 20 or raw[:4] != b"glTF":
+            raise ValueError("Invalid GLB magic header")
+        ver = struct.unpack_from("<I", raw, 4)[0]
+        if ver != 2:
+            raise ValueError(f"Unsupported GLB version {ver}")
+        pos, gltf = 12, {}
+        while pos + 8 <= len(raw):
+            clen, ctype = struct.unpack_from("<II", raw, pos)
+            body = raw[pos + 8 : pos + 8 + clen]
+            if ctype == 0x4E4F534A: gltf = json.loads(body.decode("utf-8"))
+            elif ctype == 0x004E4942: bin_chunk = body
+            pos += 8 + clen
+    else:
+        gltf = json.loads(raw.decode("utf-8-sig"))
+
+    nodes, meshes, accessors, scenes = gltf.get("nodes") or [], gltf.get("meshes") or [], gltf.get("accessors") or [], gltf.get("scenes") or []
+    ident = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+    roots = [int(i) for i in ((scenes[gltf.get("scene", 0)] if scenes and gltf.get("scene", 0) < len(scenes) else (scenes[0] if scenes else {})).get("nodes") or [])]
+    if not roots and nodes:
+        kids = {int(c) for n in nodes for c in (n.get("children") or [])}
+        roots = [i for i in range(len(nodes)) if i not in kids]
+
+    unapplied_scales: list[str] = []
+    total_tris = 0
+    mat_ids: set[int] = set()
+    wmin, wmax = [float("inf")] * 3, [float("-inf")] * 3
+    has_bounds = missing_norm = missing_uv = missing_skin_attrs = False
+
+    def visit(nidx: int, parent_m: list[float]) -> None:
+        nonlocal total_tris, has_bounds, missing_norm, missing_uv, missing_skin_attrs
+        if not (0 <= nidx < len(nodes)):
+            return
+        node = nodes[nidx]
+        wm = mat4_mul(parent_m, trs_to_mat4(node))
+        if "mesh" in node and 0 <= int(node["mesh"]) < len(meshes):
+            sv = node.get("scale")
+            if isinstance(sv, list) and len(sv) == 3 and any(abs(float(v) - 1.0) > 0.01 for v in sv):
+                unapplied_scales.append(f"Node {nidx} has unapplied scale {sv}")
+            is_skinned = "skin" in node
+            for prim in meshes[int(node["mesh"])].get("primitives") or []:
+                attrs = prim.get("attributes") or {}
+                if "NORMAL" not in attrs: missing_norm = True
+                if "TEXCOORD_0" not in attrs: missing_uv = True
+                if is_skinned and ("JOINTS_0" not in attrs or "WEIGHTS_0" not in attrs): missing_skin_attrs = True
+                if "material" in prim: mat_ids.add(int(prim["material"]))
+                if "indices" in prim and 0 <= int(prim["indices"]) < len(accessors):
+                    cnt = int(accessors[int(prim["indices"])].get("count") or 0)
+                    total_tris += (cnt // 3) if int(prim.get("mode", 4)) == 4 else max(0, cnt - 2)
+                elif "POSITION" in attrs and 0 <= int(attrs["POSITION"]) < len(accessors):
+                    total_tris += int(accessors[int(attrs["POSITION"])].get("count") or 0) // 3
+                if "POSITION" in attrs and 0 <= int(attrs["POSITION"]) < len(accessors):
+                    acc = accessors[int(attrs["POSITION"])]
+                    amin, amax = acc.get("min"), acc.get("max")
+                    if isinstance(amin, list) and isinstance(amax, list) and len(amin) == 3 and len(amax) == 3:
+                        has_bounds = True
+                        for cx in (amin[0], amax[0]):
+                            for cy in (amin[1], amax[1]):
+                                for cz in (amin[2], amax[2]):
+                                    wx, wy, wz = transform_pt(wm, (float(cx), float(cy), float(cz)))
+                                    wmin[0], wmin[1], wmin[2] = min(wmin[0], wx), min(wmin[1], wy), min(wmin[2], wz)
+                                    wmax[0], wmax[1], wmax[2] = max(wmax[0], wx), max(wmax[1], wy), max(wmax[2], wz)
+        for ch in node.get("children") or []:
+            visit(int(ch), wm)
+
+    for r_i in roots:
+        visit(r_i, ident)
+
+    bviews = gltf.get("bufferViews") or []
+    tex_dims: list[tuple[int, int, int]] = []
+    for ii, img in enumerate(gltf.get("images") or []):
+        idata = b""
+        if "bufferView" in img and 0 <= int(img["bufferView"]) < len(bviews):
+            bv = bviews[int(img["bufferView"])]
+            idata = bin_chunk[int(bv.get("byteOffset", 0)) : int(bv.get("byteOffset", 0)) + int(bv.get("byteLength", 0))]
+        elif isinstance(img.get("uri"), str):
+            uri = img["uri"]
+            idata = base64.b64decode(uri.split(",", 1)[1]) if (uri.startswith("data:") and "," in uri) else ((tpath.parent / uri).read_bytes()[:65536] if (tpath.parent / uri).is_file() else b"")
+        dims = probe_image_dims(idata) if idata else None
+        if dims:
+            tex_dims.append((ii, dims[0], dims[1]))
+
+    return {
+        "total_tris": total_tris, "materials": len(mat_ids), "has_bounds": has_bounds,
+        "world_min_y": wmin[1] if has_bounds else 0.0, "height_m": (wmax[1] - wmin[1]) if has_bounds else 0.0,
+        "missing_norm": missing_norm, "missing_uv": missing_uv, "missing_skin_attrs": missing_skin_attrs,
+        "skin_joint_counts": [len(sk.get("joints") or []) for sk in (gltf.get("skins") or [])],
+        "unapplied_scales": unapplied_scales, "tex_dims": tex_dims,
+    }
+
+
+def analyze_wav_metrics(raw: bytes) -> dict[str, Any]:
+    """Compute peak/RMS dBFS, DC offset, duration, leading silence, and loop seam delta from WAV bytes."""
+    fmt_tag, channels, sample_rate, bits, arr, scale, bias = parse_wav_samples(raw)
+    n = len(arr)
+    if n == 0:
+        raise ValueError("Empty WAV data chunk")
+    peak = max(abs((max(arr) + bias) * scale), abs((min(arr) + bias) * scale))
+    dc = ((sum(arr) / n) + bias) * scale
+    step = max(1, n // 60000)
+    sub = arr[::step] if step > 1 else arr
+    rms = math.sqrt(sum(((v + bias) * scale) ** 2 for v in sub) / len(sub))
+    peak_dbfs = 20.0 * math.log10(peak) if peak > 1e-9 else -120.0
+    rms_dbfs = 20.0 * math.log10(rms) if rms > 1e-9 else -120.0
+    dur_ms = (n / channels) * 1000.0 / sample_rate
+    thresh = 0.005 / scale
+    first_active = next((i for i, v in enumerate(arr) if abs(v + bias) >= thresh), n)
+    lead_ms = (first_active / channels) * 1000.0 / sample_rate
+    seam_delta = abs(((arr[0] + bias) - (arr[-1] + bias)) * scale)
+    return {
+        "format_tag": fmt_tag, "bits": bits, "channels": channels, "sample_rate_hz": sample_rate,
+        "duration_ms": round(dur_ms, 2), "peak_dbfs": round(peak_dbfs, 2), "rms_dbfs": round(rms_dbfs, 2),
+        "dc_offset": dc, "leading_silence_ms": round(lead_ms, 2), "loop_seam_delta": round(seam_delta, 4),
+    }
+
+
+def turntable_quadrant_occupancy(fpath: Path) -> list[float]:
+    """Compute non-background silhouette occupancy percentage for each of 4 turntable quadrants."""
+    w, h, rgba, _ = decode_png_rgba(fpath)
+    bg = (rgba[0], rgba[1], rgba[2])
+    hw, hh = max(1, w // 2), max(1, h // 2)
+    occ: list[float] = []
+    for qy in (0, 1):
+        for qx in (0, 1):
+            non_bg = tot = 0
+            for y in range(qy * hh, min(h, (qy + 1) * hh)):
+                ro = y * w * 4
+                for x in range(qx * hw, min(w, (qx + 1) * hw)):
+                    p = ro + x * 4
+                    tot += 1
+                    if rgba[p + 3] > 20 and (abs(rgba[p] - bg[0]) + abs(rgba[p + 1] - bg[1]) + abs(rgba[p + 2] - bg[2])) > 18:
+                        non_bg += 1
+            occ.append(100.0 * non_bg / max(1, tot))
+    return occ
+
+
+def count_bright_halo_pixels(fpath: Path, skip_emissive: bool = False) -> tuple[int, int, int, int, list[str]]:
+    """Decode PNG and count `(width, height, halo_px, semi_px, decode_warns)`."""
+    w, h, rgba, dw = decode_png_rgba(fpath)
+    halo = semi = 0
+    if not skip_emissive:
+        for p in range(0, len(rgba), 4):
+            if 0 < rgba[p + 3] < 180:
+                semi += 1
+                if rgba[p] > 220 and rgba[p + 1] > 220 and rgba[p + 2] > 220:
+                    halo += 1
+    return w, h, halo, semi, dw
