@@ -522,6 +522,47 @@ def _scan_tscn_color_rects(rel: str, lines: list[str]) -> list[tuple[int, str]]:
     return hits
 
 
+def _extract_call_args(text: str, start_idx: int) -> list[str]:
+    """Extract top-level comma-separated arguments inside balanced parentheses starting after `(`."""
+    depth = 1
+    in_quote: str | None = None
+    escaped = False
+    buf: list[str] = []
+    args: list[str] = []
+    for ch in text[start_idx:]:
+        if in_quote:
+            buf.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_quote:
+                in_quote = None
+            continue
+        if ch in ("'", '"'):
+            in_quote = ch
+            buf.append(ch)
+        elif ch in "([{":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                break
+            buf.append(ch)
+        elif ch == "," and depth == 1:
+            part = "".join(buf).strip()
+            if part:
+                args.append(part)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        args.append(tail)
+    return args
+
+
 def scan_creativity_content(
     rel: str,
     text: str,
@@ -601,17 +642,20 @@ def scan_creativity_content(
                 scan_seg = ln_j[m_zero.end():] if j == idx0 else ln_j
                 m_restore = _TIME_SCALE_NONZERO_RE.search(scan_seg)
                 scan_ln = scan_seg[: m_restore.start()] if m_restore else scan_seg
-                m_ct = re.search(r"\bcreate_timer\s*\(([^)]*)\)", scan_ln)
-                if m_ct:
-                    args = [a.strip() for a in m_ct.group(1).split(",") if a.strip()]
-                    has_ignore = ("ignore_time_scale" in m_ct.group(1) and "true" in m_ct.group(1).lower()) or (
+                found_deadlock = False
+                for m_ct in re.finditer(r"\bcreate_timer\s*\(", scan_ln):
+                    args = _extract_call_args(scan_ln, m_ct.end())
+                    has_ignore = any(re.search(r"\bignore_time_scale\s*=\s*true\b", a, re.I) for a in args) or (
                         len(args) >= 4 and args[3].lower() == "true"
                     )
                     if not has_ignore:
                         findings.append(
                             f"{prefix}: {norm_rel}:{j + 1}: hitstop deadlock — `time_scale = 0` paired with scaled `create_timer(...)` (use local hitstop or `ignore_time_scale=true`)"
                         )
+                        found_deadlock = True
                         break
+                if found_deadlock:
+                    break
                 if re.search(r"\bnew\s+WaitForSeconds\s*\(", scan_ln):
                     findings.append(
                         f"{prefix}: {norm_rel}:{j + 1}: hitstop deadlock — `Time.timeScale = 0` paired with scaled `WaitForSeconds(...)` (use `WaitForSecondsRealtime` or local hitstop)"
