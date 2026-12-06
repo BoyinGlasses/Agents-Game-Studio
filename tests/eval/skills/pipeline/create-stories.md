@@ -6,8 +6,7 @@
 the EPIC.md, the corresponding GDD, governing ADRs, the control manifest, and the
 TR registry. Each story gets structured frontmatter including: Title, Epic, Layer,
 Priority, Status, TR-ID, ADR references, Acceptance Criteria, and Definition of
-Done. Stories are classified by type (Logic / Integration / Visual/Feel / UI /
-Config/Data) which determines the required test evidence path.
+Done. Stories are classified by type (`Logic` / `Integration` / `Visual/Feel` / `UI` / `Asset` / `Audio` / `Config/Data`) which determines the required test/media evidence path.
 
 In `full` review mode, a QL-STORY-READY check runs per story after creation. In
 `lean` or `solo` mode, QL-STORY-READY is skipped. The skill asks explicit user confirmation where required
@@ -58,7 +57,7 @@ In `solo` mode: QL-STORY-READY is skipped with equivalent notes.
 
 **Expected behavior:**
 1. Skill reads EPIC.md, GDD, governing ADRs, control manifest, and TR registry
-2. Classifies each requirement into a story type (Logic / Integration / Visual/Feel / UI / Config/Data)
+2. Classifies each requirement into a story type (`Logic` / `Integration` / `Visual/Feel` / `UI` / `Asset` / `Audio` / `Config/Data`)
 3. Drafts 3 story files with correct frontmatter schema
 4. QL-STORY-READY is skipped (lean mode) — noted in output
 5. Asks explicit user confirmation where required before writing each story file
