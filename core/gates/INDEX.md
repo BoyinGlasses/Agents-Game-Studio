@@ -29,12 +29,15 @@ Role dispatch by prefix (`.ags/roles/`):
 | `CD-` | `creative-director` | — | `high` |
 | `TD-` | `technical-director` | — | `high` |
 | `PR-` | `producer` | — | `medium` |
-| `AD-` | `art-ux-director` | `art-director` | `medium` |
+| `AD-` | `art-ux-director` (`AD-CONCEPT-VISUAL`, `AD-ART-BIBLE`) / `visual-critic` (`AD-VISUAL`, `AD-PHASE-GATE`) | `art-director` | `medium / high` |
 | `LP-` | `technical-director` (`LP-FEASIBILITY`) / `code-reviewer` (`LP-CODE-REVIEW`) | `lead-programmer` | `high` |
 | `QL-` | `qa-lead` | — | `high` |
 | `ND-` | `game-designer` | `narrative-director` | `high` |
 | `AU-` | `tech-artist` | `audio-director` | `medium` |
-| `UX-` | `art-ux-director` | `ux-designer` | `medium` |
+| `UX-` | `visual-critic` | `ux-designer` | `high` |
+| `VC-` | `visual-critic` | `art-director`, `asset-pipeline-artist` | `high` |
+| `LF-` | `visual-critic` | `lighting-artist`, `vfx-specialist` | `high` |
+| `LD-` | `creative-director` | `level-designer` | `high` |
 | `EC-` | `game-designer` | `economy-designer` | `high` |
 | `NT-` | `technical-director` | `network-programmer` | `high` |
 | `PF-` | `technical-director` | `performance-analyst` | `high` |
@@ -80,6 +83,9 @@ Definition files below live in `.ags/gates/`.
 | PF-PERF-PSO | CPU/GPU/VRAM budgets, hot-path zero-alloc & PSO warmup | pf-perf-pso.md |
 | SE-SECURITY | Safe save deserialization, anti-cheat, mod sandbox & privacy | se-security.md |
 | CERT-READINESS | Store TRC/XR/Lotcheck/VRC, Steam Deck, rating & AI provenance | cert-readiness.md |
+| VC-VISUAL-QA | Independent multimodal style-lock, asset drift, UI & viewport QA | vc-visual-qa.md |
+| LF-LOOKDEV-JUICE | Lighting, NaN-safe shaders, VFX readability & 3Cs/6-channel juice | lf-lookdev-juice.md |
+| LD-LEVEL-FLOW | Spatial metric kit, landmarks, Kishotenketsu, FTUE & cutscene safety | ld-level-flow.md |
 
 ---
 
@@ -182,7 +188,7 @@ Dispatch in parallel (launch all role dispatches before waiting for results):
 creative-director → CD-PHASE-GATE,
 technical-director → TD-PHASE-GATE,
 producer → PR-PHASE-GATE,
-art-ux-director (lens: art-director) → AD-PHASE-GATE
+visual-critic (lens: art-director) → AD-PHASE-GATE
 
 Collect all verdicts (per modes.workflow panel width), then apply escalation rules:
 - Any NOT READY / REJECT → overall verdict minimum FAIL
@@ -195,9 +201,8 @@ Collect all verdicts (per modes.workflow panel width), then apply escalation rul
 ## Adding New Gates
 
 1. Assign a gate ID: `[DIRECTOR-PREFIX]-[DESCRIPTIVE-SLUG]`. Prefixes: `CD-`
-   `TD-` `PR-` `LP-` `QL-` `ND-` `AD-`; add new ones for new roles
-   (`audio-director` → `AU-`, `ux-designer` → `UX-`, paired with their core
-   agent in `.ags/roles/`)
+   `TD-` `PR-` `LP-` `QL-` `ND-` `AD-` `AU-` `UX-` `VC-` `LF-` `LD-` `EC-` `NT-` `PF-` `SE-` `CERT-`; add new ones paired with their core
+   agent in `.ags/roles/`.
 2. Create `.ags/gates/[gate-id].md` (lowercase), starting with the standard
    `> Gate definition...` header note, the `Core role` / `Lens role` / `Model effort`
    metadata line, and all five fields: Trigger, Context to pass, Prompt,
@@ -215,7 +220,7 @@ Collect all verdicts (per modes.workflow panel width), then apply escalation rul
 | **Concept** | CD-PILLARS, AD-CONCEPT-VISUAL | TD-FEASIBILITY, PR-SCOPE |
 | **Systems Design** | TD-SYSTEM-BOUNDARY, CD-SYSTEMS, PR-SCOPE, CD-GDD-ALIGN (per GDD) | ND-CONSISTENCY, AD-VISUAL, TD-CHANGE-IMPACT (on GDD revision) |
 | **Technical Setup** | TD-ARCHITECTURE, TD-ADR (per ADR), TD-MANIFEST, LP-FEASIBILITY, AD-ART-BIBLE | TD-ENGINE-RISK |
-| **Pre-Production** | PR-EPIC, QL-STORY-READY (per story), PR-SPRINT, all four PHASE-GATEs (via `ags-gate`) | CD-PLAYTEST |
-| **Production** | LP-CODE-REVIEW (per story), QL-STORY-READY, PR-SPRINT (per sprint), QL-TEST-COVERAGE (per sprint close-out) | PR-MILESTONE, AD-VISUAL, TD-CHANGE-IMPACT (on GDD revision) |
-| **Polish** | QL-TEST-COVERAGE, CD-PLAYTEST, PR-MILESTONE | AD-VISUAL |
+| **Pre-Production** | PR-EPIC, QL-STORY-READY (per story), PR-SPRINT, all four PHASE-GATEs (via `ags-gate`) | CD-PLAYTEST, VC-VISUAL-QA (Master Anchors), LD-LEVEL-FLOW |
+| **Production** | LP-CODE-REVIEW (per story), QL-STORY-READY, PR-SPRINT (per sprint), QL-TEST-COVERAGE (per sprint close-out) | PR-MILESTONE, AD-VISUAL, VC-VISUAL-QA, LF-LOOKDEV-JUICE, LD-LEVEL-FLOW, TD-CHANGE-IMPACT (on GDD revision) |
+| **Polish** | QL-TEST-COVERAGE, CD-PLAYTEST, PR-MILESTONE | AD-VISUAL, VC-VISUAL-QA, LF-LOOKDEV-JUICE |
 | **Release** | All four PHASE-GATEs (via `ags-gate`) | QL-TEST-COVERAGE |
