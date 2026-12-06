@@ -19,6 +19,10 @@ SRGB_TO_LIN: tuple[float, ...] = tuple(
     (c / 255.0) / 12.92 if (c / 255.0) <= 0.04045 else (((c / 255.0) + 0.055) / 1.055) ** 2.4
     for c in range(256)
 )
+LSTAR_LUT: tuple[float, ...] = tuple(
+    max(0.0, min(1.0, (1.16 * ((i / 4095.0) ** (1.0 / 3.0)) - 0.16) if (i / 4095.0) > 0.008856 else (9.033 * (i / 4095.0))))
+    for i in range(4096)
+)
 _LAB_555_CACHE: dict[int, tuple[float, float, float]] = {}
 
 
@@ -146,6 +150,8 @@ def decode_png_stdlib(raw: bytes, stride: int = 1) -> tuple[int, int, bytearray,
         off += 1
         cur = bytearray(raw_scan[off : off + row_bytes])
         off += row_bytes
+        if len(cur) < row_bytes:
+            cur.extend(bytes(row_bytes - len(cur)))
         if ftype == 1:
             for i in range(bpp, row_bytes):
                 cur[i] = (cur[i] + cur[i - bpp]) & 0xFF
@@ -157,9 +163,15 @@ def decode_png_stdlib(raw: bytes, stride: int = 1) -> tuple[int, int, bytearray,
                 cur[i] = (cur[i] + (((cur[i - bpp] if i >= bpp else 0) + prev[i]) >> 1)) & 0xFF
         elif ftype == 4:
             for i in range(row_bytes):
-                left = cur[i - bpp] if i >= bpp else 0
-                ul = prev[i - bpp] if i >= bpp else 0
-                cur[i] = (cur[i] + _paeth(left, prev[i], ul)) & 0xFF
+                a = cur[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa = p - a if p >= a else a - p
+                pb = p - b if p >= b else b - p
+                pc = p - c if p >= c else c - p
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                cur[i] = (cur[i] + pr) & 0xFF
         elif ftype != 0:
             raise ValueError(f"Invalid PNG filter type {ftype}")
         prev = cur
@@ -208,8 +220,10 @@ def decode_png_stdlib(raw: bytes, stride: int = 1) -> tuple[int, int, bytearray,
 def decode_png_rgba(source: Path | bytes, stride: int = 1, force_stdlib: bool = False) -> tuple[int, int, bytearray, list[str]]:
     """Decode PNG to RGBA bytearray using Pillow fast-path if installed, else pure-stdlib fallback."""
     raw = source if isinstance(source, (bytes, bytearray)) else source.read_bytes()
+    if len(raw) < 24 or raw[:8] != PNG_SIG:
+        raise ValueError("Not a valid PNG signature")
     warns: list[str] = []
-    if len(raw) >= 29 and raw[:8] == PNG_SIG and raw[12:16] == b"IHDR" and raw[28] == 1:
+    if len(raw) >= 29 and raw[12:16] == b"IHDR" and raw[28] == 1:
         warns.append("Adam7 interlaced PNG (prefer non-interlaced for runtime streaming)")
     if not force_stdlib:
         try:
@@ -449,16 +463,20 @@ def extract_gltf_summary(tpath: Path) -> dict[str, Any]:
     wmin, wmax = [float("inf")] * 3, [float("-inf")] * 3
     has_bounds = missing_norm = missing_uv = missing_skin_attrs = False
 
-    def visit(nidx: int, parent_m: list[float]) -> None:
+    def visit(nidx: int, parent_m: list[float], anc_scales: list[str]) -> None:
         nonlocal total_tris, has_bounds, missing_norm, missing_uv, missing_skin_attrs
         if not (0 <= nidx < len(nodes)):
             return
         node = nodes[nidx]
         wm = mat4_mul(parent_m, trs_to_mat4(node))
+        sv = node.get("scale")
+        node_scales = list(anc_scales)
+        if isinstance(sv, list) and len(sv) == 3 and any(abs(float(v) - 1.0) > 0.01 for v in sv):
+            node_scales.append(f"Node {nidx} has unapplied scale {sv}")
         if "mesh" in node and 0 <= int(node["mesh"]) < len(meshes):
-            sv = node.get("scale")
-            if isinstance(sv, list) and len(sv) == 3 and any(abs(float(v) - 1.0) > 0.01 for v in sv):
-                unapplied_scales.append(f"Node {nidx} has unapplied scale {sv}")
+            for s_msg in node_scales:
+                if s_msg not in unapplied_scales:
+                    unapplied_scales.append(s_msg)
             is_skinned = "skin" in node
             for prim in meshes[int(node["mesh"])].get("primitives") or []:
                 attrs = prim.get("attributes") or {}
@@ -466,11 +484,13 @@ def extract_gltf_summary(tpath: Path) -> dict[str, Any]:
                 if "TEXCOORD_0" not in attrs: missing_uv = True
                 if is_skinned and ("JOINTS_0" not in attrs or "WEIGHTS_0" not in attrs): missing_skin_attrs = True
                 if "material" in prim: mat_ids.add(int(prim["material"]))
+                pmode = int(prim.get("mode", 4))
                 if "indices" in prim and 0 <= int(prim["indices"]) < len(accessors):
                     cnt = int(accessors[int(prim["indices"])].get("count") or 0)
-                    total_tris += (cnt // 3) if int(prim.get("mode", 4)) == 4 else max(0, cnt - 2)
+                    total_tris += (cnt // 3) if pmode == 4 else (max(0, cnt - 2) if pmode in (5, 6) else 0)
                 elif "POSITION" in attrs and 0 <= int(attrs["POSITION"]) < len(accessors):
-                    total_tris += int(accessors[int(attrs["POSITION"])].get("count") or 0) // 3
+                    cnt = int(accessors[int(attrs["POSITION"])].get("count") or 0)
+                    total_tris += (cnt // 3) if pmode == 4 else (max(0, cnt - 2) if pmode in (5, 6) else 0)
                 if "POSITION" in attrs and 0 <= int(attrs["POSITION"]) < len(accessors):
                     acc = accessors[int(attrs["POSITION"])]
                     amin, amax = acc.get("min"), acc.get("max")
@@ -483,10 +503,27 @@ def extract_gltf_summary(tpath: Path) -> dict[str, Any]:
                                     wmin[0], wmin[1], wmin[2] = min(wmin[0], wx), min(wmin[1], wy), min(wmin[2], wz)
                                     wmax[0], wmax[1], wmax[2] = max(wmax[0], wx), max(wmax[1], wy), max(wmax[2], wz)
         for ch in node.get("children") or []:
-            visit(int(ch), wm)
+            visit(int(ch), wm, node_scales)
 
     for r_i in roots:
-        visit(r_i, ident)
+        visit(r_i, ident, [])
+
+    buffers = gltf.get("buffers") or []
+    buf_cache: dict[int, bytes] = {}
+
+    def _get_buffer_bytes(bidx: int) -> bytes:
+        if bidx in buf_cache:
+            return buf_cache[bidx]
+        data_b = bin_chunk if (bidx == 0 and bin_chunk) else b""
+        if not data_b and 0 <= bidx < len(buffers):
+            buri = buffers[bidx].get("uri")
+            if isinstance(buri, str):
+                if buri.startswith("data:") and "," in buri:
+                    data_b = base64.b64decode(buri.split(",", 1)[1])
+                elif (tpath.parent / buri).is_file():
+                    data_b = (tpath.parent / buri).read_bytes()
+        buf_cache[bidx] = data_b
+        return data_b
 
     bviews = gltf.get("bufferViews") or []
     tex_dims: list[tuple[int, int, int]] = []
@@ -494,7 +531,9 @@ def extract_gltf_summary(tpath: Path) -> dict[str, Any]:
         idata = b""
         if "bufferView" in img and 0 <= int(img["bufferView"]) < len(bviews):
             bv = bviews[int(img["bufferView"])]
-            idata = bin_chunk[int(bv.get("byteOffset", 0)) : int(bv.get("byteOffset", 0)) + int(bv.get("byteLength", 0))]
+            bblob = _get_buffer_bytes(int(bv.get("buffer", 0)))
+            boff = int(bv.get("byteOffset", 0))
+            idata = bblob[boff : boff + int(bv.get("byteLength", 0))]
         elif isinstance(img.get("uri"), str):
             uri = img["uri"]
             idata = base64.b64decode(uri.split(",", 1)[1]) if (uri.startswith("data:") and "," in uri) else ((tpath.parent / uri).read_bytes()[:65536] if (tpath.parent / uri).is_file() else b"")
@@ -528,7 +567,11 @@ def analyze_wav_metrics(raw: bytes) -> dict[str, Any]:
     thresh = 0.005 / scale
     first_active = next((i for i, v in enumerate(arr) if abs(v + bias) >= thresh), n)
     lead_ms = (first_active / channels) * 1000.0 / sample_rate
-    seam_delta = abs(((arr[0] + bias) - (arr[-1] + bias)) * scale)
+    seam_delta = (
+        max(abs(((arr[c] + bias) - (arr[n - channels + c] + bias)) * scale) for c in range(channels))
+        if n >= channels
+        else 0.0
+    )
     return {
         "format_tag": fmt_tag, "bits": bits, "channels": channels, "sample_rate_hz": sample_rate,
         "duration_ms": round(dur_ms, 2), "peak_dbfs": round(peak_dbfs, 2), "rms_dbfs": round(rms_dbfs, 2),
@@ -540,6 +583,7 @@ def turntable_quadrant_occupancy(fpath: Path) -> list[float]:
     """Compute non-background silhouette occupancy percentage for each of 4 turntable quadrants."""
     w, h, rgba, _ = decode_png_rgba(fpath)
     bg = (rgba[0], rgba[1], rgba[2])
+    bg_transparent = rgba[3] <= 20
     hw, hh = max(1, w // 2), max(1, h // 2)
     occ: list[float] = []
     for qy in (0, 1):
@@ -550,7 +594,9 @@ def turntable_quadrant_occupancy(fpath: Path) -> list[float]:
                 for x in range(qx * hw, min(w, (qx + 1) * hw)):
                     p = ro + x * 4
                     tot += 1
-                    if rgba[p + 3] > 20 and (abs(rgba[p] - bg[0]) + abs(rgba[p + 1] - bg[1]) + abs(rgba[p + 2] - bg[2])) > 18:
+                    if rgba[p + 3] > 20 and (
+                        bg_transparent or (abs(rgba[p] - bg[0]) + abs(rgba[p + 1] - bg[1]) + abs(rgba[p + 2] - bg[2])) > 18
+                    ):
                         non_bg += 1
             occ.append(100.0 * non_bg / max(1, tot))
     return occ
