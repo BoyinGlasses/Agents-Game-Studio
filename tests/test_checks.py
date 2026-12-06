@@ -857,7 +857,15 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
                 encoding="utf-8",
             )
             (root / "src" / "safe_comment.gd").write_text(
-                "extends Node\nfunc ok():\n\t# Avoid Engine.time_scale = 0.0 here\n\tawait get_tree().create_timer(0.1).timeout\n",
+                "extends Node\nfunc ok():\n\t# Avoid Engine.time_scale = 0.0 here\n\t# Never use SystemFont Arial or LegacyRuntime.ttf\n\tawait get_tree().create_timer(0.1).timeout\n",
+                encoding="utf-8",
+            )
+            (root / "src" / "safe_hitstop_restore.gd").write_text(
+                "extends Node\nfunc parry():\n\tEngine.time_scale = 0.0\n\tawait get_tree().create_timer(0.05, true, false, true).timeout\n\tEngine.time_scale = 1.0\n\tawait get_tree().create_timer(0.2).timeout\n",
+                encoding="utf-8",
+            )
+            (root / "src" / "SafeHitstopRestore.cs").write_text(
+                "class C { IEnumerator Parry() { Time.timeScale = 0f; yield return new WaitForSecondsRealtime(0.05f); Time.timeScale = 1f; yield return new WaitForSeconds(0.2f); } }\n",
                 encoding="utf-8",
             )
             rc_ok, out_ok = run_check_creativity(root=root)
@@ -877,6 +885,10 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
                 "extends Node\nfunc freeze(): Engine.time_scale = 0.0; await get_tree().create_timer(0.05).timeout\n",
                 encoding="utf-8",
             )
+            (root / "src" / "deadlock_before_restore.gd").write_text(
+                "extends Node\nfunc freeze():\n\tEngine.time_scale = 0.0\n\tawait get_tree().create_timer(0.05).timeout; Engine.time_scale = 1.0\n",
+                encoding="utf-8",
+            )
             (root / "src" / "main_menu.gd").write_text("extends Control\nfunc _ready():\n\tpass\n", encoding="utf-8")
             (root / "src" / "unity_hud.cs").write_text(
                 'var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");\n', encoding="utf-8"
@@ -887,6 +899,7 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertIn("BodyRect", out_fail)
             self.assertIn("hitstop deadlock", out_fail)
             self.assertIn("sameline_hitstop.gd", out_fail)
+            self.assertIn("deadlock_before_restore.gd", out_fail)
             self.assertIn("gamepad focus", out_fail)
             self.assertIn("LegacyRuntime.ttf", out_fail)
             self.assertIn("Comic Sans", out_fail)
