@@ -1,6 +1,6 @@
 ---
 name: ags-audio
-description: "Use when authoring or auditing the sound bible, FMOD/Wwise/MetaSounds middleware schemas, adaptive music stems, DSP rhythm clocks, LUFS loudness targets, or voice-pool budgets. Do NOT use when brainstorming initial game pillars -> ags-ideate or orchestrating multi-discipline feature sprints -> ags-team."
+description: "Use when authoring or auditing the sound bible, synthesizing or mastering studio SFX, designing FMOD/Wwise/MetaSounds middleware schemas, adaptive music stems, DSP rhythm clocks, LUFS loudness targets, or voice-pool budgets. Do NOT use when brainstorming initial game pillars -> ags-ideate, authoring look-dev shaders or juice -> ags-vfx, or orchestrating multi-discipline feature sprints -> ags-team."
 ---
 
 # Interactive Audio, Middleware & DSP Architecture
@@ -8,11 +8,11 @@ description: "Use when authoring or auditing the sound bible, FMOD/Wwise/MetaSou
 Authors and audits `design/audio/sound-bible.md`, middleware event/bus topologies (`FMOD`, `Wwise`, `MetaSounds`, native engine buses), adaptive music state machines, sample-accurate DSP rhythm clocks, and loudness/polyphony budgets.
 
 ## Contract
-- **Inputs**: `project.yaml` (`engine`, `genres`, `modes.workflow`, `modes.automation`), `design/gdd/game-concept.md`, `design/gdd/systems-index.md`, `.ags/templates/sound-bible.md`, `.ags/rules/audio-code.md`, `docs/engine-reference/<engine>/modules/audio.md`
+- **Inputs**: `project.yaml` (`engine`, `genres`, `modes.workflow`, `modes.automation`), `design/art/style-bible.yaml` (`audio.*`), `design/gdd/game-concept.md`, `design/gdd/systems-index.md`, `.ags/templates/sound-bible.md`, `.ags/rules/audio-code.md`, `docs/engine-reference/<engine>/modules/audio.md`
 - **Roles**: `tech-artist` (with `audio-director`, `sound-designer`, `audio-tech-designer` lenses), `creative-director` (review)
-- **Outputs**: `design/audio/sound-bible.md`, optional `design/audio/audio-event-sheet-[system].md` or `production/qa/audio-audit-[date].md`
-- **Verification**: `python .ags/cli.py check assets`, `.ags/gates/au-sound-bible.md` (`AU-SOUND-BIBLE`), `python .ags/cli.py verify`
-- **Next Skill**: `ags-architect` (audio middleware ADR), `ags-plan` (audio implementation stories), `ags-gate`
+- **Outputs**: `design/audio/sound-bible.md`, studio-named procedural/mastered SFX (`assets/audio/sfx_<context>_<name>_<variant>.wav|.ogg`), optional `design/audio/audio-event-sheet-[system].md` or `production/qa/audio-audit-[date].md`
+- **Verification**: `python .ags/cli.py check assets`, `python .ags/cli.py media check audio`, `python .ags/cli.py media check all`, `.ags/gates/au-sound-bible.md` (`AU-SOUND-BIBLE`), `python .ags/cli.py verify`
+- **Next Skill**: `ags-architect` (audio middleware ADR), `ags-plan` (`Audio` implementation stories), `ags-verify` (`media-receipt.json` + `AU-SOUND-BIBLE`), `ags-gate`
 
 ## Preflight
 
@@ -24,9 +24,10 @@ python .ags/cli.py preflight ags-audio [sub-mode]
 
 - **Sub-modes**:
   - `sound-bible` *(default)* — author or update `design/audio/sound-bible.md` from `.ags/templates/sound-bible.md`.
+  - `produce-sfx` — synthesize zero-dep studio-named SFX (`ags media synth-sfx`), split-master short SFX vs long streams (`ags media process master-audio`), and enforce polyphony/voice-stealing priority ([references/sfx-synthesis-and-mastering.md](references/sfx-synthesis-and-mastering.md)).
   - `middleware` — specify FMOD, Wwise, Unreal MetaSounds, or native bus/bank/RTPC schemas ([references/sound-bible-and-middleware.md](references/sound-bible-and-middleware.md)).
   - `adaptive-dsp` — design horizontal/vertical adaptive music transitions and hardware DSP clock sync for `rhythm` or beat-synced combat ([references/adaptive-music-and-dsp.md](references/adaptive-music-and-dsp.md)).
-  - `audit` — audit LUFS loudness, true-peak ceiling, voice stealing, `[category]_[context]_[name]_[variant].[ext]` naming, Streamer/DMCA mode, and closed captions.
+  - `audit` — run `ags media check audio` / `all`, silent-action audit across all player/UI verbs, LUFS/peak ceilings, polyphony/voice stealing, naming, Streamer/DMCA mode, and closed captions.
 
 ## Phases
 
@@ -39,7 +40,8 @@ python .ags/cli.py preflight ags-audio [sub-mode]
   - Define sonic pillars, `Master <- Music | SFX_Gameplay | SFX_UI | VO | Ambience` sidechain ducking, `-14` to `-16 LUFS` integrated loudness (`-1.0 dBTP` ceiling), streaming vs in-memory rules, max voice polyphony, and `[category]_[context]_[name]_[variant].[ext]` naming.
   - When `rhythm` is active in `genres`, enforce hardware **DSP clock** authority and the two-pass audio/visual latency calibration flow.
   - Present the proposed document structure and confirm per `modes.automation` (`collaborative` asks before writing; `guided`/`autonomous` writes in-scope design artifacts and summarizes).
-- **If `audit`**: Run `python .ags/cli.py check assets`, inspect audio buses/scripts against `.ags/rules/audio-code.md`, and flag missing closed-caption hooks, unstreamed large music files, or raw clip paths in gameplay code.
+- **If `produce-sfx`**: Follow [references/sfx-synthesis-and-mastering.md](references/sfx-synthesis-and-mastering.md). Emit 4-segment studio-named variations via `python .ags/cli.py media synth-sfx`, apply duration-aware mastering via `python .ags/cli.py media process master-audio` (`<1.5s` Peak `-3/-6 dBFS` + `60 Hz` HPF vs `>=1.5s` EBU R128 `-16/-22 LUFS`), enforce `max_event_polyphony <= 4` + `>= 40ms` cooldown + Voice-Stealing Priority (`Critical > High > Normal > Low`), and run `python .ags/cli.py media check audio`.
+- **If `audit`**: Run `python .ags/cli.py check assets`, `python .ags/cli.py media check all`, and the Silent-Action Audit across all gameplay/UI verbs; inspect audio buses/scripts against `.ags/rules/audio-code.md`, flagging missing closed-caption hooks, unstreamed large music files, polyphony clipping risks, or raw clip paths in gameplay code.
 
 ### Phase 3: Director Gate & Handoff
 1. Apply `review_mode` (`solo`/`lean` skips; `full` dispatches `tech-artist` with `.ags/roles/audio-director.md` in a read-only check against `.ags/gates/au-sound-bible.md` without pre-reading the gate in parent context).

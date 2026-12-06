@@ -90,8 +90,10 @@ production/qa/
 |---|---|---|
 | Logic | Automated unit test — must pass | `tests/unit/[system]/` |
 | Integration | Integration test OR playtest doc | `tests/integration/[system]/` |
-| Visual/Feel | Screenshot + lead sign-off | `production/qa/evidence/` |
-| UI | Manual walkthrough OR interaction test | `production/qa/evidence/` |
+| Visual/Feel | `ags media check all` + viewport PNG + `visual-critic` sign-off | `production/qa/evidence/` |
+| UI | `ags media check font/value/all` + viewport PNG + `visual-critic` sign-off | `production/qa/evidence/` |
+| Asset | `ags media check sprite/gltf/all` + `_contact`/`_turntable` PNG + `visual-critic` | `production/qa/evidence/` |
+| Audio | `ags media check audio/all` + `AU-SOUND-BIBLE` + `media_hash[:8]` | `.ags/state/media-receipt.json` |
 | Config/Data | Smoke check pass | `production/qa/smoke-*.md` |
 
 ## CI

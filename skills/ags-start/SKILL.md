@@ -10,10 +10,10 @@ Entry point for project onboarding (`start`), quick next-step orientation (`help
 ## Contract
 
 - **Inputs**: `project.yaml`, `project.local.yaml`, `.ags/workflow-catalog.yaml`, `.ags/templates/project-stage-report.md`, `production/session-state/active.md`, `production/sprint-status.yaml`, role definitions under `.ags/roles/`, and project trees (`design/`, `docs/`, resolved code root, `prototypes/`, `tests/`).
-- **Roles**: Direct orchestrator execution; reads `scout`, `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`, `producer`, `game-designer`, `art-ux-director`, `prototyper`, `gameplay-coder`, `tech-artist`, or `test-engineer` role files during contributor onboarding.
-- **Outputs**: `project.yaml` (`project.stage`, `modes.rigor`, `modes.automation`; never writes `modes.review_mode`, `production/review-mode.txt`, or new `production/stage.txt` files — updates `production/stage.txt` only if that legacy mirror already exists); read-only status (`help`); `production/project-stage-report.md` (`stage`); `production/onboarding/onboard-[role]-[date].md` (`contributor`).
+- **Roles**: Direct orchestrator execution; reads `scout`, `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`, `visual-critic`, `producer`, `game-designer`, `art-ux-director`, `prototyper`, `gameplay-coder`, `tech-artist`, or `test-engineer` role files during contributor onboarding.
+- **Outputs**: `project.yaml` (`schema_version: 3`, `project.stage`, `modes.rigor`, `modes.automation`, optional `creative.dimension`; never writes `modes.review_mode`, `production/review-mode.txt`, or new `production/stage.txt` files — updates `production/stage.txt` only if that legacy mirror already exists); read-only status (`help`); `production/project-stage-report.md` (`stage`); `production/onboarding/onboard-[role]-[date].md` (`contributor`).
 - **Verification**: Run `python .ags/cli.py preflight ags-start` and `python .ags/cli.py check artifacts` (`--phase <phase>` for `help`, full catalog for `stage`); resolve code root (`src/`, `Assets/`, `Source/`) before claiming source counts.
-- **Next Skill**: `ags-settings`, `ags-ideate`, `ags-adopt`, `ags-audio`, `ags-simulate`, `ags-gtm`, `ags-plan`, or `ags-gate`
+- **Next Skill**: `ags-settings`, `ags-ideate`, `ags-adopt`, `ags-art-ux`, `ags-audio`, `ags-vfx`, `ags-world`, `ags-simulate`, `ags-gtm`, `ags-plan`, or `ags-gate`
 
 ## Preflight
 

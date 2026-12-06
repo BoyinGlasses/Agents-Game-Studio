@@ -42,7 +42,7 @@ Never refuse a write to a reserved key — store it normally, and mark `, reserv
 - Append `, locked` when a key is not locally overridable (locked to `project.yaml`).
 - Append `, reserved` when the key is in the reserved set.
 
-6. Print grouped by top-level section (`framework`, `project`, `modes`, `docs`, `qa`, `engine`, `specialists`, `naming`, `platform`, `performance`, `testing`, `commands`).
+6. Print grouped by top-level section (`framework`, `project`, `modes`, `creative`, `docs`, `qa`, `engine`, `specialists`, `naming`, `platform`, `performance`, `testing`, `commands`). Note `creative.strict_visual_gate`, `testing.strict.asset`, and `testing.strict.audio` are locally overridable in `project.local.yaml`.
 7. Print legends whenever applicable:
    - If any key carries `, locked`: explain that `locked` means non-overridable in `project.local.yaml` (project-wide), NOT immutable — explicit `ags-settings <key>=<value>` overrides rigor-derived values.
    - If any key carries `, reserved`: explain that `reserved` means stored and validated, with no runtime consumer active yet.

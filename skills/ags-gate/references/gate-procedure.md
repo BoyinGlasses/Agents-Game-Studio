@@ -29,7 +29,7 @@
 ## 3. Director Panel Width & `NOT ASSESSED`
 
 - `review_mode: solo` -> skip panel (`Director Panel skipped — Solo mode`).
-- `review_mode: lean | full` -> run parallel directors for resolved `workflow` width (`minimal`: `producer`; `standard`: `technical-director`, `producer`; `full`: `creative-director`, `technical-director`, `producer`, `art-ux-director`).
+- `review_mode: lean | full` -> run parallel directors for resolved `workflow` width (`minimal`: `producer`; `standard`: `technical-director`, `producer`; `full`: `creative-director`, `technical-director`, `producer`, `visual-critic`).
 - **Pre-read rule**: Parent session must NOT read `.ags/gates/*.md`; pass the gate path to each spawned director (`cd-phase-gate.md`, `td-phase-gate.md`, `pr-phase-gate.md`, `ad-phase-gate.md`).
 - Announce panel omissions explicitly (`Panel: N of 4 (<tier>). <Omitted> not consulted. Run ags-gate --review full or set modes.workflow: full for complete panel.`).
 - Strictest verdict from running directors wins (`NOT READY` -> min `FAIL`, `CONCERNS` -> min `CONCERNS`). A director expected by the tier that fails to return yields `NOT ASSESSED` (never fire this on intentional tier narrowing!).
@@ -47,7 +47,7 @@ Revise upward if gaps appear (`PASS -> CONCERNS`, `CONCERNS -> FAIL`, or inferre
 
 1. Ask confirmation before writing `production/gate-checks/gate-[phase]-[date].md`.
 2. **Only on `PASS` + explicit user confirmation**:
-   - Update `project.stage: <new-stage>` in `project.yaml` (if no `project:` block, insert before `modes:`; if no `project.yaml`, initialize minimal AGS v3 `project.yaml` without seeding `modes.review_mode` so `modes.rigor` still expands).
+   - Update `project.stage: <new-stage>` in `project.yaml` (if no `project:` block, insert before `modes:`; if no `project.yaml`, initialize minimal AGS v4 `schema_version: 3` `project.yaml` without seeding `modes.review_mode` so `modes.rigor` still expands).
    - If `production/stage.txt` already exists (unfinalized v1 project), update it to `<new-stage>` (no trailing newline) and recommend `python .ags/cli.py check migrate-v1 --finalize`; never create `production/stage.txt` in v2/v3 projects.
    - Re-read `project.yaml` (and `production/stage.txt` if present) to verify consistency.
 3. **Rigor-fit check (advisory)**: When advancing into `Production` or later while resolved `workflow` is `minimal`, emit once: `"Entering [stage] on rigor: minimal — most projects this size run standard. Revisit with ags-settings modes.rigor=standard?"`

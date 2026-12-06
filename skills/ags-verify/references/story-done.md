@@ -17,10 +17,12 @@ Completes an approved `In Progress` story, verifies receipts and criteria, enfor
    - Performance criteria: require actual measured timing + retained command/report (`NOT VERIFIED — no timing measurement` if absent).
    - Manual/feel criteria: fold into the single Checkpoint #2 report (`awaiting game-maker play`, `OBSERVED + path`, or `NOT VERIFIED — reason`); never ask separate per-criterion prompts beforehand.
    - **Traceability table**: Map each `AC-N` to unit test, integration test, retained screenshot (`production/qa/evidence/[story-slug]/`), or game-maker play confirmation (`PENDING` until confirmed). Unless `qa.level: minimal`, **`>50% UNTESTED` escalates to BLOCKING**; `<=50% UNTESTED` is ADVISORY.
-3. **Handoff & `testing.strict` evidence rules**:
-   - Resolve `testing.strict.<key>` (`logic`, `integration`, `visual`, `ui`, `config`) from `preflight` output (`true` -> BLOCKING, `false` -> ADVISORY; fallback plain boolean; defaults: `Logic`/`Integration`/`Visual/Feel`/`UI` BLOCKING, `Config/Data` ADVISORY in `story-done`). At `qa.level: minimal`, waive type-specific automated test files (still require executed technical evidence for `Technical`/`Mixed` technical criteria, and NEVER waive `Run result:` observation or game-maker play!).
-   - Visual/Feel & UI require evidence doc (`.ags/templates/test-evidence.md` schema) + retained image file + checked sign-off rows (`[x] Approved`).
-   - Other story types require a valid `Run result:` (`OBSERVED` with path, valid `N/A — <reason>`, or flagged `NOT VERIFIED`).
+3. **4-Branch Story-Type & `testing.strict` evidence rules**:
+   - Resolve `testing.strict.<key>` (`logic`, `integration`, `visual`, `ui`, `asset`, `audio`, `config`) and `creative.strict_visual_gate` from `preflight` output (`true` -> BLOCKING, `false` -> ADVISORY; defaults: `Logic`/`Integration`/`Visual/Feel`/`UI`/`Asset`/`Audio` BLOCKING, `Config/Data` ADVISORY in `story-done`). At `qa.level: minimal`, waive type-specific automated test files (still require executed technical evidence for `Technical`/`Mixed` technical criteria, and NEVER waive `Run result:` observation or game-maker play!).
+   - **Branch 1 (`Visual/Feel | UI` under any Handoff Class, OR `Handoff Class: Player-facing` under any Type)**: Require fresh `receipt.json` + fresh `.ags/state/media-receipt.json` (`scope: project`, `verdict in ("PASS", "WARN")`, matching `media_hash`) + `>= 1` `>= 320x180` viewport PNG on disk in `viewport_pngs` (not only `_contact`/`_turntable`) + evidence doc (`.ags/templates/test-evidence.md`) + independent read-only `visual-critic` (`VC-VISUAL-QA` or `LF-LOOKDEV-JUICE`, plus `AU-SOUND-BIBLE` if `Type: Audio`) citing `media_hash[:8]`.
+   - **Branch 2 (`Type: Asset` with `Handoff Class: Technical | Mixed`)**: Require fresh `receipt.json` + fresh `media-receipt.json` + `>= 1` `_contact.png` or `_turntable.png` (or `>= 128x128` asset sheet PNG) in `evidence_pngs` + `visual-critic` (`VC-VISUAL-QA`) citing `media_hash[:8]`.
+   - **Branch 3 (`Type: Audio` with `Handoff Class: Technical | Mixed`)**: Require fresh `receipt.json` + fresh `media-receipt.json` + `AU-SOUND-BIBLE` citing `media_hash[:8]` (no PNG screenshot required).
+   - **Branch 4 (`Logic | Integration | Config/Data` with `Technical | Mixed`)**: Require `receipt.json` + valid `Run result:` (`OBSERVED` with path, valid `N/A — <reason>`, or flagged `NOT VERIFIED`). `media-receipt.json` `verdict == "FAIL"` is ALWAYS non-waivable; `WAIVED_VISUAL: <reason>` applies ONLY after `receipt.json` passes.
 
 ## 3. Deviation Checks & Optional Tier Gates
 
@@ -31,9 +33,10 @@ Resolve per-story `workflow` tier (`full` = GDD + ADR checks; `standard` = 5 GDD
 4. Hardcoded gameplay tuning values in logic code
 5. Scope check (extra files outside stated scope)
 
-**Director gates** (per resolved `review_mode`):
-- **`QL-TEST-COVERAGE`** (`.ags/gates/ql-test-coverage.md` via `qa-lead`): skipped if `qa.level: minimal`, `Config/Data`, `solo`, or `lean`. In `full`, `ADEQUATE` passes, `GAPS` = ADVISORY, `INADEQUATE` = BLOCKING.
-- **`LP-CODE-REVIEW`** (`.ags/gates/lp-code-review.md` via `code-reviewer` with `lead-programmer` lens): skipped in `solo`; in `lean`, report `LP-CODE-REVIEW skipped — Lean mode` and fold the Phase 2 `code-review` verdict into Checkpoint #2 (`CHANGES REQUIRED`/`REJECT` -> `BLOCKED`).
+- **Director gates** (per resolved `review_mode` & `creative.strict_visual_gate`):
+  - **`VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`** (`.ags/gates/vc-visual-qa.md` / `.ags/gates/lf-lookdev-juice.md` via strictly read-only `visual-critic`): mandatory for `Visual/Feel`, `UI`, `Asset`, and `Player-facing` stories when `creative.strict_visual_gate` is active (never self-graded by `art-ux-director` or `tech-artist`; must cite `media_hash[:8]`).
+  - **`QL-TEST-COVERAGE`** (`.ags/gates/ql-test-coverage.md` via `qa-lead`): skipped if `qa.level: minimal`, `Config/Data`, `solo`, or `lean`. In `full`, `ADEQUATE` passes, `GAPS` = ADVISORY, `INADEQUATE` = BLOCKING.
+  - **`LP-CODE-REVIEW`** (`.ags/gates/lp-code-review.md` via `code-reviewer` with `lead-programmer` lens): skipped in `solo`; in `lean`, report `LP-CODE-REVIEW skipped — Lean mode` and fold the Phase 2 `code-review` verdict into Checkpoint #2 (`CHANGES REQUIRED`/`REJECT` -> `BLOCKED`).
 
 ## 4. Verdict Precedence & Checkpoint #2 Report
 

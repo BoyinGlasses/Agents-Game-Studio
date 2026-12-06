@@ -25,7 +25,7 @@ Announce the active roster and unspawned roles before Phase 1.
 ### Phase 2: QA Strategy (`qa-lead`)
 
 Delegate to `qa-lead` to review all in-scope stories:
-- Classify each story: `Logic` | `Integration` | `Visual/Feel` | `UI` | `Config/Data`.
+- Classify each story: `Logic` | `Integration` | `Visual/Feel` | `UI` | `Asset` | `Audio` | `Config/Data`.
 - Determine which stories require automated test evidence vs manual QA walkthroughs.
 - Flag missing acceptance criteria or missing test evidence that block QA.
 - Estimate manual QA session effort.
@@ -46,7 +46,7 @@ Compile the test plan using `.ags/templates/test-plan.md`:
 
 ### Phase 4: Test Case Writing (`test-engineer`)
 
-Runs only if Phase 2 smoke status was `PASS`, `PASS WITH WARNINGS`, or `UNKNOWN`. For each manual-QA story (`Visual/Feel`, `UI`, `Integration` without automated tests), spawn `test-engineer` in parallel batches writing directly to concrete paths:
+Runs only if Phase 2 smoke status was `PASS`, `PASS WITH WARNINGS`, or `UNKNOWN`. For each manual/creative-QA story (`Visual/Feel`, `UI`, `Asset`, `Audio`, `Integration` without automated tests), spawn `test-engineer` in parallel batches writing directly to concrete paths:
 - **Explicit return path**: `production/qa/test-cases/[story-slug]-cases.md` (one file per story; never leave destination unspecified across parallel spawns).
 - Each test case includes: **Preconditions**, numbered **Steps**, **Expected Result**, blank **Actual Result**, blank **Pass/Fail**.
 - Present grouped test cases (batches of 3-4 stories) for user review before execution (`Approved` / `Revise` / `Skip manual QA`).
@@ -59,8 +59,8 @@ Walk through approved manual stories in batches of 3-4, recording per-story outc
 - `FAIL` — acceptance criteria unmet; collect failure details and delegate to `test-engineer` to write `production/qa/bugs/BUG-[NNN]-[short-slug].md` (increment `NNN` sequentially).
 - `BLOCKED` — cannot test yet (record reason).
 
-**Visual/Feel & UI Evidence Requirement**:
-- After any `PASS` or `PASS WITH NOTES` on a `Visual/Feel` or `UI` story, write the evidence record to `production/qa/evidence/[story-slug]-evidence.md` using `.ags/templates/test-evidence.md` with the sign-off table intact and the captured screenshot saved in `production/qa/evidence/` and linked from the doc.
+**Visual/Feel, UI, Asset & Audio Evidence Requirement**:
+- After any `PASS` or `PASS WITH NOTES` on a `Visual/Feel`, `UI`, `Asset`, or `Audio` story, run `python .ags/cli.py media check all`, write the evidence record to `production/qa/evidence/[story-slug]-evidence.md` using `.ags/templates/test-evidence.md` with the sign-off table (`visual-critic` for `Visual/Feel`/`UI`/`Asset`, `AU-SOUND-BIBLE` for `Audio`, citing `media_hash[:8]`), and save captured viewport or `_contact`/`_turntable` PNGs in `production/qa/evidence/[story-slug]/`.
 - Leave sign-off rows **unchecked** unless sign-off genuinely occurred during this session. (`ags-verify` and `ags-gate` gate on `production/qa/evidence/`.)
 
 Summarize counts: `PASS`, `PASS WITH NOTES`, `FAIL` (with `BUG-NNN` IDs), `BLOCKED`.

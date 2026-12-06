@@ -1,6 +1,6 @@
 # UX, HUD & Pattern Library Review (`ags-art-ux`) — Read-Only
 
-Validates UX design artifacts before implementation (`ags-team ui`) or `ags-gate pre-production`. Strictly read-only — reports findings without modifying files.
+Validates UX design artifacts before implementation (`ags-team ui`) or `ags-gate pre-production`. Strictly read-only — reports findings without modifying files. Gate sign-off (`UX-FLOW` / `VC-VISUAL-QA`) is hosted by strictly read-only `visual-critic` (never self-graded by `art-ux-director`).
 
 ## Verdict Hierarchy & Arguments
 
@@ -25,7 +25,8 @@ Validates UX design artifacts before implementation (`ags-team ui`) or `ags-gate
 - **Quality Checks (9 categories)**:
   - *Player Need Clarity*: player perspective, `"The player arrives wanting to ___"`, specific prior activity.
   - *Completeness of States*: error, empty, async loading, timer/auto-dismiss durations.
-  - *Input Method Coverage*: keyboard-only on PC, D-pad/face buttons on console/gamepad, no mouse-precision traps on gamepad, Tab/D-pad focus order.
+  - *Input Method Coverage*: keyboard-only on PC, D-pad/face buttons on console/gamepad, explicit initial focus grab (`grab_focus` / `firstSelectedGameObject` / `GetDesiredFocusTarget`), opener focus restore on modal close, no mouse-precision traps on gamepad, Tab/D-pad focus order.
+  - *Anti-Slop Craft & Typography* ([references/ui-craft-and-typography.md](ui-craft-and-typography.md)): reject SaaS `12px` slate glass cards, purple-cyan gradients, bare white HUD text without `>= 4.5:1` contrast backplates, and banned OS/default fonts (`Arial`/`Roboto`/`Inter`/`Space Grotesk`); verify `fallback_fonts` CJK/VN coverage, `3.5%-5%` safe areas, and `ags media check font`.
   - *Data Architecture*: no data owned by `"UI"`, real-time update triggers defined, null handling defined.
   - *Accessibility*: matches/exceeds committed tier (`Basic`: no color-only cues; `Standard+`: focus order + contrast ratios; `Comprehensive+`: screen-reader announcements), colorblind alternatives.
   - *GDD Alignment*: every header-referenced GDD UI Requirement covered, no unsourced UI state modification.

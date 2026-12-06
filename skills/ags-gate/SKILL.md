@@ -9,7 +9,7 @@ Validates whether the project is ready to advance to the next development stage 
 
 ## Contract
 - **Inputs**: `project.yaml` (`project.stage`, `modes.workflow`, `modes.qa.level`, `modes.review_mode`, `modes.team.size`, `workflow_overrides.*`, `performance.*`, `testing.strict.*`), `project.local.yaml`, `production/stage.txt` (legacy fallback), `docs/consistency-failures.md`, `docs/engine-reference/<engine>/VERSION.md`, `docs/engine-reference/<engine>/deprecated-apis.md`, stage-specific artifacts in `design/`, `docs/architecture/`, `prototypes/`, `production/`, `tests/`, and code root
-- **Roles**: `producer`, `technical-director`, `creative-director`, `art-ux-director` (with `art-director` lens), `qa-lead`
+- **Roles**: `producer`, `technical-director`, `creative-director`, `visual-critic` (with `art-director` lens), `qa-lead`
 - **Outputs**: Gate report (optional `production/gate-checks/gate-[phase]-[date].md` with user approval), updated `project.stage` in `project.yaml` (ONLY on confirmed `PASS` + explicit user confirmation; sync `production/stage.txt` only if that legacy mirror already exists)
 - **Verification**: `python .ags/cli.py check artifacts --phase <source-phase>`, `python .ags/cli.py check gdd`, `python .ags/cli.py check adr-graph`, test runner execution, smoke-report repo cross-check, 5-question Chain-of-Verification (`>=2` tool actions)
 - **Next Skill**: `ags-gdd` (after Concept), `ags-architect` / `ags-settings` (after Systems Design), `ags-ideate` / `ags-plan` (after Technical Setup), `ags-dev` / `ags-plan` (after Pre-Production), `ags-diagnose` / `ags-qa` (after Production), `ags-release` (after Polish)
@@ -55,7 +55,7 @@ python .ags/cli.py preflight ags-gate [target-phase]
 1. Apply `review_mode`: `solo` skips panel; `lean` and `full` run the panel scaled by `workflow`:
    - `minimal` (1): `producer` (`.ags/gates/pr-phase-gate.md`)
    - `standard` (2): `technical-director` (`.ags/gates/td-phase-gate.md`), `producer`
-   - `full` (4): `creative-director` (`.ags/gates/cd-phase-gate.md`), `technical-director`, `producer`, `art-ux-director` (`.ags/gates/ad-phase-gate.md`, `art-director` lens)
+   - `full` (4): `creative-director` (`.ags/gates/cd-phase-gate.md`), `technical-director`, `producer`, `visual-critic` (`.ags/gates/ad-phase-gate.md`, `art-director` lens)
    Run spawned directors in parallel without pre-reading gate files in parent session. `team.size` scales depth inside each review, not director count. Explicitly state omitted panel perspectives when width < 4 (`Panel: N of 4`). If an expected director errors or fails to return, record `NOT ASSESSED`.
 2. Run the 5-question **Chain-of-Verification** (`>=2` `[TOOL ACTION]` file/command re-checks) in [references/gate-procedure.md](references/gate-procedure.md). Never downgrade `NOT ASSESSED` to `PASS` without obtaining the missing input.
 

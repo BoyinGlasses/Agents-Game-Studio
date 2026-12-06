@@ -65,7 +65,7 @@ Match Phase 2 requirements against loaded ADR `## GDD Requirements Addressed` an
 ### 3b. Story & Test Linkage (`rtm` or `full` with stories)
 1. Count story files under `production/epics/**/*.md` (excluding `EPIC.md`). Collect fields via targeted pattern search on `production/epics/**/story-*.md`: `## Test Evidence` (+8 lines), `TR-`, and `^> \*\*Status\*\*`. Full-read a story only if `## Test Evidence` is missing or ambiguous.
 2. Search `tests/unit/**/*_test.*` and `tests/integration/**/*_test.*` and verify existence of every stated test path.
-3. Classify each `TR-ID`: `COVERED` (test exists), `MISSING` (path stated, missing on disk), `NONE` (Visual/Feel/UI without automated test), or `NO STORY`.
+3. Classify each `TR-ID`: `COVERED` (test exists), `MISSING` (path stated, missing on disk), `NONE` (Visual/Feel/UI/Asset/Audio without automated unit test), or `NO STORY`.
 
 ---
 

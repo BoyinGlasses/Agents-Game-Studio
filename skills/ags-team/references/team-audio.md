@@ -42,8 +42,8 @@ Delegate to `audio-director` (or `tech-artist` at `individual`) to:
 Issue both delegations simultaneously when active:
 
 1. **`sound-designer`**:
-   - Create detailed SFX specifications for every audio event.
-   - Define sound categories (`ambient`, `UI`, `gameplay`, `music`, `dialogue`).
+   - Create detailed SFX specifications for every audio event (`ags-audio produce-sfx` for `ags media synth-sfx` / `master-audio` and `Type: Audio` stories).
+   - Define sound categories (`ambient`, `UI`, `gameplay`, `music`, `dialogue`), `max_event_polyphony <= 4`, `min_retrigger_ms >= 40ms`, Voice-Stealing Priority (`Critical > High > Normal > Low`), and `[category]_[context]_[name]_[variant].[ext]` naming.
    - Specify per-sound parameters (volume range, pitch variation, attenuation).
    - Plan the audio event list with trigger conditions.
    - Define mixing groups and ducking rules.
@@ -80,7 +80,7 @@ Check `production/` for an approved `Status: In Progress` audio story (`**Story 
 - **Execution Mode (approved `In Progress` story present)**: Delegate to `gameplay-coder` within story scope to:
   - Implement or review the audio manager system and middleware bus routing.
   - Wire audio events to gameplay triggers and adaptive music transitions.
-  - Set up audio occlusion and reverb zones, write unit/integration tests in `tests/`, run `python .ags/cli.py verify`, and hand off story closure to `ags-verify` Checkpoint #2 (never mark `Status: Complete` directly in `ags-team`).
+  - Set up audio occlusion and reverb zones, verify waveforms with `python .ags/cli.py media check all`, write unit/integration tests in `tests/`, run `python .ags/cli.py verify`, and hand off `Type: Audio` story closure (`AU-SOUND-BIBLE` + `media_hash[:8]`) to `ags-verify` Checkpoint #2 (never mark `Status: Complete` directly in `ags-team`).
 
 ### Step 5: Compile, Confirm, and Summarize
 

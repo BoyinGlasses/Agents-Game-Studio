@@ -15,8 +15,8 @@ Audits `assets/` against art bible / `project.yaml` naming conventions, file siz
 1. **Read Standards**: Load `design/art/art-bible.md` (§8 Asset Standards) and `naming.*` / `performance.*` from `project.yaml` (else legacy `technical-preferences.md`).
 2. **Scan Asset Directories**: List files under `assets/art/**/*`, `assets/audio/**/*`, `assets/vfx/**/*`, `assets/shaders/**/*`, `assets/data/**/*`.
 3. **Run Compliance Checks**:
-   - **Naming**: Art `[category]_[name]_[variant]_[size].[ext]`, Audio `[category]_[context]_[name]_[variant].[ext]`, strictly lowercase with underscores.
-   - **File standards**: Textures power-of-two + expected format (PNG for UI, compressed for 3D) + within size budget; Audio sample rate + OGG (SFX) / OGG or MP3 (music) + duration limits; Data valid JSON/YAML matching schema.
+   - **Naming**: Enforce studio lowercase 4-segment `[category]_[context]_[name]_[variant].[ext]` across Art, Audio, VFX, and UI assets (or official Unreal PascalCase prefixes `SM_`/`SK_`/`M_`/`MI_`/`T_`/`S_`/`NS_`/`BP_`/`WBP_` under `Content/`). Run `python .ags/cli.py check assets` and `python .ags/cli.py media check all`.
+   - **File standards & Media QA**: Run `python .ags/cli.py media check all` to inspect sprite drift/scale/mixels/halos, viewport grayscale squint & clear-color voids, 3D glTF world-AABB/tris/UVs/embedded texture caps, Linear PBR data maps (`*_normal`/`*_orm`), WAV/OGG waveforms, curated fonts, and `NaN`-safe shaders. Verify raw backups live in `design/assets/raw/` (never runtime `assets/`).
    - **Orphaned assets**: Search resolved code root for references to each asset file; flag unreferenced assets with last-modified date and size. (If code root unresolved -> mark Orphaned/Missing sections `NOT ASSESSED — code root unresolved`.)
    - **Missing assets**: Search code root for asset references and verify files exist on disk.
 4. **Output Read-Only Report**:

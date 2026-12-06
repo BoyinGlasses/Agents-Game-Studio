@@ -5,12 +5,14 @@ Orchestrates context gathering, UX spec authoring (`ags-art-ux`), UX review, vis
 ## Active-Set & Role Mapping (`team.size`)
 
 - **`individual`** (default): `ui-programmer` (via `gameplay-coder`) + `ux-designer` (via `art-ux-director`). Other roles consulted through these two.
-- **`small`**: + `accessibility-specialist` + `art-director`.
-- **`studio`**: + engine UI specialist + adversarial review (`code-reviewer`).
+- **`small`**: + `accessibility-specialist` + `art-director` + `visual-critic`.
+- **`studio`**: + `asset-pipeline-artist` + engine UI specialist + adversarial review (`code-reviewer`, `visual-critic`).
 - **Director gate skip rule**: Skip non-`PHASE-GATE` director reviews at `lean`; skip all director gates at `solo`.
 - **Role map**:
-  - `ux-designer` lens -> `art-ux-director` (`.ags/roles/ux-designer.md`)
-  - `art-director` lens -> `art-ux-director` (`.ags/roles/art-director.md`)
+  - `ux-designer` lens -> `art-ux-director` (authoring) / `visual-critic` (read-only `UX-FLOW` review) (`.ags/roles/ux-designer.md`)
+  - `art-director` lens -> `art-ux-director` (authoring) / `visual-critic` (read-only `AD-VISUAL` / `VC-VISUAL-QA` review) (`.ags/roles/art-director.md`)
+  - `asset-pipeline-artist` lens -> `art-ux-director` / `tech-artist` (`.ags/roles/asset-pipeline-artist.md`)
+  - `visual-critic` -> `.ags/roles/visual-critic.md` (strictly read-only visual/UI/font QA)
   - `accessibility-specialist` lens -> `art-ux-director` (`.ags/roles/accessibility-specialist.md`)
   - `ui-programmer` lens -> `gameplay-coder` (`.ags/roles/ui-programmer.md`)
   - Engine UI specialist -> `specialists.ui` in `project.yaml` (`.ags/roles/unity-ui-specialist.md`, `.ags/roles/ue-umg-specialist.md`, `.ags/roles/godot-specialist.md`)
@@ -85,8 +87,7 @@ Delegate to `art-director` to:
 ### Phase 4: Multi-Stream Review (Parallel — Execution Mode Only)
 
 Delegate simultaneously and wait for all three:
-- **`ux-designer`**: Verify implementation matches wireframes/interaction spec, keyboard-only and gamepad-only navigation, and accessibility features.
-- **`art-director`**: Verify art-bible visual fidelity across minimum and maximum supported resolutions.
+- **`visual-critic` (`ux-designer` + `art-director` lenses, strictly read-only)**: Run `python .ags/cli.py media check font` & `media check all`, verify anti-SaaS-slop game UI, curated + fallback fonts, `3.5%-5%` safe areas, initial gamepad focus (`grab_focus` / `firstSelectedGameObject` / `GetDesiredFocusTarget`), and art-bible visual fidelity across min/max aspect ratios (`VC-VISUAL-QA` / `UX-FLOW`, citing `media_hash[:8]`).
 - **`accessibility-specialist`**: Audit against `design/accessibility-requirements.md` and flag violations as blockers. If `design/accessibility-requirements.md` is absent, report `Accessibility: NOT ASSESSED — no committed tier (design/accessibility-requirements.md absent)` and do NOT mark the gate as passed (explicitly cite the assumed tier from Phase 1a).
 
 ### Phase 5: Polish (Execution Mode Only)

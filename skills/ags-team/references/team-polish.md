@@ -7,13 +7,14 @@ Orchestrates profiling, optimization, visual/audio juice, and soak/stress QA har
 - **Argument check**: Requires `[feature or area]` (e.g., `combat`, `main menu`, `inventory system`, `level-1`). If omitted, output usage (`ags-team polish <feature or area>`) and stop without spawning roles.
 - **Active-set (`team.size`)**:
   - **`individual`** (default): `performance-analyst` (via `test-engineer`) + `tech-artist`. Other roles consulted through these two.
-  - **`small`**: + `sound-designer` + `test-engineer`.
-  - **`studio`**: Full pipeline + engine sub-specialists + adversarial review (`code-reviewer`).
+  - **`small`**: + `sound-designer` + `test-engineer` + `visual-critic`.
+  - **`studio`**: Full pipeline + `lighting-artist` + `asset-pipeline-artist` + engine sub-specialists + adversarial review (`code-reviewer`, `visual-critic`).
 - **Director gate skip rule**: Before spawning any director or lead review outside `PHASE-GATE` triggers, skip at `solo` and skip non-`PHASE-GATE` reviews at `lean`.
 - **Role map**:
   - `performance-analyst` lens -> `test-engineer` (`.ags/roles/performance-analyst.md`)
   - `engine-programmer` lens -> `gameplay-coder` (`.ags/roles/engine-programmer.md`, invoked on low-level bottlenecks)
-  - `tech-artist` -> `.ags/roles/tech-artist.md`
+  - `tech-artist` -> `.ags/roles/tech-artist.md` (with `lighting-artist.md`, `vfx-specialist.md`, `asset-pipeline-artist.md`)
+  - `visual-critic` -> `.ags/roles/visual-critic.md` (strictly read-only `VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`)
   - `sound-designer` lens -> `tech-artist` (`.ags/roles/sound-designer.md`)
   - `tools-programmer` lens -> `gameplay-coder` (`.ags/roles/tools-programmer.md`, invoked if content pipeline tools are in scope)
   - `test-engineer` -> `.ags/roles/test-engineer.md`
@@ -49,10 +50,10 @@ Date-stamped polish measurements write to `production/polish/` so runs remain co
   - **Execution Mode (approved `In Progress` story)**: Optimize hotspots identified in Phase 1 (draw calls, overdraw, memory leaks, allocation pressure) within approved story scope, delegating low-level rendering/allocator fixes to `engine-programmer` in parallel when needed.
 - Verify optimizations preserve identical gameplay behavior, record before/after metrics, run `python .ags/cli.py verify`, and close stories via `ags-verify` Checkpoint #2.
 
-### Phase 3: Visual Polish (`tech-artist`, parallel with Phase 2)
+### Phase 3: Visual Polish (`tech-artist` + read-only `visual-critic`, parallel with Phase 2)
 
-- Review VFX quality and alignment with `design/art/art-bible.md` (`production/polish/[area]-render-notes-[date].md`).
-- In Execution Mode (`Status: In Progress` story), optimize particle systems/shaders, add screen shake/camera feedback/juice within story scope, and verify graceful degradation on lower quality tiers.
+- Review lighting, shaders, VFX quality, and alignment with `design/art/style-bible.yaml` & `design/art/art-bible.md` (`production/polish/[area]-render-notes-[date].md`); run `python .ags/cli.py media check all` and `python .ags/cli.py check creativity`.
+- In Execution Mode (`Status: In Progress` story), optimize particle systems/shaders, add 6-channel juice (`ags-vfx`) within story scope, capture viewport PNGs, and dispatch strictly read-only `visual-critic` (`LF-LOOKDEV-JUICE` / `VC-VISUAL-QA`).
 
 ### Phase 4: Audio Polish (`sound-designer`, parallel with Phase 2)
 
