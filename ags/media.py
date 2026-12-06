@@ -638,7 +638,7 @@ def run_media_check(
             return check_font(proj_root, root=proj_root)
         raise ValueError(f"media check '{k}' requires a target path")
     tpath = Path(target)
-    if not tpath.is_absolute() and not tpath.exists():
+    if not tpath.is_absolute() and (root is not None or (proj_root / target).exists() or not tpath.exists()):
         tpath = proj_root / target
     if k == "sprite": return check_sprite(tpath, root=proj_root, anchor=anchor, cols=cols, rows=rows, cell=cell, allow_burst=allow_burst)
     if k == "value": return check_value(tpath, root=proj_root)
