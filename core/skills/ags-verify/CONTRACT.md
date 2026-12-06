@@ -6,7 +6,7 @@ Owns final quality verification (`code-review` via read-only `code-reviewer` + G
 ## Inputs
 - `In Progress` story file with `**Story Approval**: YYYY-MM-DD`, `Handoff Class:`, `Verification Method:`, `Type:`, acceptance criteria, scope, and `## Test Evidence`.
 - `production/session-state/active.md` (must contain a matching approval extract with unchanged scope, criteria, `Handoff Class`, and `Verification Method`; drift yields `NOT ASSESSED — story approval drift` and routes back to `ags-dev`).
-- Changed code under resolved code root, test files under `tests/`, retained visual evidence in `production/qa/evidence/`, `docs/architecture/{tr-registry.yaml,control-manifest.md,adr-*.md}`, `design/gdd/`.
+- Changed code under resolved code root, test files under `tests/`, retained visual evidence in `production/qa/evidence/`, `design/art/style-bible.yaml`, `.ags/state/media-receipt.json`, `docs/architecture/{tr-registry.yaml,control-manifest.md,adr-*.md}`, `design/gdd/`.
 - Game-maker play confirmation for `Player-facing` and `Mixed` stories.
 
 ## Preconditions & Anti-Hallucination
@@ -14,13 +14,14 @@ Owns final quality verification (`code-review` via read-only `code-reviewer` + G
 - Never mark an unrun test or missing build observation `PASS`; record `NOT VERIFIED — <reason>`.
 - Never infer `NOT VERIFIED` passed from file existence alone; require executed command output or `python .ags/cli.py verify` receipt (`.ags/state/receipt.json`).
 - A screenshot proves appearance only; `Player-facing` and `Mixed` stories require explicit game-maker play confirmation before closure regardless of `qa.level` or `testing.strict.visual`.
-- `code-reviewer` runs with `sandbox_mode: read-only`; specialist claims require independent file:line/evidence verification (`VERIFIED` vs `UNVERIFIED — specialist claim`).
+- `code-reviewer` and `visual-critic` run strictly with `sandbox_mode: read-only`; authors (`art-ux-director`, `tech-artist`) never self-approve `VC-VISUAL-QA` or `LF-LOOKDEV-JUICE`; specialist claims require independent file:line/evidence verification (`VERIFIED` vs `UNVERIFIED — specialist claim`).
+- `.ags/state/media-receipt.json` `verdict == "FAIL"` is strictly non-waivable; `WAIVED_VISUAL: <reason>` applies ONLY after a valid `receipt.json` has already passed and waives only missing multimodal display/screenshot capture or `NOT_ASSESSED` zero-media cases.
 
 ## Outputs & Immutability
 | Artifact | Write Authority | Rule |
 |---|---|---|
 | Source & test code | **Read-only** in `ags-verify` | Return in-scope fix requests to primary agent (`ags-dev`); never modify code in `code-review` or `evidence` modes. |
-| `.ags/state/receipt.json` | `python .ags/cli.py verify` | Fresh static/engine receipt matching current tree hash before Checkpoint #2 closure (or explicit `NOT VERIFIED` rationale). |
+| `.ags/state/receipt.json` & `.ags/state/media-receipt.json` | `python .ags/cli.py verify` / `media check all` | Fresh dual receipts matching current tree hash and two-speed `media_hash` (`scope: project`) before Checkpoint #2 closure; never edited directly. |
 | Story file | Checkpoint #2 acceptance only | Write `Status: Complete`, `Last Updated`, `## Completion Notes` (with original gaps/overrides preserved). Never write on fix request, wait, or missing play. |
 | `production/sprint-status.yaml` | Checkpoint #2 acceptance only | Set matching story `status: done`, `completed: YYYY-MM-DD`, `updated: YYYY-MM-DD` if file exists. |
 | `production/session-state/active.md` | Always updated | Record review verdict, `Pending acceptance:` if unfinished, or final acceptance, play status, gaps, and next story. |
