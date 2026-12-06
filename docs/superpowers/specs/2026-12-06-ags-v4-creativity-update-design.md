@@ -256,24 +256,24 @@ Owns **Gameplay Cameras, In-Engine Cutscenes, Spatial Level Craft, Kishotenketsu
 
 ---
 
-### 3.4 Personas, Roles, Lenses, Gates, Rules & Templates
+### 3.4 Personas, Roles, Lenses, Gates, Rules, Templates & Runtime Sync
 
 | Layer | v3.0 Count | v4.0 Count | Exact Additions / Fixes |
 |---|---|---|---|
-| **Core Roles** (`core/agents/core/`) | `12` (`5 RO`, `7 WW`) | **`13`** (`6 RO`, `7 WW`) | **+1 `visual-critic.md`** (`sandbox_mode: read-only`, `model_reasoning_effort: high`, `<= 2.5 KB`; lenses: `art-director`, `ux-designer`, `lighting-artist`, `asset-pipeline-artist`, `vfx-specialist`, `camera-designer`, `cinematic-director`). **Fix** `tech-artist.md:15` naming convention to `[category]_[context]_[name]_[variant].[ext]`. Update `art-ux-director.md` & `tech-artist.md` lens lists bidirectionally. |
+| **Core Roles** (`core/agents/core/`) | `12` (`5 RO`, `7 WW`) | **`13`** (`6 RO`, `7 WW`) | **+1 `visual-critic.md`** (`sandbox_mode: read-only`, `model_reasoning_effort: high`, `<= 2.5 KB`; lenses: `art-director`, `ux-designer`, `lighting-artist`, `asset-pipeline-artist`, `vfx-specialist`, `camera-designer`, `cinematic-director`). **Fix** `tech-artist.md:15` naming convention to `[category]_[context]_[name]_[variant].[ext]`. Update `art-ux-director.md` & `tech-artist.md` lens lists bidirectionally, and add `"visual-critic"` to `load_roles_from_mounted()` `core_names` in `ags/adapters/common.py`. |
 | **Domain Lenses** (`core/agents/lenses/`) | `36` | **`38`** | **+2 lenses (`<= 3.0 KB`)**: `lighting-artist.md` (`core_parents: [art-ux-director, tech-artist, visual-critic]`) and `asset-pipeline-artist.md` (`core_parents: [art-ux-director, tech-artist, visual-critic]`). Update `core_parents` on existing `art-director`, `ux-designer`, `vfx-specialist`, `camera-designer`, `cinematic-director` to include `visual-critic` for bidirectional cohesion parity. |
-| **Canonical Skills** (`core/skills/`) | `24` | **`26`** | **+2 skills (`<= 220L`)**: `ags-vfx`, `ags-world`. Deep upgrades to `ags-art-ux`, `ags-audio`. Update `AGENTS.md` routing table (~70 lines, `< 110L` cap). |
+| **Canonical Skills** (`core/skills/`) | `24` | **`26`** | **+2 skills (`<= 220L`)**: `ags-vfx`, `ags-world`. Deep upgrades to `ags-art-ux`, `ags-audio`. **Creative loop wiring** in `ags-dev` (Phase 3/4: read `style-bible.yaml`, run `ags media check`, capture `production/qa/evidence/<story-slug>/*.png`), `ags-verify` (Phase 2/3: run `ags media check all` + dispatch `visual-critic` for `VC-VISUAL-QA`/`LF-LOOKDEV-JUICE` on visual/UI/player-facing stories), and `ags-team` (`polish`, `ui`, `audio`, `combat`, `level` domains). Update `AGENTS.md` routing table (~72 lines, `< 110L` cap) and `ags/build.py` (`26` skills, `v4.0.0` plugin descriptions). |
 | **Skill Contracts** (`CONTRACT.md`) | `10` | **`13`** | **+3 contracts (`<= 80L`)**: `ags-art-ux/CONTRACT.md`, `ags-vfx/CONTRACT.md`, `ags-world/CONTRACT.md`. |
 | **Director Gates** (`core/gates/`) | `35` | **`38`** | **+3 gates** (all with `NOT ASSESSED` ranking + `Special Handling`): `vc-visual-qa.md` (`VC-VISUAL-QA`, host: `visual-critic`), `lf-lookdev-juice.md` (`LF-LOOKDEV-JUICE`, host: `visual-critic`), `ld-level-flow.md` (`LD-LEVEL-FLOW`, host: `creative-director`). Reassign **`AD-VISUAL`**, **`UX-FLOW`** (with `ux-designer` lens), and **`AD-PHASE-GATE`** (in `ags-gate`'s 4-director panel) from `art-ux-director` (`workspace-write`) to `visual-critic` (`read-only`) so production visual/UX/phase verification NEVER self-grades; `art-ux-director` retains concept/bible authorship and early `AD-CONCEPT-VISUAL` / `AD-ART-BIBLE` review under `INDEX.md`'s read-only dispatch rule. |
 | **Hybrid Path Rules** (`core/rules/`) | `20` | **`22`** | **+2 rules (`<= 45L`, with `paths:` frontmatter)**: `lighting-postprocess.md` and `ui-typography-motion.md`. |
-| **Templates** (`core/templates/`) | `42` | **`46`** | **+4 templates** (zero orphans; every one referenced by `ags-art-ux`/`ags-vfx`/`ags-world`; keeps existing `guidance/accessibility-requirements-guide.md`): `style-bible-template.md`, `lookdev-shader-spec.md`, `juice-matrix.md`, `cutscene-shotlist.md`. Update `story.md` `Type:` enum to include `Audio`. |
+| **Templates** (`core/templates/`) | `42` | **`46`** | **+4 templates** (zero orphans; every one referenced by `ags-art-ux`/`ags-vfx`/`ags-world`; keeps existing `guidance/accessibility-requirements-guide.md`; uses `style_bible_version: 1`): `style-bible-template.md`, `lookdev-shader-spec.md`, `juice-matrix.md`, `cutscene-shotlist.md`. Update `story.md` (`Type:` adds `Audio`) and `project.yaml` (`schema_version: 3`, `version: 4.0.0`). |
 | **Workflow Catalog** (`core/workflow-catalog.yaml`) | `7` phases | `7` phases | Wire `style-lock` (`ags-art-ux`), `lookdev-lighting` & `juice-matrix` (`ags-vfx`), `level-blockout` & `camera-system` (`ags-world`), `produce-sfx` (`ags-audio`), and `visual-qa` (`skill: ags-art-ux, mode: asset-audit`, artifact `.ags/state/media-receipt.json`) into phases — **all marked `required: false`** so existing `schema_version: 1` & `2` projects remain 100% backward-compatible on `ags-gate` phase transitions (with exact valid `(skill, mode)` pairs verified by `test_cohesion.py`). |
 
 ---
 
-### 3.5 Pure-Stdlib Media QA (`ags/media.py`) & Hybrid Post-Processing Workshop (`ags/media_workshop.py`)
+### 3.5 Pure-Stdlib Media QA (`ags/media.py <= 650L`) & Hybrid Workshop (`ags/media_workshop.py <= 450L`)
 
-Both modules live under `ags/` (auto-bundled into standalone `.ags/cli.py` by `collect_ags_sources()` in `ags/adapters/common.py`) and use **100% Python 3.10+ stdlib**.
+Both modules live under `ags/` (auto-bundled into standalone `.ags/cli.py` by `collect_ags_sources()`, keeping `.ags/cli.py < 280 KB` and startup `< 40ms`) and use **100% Python 3.10+ stdlib**.
 
 #### A. CLI Interface (`ags/__main__.py`)
 ```text
@@ -284,16 +284,17 @@ python .ags/cli.py media process <contact-sheet|svg-icon|clean-sprite|master-aud
 ```
 
 #### B. `ags/media.py` — Pure-Stdlib Deterministic QA Engines
-- **Single-Target vs Whole-Project Receipt Semantics**:
-  - **Only `ags media check all`** (whole-project scan) writes gate-eligible `.ags/state/media-receipt.json` (`"scope": "project"`, with `media_hash` covering `design/art/style-bible.yaml` + all discovered project media files).
-  - **Targeted checks** (`ags media check <sprite|value|gltf|audio|font|shader> <target>`) default to **read-only stdout/JSON** without overwriting `.ags/state/media-receipt.json`, preventing single-file checks from clobbering a valid whole-project receipt or spoofing `story_gate`.
+- **Single-Target vs Whole-Project Receipt & `< 25ms` Two-Speed `media_hash`**:
+  - **Only `ags media check all`** writes gate-eligible `.ags/state/media-receipt.json` (`"scope": "project"`). Targeted checks (`sprite|value|gltf|audio|font|shader`) emit stdout/JSON read-only and NEVER overwrite `media-receipt.json`.
+  - **Fast Deterministic `media_hash` (No `PreToolUse` Timeout on GB Repos)**: Hashes `design/art/style-bible.yaml` + sorted relative path + byte size + content digest of every discovered media/shader/font file: full `sha256` for files `<= 4 MB`, and windowed `sha256(size_u64 + head_64KB + mid_64KB + tail_64KB)` for binaries `> 4 MB` (evaluates multi-GB 3D/audio projects in `< 25ms` well inside the `15s` hook budget while catching any header, payload, or loop-tail edit).
 ```json
 {
   "schema_version": 1,
   "scope": "project",
   "generated_at": "2026-12-06T12:00:00Z",
-  "media_hash": "<sha256 of style-bible.yaml + all discovered project media>",
+  "media_hash": "<sha256 of style-bible.yaml + fast two-speed digests of discovered project media>",
   "verdict": "PASS | WARN | FAIL | NOT_ASSESSED",
+  "evidence_pngs": ["production/qa/evidence/hero-slash/frame_01.png"],
   "checks": [
     { "kind": "sprite", "target": "...", "status": "PASS|WARN|FAIL", "metrics": {}, "issues": [] }
   ],
@@ -301,69 +302,50 @@ python .ags/cli.py media process <contact-sheet|svg-icon|clean-sprite|master-aud
 }
 ```
 
-1. **`sprite` (Pure-Python PNG Decoder + Anti-Drift Detector)**:
-   - Decodes 8-bit PNGs via `struct` + `zlib` supporting color types `0` (Gray), `2` (RGB), `3` (Indexed PLTE+tRNS), `4` (GrayA), `6` (RGBA) and all 5 PNG scanline filters (`None`, `Sub`, `Up`, `Average`, `Paeth`).
+1. **`sprite` (Pure-Python PNG Decoder + Anti-Drift, Scale & Mixel Detector)**:
+   - Decodes `1, 2, 4, 8, 16`-bit PNGs (`16`-bit downsampled to MSB `8`-bit) via `struct` + `zlib` across color types `0, 2, 3 (PLTE+tRNS), 4, 6` and all 5 scanline filters (`None, Sub, Up, Average, Paeth`); detects `interlace == 1` (`Adam7`) cleanly without crashing (warns on runtime decode overhead).
    - Checks:
-     - Grid divisibility against `--cols`/`--rows` or `--cell WxH` (fallback `style-bible.yaml` `sprites_2d.cell_px`).
-     - **3-Band Regional Color-Histogram Drift**: Splits each non-empty frame's opaque bounding box vertically into **Top 33% (head/hair)**, **Mid 33% (torso)**, and **Bottom 33% (legs)**, computes quantized 3D RGB histograms (`4x4x4` bins) per band, and measures L1 distance vs Frame 0 (or `--anchor <png>`). Drift above `max_band_color_drift` (default `0.28`) **FAILS** and pinpoints the exact frame index and body band (directly catching frame 1 red hair -> final frame white hair!).
-     - **Foot-Pivot & Bounding-Box Stability**: Checks bottom-opaque-row Y and horizontal centroid X variance across frames against `max_pivot_jitter_px` (default `3 px`).
-     - **Alpha Halo / Fringe Check**: Detects semi-transparent border pixels (`0 < a < 180`) carrying bright near-white RGB contamination (`r,g,b > 220`) left by sloppy background removal.
-     - **Palette Adherence**: Measures % of opaque pixels within `max_delta_e` Euclidean RGB proxy of `style-bible.yaml` palette buckets (when `style-bible.yaml` declares palette hexes).
-2. **`value` (Pure-Python Grayscale Squint Test on Viewport / UI PNGs)**:
-   - Computes perceptual luminance $Y = 0.2126R + 0.7152G + 0.0722B$ (normalized `0..1`).
+     - Grid divisibility against `--cols`/`--rows` or `--cell WxH` (`style-bible.yaml` `sprites_2d.cell_px`).
+     - **3-Band Regional Color-Histogram Drift**: Splits each frame's opaque AABB into **Top 33% (head/hair)**, **Mid 33% (torso)**, and **Bottom 33% (legs)**, computes `4x4x4` RGB histograms per band, and measures L1 distance vs Frame 0 (or `--anchor <png>`). Drift `> max_band_color_drift` (`0.28`) **FAILS** naming the exact frame + band.
+     - **Opaque Height & Mass Stability**: Checks frame-to-frame opaque height and pixel-mass drift against `max_scale_drift_pct` (`18%`, bypassed with `--allow-burst` on VFX explosions) — catches AI walk cycles shrinking mid-sheet.
+     - **Foot-Pivot Stability**: Checks bottom-opaque-row Y and centroid X variance against `max_pivot_jitter_px` (`3 px`).
+     - **`render_mode` Edge & Mixel Check**: In `pixel_art` mode, flags blurry semi-transparent anti-aliasing (`1 <= a <= 254` exceeding `2%` of edge pixels) and inconsistent fat-pixel texel runs ("mixels"); in `hd_hand_painted` / `vector_clean`, flags bright unpremultiplied white halos (`0 < a < 180` with `r,g,b > 220`).
+     - **Perceptual Palette Adherence**: Converts sRGB -> CIE Lab (`math.pow`, zero deps) and measures % of opaque pixels within true perceptual $\Delta E_{76} \le \text{max\_delta\_e}$ (`28`) of `style-bible.yaml` palette hexes.
+2. **`value` (Rule-of-Thirds Grayscale Squint & Clear-Color Void Detector)**:
+   - Computes perceptual luminance $Y = 0.2126R + 0.7152G + 0.0722B$ (`0..1`).
    - Checks:
-     - **Bloom / Highlight Clipping**: % of pixels with $Y \ge 250/255$ (FAIL if `> max_clipped_highlight_pct`, default `5%`, catches default bloom blowout).
-     - **Crushed Shadows**: % of pixels with $Y \le 12/255$ (WARN/FAIL if `> max_crushed_shadow_pct`, default `25%`).
-     - **Foreground / Background Value Separation**: Compares central focal region luminance distribution vs outer frame luminance (and overall interquartile dynamic range `P90 - P10`) against `min_fg_bg_luma_delta` (default `0.14`) — flags muddy/flat grey-soup screenshots.
-3. **`gltf` (Pure-Python `.glb` / `.gltf` 2.0 Inspector)**:
-   - Parses `.glb` binary magic (`glTF`, version `2`) + JSON chunk (or standalone `.gltf` JSON).
+     - **Engine Default Clear-Color / Void Trap**: **HARD FAILS** if `>= 88%` of pixels share a single flat RGB value or match unconfigured engine clear colors (Godot `#4D4D4D`, Unity `#314D79`).
+     - **Bloom / Highlight Clipping**: % of pixels with $Y \ge 250/255$ (`FAIL` if `> max_clipped_highlight_pct`, default `5%`).
+     - **Mood-Aware Crushed Shadows**: % of pixels with $Y \le 12/255$ (`WARN` above `max_crushed_shadow_pct` default `35%`; respects `lighting.dark_mood: true` allowing up to `70%` low-key horror/dungeon canvas when focal contrast passes).
+     - **3x3 Rule-of-Thirds Focal Separation**: Evaluates all 9 Rule-of-Thirds zones + `P95 - P50` contrast so asymmetric left/right menus and platformer layouts pass cleanly whenever at least one focal zone achieves `>= min_fg_bg_luma_delta` (`0.14`) separation over background median luminance.
+3. **`gltf` (Hierarchy-Aware `.glb` / `.gltf` 2.0 Inspector)**:
+   - Parses `.glb` magic (`glTF` v2) + JSON + BIN chunks (or `.gltf`).
    - Checks:
-     - Triangle count from `meshes[].primitives[]` accessor counts vs `style-bible.yaml` (`hero_max_tris` / `prop_max_tris`, selectable via `--category hero|prop|env`).
-     - Mandatory `NORMAL` and `TEXCOORD_0` vertex attributes on renderable primitives.
-     - Unapplied node transforms: flags non-unit `scale` (`|s - 1.0| > 0.01`) or extreme root rotation that breaks physics/animation rigs.
-     - **Floor-Grounded Pivot Check**: Reads `POSITION` accessor `min[1]` (Y-axis) across mesh nodes; flags buried/floating pivots when `pivot_rule == "bottom_center"` and `|min_y| > 0.05` units.
-     - PBR validity (`pbrMetallicRoughness` present; warns on missing baseColor or out-of-range factors) and skin joint attributes (`JOINTS_0` / `WEIGHTS_0` presence when `skins` exist).
-4. **`audio` (Pure-Python RIFF WAV PCM + `.ogg` Container Analyzer)**:
-   - **`.wav` files**: Uses stdlib `wave` + `struct` (8-bit unsigned, 16-bit signed, 24-bit signed PCM):
-     - Peak amplitude in dBFS (`FAIL` if `>= -0.3 dBFS` clipping).
-     - Integrated RMS loudness dBFS (flags silent/inaudible `< -45 dBFS` or brickwalled `> -6 dBFS`).
-     - DC offset (`FAIL` if `|mean| > 0.02` normalized).
-     - Leading silence duration before signal crosses `-40 dBFS` (`WARN`/`FAIL` if `> max_leading_silence_ms`, default `25ms` for one-shot SFX; skipped for looping music/ambience with intentional fade-in).
-     - Optional `--loop` seam click detector: compares first & last `2ms` sample delta at wrap boundary (`FAIL` if step jump `> 0.15` full-scale).
-   - **`.ogg` files** (supports `.ogg`-only mastered production builds without deadlocking `story_gate`):
-     - Pure-stdlib validates `OggS` container magic + Vorbis/Opus identification header + non-zero payload (`audio_format: "ogg_container_verified"`). If optional `ffmpeg`/`ffprobe` is detected, runs real peak/LUFS measurement; otherwise passes container integrity cleanly with an advisory note.
-5. **`font` (Pure-Python Font Header + Banned-Default Scanner)**:
-   - Validates committed `.ttf` (`\x00\x01\x00\x00` / `true`), `.otf` (`OTTO`), and `.woff2` (`wOF2`) headers under `assets/fonts/` (or `Assets/Fonts/`, `Content/Fonts/`).
-   - Scans UI code/themes/scenes inside `code_root` (exempting `prototypes/**`, `tests/**`) for banned default font strings (`Arial`, `Roboto`, `Inter`, `Helvetica`, `Segoe UI`, `Liberation Sans`, `LegacyRuntime.ttf`, `Comic Sans`) unless annotated `ags-allow-placeholder: <reason>`.
-6. **`shader` (Static Multi-Engine Shader Validator)**:
-   - Scans `.gdshader`, `.shader`, `.hlsl`, `.wgsl` files for balanced braces, `texture(` / `tex2D(` / `Sample(` inside `for`/`while` loops (hot-loop texture fetch warning), `shader_type` declaration in `.gdshader`, and missing PSO/warmup comment or manifest reference on complex shaders.
+     - **Scene-Hierarchy World Transform & Meter-Scale Bounds**: Composes node `matrix` / `translation + rotation (quat) + scale` chains from scene roots down to each mesh primitive, transforming `POSITION.min`/`max` 8 AABB corners into world space. Flags non-uniform/unapplied node scales, buried/floating world `min_y` (`|world_min_y| > 0.05` when `pivot_rule == "bottom_center"`), and **100x FBX cm/m unit mismatches** outside `unit_height_range_m` (`hero: 0.4–4.5m`, `prop: 0.05–15.0m`).
+     - **Budgets & Attributes**: Checks triangle count (`hero_max_tris`/`prop_max_tris`/`env_chunk_max_tris`), mandatory `NORMAL` + `TEXCOORD_0`, `max_materials_per_mesh` (prevents 40-submesh draw-call soup), `max_skin_joints` (`<= 128`, plus `JOINTS_0`/`WEIGHTS_0` when `skins` exist), and **embedded/referenced texture dimensions** (reads PNG `IHDR` / JPEG `SOF` / WebP `VP8X` / `KTX 20` headers from `bufferViews` against `max_texture_px` so hidden 4K PNG VRAM bombs on props fail immediately).
+4. **`audio` (Custom RIFF PCM + `IEEE_FLOAT` WAV + `.ogg` Analyzer)**:
+   - **`.wav` files**: Parses RIFF `fmt ` + `data` chunks directly via `struct` supporting BOTH `WAVE_FORMAT_PCM (1)` (`8/16/24/32`-bit int) AND `WAVE_FORMAT_IEEE_FLOAT (3)` (`32`-bit float — which crashes Python's stdlib `wave` module!):
+     - Peak dBFS (`FAIL` if `>= -0.3 dBFS`), RMS loudness (`< -45 dBFS` silent or `> -5 dBFS` crushed), DC offset (`|mean| > 0.02`), sample-rate consistency against `audio.sample_rate_hz`, leading silence (`> max_leading_silence_ms` `25ms` on one-shot SFX), and `--loop` wrap-boundary step jump (`> 0.15` full-scale).
+   - **`.ogg` files**: Pure-stdlib validates `OggS` magic + Vorbis/Opus ID header + non-zero payload (`ogg_container_verified`); runs `ffprobe`/`ffmpeg` peak/LUFS measurement when available without deadlocking `.ogg`-only builds.
+5. **`font` (Binary Header + Context-Scoped Banned-Default Scanner)**:
+   - Validates `.ttf` (`\x00\x01\x00\x00`/`true`), `.otf` (`OTTO`), and `.woff2` (`wOF2`) headers under font directories, and scans UI code/themes/scenes for banned defaults **strictly inside font-assignment contexts** (see Section 3.6A — never substring-matching identifiers like `Interaction`).
+6. **`shader` (`NaN`-Safe & Color-Space Static Shader Validator)**:
+   - Scans `.gdshader`, `.shader`, `.hlsl`, `.wgsl` for balanced braces, `shader_type` in `.gdshader`, texture sampling inside `for`/`while` hot loops, **unguarded `pow(x, y)`** where `x` lacks `clamp`/`saturate`/`max`/`abs` (`NaN` bloom hazard), missing `: source_color` on color uniforms in `.gdshader`, and PSO warmup notes on multi-pass shaders.
 7. **`all` (Aggregated Project Media Check & Deterministic Auto-Classification)**:
-   - Discovers assets under `assets/`, `Assets/`, `Content/`, `production/qa/evidence/`, and `code_root`, executes deterministic classification (preventing false-positive failures on PBR maps or UI backgrounds), writes `.ags/state/media-receipt.json` (`scope: "project"`), and returns `NOT_ASSESSED` (never false `PASS`) if zero media files exist:
-     - **PNG Classification**:
-       - *Skip data/reference maps*: `design/art/anchors/**` and suffixes `*_normal.png`, `*_nrm.png`, `*_roughness.png`, `*_metallic.png`, `*_orm.png`, `*_ao.png`, `*_height.png`, `*_emissive.png`, `*_mask.png`.
-       - *`value` (Grayscale Squint)*: PNGs under `production/qa/evidence/**` or matching `*_screenshot*.png`, `*_capture*.png`, `*_viewport*.png` (excluding `*_contact.png` and `*_turntable.png`).
-       - *`sprite` (3-band drift + pivot + halo + palette)*: PNGs matching `spr_*`, `sheet_*`, `*_sheet*.png`, `*_strip*.png`, `*_anim*.png`, OR under `**/sprites/**` / `**/sheets/**` whose dimensions are integer multiples of `cell_px` with `>= 2` frames (`width >= 2 * cell_w` or `height >= 2 * cell_h`).
-       - *Other PNGs* (single icons, backgrounds, 9-slices, contact/turntable sheets): PNG decode integrity + bright alpha-halo check only (no false-positive grid/drift failures).
-     - **GLB/GLTF Budget Bucket Classification**:
-       - `char_*` / `hero_*` / `enemy_*` / `boss_*` / `npc_*` (or `/characters/`, `/heroes/`, `/enemies/`) -> `hero_max_tris`.
-       - `env_*` / `lvl_*` / `terrain_*` / `tile_*` (or `/environments/`, `/levels/`) -> `env_chunk_max_tris`.
-       - All other models (`prop_*`, `item_*`, `wpn_*`, fallback) -> `prop_max_tris`.
-     - **Audio Loop Classification**:
-       - `bgm_*`, `mus_*`, `amb_*`, `*_loop*.wav` (or `/music/`, `/ambience/`) -> `--loop` seam check ON (skip one-shot leading-silence fail); all other `.wav` -> one-shot SFX rules; `.ogg` -> container integrity + optional `ffmpeg` loudness probe.
+   - Discovers assets under `assets/`, `Assets/`, `Content/`, `production/qa/evidence/`, and `code_root`, records valid `evidence_pngs` (`>= 1 KB`, valid PNG header), writes `.ags/state/media-receipt.json` (`scope: "project"`), and returns `NOT_ASSESSED` if zero media files exist:
+     - **PNG Classification**: Skips `design/art/anchors/**`, `design/assets/raw/**`, and PBR data suffixes (`*_normal`, `*_nrm`, `*_roughness`, `*_metallic`, `*_orm`, `*_ao`, `*_height`, `*_emissive`, `*_mask`); routes `production/qa/evidence/**` & `*_screenshot*`/`*_capture*`/`*_viewport*` (excluding `*_contact`/`*_turntable`) to `value`; routes `spr_*`/`sheet_*`/`*_sheet*`/`*_strip*`/`*_anim*` and multi-cell `**/sprites/**` sheets to `sprite`; checks decode + bright-halo integrity on remaining PNGs.
+     - **GLB/GLTF & Audio Classification**: Routes `char_`/`hero_`/`enemy_`/`boss_`/`npc_` -> `hero`, `env_`/`lvl_`/`terrain_`/`tile_` -> `env`, else `prop` (skipping `design/assets/raw/**`); routes `bgm_`/`mus_`/`amb_`/`*_loop*` -> `--loop` mode, other `.wav` -> one-shot SFX, `.ogg` -> container + optional `ffmpeg` probe.
 
 #### C. `ags/media_workshop.py` — Hybrid Tier-A (Zero-Dep) + Tier-B (Auto-Detected Local Tools)
-- **Tool Probe (`detect_workshop_tools()`)**:
-  - Checks `importlib.util.find_spec("PIL")` (`pillow`), `shutil.which("magick")` / `shutil.which("convert")` (`imagemagick`), `shutil.which("ffmpeg")` (`ffmpeg`), `shutil.which("blender")` (`blender`), plus optional `BLENDER_MCP_URL` / localhost Blender MCP socket hint.
+- **Tool Probe (`detect_workshop_tools()`)**: Checks `PIL`, `magick`/`convert`, `ffmpeg`, `blender`, plus optional `BLENDER_MCP_URL` hint.
 - **Tier A — Always-Available Pure-Python Operations (`0` External Deps)**:
-  1. **`synth-sfx`**: Procedural WAV generator (`44100 Hz`, 16-bit mono PCM) using additive/subtractive synthesis, frequency sweeps, white/pink noise bursts, simple 1-pole low-pass/high-pass filters, and ADSR envelopes. Ships **14 built-in presets**: `ui_hover`, `ui_confirm`, `ui_back`, `ui_deny`, `hit_light`, `hit_heavy`, `parry_clang`, `jump`, `land`, `footstep`, `laser`, `explosion`, `pickup`, `whoosh`. Supports `--variations N` (emits `<stem>_01.wav .. <stem>_0N.wav` with seeded deterministic pitch/filter variation) and auto-runs `check_audio_wav()` so every generated SFX is guaranteed clip-free and `< 5ms` attack latency.
-  2. **`svg-icon`**: Generates crisp, palette-locked SVG vector graphics (`reticle`, `heart`, `shield`, `sword`, `coin`, `panel-9slice`, `badge`) pulling colors directly from `design/art/style-bible.yaml`.
-  3. **`contact-sheet`**: Pure-Python PNG RGBA encoder/compositor (`zlib` + `struct`) that reads 1..N input PNGs (or slices a sprite strip) and stitches them onto a dark neutral checker/slate inspection grid PNG (`production/qa/evidence/<name>_contact.png`) so `visual-critic` can inspect all frames side-by-side in 1 image even without Pillow!
+  1. **`synth-sfx`**: Procedural WAV generator (`48000 Hz` default matching `style-bible.yaml`, 16-bit mono PCM) with **14 presets** (`ui_hover`, `ui_confirm`, `ui_back`, `ui_deny`, `hit_light`, `hit_heavy`, `parry_clang`, `jump`, `land`, `footstep`, `laser`, `explosion`, `pickup`, `whoosh`), `--variations N` emitting 4-segment studio names (`sfx_ui_hover_01.wav`), `< 5ms` onset, `5ms` tail fade, and automatic `check_audio_wav()` verification.
+  2. **`svg-icon`**: Palette-locked SVG generator (`reticle`, `heart`, `shield`, `sword`, `coin`, `panel-9slice`, `badge`) reading hexes from `design/art/style-bible.yaml`.
+  3. **`contact-sheet`**: Pure-Python PNG RGBA compositor (`zlib` + `struct`) stitching frames/strips onto a dark neutral inspection grid (`production/qa/evidence/<name>_contact.png`) for `visual-critic`.
 - **Tier B — Auto-Detected Heavy Post-Processing (Honest `TOOL_MISSING` When Absent)**:
-  1. **`clean-sprite` (`pillow` or `imagemagick`)**: Corner flood-fill chroma/background removal, 1px alpha fringe cleanup, optional palette quantization to `style-bible.yaml` hexes, uniform bounding-box crop & bottom-center foot-pivot packing onto an exact grid sheet.
-  2. **`master-audio` (`ffmpeg`)**: Two-pass or single-pass EBU R128 loudness normalization (`loudnorm=I=-16:TP=-1.0:LRA=11`), leading silence trim (`silenceremove`), optional seamless loop crossfade (`--loop-fade-ms`), and `.ogg` export alongside lossless `.wav`.
-  3. **`clean-3d` (`blender` headless CLI)**: Runs an embedded pure-Python `bpy` worker script via `blender --background --python <temp_script>`:
-     - Copies original input to `<name>_raw.<ext>` backup before mutating.
-     - Imports `.glb`/`.gltf`/`.fbx`/`.obj`, merges by distance, recalculates outward normals, applies Rotation & Scale, snaps origin to bottom-center (`min_y = 0`), decimates to `--max-tris` (from `style-bible.yaml`) if exceeded, runs Smart UV Project if UVs missing, exports clean `.glb` (+ optional `--lods` generating `_lod1.glb` at 50% and `_lod2.glb` at 25%), and renders a 4-angle orthographic turntable PNG (`front/right/back/left`) for `visual-critic`!
+  1. **`clean-sprite` (`pillow` or `imagemagick`)**: Corner flood-fill background removal, premultiplied/dark-matte 1px fringe cleanup, CIE Lab palette quantization (`pixel_art` nearest-neighbor vs `hd_hand_painted` clean alpha), uniform bottom-center pivot grid packing.
+  2. **`master-audio` (`ffmpeg`)**: Duration/kind-aware mastering — `< 1.5s` (`--kind sfx`) applies Peak normalization (`-3.0`/`-6.0 dBFS`) + `60 Hz` HPF + silence trim + `5ms` tail fade; `>= 1.5s` (`music`/`vo`/`ambience`) applies EBU R128 `loudnorm` (`-16`/`-22 LUFS`, `-1.0 dBTP`) + seamless `--loop-fade-ms` crossfade + `48000 Hz` `.ogg` export.
+  3. **`clean-3d` (`blender` headless CLI)**: Archives untouched original to `design/assets/raw/<name>_raw.<ext>` (never inside runtime `assets/`), branches static-mesh vs skinned-armature cleanup (preserving baked `TEXCOORD_0` when `baseColorTexture` exists, generating lightmap `TEXCOORD_1`, weighted outward normals + tangents, world `min_y = 0` snap, tri-budget decimation, optional `_lod1`/`_lod2` `.glb`), and renders a 4-angle + top orthographic turntable PNG to `production/qa/evidence/<name>_turntable.png`.
 
 ---
 
