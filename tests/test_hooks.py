@@ -1113,6 +1113,83 @@ class TestHooksUnified(unittest.TestCase):
             self.assertEqual(rc_s, 0)
             self.assertIn("BLOCKED by story_gate", err_s)
 
+    def test_v4_native_readonly_tools_noop_and_destructive_tools_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            (root / "src").mkdir()
+            (root / "src" / "player.gd").write_text("extends Node\n", encoding="utf-8")
+            (root / "production" / "stories").mkdir(parents=True)
+            (root / "production" / "stories" / "story-1.md").write_text("- **Status**: `Complete`\n", encoding="utf-8")
+
+            for event, tool, target in (
+                ("PreToolUse", "read", ".ags/state/receipt.json"),
+                ("PreToolUse", "read", "src/player.gd"),
+                ("PreToolUse", "read_file", ".ags/state/media-receipt.json"),
+                ("PreToolUse", "grep", "src/player.gd"),
+                ("PostToolUse", "read", "production/stories/story-1.md"),
+                ("PostToolUse", "glob", "production/stories/story-1.md"),
+                ("PostToolUse", "list_dir", ".ags/state"),
+            ):
+                payload = json.dumps({"tool": tool, "input": {"filePath": target}})
+                rc, out, _ = run_hook_cli("opencode", event, payload, root=root)
+                self.assertEqual(rc, 0)
+                self.assertFalse(json.loads(out)["blocked"], (event, tool, target, out))
+
+            # Destructive file tools & payload-bearing custom tools targeting .ags/state remain blocked
+            del_payload = json.dumps({"tool": "delete_file", "input": {"path": ".ags/state/receipt.json"}})
+            _, out_del, _ = run_hook_cli("opencode", "PreToolUse", del_payload, root=root)
+            self.assertTrue(json.loads(out_del)["blocked"], out_del)
+
+            custom_write = json.dumps({"tool": "custom_writer", "input": {"path": ".ags/state/receipt.json", "content": "{}"}})
+            _, out_cw, _ = run_hook_cli("opencode", "PreToolUse", custom_write, root=root)
+            self.assertTrue(json.loads(out_cw)["blocked"], out_cw)
+
+    def test_v4_shell_tamper_blocks_obfuscation_wildcards_proc_subst_and_cd_wipes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Godot\n", encoding="utf-8")
+
+            blocked_cmds = (
+                "cat <(rm .ags/state/receipt.json)",
+                "rm .ags/state/rec'eipt.json'",
+                'rm .ags/state/r"ec"eipt.json',
+                "Remove-Item .ags/state/rec`eipt.json",
+                "cat .ags/state/rec`eipt.json",
+                "rm .ags/state/receipt*",
+                r"del .ags\state\media-receipt*",
+                "rm .ags/state/r?ceipt.json",
+                "find .ags/state -delete",
+                'find .ags/state -name "*.json" -exec rm {} +',
+                "cd .ags/state && rm -f *",
+                r"cd .ags\state && del *.json",
+                "cd .ags/state && rm -rf .",
+                "cd .ags && rm -rf state",
+                "rm -rf .ags",
+                "cat .ags/state/receipt.json\rdel .ags/state/receipt.json",
+            )
+            for cmd in blocked_cmds:
+                rc, _, err = run_hook_cli("claude", "PreToolUse", json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}), root=root)
+                self.assertEqual(rc, 2, f"Expected BLOCKED for {cmd!r}, got rc={rc} err={err!r}")
+
+            allowed_cmds = (
+                "rm .ags/state/hotfix.lock",
+                'rm ".ags/state/hotfix.lock"',
+                "rm .ags/state/string-freeze.sha256",
+                'cat ".ags/state/receipt.json"',
+                "Get-Content '.ags/state/media-receipt.json'",
+                "cd .ags/state && cat receipt.json",
+                "cd .ags/state && rm hotfix.lock",
+                "cd .ags/state && cd .. && rm -f *.tmp",
+                'find .ags/state -name "*.json"',
+            )
+            for cmd in allowed_cmds:
+                rc, _, err = run_hook_cli("claude", "PreToolUse", json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}), root=root)
+                self.assertEqual((rc, err), (0, ""), f"Expected ALLOW for {cmd!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
