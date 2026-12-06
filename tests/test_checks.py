@@ -24,8 +24,10 @@ from ags.checks import (
 )
 from ags.studio_checks import (
     migrate_v2_config,
+    migrate_v3_config,
     run_check_assets,
     run_check_compliance,
+    run_check_creativity,
     run_check_l10n,
     run_check_lfs,
     run_check_save_compat,
@@ -780,6 +782,91 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual(rc, 1, out)
             self.assertIn("assets/boss.fbx", out)
             self.assertNotIn("ignored_cache.fbx", out)
+
+    def test_v4_creativity_migrate_v3_unreal_assets_and_lfs_heavy_formats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) migrate-v3 chains v1 -> v3 idempotently with commented dimension
+            (root / "project.yaml").write_text(
+                "schema_version: 1\nframework:\n  version: 2.0.0\nproject:\n  stage: Production\nengine:\n  name: Unreal\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            rc, preview = migrate_v3_config(dry_run=True, root=root)
+            self.assertEqual(rc, 0)
+            self.assertIn("schema_version: 3", preview)
+            self.assertIn('# dimension: "2d"', preview)
+            rc, _ = migrate_v3_config(dry_run=False, root=root)
+            self.assertEqual(rc, 0)
+            migrated_once = (root / "project.yaml").read_text(encoding="utf-8")
+            rc, _ = migrate_v3_config(dry_run=False, root=root)
+            self.assertEqual(rc, 0)
+            self.assertEqual((root / "project.yaml").read_text(encoding="utf-8"), migrated_once)
+
+            # 2) Unreal Content/ naming + .uasset/.umap + skips Developers/raw
+            (root / "Content" / "Meshes").mkdir(parents=True)
+            (root / "Content" / "Textures").mkdir(parents=True)
+            (root / "Content" / "UI").mkdir(parents=True)
+            (root / "Content" / "Developers").mkdir(parents=True)
+            (root / "Content" / "Meshes" / "SM_Prop_Crate_01.glb").write_bytes(b"glb")
+            (root / "Content" / "Textures" / "T_Hero_D.png").write_bytes(b"png")
+            (root / "Content" / "UI" / "WBP_MainMenu.uasset").write_bytes(b"ua")
+            (root / "Content" / "Developers" / "ScratchBad.uasset").write_bytes(b"ua")
+            rc, out = run_check_assets(root=root)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("media_checked=3", out)
+            self.assertNotIn("ASSET_NAMING", out)
+            (root / "Content" / "UI" / "BadWidget.uasset").write_bytes(b"ua")
+            _, out_bad = run_check_assets(root=root)
+            self.assertIn("ASSET_NAMING", out_bad)
+            self.assertIn("BadWidget.uasset", out_bad)
+
+            # 3) LFS catches .hdr/.exr/.ktx2 when LFS is configured
+            (root / ".gitattributes").write_text("*.png filter=lfs diff=lfs merge=lfs -text\n", encoding="utf-8")
+            (root / "Content" / "Textures" / "T_Sky_01.hdr").write_bytes(b"hdr")
+            (root / "Content" / "Textures" / "T_Light_01.exr").write_bytes(b"exr")
+            (root / "Content" / "Textures" / "T_Albedo_01.ktx2").write_bytes(b"ktx2")
+            rc_lfs, out_lfs = run_check_lfs(root=root)
+            self.assertEqual(rc_lfs, 1)
+            for ext in (".hdr", ".exr", ".ktx2"):
+                self.assertIn(ext, out_lfs)
+
+            # 4) Creativity check: stateful .tscn ColorRect, scoped fonts, hitstop deadlock, gamepad focus, allow-placeholder
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            (root / "src").mkdir()
+            (root / "src" / "postfx.tscn").write_text(
+                '[gd_scene format=3]\n'
+                '[sub_resource type="ShaderMaterial" id="ShaderMaterial_1"]\n'
+                '[node name="PostFX" type="CanvasLayer"]\n'
+                '[node name="Vignette" type="ColorRect" parent="."]\n'
+                'material = SubResource("ShaderMaterial_1")\n',
+                encoding="utf-8",
+            )
+            (root / "src" / "InteractionController.cs").write_text(
+                "public class InteractionController { public void Interpolate() {} }\n",
+                encoding="utf-8",
+            )
+            rc_ok, out_ok = run_check_creativity(root=root)
+            self.assertEqual(rc_ok, 0, out_ok)
+
+            (root / "src" / "hero.tscn").write_text(
+                '[gd_scene format=3]\n'
+                '[node name="Hero" type="CharacterBody2D"]\n'
+                '[node name="BodyRect" type="ColorRect" parent="."]\n',
+                encoding="utf-8",
+            )
+            (root / "src" / "hitstop.gd").write_text(
+                "extends Node\nfunc freeze():\n\tEngine.time_scale = 0.0\n\tawait get_tree().create_timer(0.05).timeout\n",
+                encoding="utf-8",
+            )
+            (root / "src" / "main_menu.gd").write_text("extends Control\nfunc _ready():\n\tpass\n", encoding="utf-8")
+            rc_fail, out_fail = run_check_creativity(root=root)
+            self.assertEqual(rc_fail, 1)
+            self.assertIn("BodyRect", out_fail)
+            self.assertIn("hitstop deadlock", out_fail)
+            self.assertIn("gamepad focus", out_fail)
 
 
 if __name__ == "__main__":
