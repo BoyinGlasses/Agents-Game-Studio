@@ -69,7 +69,7 @@ Verified by reading the agent's `.ags/roles/art-director.md` frontmatter:
 
 ## Protocol Compliance
 
-- [ ] Returns verdicts using APPROVE / CONCERNS / REJECT vocabulary only
+- [ ] Returns verdicts using APPROVE / CONCERNS / REJECT / NOT ASSESSED vocabulary only
 - [ ] Stays within declared visual domain
 - [ ] Escalates UX-vs-visual conflicts to creative-director
 - [ ] Uses gate IDs in output (e.g., `AD-ART-BIBLE: APPROVE`) not inline prose verdicts
