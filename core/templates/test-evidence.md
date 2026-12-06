@@ -1,7 +1,8 @@
 # Test Evidence: [Story Title]
 
 > **Story**: `[path to story file]`
-> **Story Type**: [Visual/Feel | UI]
+> **Story Type**: [Visual/Feel | UI | Asset | Audio]
+> **Media Receipt Hash**: [`media_hash[:8]` from `.ags/state/media-receipt.json` (`scope: project`)]
 > **Date**: [date]
 > **Tester**: [who performed the test]
 > **Build / Commit**: [version or git hash]
@@ -32,9 +33,12 @@ the acceptance criteria numbers from the story that this evidence covers.]
 List all captured evidence below. Store files in the same directory as this
 document or in `production/qa/evidence/[story-slug]/`.
 
-**The file must actually be on disk.** Visual/Feel and UI gates are BLOCKING by
-default, and `ags-verify` (`evidence` and `story` modes) globs for the image — a
-filename listed here with no file beside it does not satisfy the gate.
+**The file must actually be on disk.** Visual/Feel, UI, Asset, and Audio gates are BLOCKING by
+default when `creative.strict_visual_gate` is active: `Visual/Feel` / `UI` / `Player-facing`
+stories require at least one `>= 320x180` viewport screenshot in `viewport_pngs` (not only
+`_contact.png`/`_turntable.png`), `Asset` stories accept `_contact.png`/`_turntable.png` in
+`evidence_pngs`, and `Audio` stories require fresh `media-receipt.json` + `AU-SOUND-BIBLE`
+citation (no screenshot required). Cite `media_hash[:8]` in Sign-Off / Completion Notes.
 
 | # | Filename | What It Shows | Acceptance Criterion |
 |---|----------|--------------|----------------------|
@@ -70,17 +74,17 @@ If nothing notable: *No significant observations.*
 ## Sign-Off
 
 All roles must sign off before the story can be marked COMPLETE via `ags-verify`.
-Visual/Feel stories require the designer or art-lead sign-off. UI stories require
-the UX lead or designer sign-off.
+Visual/Feel, UI, and Asset stories require independent read-only `visual-critic` sign-off
+(`VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`, never self-graded by `art-ux-director` or `tech-artist`).
+Audio stories require `AU-SOUND-BIBLE` sign-off with current `media_hash[:8]`.
 
-**Solo developers**: all sign-offs may be by the same person in each role. The
-intent is that someone deliberately reviews the evidence before marking complete —
-not that three separate people must participate.
+**Solo developers**: independent review can be performed via the read-only `visual-critic` role
+after running `python .ags/cli.py media check all`.
 
-| Role | Name | Date | Signature |
-|------|------|------|-----------|
+| Role | Name | Date | Signature / Gate + `media_hash[:8]` |
+|------|------|------|-------------------------------------|
 | Developer (implemented) | | | [ ] Approved |
-| Designer / Art Lead / UX Lead | | | [ ] Approved |
+| Visual Critic / Audio Director | | | [ ] `VC-VISUAL-QA` / `LF-LOOKDEV-JUICE` / `AU-SOUND-BIBLE` (`[hash8]`) |
 | QA Lead | | | [ ] Approved |
 
 **Any sign-off can be marked "Deferred — [reason]"** if the person is
@@ -90,5 +94,5 @@ past the sprint review.
 ---
 
 *Template: `.ags/templates/test-evidence.md`*
-*Used for: Visual/Feel and UI story type evidence records*
+*Used for: Visual/Feel, UI, Asset, and Audio story type evidence records*
 *Location: `production/qa/evidence/[story-slug]-evidence.md`*
