@@ -848,6 +848,18 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
                 "public class InteractionController { public void Interpolate() {} }\n",
                 encoding="utf-8",
             )
+            (root / "src" / "ext_shader.tscn").write_text(
+                '[gd_scene format=3]\n'
+                '[ext_resource type="ShaderMaterial" path="res://shaders/hit.tres" id="2_abc"]\n'
+                '[node name="Hero" type="CharacterBody2D"]\n'
+                '[node name="HeroBody" type="ColorRect" parent="."]\n'
+                'material = ExtResource("2_abc")\n',
+                encoding="utf-8",
+            )
+            (root / "src" / "safe_comment.gd").write_text(
+                "extends Node\nfunc ok():\n\t# Avoid Engine.time_scale = 0.0 here\n\tawait get_tree().create_timer(0.1).timeout\n",
+                encoding="utf-8",
+            )
             rc_ok, out_ok = run_check_creativity(root=root)
             self.assertEqual(rc_ok, 0, out_ok)
 
@@ -861,11 +873,16 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
                 "extends Node\nfunc freeze():\n\tEngine.time_scale = 0.0\n\tawait get_tree().create_timer(0.05).timeout\n",
                 encoding="utf-8",
             )
+            (root / "src" / "sameline_hitstop.gd").write_text(
+                "extends Node\nfunc freeze(): Engine.time_scale = 0.0; await get_tree().create_timer(0.05).timeout\n",
+                encoding="utf-8",
+            )
             (root / "src" / "main_menu.gd").write_text("extends Control\nfunc _ready():\n\tpass\n", encoding="utf-8")
             rc_fail, out_fail = run_check_creativity(root=root)
             self.assertEqual(rc_fail, 1)
             self.assertIn("BodyRect", out_fail)
             self.assertIn("hitstop deadlock", out_fail)
+            self.assertIn("sameline_hitstop.gd", out_fail)
             self.assertIn("gamepad focus", out_fail)
 
 
