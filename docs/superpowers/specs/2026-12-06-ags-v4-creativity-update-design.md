@@ -200,51 +200,59 @@ audio:
 ### 3.3 New Canonical Skills: `ags-vfx` & `ags-world` (`24 -> 26` Skills, `10 -> 13` Contracts)
 
 #### A. `core/skills/ags-vfx/` (`SKILL.md <= 220L` + `CONTRACT.md <= 80L`)
-Owns **Look-Dev, Production Shaders, Lighting/Color Script, Post-Processing, Particles, and Kinesthetic Juice**.
+Owns **Look-Dev, Production Shaders, 2D/3D Lighting & Color Script, Post-Processing, Particles, Kinesthetic 3Cs, and Juice**.
 - **Sub-modes**: `lookdev-lighting`, `shader-recipe`, `vfx-particles`, `juice-matrix`, `audit`.
 - **References**:
   1. `references/lighting-and-color-script.md`:
      - **Act / Biome Color Script**: Maps narrative/biome emotional beats to key/fill temperatures, fog density, ambient hue, and value ranges.
-     - **Value Hierarchy (60-30-10 & Grayscale Squint Test)**: Background lowest contrast/saturation (`60%` calm canvas), Midground structural clarity (`30%`), Foreground hero/enemies/hazards/pickups highest contrast (`10%` crisp focal accents).
-     - **Lighting Architecture**: Warm-Key / Cool-Fill (or intentional chromatic polarity), Lighting Breadcrumbs pulling player eyes toward objectives, Atmospheric Depth Fog, ACES/AgX Filmic tonemapping, Bloom threshold strictly `>= 1.0` (only intentional HDR emissives bloom — zero whitewash), Baked Lightmaps + Probes for static architecture vs Realtime for hero/dynamic threats, 2D `Light2D`/normal-map/rim-light separation.
+     - **Value Hierarchy (60-30-10 & Rule-of-Thirds Squint Test)**: Background lowest contrast/saturation (`60%` calm canvas), Midground structural clarity (`30%`), Foreground hero/enemies/hazards/pickups highest contrast (`10%` crisp focal accents).
+     - **Dimension-Split Lighting Architecture (No 3D-on-2D Palette Washout)**:
+       - *3D / 2.5D HDR Pipeline*: Linear color workflow, Warm-Key / Cool-Fill chromatic polarity, Lighting Breadcrumbs toward objectives, `AgX` or `ACES` Filmic tonemapping, `bloom_threshold >= 1.0` (only HDR emissives bloom — zero whitewash), Sky/HDRI reflection probes + Baked Lightmaps/GI (`SDFGI`/`Lumen`/Lightmapper) for static world vs Realtime + Contact Shadows for hero/threats, shadow cascade split tuning, SSAO, and subtle exponential height fog (`0.002–0.015`).
+       - *2D Pipeline*: Preserve exact sRGB sprite palette (`tonemap_mode = LINEAR` on pixel art so `AgX` never desaturates locked hexes), enable `hdr_2d = true` with `glow_hdr_threshold >= 1.0` so ONLY `modulate > 1.0` lasers/runes/sparks glow, pair `CanvasModulate` + `PointLight2D` + `CanvasTexture` normal/specular maps, and require grounded 2D contact/blob shadows under actors.
   2. `references/shader-recipes.md`:
-     - Production-ready, branchless, budget-safe recipe blueprints across **Godot `.gdshader`, Unity URP HLSL, Unreal Material/HLSL, and Bevy/Web WGSL**:
+     - Production-ready, branchless, `NaN`-safe recipe blueprints across **Godot `.gdshader`, Unity URP HLSL, Unreal Material/HLSL, and Bevy/Web WGSL**:
        1. `Hit-Flash & Rim Damage Tint` (instant readable impact without hiding silhouette)
-       2. `Fresnel Edge Rim Highlight` (3D figure-ground separation in dark biomes)
-       3. `Distance-Compensated Outline` (2D pixel/smooth + 3D inverted-hull / Sobel edge)
+       2. `Fresnel Edge Rim Highlight` (`pow(clamp(1.0 - dot(N, V), 0.0, 1.0), max(0.001, rim_power))` — `NaN`-proof in dark biomes)
+       3. `Distance-Compensated Outline` (2D pixel/smooth + 3D inverted-hull / depth-normal Sobel edge)
        4. `AoE Combat Telegraph Decal` (fill-progress ring + crisp outer boundary, colorblind-safe pattern)
        5. `Noise + Emissive Edge Dissolve` (death/spawn/teleport transition)
        6. `Stylized Water & Depth Intersection Foam`
        7. `World-Space Phase Wind Foliage` (vertex displacement, zero per-instance CPU cost)
-       8. `2D Normal-Map Dynamic Lighting & Palette-Swap LUT`
-       9. `Motion-Synced Slash Arc Ribbon` (UV scroll + alpha erosion)
+       8. `2D Normal-Map Dynamic Lighting & Palette-Swap LUT` (`filter_nearest` preserved)
+       9. `Motion-Synced Slash Arc Ribbon` (UV scroll + alpha erosion smear)
        10. `Radial Distortion Shockwave` (screen-space UV ripple, bounded radius)
        11. `Color-Grading LUT & Pixel-Perfect Sub-Pixel Snap`
-     - Mandatory PSO/shader-warmup registration note + zero hot-loop texture fetches.
+     - **Mandatory Shader Safety Invariants**: Color uniforms MUST carry linear/sRGB tags (`: source_color` in Godot 4, `[MainColor]` in Unity URP) to prevent chalky gamma washout; pixel-art samplers MUST declare `filter_nearest`; all `pow(base, exp)` calls MUST clamp `base >= 0.0` (`saturate`/`clamp`) so grazing-angle negatives never emit `NaN` bloom black-screen boxes; mobile/web targets use `half`/`mediump` where full float32 is unneeded; complex shaders register PSO/shader-warmup scenes with zero hot-loop texture fetches.
   3. `references/juice-timing-matrix.md`:
-     - **6-Channel Synchronized Juice Matrix** (per gameplay event: Light Hit, Heavy/Crit Hit, Parry/Perfect Block, Dash/Dodge, Jump/Land, Pickup/Level-Up, Player Hurt, Boss Phase Shift):
+     - **Kinesthetic 3Cs Foundation (Before Adding Visual Juice)**:
+       - *Coyote Time*: `80–120ms` (`5–7f` @ 60Hz) post-ledge jump grace.
+       - *Input Buffer*: `100–150ms` (`6–9f`) pre-landing / pre-recovery-end action queue.
+       - *Jump Arc Gravity Asymmetry*: `0.5x` apex hang multiplier near `|vel.y| < threshold` while jump held + `1.6–2.2x` crisp fall gravity + variable jump-cut on early release + `4–8px` (2D) / `0.25m` (3D) corner/ledge head-bonk nudge.
+     - **6-Channel Synchronized Juice Matrix** (Light Hit, Heavy/Crit Hit, Parry/Perfect Block, Dash/Dodge, Jump/Land, Pickup/Level-Up, Player Hurt, Boss Phase Shift):
        1. *Anticipation*: `50–120ms` windup telegraph + pre-action pose/glint
-       2. *Hitstop (Impact Freeze)*: `33ms` (2f light), `67ms` (4f heavy), `100ms` (6f parry/finisher); local entity freeze vs brief global freeze
-       3. *Visual Impact*: `1–2` frame white/accent hit-flash, directional sparks/debris, squash-and-stretch curve (`scale` conserving volume)
+       2. *Hitstop (Impact Freeze — Local-First Law)*: `33ms` (2f light), `67ms` (4f heavy), `100ms` (6f parry/finisher). **Prefer Local Entity Hitstop** (freeze attacker & victim animators/velocities while camera shake, hit-sparks, and UI run at full framerate); **STRICTLY BAN `Engine.time_scale = 0.0` / `Time.timeScale = 0f` paired with scaled timers** (`create_timer(x)` without `ignore_time_scale=true` or Unity `WaitForSeconds`), which causes infinite game-freeze deadlocks!
+       3. *Visual Impact*: `1–2f` white/accent hit-flash, directional sparks/debris, volume-conserving squash-and-stretch (`sx * sy == 1.0`)
        4. *Camera Response*: Trauma² Perlin shake (`shake = trauma * trauma * max_offset`), directional recoil kick, micro-FOV punch (`+2° to +5°` spring back over `120–200ms`)
-       5. *Layered Audio*: 3-layer transient + body + tail, `±5%` pitch & `±1.5 dB` volume randomization, brief low-pass duck on heavy blows
+       5. *Layered Audio*: 3-layer transient + body + tail, `±5–8%` pitch & `±1.5 dB` gain jitter, polyphony cap `<= 4`, brief low-pass duck on heavy blows
        6. *Haptics*: Dual-motor rumble (`low_freq` thud vs `high_freq` crisp snap, `40–150ms`)
-     - **Anti-Over-Juice Safety Cap**: Particle/VFX alpha cannot obscure enemy attack telegraphs; screen flash strictly `<= 3 Hz` (photosensitivity safe); mandatory `screen_shake_scale` (`0.0–1.0`) settings multiplier.
+     - **Anti-Over-Juice Safety Cap**: Allied VFX alpha cannot obscure enemy telegraphs; screen flash strictly `<= 3 Hz` (WCAG 2.3.1 photosensitivity safe); mandatory `screen_shake_scale` (`0.0–1.0`) accessibility multiplier.
 
 #### B. `core/skills/ags-world/` (`SKILL.md <= 220L` + `CONTRACT.md <= 80L`)
 Owns **Gameplay Cameras, In-Engine Cutscenes, Spatial Level Craft, Kishotenketsu Pacing, FTUE Onboarding, and Narrative Voice**.
 - **Sub-modes**: `camera-system`, `cutscene-director`, `level-blockout`, `ftue-pacing`, `narrative-voice`.
 - **References**:
   1. `references/camera-and-cutscenes.md`:
-     - **Gameplay Camera Feel**: Velocity/aim look-ahead (`15–25%` viewport bias), soft deadzone (no jitter on micro-steps), framerate-independent exponential smoothing (`1 - exp(-lambda * dt)` — bans raw `lerp(a, b, k * dt)`), Trauma² rotational+positional Perlin shake, 3D SpringArm collision pullback + foreground obstacle alpha fade, combat framing bias (keeping active threat + player framed), room-bounds clamping (`2D`/`Metroidvania`).
-     - **In-Engine Cutscene Direction**: Seamless `0.4–0.8s` ease-in-out blend from gameplay camera into cutscene rig and back (zero harsh jump cuts unless intentional dramatic cut); shot list grammar (Establishing -> Medium -> Close-Up, Rule of Thirds, 180-degree axis lock, Shot-Reverse-Shot); Boss Intro Stinger (`camera swoop -> 1.2–2.0s pose + nameplate + audio sting -> seamless handoff to combat camera`); mandatory UX invariants (`Hold to Skip` with immediate clean state restoration, pauseable timeline, localized timed subtitles, letterbox aspect preservation, zero unrecoverable input lock).
+     - **Gameplay Camera Feel (Anti-Nausea & Anti-Whip)**: Velocity/aim look-ahead (`15–25%` viewport bias) gated by **direction-reversal hysteresis (`0.18–0.30s` turnaround damp)** so rapid Left-Right micro-adjustments never whip the screen; **Platformer Ground-Latch Y-Rule** (vertical camera target updates strongly on grounded landing or fall-threshold breach, never bobbing up/down on every jump apex); framerate-independent exponential smoothing (`1 - exp(-lambda * dt)` — bans raw `lerp(a, b, k * dt)`); Trauma² Perlin shake; 3D SpringArm collision pullback + foreground occluder dither/alpha fade; combat dual-framing bias (player + active threat); room-bounds clamping (`2D`/`Metroidvania`).
+     - **In-Engine Cutscene Direction & Cutscene Sandbox Contract**:
+       - *Cinematic Craft*: Seamless `0.4–0.8s` ease-in-out blend from gameplay camera into cutscene rig and back; shot list grammar (Establishing -> Medium -> Close-Up, Rule of Thirds, 180-degree axis lock, Shot-Reverse-Shot); Boss Intro Stinger (`camera swoop -> 1.2–2.0s pose + themed nameplate + audio sting -> seamless combat handoff`).
+       - *Cutscene Sandbox Contract (Zero Mid-Cutscene Death / Softlock)*: On cutscene enter -> set player invulnerable, pause/clear active hostile projectiles & DoT ticks, zero player locomotion velocity, fade non-diegetic HUD; on `Hold-to-Skip` (`0.6s` radial progress) or normal exit -> atomically snap actors to post-cutscene transforms, grant `0.5s` post-cutscene grace invulnerability, and restore HUD + camera + player input inside a `finally`/cleanup guard so input can NEVER stay permanently locked. Pauseable timeline + localized timed subtitles + letterbox safe-area required.
   2. `references/level-metrics-and-ftue.md`:
-     - **Spatial Metric Kit (`hero = 1u`)**: Lock character height/width, standard & max jump arc, dash distance, mantle height, low/high cover height, minimum corridor width (`>= 2.5x` hero width for combat dodge room), and camera clearance ceiling BEFORE blockout.
-     - **Sightlines & 3-Tier Landmarks**: Macro beacon (goal visible from spawn), Meso landmark (zone orientation anchor), Micro leading lines (lighting breadcrumbs, floor trim, foliage/prop framing).
-     - **Kishotenketsu Level Pacing**: Structure every encounter/stage in 6 beats — *Safe Intro -> Teach (low-risk) -> Test -> Twist (combine mechanics) -> Climax -> Breather/Reward*.
-     - **FTUE Onboarding-by-Play**: First 60–180 seconds teach core verbs through safe spatial affordances, diegetic button glyphs matching live input device, and immediate feedback — explicitly banning multi-paragraph modal tutorial walls before player movement.
+     - **Spatial Metric Kit (`hero = 1u`)**: Lock character height/width, standard & max jump arc, dash distance, mantle height, low/high cover height, minimum combat corridor width (`>= 2.5x` hero width for dodge clearance), door aperture, and camera clearance ceiling BEFORE blockout.
+     - **Sightlines & 3-Tier Landmarks**: Macro beacon (goal visible from spawn), Meso landmark (zone orientation anchor), Micro leading lines (lighting breadcrumbs, floor trim, prop framing, weenies).
+     - **Kishotenketsu Level Pacing**: Structure every stage/encounter in 6 beats — *Safe Intro -> Teach (zero-punishment) -> Test -> Twist (combine mechanics) -> Climax -> Breather/Reward*.
+     - **FTUE Onboarding-by-Play**: First 60–180 seconds teach core verbs through spatial affordances, live-device button glyphs (auto-switching KBM <-> Xbox/PlayStation/Steam Deck icons on input), and instant feedback — explicitly banning multi-paragraph modal text walls before player movement.
   3. `references/narrative-voice-craft.md`:
-     - Character Voice Matrix (sentence length, diction, rhythmic tics, emotional tells, forbidden words), Subtext-First dialogue authoring, Barks & Ambient Chatter system (cooldowns, distance attenuation, priority interrupt rules), and **Anti-AI-Cliché Filter** (bans tired filler openings/tropes like *"A shadow falls across the ancient realm..."*, *"Little did they know..."*, *"In a world torn apart..."*, repetitive purple prose).
+     - Character Voice Matrix (sentence length, diction, rhythmic tics, emotional tells, forbidden words), Subtext-First dialogue authoring (`<= 2` lines per bark/bubble), Barks & Ambient Chatter state rules (cooldowns, distance attenuation, combat-interrupt priority), and **Anti-AI-Cliché Lexicon** (bans tired LLM tropes: *"A shadow falls across..."*, *"Little did they know..."*, *"In a world torn apart..."*, *"echoes of the past"*, *"a tapestry of"*, *"testament to"*).
 
 ---
 
