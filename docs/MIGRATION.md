@@ -1,11 +1,34 @@
-# Migrating to Agents Game Studio (AGS v3)
+# Migrating to Agents Game Studio (AGS v4)
 
-This guide covers upgrading **existing AGS v2.0 projects** as well as migrating **legacy CCGS v1.0, CCGS v1.1, and Codex-port game projects** to **AGS v3.0**.
+This guide covers upgrading **existing AGS v3.0 / v2.0 projects** as well as migrating **legacy CCGS v1.0, CCGS v1.1, and Codex-port game projects** to **AGS v4.0 (`schema_version: 3`)**.
 Your game design documents (`design/`), architecture (`docs/architecture/`), epics/stories (`production/`), custom skills/agents, and source code (`src/`, `Assets/`, `Source/`, `scripts/`, `Content/`) stay intact throughout migration.
 
 ---
 
-## Scenario 0: Upgrading AGS v2.0 -> AGS v3.0 (`schema_version: 2`)
+## Scenario 0A: Upgrading AGS v3.0 / v2.0 -> AGS v4.0 (`schema_version: 3`)
+
+If your repository already uses AGS v3.0 (`schema_version: 2`) or AGS v2.0 (`schema_version: 1`):
+
+```bash
+# 1. Preview project.yaml upgrade (chains v1->v3 or upgrades v2->v3 idempotently)
+ags check migrate-v3 --dry-run
+
+# 2. Apply project.yaml upgrade (writes commented creative.dimension so 3D repos are never mis-set to 2d)
+ags check migrate-v3
+
+# 3. Non-destructively sync AGS v4 skills (26), roles (13 core + engine + 38 lenses), gates (38), rules (22), templates (46), and zlib+base85 .ags/cli.py (< 240 KB)
+ags sync .
+```
+
+Key v4 behavioral upgrades to note:
+1. **100% backward compatibility**: `schema_version: 1` and `schema_version: 2` continue to resolve cleanly, and all new creative workflow steps in `workflow-catalog.yaml` are `required: false`.
+2. **Style lock & dual receipts**: Run `ags-art-ux style-lock` to create `design/art/style-bible.yaml` (`style_bible_version: 1`) + `design/art/anchors/`, and run `python .ags/cli.py media check all` before closing `Visual/Feel`, `UI`, `Asset`, `Audio`, or `Player-facing` stories when `creative.strict_visual_gate` is active (locally overridable in `project.local.yaml`).
+3. **Independent `visual-critic`**: `VC-VISUAL-QA`, `LF-LOOKDEV-JUICE`, `AD-VISUAL`, `UX-FLOW`, and `AD-PHASE-GATE` run under strictly `read-only` `visual-critic` (zero self-grading by `art-ux-director`).
+4. **Hardened `.ags/state/**` protection**: Direct file edits or shell writes targeting `.ags/state/*receipt.json` are blocked by `PreToolUse` hooks; update receipts only via `python .ags/cli.py verify`, `media check all`, `simulate`, or `bridge probe`.
+
+---
+
+## Scenario 0B: Upgrading AGS v2.0 -> AGS v3.0 (`schema_version: 2`)
 
 If your repository already uses AGS v2.0 (`project.yaml` with `schema_version: 1`):
 
@@ -119,7 +142,9 @@ If you are adopting an **existing game codebase that has no GDDs, ADRs, or `proj
 | `/adopt`, `/reverse-document` | `ags-adopt` | Brownfield adoption & reverse-doc |
 | `/brainstorm`, `/prototype`, `/vertical-slice` | `ags-ideate` | Concept, prototype, vertical slice |
 | `/map-systems`, `/design-system`, `/quick-design` | `ags-gdd` | Systems index, full GDD, quick spec |
-| `/art-bible`, `/asset-spec`, `/asset-audit`, `/ux-design`, `/ux-review` | `ags-art-ux` | Art, assets, UX, accessibility |
+| `/art-bible`, `/asset-spec`, `/asset-audit`, `/ux-design`, `/ux-review` | `ags-art-ux` | Art, style lock, 2D/3D pipelines, anti-slop UX, a11y |
+| *New in AGS v4* | `ags-vfx` | 2D/3D lighting color script, `NaN`-safe shaders, VFX, 3Cs & 6-channel juice |
+| *New in AGS v4* | `ags-world` | Anti-whip cameras, Cutscene Sandbox, spatial metrics, Kishotenketsu/FTUE, voice craft |
 | `/design-review`, `/review-all-gdds`, `/consistency-check`, `/balance-check`, `/content-audit`, `/propagate-design-change` | `ags-design-review` | All GDD & balance reviews |
 | `/create-architecture`, `/architecture-decision`, `/create-control-manifest` | `ags-architect` | Master arch, ADRs, control manifest |
 | `/architecture-review`, `/tech-debt`, `/scope-check` | `ags-arch-review` | Arch review, tech debt, scope check |
@@ -134,8 +159,8 @@ If you are adopting an **existing game codebase that has no GDDs, ADRs, or `proj
 | `/localize` | `ags-localize` | Localization tables, pseudoloc, RTL/CJK |
 | `/release-checklist`, `/launch-checklist`, `/changelog`, `/patch-notes`, `/day-one-patch`, `/hotfix` | `ags-release` | Release checklists, notes, hotfixes |
 | `/skill-test`, `/skill-improve` | `ags-skill-ops` | Skill/role validation & eval rubric |
-| `bash .claude/scripts/<script>.sh` | `python .ags/cli.py check <subcommand>` | `adr-graph`, `gdd`, `artifacts`, `coherence`, `receipts`, `review-scope`, `rotate-state`, `migrate-v1` |
-| *New verification receipt* | `python .ags/cli.py verify` | Writes `.ags/state/receipt.json` checked by `story_gate` |
+| `bash .claude/scripts/<script>.sh` | `python .ags/cli.py check <subcommand>` | `adr-graph`, `gdd`, `artifacts`, `coherence`, `receipts`, `review-scope`, `rotate-state`, `creativity`, `migrate-v1/v2/v3` |
+| *New verification receipts* | `python .ags/cli.py verify` / `media check all` | Writes `.ags/state/receipt.json` and `.ags/state/media-receipt.json` checked by `story_gate` |
 
 ---
 
