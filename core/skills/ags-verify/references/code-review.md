@@ -12,10 +12,10 @@ Before reviewing, check target files, engine config, and optional story/ADR inpu
 
 Read `specialists.*` from `project.yaml` (treat `"null"` / empty / missing as UNSET and fall back to `<engine>-specialist` from `engine.name` or technical preferences):
 - `.gd` / `.cs` / `.cpp` -> `specialists.code`
-- `.gdshader` / `.hlsl` / shader graphs -> `specialists.shader`
-- UI widgets / screens -> `specialists.ui`
+- `.gdshader` / `.shader` / `.hlsl` / `.usf` / `.ush` / `.wgsl` / `.glsl` -> `specialists.shader` (+ `python .ags/cli.py media check shader`)
+- UI widgets / screens -> `specialists.ui` (+ `python .ags/cli.py check creativity` / `media check font`)
 - Architecture / scene lifecycle -> `<engine>-specialist`
-- Testability seams (`Logic`/`Integration` or manual state reachability for `Visual/Feel`/`UI`) -> `test-engineer` / `qa-lead`
+- Testability seams (`Logic`/`Integration` or manual/media reachability for `Visual/Feel`/`UI`/`Asset`/`Audio`) -> `test-engineer` / `qa-lead` / `visual-critic`
 
 Spawn independent bounded consultations in parallel and wait for all before reporting. Name skipped specialists explicitly (`Specialist consultation: SKIPPED — no bounded question`).
 
