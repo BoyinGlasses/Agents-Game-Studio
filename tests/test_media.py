@@ -31,6 +31,7 @@ from ags.media import (
     check_sprite,
     check_value,
     compute_media_hash,
+    scan_banned_fonts_in_text,
 )
 from ags.media_workshop import (
     SFX_PRESETS,
@@ -360,12 +361,29 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             wgsl_bad = check_shader_text("shaders/rim.wgsl", "fn rim(n: vec3<f32>, v: vec3<f32>) -> f32 { return pow(1.0 - dot(n, v), 3.0); }\n")
             self.assertEqual(wgsl_bad["status"], "FAIL")
 
-            # 2) Font magic headers + context-scoped scanner
+            # 2) Font magic headers + context-scoped scanner (incl. LegacyRuntime.ttf & Comic Sans)
             (root / "assets" / "fonts").mkdir(parents=True)
             (root / "assets" / "fonts" / "good.ttf").write_bytes(b"\x00\x01\x00\x00" + b"\x00" * 32)
             (root / "assets" / "fonts" / "good.otf").write_bytes(b"OTTO" + b"\x00" * 32)
             (root / "assets" / "fonts" / "good.woff2").write_bytes(b"wOF2" + b"\x00" * 32)
             self.assertEqual(check_font(root / "assets" / "fonts")["status"], "PASS")
+            lr_hits = scan_banned_fonts_in_text(
+                "Assets/UI/Hud.cs", 'var f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");\n'
+            )
+            self.assertEqual(len(lr_hits), 1, lr_hits)
+            self.assertIn("LegacyRuntime.ttf", lr_hits[0])
+            cs_hits = scan_banned_fonts_in_text("ui/hud.css", 'body { font-family: "Comic Sans", cursive; }\n')
+            self.assertEqual(len(cs_hits), 1, cs_hits)
+            self.assertIn("Comic Sans", cs_hits[0])
+            cs_ms_hits = scan_banned_fonts_in_text("ui/hud.css", 'body { font-family: "Comic Sans MS"; }\n')
+            self.assertEqual(len(cs_ms_hits), 1, cs_ms_hits)
+            self.assertEqual(
+                scan_banned_fonts_in_text("src/Interaction.cs", "public class Interaction { bool comic_sans_flag = false; }\n"),
+                [],
+            )
+            bad_ui = root / "bad_font.cs"
+            bad_ui.write_text('Font f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");\n', encoding="utf-8")
+            self.assertEqual(check_font(bad_ui)["status"], "FAIL")
 
             # 3) Workshop Tier-A: synth-sfx passes check_audio & run_check_assets; svg-icon; contact-sheet
             (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
