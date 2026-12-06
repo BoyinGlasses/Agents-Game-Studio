@@ -322,17 +322,20 @@ def probe_image_dims(data: bytes) -> tuple[int, int] | None:
             return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
     if len(data) >= 4 and data[:2] == b"\xff\xd8":
         pos = 2
-        while pos + 9 < len(data):
+        while pos + 9 <= len(data):
             if data[pos] != 0xFF:
                 pos += 1
                 continue
             mk = data[pos + 1]
+            if mk == 0xFF:
+                pos += 1
+                continue
+            if mk == 0x00 or mk in (0xD8, 0xD9) or (0xD0 <= mk <= 0xD7):
+                pos += 2
+                continue
             if mk in (0xC0, 0xC1, 0xC2, 0xC3, 0xC9, 0xCA, 0xCB):
                 h, w = struct.unpack(">HH", data[pos + 5 : pos + 9])
                 return w, h
-            if mk in (0xD8, 0xD9) or (0xD0 <= mk <= 0xD7):
-                pos += 2
-                continue
             pos += 2 + max(2, struct.unpack(">H", data[pos + 2 : pos + 4])[0])
     return None
 
