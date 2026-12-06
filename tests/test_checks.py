@@ -904,6 +904,111 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertIn("LegacyRuntime.ttf", out_fail)
             self.assertIn("Comic Sans", out_fail)
 
+    def test_v4_tscn_ui_token_boundaries_nested_create_timer_and_migrate_v3_creative(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            (root / "src").mkdir()
+
+            # 1) Legitimate UI / post-process / fade / dim ColorRect names must NOT be flagged
+            (root / "src" / "ui_exempt.tscn").write_text(
+                '[gd_scene format=3]\n'
+                '[node name="World" type="Node2D"]\n'
+                '[node name="HUD" type="Node2D" parent="."]\n'
+                '[node name="Bar" type="ColorRect" parent="HUD"]\n'
+                '[node name="UI" type="Node2D" parent="."]\n'
+                '[node name="Bg" type="ColorRect" parent="UI"]\n'
+                '[node name="UIOverlay" type="ColorRect" parent="."]\n'
+                '[node name="PostProcess" type="ColorRect" parent="."]\n'
+                '[node name="ScreenFade" type="ColorRect" parent="."]\n'
+                '[node name="DimBackdrop" type="ColorRect" parent="."]\n'
+                '[node name="CombatHUD" type="ColorRect" parent="."]\n'
+                '[node name="ui_layer" type="Node2D" parent="."]\n'
+                '[node name="Shade" type="ColorRect" parent="ui_layer"]\n',
+                encoding="utf-8",
+            )
+
+            # 2) Nested-paren create_timer with ignore_time_scale=true (positional arg[3] or kwarg) must NOT false-positive
+            (root / "src" / "nested_safe_hitstop.gd").write_text(
+                "extends Node\n"
+                "func parry(dur: float):\n"
+                "\tEngine.time_scale = 0.0\n"
+                "\tawait get_tree().create_timer(max(0.05, dur), true, false, true).timeout\n"
+                "\tEngine.time_scale = 1.0\n"
+                "func parry_kw(dur: float):\n"
+                "\tEngine.time_scale = 0.0\n"
+                "\tawait get_tree().create_timer(clamp(dur, 0.01, 0.2), ignore_time_scale=true).timeout\n"
+                "\tEngine.time_scale = 1.0\n",
+                encoding="utf-8",
+            )
+
+            rc_ok, out_ok = run_check_creativity(root=root)
+            self.assertEqual(rc_ok, 0, out_ok)
+
+            # 3) Gameplay nodes containing `ui`/`hud`/`dim` substrings (Druid, Squid, Ruins, Dimension) MUST be flagged
+            (root / "src" / "druid_ruins.tscn").write_text(
+                '[gd_scene format=3]\n'
+                '[node name="Ruins" type="Node2D"]\n'
+                '[node name="Druid" type="CharacterBody2D" parent="."]\n'
+                '[node name="DruidBody" type="ColorRect" parent="Druid"]\n'
+                '[node name="Squid" type="CharacterBody2D" parent="."]\n'
+                '[node name="SquidBody" type="ColorRect" parent="Squid"]\n'
+                '[node name="RuinsWall" type="ColorRect" parent="."]\n'
+                '[node name="DimensionGate" type="ColorRect" parent="."]\n',
+                encoding="utf-8",
+            )
+
+            # 4) Nested-paren create_timer WITHOUT 4th arg=true MUST still be flagged (even with >=4 commas total)
+            (root / "src" / "nested_bad_hitstop.gd").write_text(
+                "extends Node\n"
+                "func freeze(dur: float):\n"
+                "\tEngine.time_scale = 0.0\n"
+                "\tawait get_tree().create_timer(max(0.05, min(0.1, dur)), true, false).timeout\n",
+                encoding="utf-8",
+            )
+            (root / "src" / "nested_false_hitstop.gd").write_text(
+                "extends Node\n"
+                "func freeze(dur: float):\n"
+                "\tEngine.time_scale = 0.0\n"
+                "\tawait get_tree().create_timer(max(0.05, dur), true, false, false).timeout\n",
+                encoding="utf-8",
+            )
+
+            rc_fail, out_fail = run_check_creativity(root=root)
+            self.assertEqual(rc_fail, 1)
+            for expected in ("DruidBody", "SquidBody", "RuinsWall", "DimensionGate", "nested_bad_hitstop.gd", "nested_false_hitstop.gd"):
+                self.assertIn(expected, out_fail)
+            self.assertNotIn("nested_safe_hitstop.gd", out_fail)
+            self.assertNotIn("ui_exempt.tscn", out_fail)
+
+            # 5) migrate_v3_config does not append a duplicate `creative:` block for `creative: # comment` or `creative: {}`
+            for raw_creative in (
+                "schema_version: 2\nengine:\n  name: Godot\ncreative: # custom comment\n  dimension: \"3d\"\n",
+                "schema_version: 2\nengine:\n  name: Godot\ncreative: {}\n",
+            ):
+                (root / "project.yaml").write_text(raw_creative, encoding="utf-8")
+                rc_m, _ = migrate_v3_config(dry_run=False, root=root)
+                self.assertEqual(rc_m, 0)
+                migrated = (root / "project.yaml").read_text(encoding="utf-8")
+                self.assertEqual(
+                    len([ln for ln in migrated.splitlines() if ln.startswith("creative")]),
+                    1,
+                    f"Duplicate creative block found:\n{migrated}",
+                )
+
+            # Commented-out `# creative:` still receives a real `creative:` section
+            (root / "project.yaml").write_text(
+                "schema_version: 2\nengine:\n  name: Godot\n# creative:\n",
+                encoding="utf-8",
+            )
+            rc_mc, _ = migrate_v3_config(dry_run=False, root=root)
+            self.assertEqual(rc_mc, 0)
+            migrated_c = (root / "project.yaml").read_text(encoding="utf-8")
+            self.assertIn("\ncreative:\n", migrated_c)
+
 
 if __name__ == "__main__":
     unittest.main()
