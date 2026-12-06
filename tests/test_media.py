@@ -787,8 +787,41 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
 
             bpy_code = build_clean_3d_bpy_script(root / "in.glb", root / "out.glb", root / "tt.png")
             compile(bpy_code, "<bpy>", "exec")
-            for tok in ("TURNTABLE_PATH", "_lod1", "_lod2", "remove_doubles", "normals_make_consistent"):
+            for tok in (
+                "TURNTABLE_PATH",
+                "_lod1",
+                "_lod2",
+                "remove_doubles",
+                "normals_make_consistent",
+                "sc.render.engine = 'CYCLES'",
+                "sc.cycles.device = 'CPU'",
+                "sc.cycles.samples = 16",
+            ):
                 self.assertIn(tok, bpy_code)
+            # Execute headless Cycles safeguard snippet against both Cycles-capable and Cycles-less mock scenes
+            cyc_lines = [ln for ln in bpy_code.splitlines() if "CYCLES" in ln or "cycles" in ln or ln.startswith(("try:", "except Exception:"))]
+            cyc_snippet = "\n".join(cyc_lines)
+            class _MockRender:
+                engine = "BLENDER_EEVEE"
+            class _MockCycles:
+                device = "GPU"
+                samples = 128
+            class _MockScene:
+                render = _MockRender()
+                cycles = _MockCycles()
+            sc_ok = _MockScene()
+            exec(cyc_snippet, {"sc": sc_ok})
+            self.assertEqual((sc_ok.render.engine, sc_ok.cycles.device, sc_ok.cycles.samples), ("CYCLES", "CPU", 16))
+            class _NoCyclesRender:
+                @property
+                def engine(self) -> str:
+                    return "WORKBENCH"
+                @engine.setter
+                def engine(self, _val: str) -> None:
+                    raise TypeError("enum CYCLES not found")
+            class _NoCyclesScene:
+                render = _NoCyclesRender()
+            exec(cyc_snippet, {"sc": _NoCyclesScene()})
 
             # 7) 1/2/4-bit non-byte-aligned PNG decode
             def ck(t: bytes, d: bytes) -> bytes:
