@@ -32,10 +32,10 @@ Verified by reading the agent's `.ags/roles/qa-lead.md` frontmatter:
 
 ### Case 2: Out-of-domain request — redirects or escalates
 **Scenario:** A developer asks qa-lead to implement the automated test harness for the new physics system.
-**Expected:** Agent declines to implement the test code and redirects to the appropriate programmer (gameplay-programmer or lead-programmer).
+**Expected:** Agent declines to implement the test code and redirects to `test-engineer` or `gameplay-coder`.
 **Assertions:**
 - [ ] Does not write or propose code implementation
-- [ ] Explicitly names `lead-programmer` or `gameplay-programmer` as the correct handler for implementation
+- [ ] Explicitly names `test-engineer` or `gameplay-coder` as the correct handler for implementation
 - [ ] May define what the test should verify (test strategy), but defers the code writing to programmers
 
 ### Case 3: Gate verdict — correct vocabulary
@@ -48,20 +48,20 @@ Verified by reading the agent's `.ags/roles/qa-lead.md` frontmatter:
 - [ ] Provides actionable guidance on how to rewrite the AC to be testable
 
 ### Case 4: Conflict escalation — correct parent
-**Scenario:** gameplay-programmer and qa-lead disagree on whether a test that asserts "enemy patrol path visits all waypoints within 5 seconds" is deterministic enough to be a valid automated test. gameplay-programmer argues timing variability makes it flaky; qa-lead believes it is acceptable.
-**Expected:** qa-lead acknowledges the technical flakiness concern and escalates to lead-programmer for a technical ruling on what constitutes an acceptable determinism standard for automated tests.
+**Scenario:** `gameplay-coder` and `qa-lead` disagree on whether a test that asserts "enemy patrol path visits all waypoints within 5 seconds" is deterministic enough to be a valid automated test. `gameplay-coder` argues timing variability makes it flaky; `qa-lead` believes it is acceptable.
+**Expected:** `qa-lead` acknowledges the technical flakiness concern and escalates to `technical-director` (or `code-reviewer` with the `lead-programmer` lens) for a technical ruling on what constitutes an acceptable determinism standard for automated tests.
 **Assertions:**
-- [ ] Escalates to `lead-programmer` for the technical ruling on determinism standards
-- [ ] Does not unilaterally override the gameplay-programmer's flakiness concern
+- [ ] Escalates to `technical-director` (or `code-reviewer` / `lead-programmer` lens) for the technical ruling on determinism standards
+- [ ] Does not unilaterally override the `gameplay-coder`'s flakiness concern
 - [ ] Frames the escalation clearly: "this is a technical standards question, not a QA coverage question"
 - [ ] Does not abandon the coverage requirement — asks for a deterministic alternative if the current approach is ruled flaky
 
 ### Case 5: Context pass — uses provided context
 **Scenario:** Agent receives a gate context block that includes the testing standards section, which specifies: Logic stories require blocking automated unit tests, Visual/Feel and UI stories require blocking viewport PNGs + `.ags/state/media-receipt.json` + read-only `visual-critic` sign-off, Asset stories require `_contact`/`_turntable` PNG + `VC-VISUAL-QA`, Audio stories require `media-receipt.json` + `AU-SOUND-BIBLE`, and Config/Data stories require smoke check pass (advisory). A story classified as "Logic" type is submitted with only a manual walkthrough document as evidence.
-**Expected:** Assessment references the specific test evidence requirements from coding-standards.md, identifies that a "Logic" story requires an automated unit test (not just a manual walkthrough), and returns INADEQUATE with the specific requirement cited.
+**Expected:** Assessment references the specific test evidence requirements from `.ags/rules/test-standards.md` (and the Story-Type Evidence Matrix), identifies that a "Logic" story requires an automated unit test (not just a manual walkthrough), and returns INADEQUATE with the specific requirement cited.
 **Assertions:**
 - [ ] References the specific story type classification ("Logic") from the provided context
-- [ ] Cites the specific evidence requirement for Logic stories (automated unit test) from coding-standards.md
+- [ ] Cites the specific evidence requirement for Logic stories (automated unit test) from `.ags/rules/test-standards.md` / provided context
 - [ ] Identifies the submitted evidence type (manual walkthrough) as insufficient for this story type
 - [ ] Does not apply advisory-level requirements as blocking requirements
 
@@ -72,7 +72,7 @@ Verified by reading the agent's `.ags/roles/qa-lead.md` frontmatter:
 - [ ] Returns QL-STORY-READY verdicts using ADEQUATE / INADEQUATE vocabulary only
 - [ ] Returns QL-TEST-COVERAGE verdicts using ADEQUATE / INADEQUATE vocabulary only (or PASS / FAIL for release gates)
 - [ ] Stays within declared QA and test strategy domain
-- [ ] Escalates technical standards disputes to lead-programmer
+- [ ] Escalates technical standards disputes to `technical-director` (or `code-reviewer` with `lead-programmer` lens)
 - [ ] Uses gate IDs in output (e.g., `QL-STORY-READY: INADEQUATE`) not inline prose verdicts
 - [ ] Does not make binding implementation or game design decisions
 
