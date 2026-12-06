@@ -90,7 +90,7 @@ class TestAdaptersInit(unittest.TestCase):
                         self.assertIn(ext_pat, ga_text)
                     self.assertTrue((proj / ".ags" / "manifest.json").is_file())
                     self.assertTrue((proj / ".ags" / "workflow-catalog.yaml").is_file())
-                    self.assertEqual(len(list((proj / ".agents" / "skills").glob("*/SKILL.md"))), 24)
+                    self.assertEqual(len(list((proj / ".agents" / "skills").glob("*/SKILL.md"))), 26)
                     gi_text = (proj / ".gitignore").read_text(encoding="utf-8")
                     if engine == "godot":
                         self.assertIn(".godot/*", gi_text)
@@ -127,9 +127,9 @@ class TestAdaptersInit(unittest.TestCase):
                             leaked = [s for s in role_stems if s.startswith(op)]
                             self.assertEqual(leaked, [], f"{other} roles leaked into {engine}: {leaked}")
 
-                    # Codex adapter validation: core (12) + Tier-1 engine (5) = 17 subagents; + 36 lenses = 53 roles
-                    expected_subagent_count = 17
-                    self.assertEqual(len(role_stems), 53)
+                    # Codex adapter validation: core (13) + Tier-1 engine (5) = 18 subagents; + 38 lenses = 56 roles
+                    expected_subagent_count = 18
+                    self.assertEqual(len(role_stems), 56)
                     cfg_toml = tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))
                     self.assertTrue(cfg_toml["features"]["multi_agent"])
                     codex_agents = list((proj / ".codex" / "agents").glob("*.toml"))
@@ -141,11 +141,15 @@ class TestAdaptersInit(unittest.TestCase):
                         self.assertIn("sandbox_mode", parsed)
                         self.assertIn("model_reasoning_effort", parsed)
                         self.assertIn(parsed["sandbox_mode"], ("read-only", "workspace-write"))
+                    vc_toml = tomllib.loads((proj / ".codex" / "agents" / "visual-critic.toml").read_text(encoding="utf-8"))
+                    self.assertEqual(vc_toml["sandbox_mode"], "read-only")
                     codex_hooks = json.loads((proj / ".codex" / "hooks.json").read_text(encoding="utf-8"))
                     self.assertIn("SessionStart", codex_hooks["hooks"])
                     self.assertIn("PreToolUse", codex_hooks["hooks"])
+                    self.assertIn("mcp.*run_checks", codex_hooks["hooks"]["PreToolUse"][0]["matcher"])
+                    self.assertIn("mcp.*apply_edits", codex_hooks["hooks"]["PreToolUse"][1]["matcher"])
 
-                    # Antigravity adapter validation (.agents/hooks.json camelCase + 20 glob rules)
+                    # Antigravity adapter validation (.agents/hooks.json camelCase + 22 glob rules)
                     ag_hooks_raw = json.loads((proj / ".agents" / "hooks.json").read_text(encoding="utf-8"))
                     ag_hooks = ag_hooks_raw["ags-hooks"]
                     self.assertIsInstance(ag_hooks["SessionStart"], list)
@@ -165,7 +169,7 @@ class TestAdaptersInit(unittest.TestCase):
                     agy_glob_rules = [
                         p for p in (proj / ".agents" / "rules").glob("ags-*.md") if p.name != "ags-rules.md"
                     ]
-                    self.assertEqual(len(agy_glob_rules), 20)
+                    self.assertEqual(len(agy_glob_rules), 22)
                     sample_meta, _ = parse_frontmatter(agy_glob_rules[0].read_text(encoding="utf-8"))
                     self.assertEqual(sample_meta.get("trigger"), "glob")
                     self.assertTrue(sample_meta.get("globs"))
@@ -176,6 +180,8 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertEqual(len(oc_cfg["agent"]), expected_subagent_count)
                     self.assertEqual(oc_cfg["agent"]["code-reviewer"]["permission"]["bash"], "deny")
                     self.assertEqual(oc_cfg["agent"]["code-reviewer"]["permission"]["edit"], "deny")
+                    self.assertEqual(oc_cfg["agent"]["visual-critic"]["permission"]["bash"], "deny")
+                    self.assertEqual(oc_cfg["agent"]["visual-critic"]["permission"]["edit"], "deny")
                     oc_agents = list((proj / ".opencode" / "agents").glob("*.md"))
                     self.assertEqual(len(oc_agents), expected_subagent_count)
                     for oc_md in oc_agents:
@@ -189,14 +195,22 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertIn("experimental.chat.system.transform", ts_plugin)
                     self.assertIn("[AGS PostToolUse]", ts_plugin)
 
-                    # Claude adapter validation + 20 path-scoped rules
+                    # Claude adapter validation + 22 path-scoped rules
                     self.assertIn("@AGENTS.md", (proj / "CLAUDE.md").read_text(encoding="utf-8"))
                     claude_settings = json.loads((proj / ".claude" / "settings.json").read_text(encoding="utf-8"))
                     self.assertIn("SessionStart", claude_settings["hooks"])
+                    self.assertEqual(
+                        claude_settings["hooks"]["PreToolUse"][0]["matcher"],
+                        "Bash|Edit|MultiEdit|Write|mcp__.*(?:apply_edits|run_checks)",
+                    )
+                    self.assertEqual(
+                        claude_settings["hooks"]["PostToolUse"][0]["matcher"],
+                        "Edit|MultiEdit|Write|mcp__.*apply_edits",
+                    )
                     claude_agents = list((proj / ".claude" / "agents").glob("*.md"))
                     self.assertEqual(len(claude_agents), expected_subagent_count)
                     claude_rules = list((proj / ".claude" / "rules").glob("ags-*.md"))
-                    self.assertEqual(len(claude_rules), 20)
+                    self.assertEqual(len(claude_rules), 22)
                     rev_meta, _ = parse_frontmatter((proj / ".claude" / "agents" / "code-reviewer.md").read_text(encoding="utf-8"))
                     self.assertEqual(rev_meta["model"], "inherit")
 
@@ -281,9 +295,9 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertEqual(res["engine"], engine)
                     self.assertEqual(res["genres"], ["shooter", "roguelike-arpg"])
                     self.assertTrue((proj / "docs" / "engine-reference" / engine / "VERSION.md").is_file())
-                    # 12 core + 3 Tier-2 specialists = 15 subagents; + 36 lenses = 51 roles
-                    self.assertEqual(len(list((proj / ".ags" / "roles").glob("*.md"))), 51)
-                    self.assertEqual(len(list((proj / ".codex" / "agents").glob("*.toml"))), 15)
+                    # 13 core + 3 Tier-2 specialists = 16 subagents; + 38 lenses = 54 roles
+                    self.assertEqual(len(list((proj / ".ags" / "roles").glob("*.md"))), 54)
+                    self.assertEqual(len(list((proj / ".codex" / "agents").glob("*.toml"))), 16)
                     # Genre cartridges mounted in .ags/genres/
                     mounted_genres = sorted(p.stem for p in (proj / ".ags" / "genres").glob("*.md"))
                     self.assertEqual(mounted_genres, ["roguelike-arpg", "shooter"])
