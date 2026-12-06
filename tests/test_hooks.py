@@ -1439,6 +1439,11 @@ class TestHooksUnified(unittest.TestCase):
                 "cd .ags/state && (cd /tmp) && rm -f *",
                 "cd .ags/state && (echo ok && cd /tmp) && rm -f *",
                 "cd .ags/state\ncd /nonexistent\nrm -f *",
+                "cd .ags/state && cd /nonexistent && true; rm -f -- *",
+                "cd .ags/state && cd /nonexistent && true || rm -f -- *",
+                "cd .ags/state && cd /nonexistent && true\nrm -f -- *",
+                "cd .ags/state && true || cd /tmp && rm -f *",
+                "cd .ags/state && { cd /nonexistent && true; } && rm -f *",
             )
             for cmd in blocked_cmds:
                 rc, _, err = run_hook_cli(
@@ -1453,6 +1458,7 @@ class TestHooksUnified(unittest.TestCase):
                 "cd .ags/state && cd ../.. && rm -f scratch.tmp",
                 "cd .ags/state && rm hotfix.lock",
                 "cd .ags/state && cd /tmp && rm -f *",
+                "cd .ags/state && cd /tmp && true && rm -f *",
                 "pushd .ags/state && popd && rm -f scratch.tmp",
             )
             for cmd in allowed_cmds:
