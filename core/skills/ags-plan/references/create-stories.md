@@ -52,8 +52,10 @@ Report actual loaded counts and manifest/ADR status accurately (never claim "all
 1. **Story Type** (highest implementation risk wins for mixed):
    - `Logic`: Formulas, numeric thresholds, state transitions, AI, calculations -> unit test (`tests/unit/<system>/<slug>_test.<ext>`).
    - `Integration`: Cross-system interaction, boundary signals, save/load -> integration test or playtest doc.
-   - `Visual/Feel`: Animation, VFX, timing, screen shake, audio sync -> evidence doc (`production/qa/evidence/<slug>-evidence.md`).
-   - `UI`: Menus, HUD, buttons, screens, dialogue, tooltips -> evidence doc or interaction test.
+   - `Visual/Feel`: Animation, VFX, lighting, shaders, camera, timing, screen shake -> `ags media check all` + viewport PNG (`>=320x180`) + evidence doc (`production/qa/evidence/<slug>-evidence.md`) + `visual-critic` (`VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`).
+   - `UI`: Menus, HUD, buttons, screens, dialogue, tooltips -> `ags media check font/value/all` + viewport PNG + evidence doc + `visual-critic` (`VC-VISUAL-QA` / `UX-FLOW`).
+   - `Asset`: Standalone 2D sprite sheets, 3D models/rigs, textures, fonts -> `ags media check sprite/gltf/all` + `_contact`/`_turntable` PNG + `visual-critic` (`VC-VISUAL-QA`).
+   - `Audio`: SFX synthesis/mastering, music/ambience loops, audio buses/polyphony -> `ags media check audio/all` + `AU-SOUND-BIBLE` + `media_hash[:8]`.
    - `Config/Data`: Tuning values / data files only -> smoke check pass.
 2. **Sizing & Density**:
    - **`story_granularity`**: `coarse` (`5–10` ACs covering a feature), `balanced` (`2–4` ACs covering one task), `fine` (`1` AC restatement). Group/split criteria to match.
@@ -70,7 +72,7 @@ Report actual loaded counts and manifest/ADR status accurately (never claim "all
 ## Phase 3: `QL-STORY-READY` Gate & QA Plan Reuse
 
 - Check `review_mode`: `solo` / `lean` -> skip with note (`"QL-STORY-READY skipped — Solo/Lean mode."`).
-- In `full`: spawn `qa-lead` **once** pointing to `.ags/gates/ql-story-ready.md` (parent does not read the gate file), passing story list, types, TR-IDs, and GDD ACs. Require BOTH per-story verdict (`ADEQUATE | GAPS | INADEQUATE`) and spec blocks (`Given/When/Then` for Logic/Integration; `Setup/Verify/Pass condition` for Visual/Feel/UI) in that single return. Revise any `GAPS`/`INADEQUATE` stories before proceeding.
+- In `full`: spawn `qa-lead` **once** pointing to `.ags/gates/ql-story-ready.md` (parent does not read the gate file), passing story list, types, TR-IDs, and GDD ACs. Require BOTH per-story verdict (`ADEQUATE | GAPS | INADEQUATE`) and spec blocks (`Given/When/Then` for Logic/Integration; `Setup/Verify/Pass condition` for Visual/Feel/UI/Asset/Audio) in that single return. Revise any `GAPS`/`INADEQUATE` stories before proceeding.
 - **Reuse existing QA plan (no extra spawn)**: Check latest `production/qa/qa-plan-*.md`. If it holds differing test specs for these stories, prompt the user to choose QA-plan specs, `qa-lead` specs, or skip.
 
 ---
