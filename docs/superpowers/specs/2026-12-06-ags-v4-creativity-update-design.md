@@ -86,8 +86,7 @@ creative:
   style_bible: "design/art/style-bible.yaml"
   # strict_visual_gate: true | false  # tri-state: omitted = auto by rigor/stage/testing.strict
   allow_placeholders_in_stages: [concept, systems-design, technical-setup, pre-production]
-  banned_default_fonts:
-    [Arial, Roboto, Inter, Helvetica, "Segoe UI", "Times New Roman", "Comic Sans MS", "Liberation Sans", "Space Grotesk", "Plus Jakarta Sans", "DM Sans", Poppins, Montserrat, FiraSans]
+  banned_default_fonts: [Arial, Roboto, Inter, Helvetica, "Segoe UI", "Times New Roman", "Comic Sans MS", "Liberation Sans", "Space Grotesk", "Plus Jakarta Sans", "DM Sans", Poppins, Montserrat, FiraSans]
 ```
 - **Tri-State `creative.strict_visual_gate` Resolution** (`LOCALLY_OVERRIDABLE` in `project.local.yaml`):
   - Explicit `"false"` (e.g., local override in `project.local.yaml`) **always disables** strict dual-receipt blocking (downgrades to non-blocking advisory).
@@ -115,8 +114,7 @@ typography:
   mono_font:     "assets/fonts/jetbrains_mono_medium.ttf"
   fallback_fonts: ["assets/fonts/noto_sans_cjk_regular.otf"]  # prevents CJK/VN tofu boxes
   min_body_px:   16
-  banned_defaults:
-    [Arial, Roboto, Inter, Helvetica, "Segoe UI", "Liberation Sans", "Space Grotesk", "Plus Jakarta Sans", "DM Sans", Poppins, FiraSans]
+  banned_defaults: [Arial, Roboto, Inter, Helvetica, "Segoe UI", "Liberation Sans", "Space Grotesk", "Plus Jakarta Sans", "DM Sans", Poppins, FiraSans]
 lighting:
   key_temp_k: 4200
   fill_temp_k: 7800
