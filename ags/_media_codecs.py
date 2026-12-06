@@ -914,3 +914,26 @@ def check_contact_sheet_png(fpath: Path, rel: str) -> dict[str, Any]:
         "metrics": {"dims": [w, h], "opaque_px": opaque, "non_bg_px": non_bg},
         "issues": issues + dw,
     }
+
+
+def iter_dir_files(tpath: Path, exts: frozenset[str], skip_dirs: frozenset[str]) -> list[Path]:
+    """Walk `tpath` collecting files with suffix in `exts`, skipping `skip_dirs` and `design/assets/raw/`."""
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(tpath):
+        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+        dp = Path(dirpath)
+        if "/design/assets/raw/" in f"/{dp.resolve().as_posix().lower()}/":
+            dirnames[:] = []
+            continue
+        for fn in sorted(filenames):
+            fp = dp / fn
+            if fp.suffix.lower() in exts:
+                found.append(fp)
+    return found
+
+
+def aggregate_dir_checks(kind: str, tpath: Path, checks: list[dict[str, Any]], extra_metrics: dict[str, int] | None = None) -> dict[str, Any]:
+    """Aggregate per-file check dicts for directory/project sweeps into a consistent result shape."""
+    status = "NOT_ASSESSED" if not checks else ("FAIL" if any(c["status"] == "FAIL" for c in checks) else ("WARN" if any(c["status"] == "WARN" for c in checks) else "PASS"))
+    issues = [msg if str(c["target"]) in msg else f"{c['target']}: {msg}" for c in checks for msg in c.get("issues", [])]
+    return {"kind": kind, "target": str(tpath).replace("\\", "/"), "status": status, "metrics": {"checked": len(checks), **(extra_metrics or {})}, "issues": issues, "checks": checks}

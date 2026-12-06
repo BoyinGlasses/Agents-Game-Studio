@@ -14,13 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from ags._media_codecs import (
-    LSTAR_LUT, SRGB_TO_LIN, analyze_wav_metrics, check_contact_sheet_png, check_pbr_data_map, check_turntable_png,
-    compute_frame_stats, count_bright_halo_pixels, decode_png_rgba, delta_e76, detect_sprite_grid,
-    extract_gltf_summary, fast_file_digest, hex_to_lab, read_png_dimensions, rgb_to_lab, strip_font_comments,
+    LSTAR_LUT, SRGB_TO_LIN, aggregate_dir_checks, analyze_wav_metrics, check_contact_sheet_png,
+    check_pbr_data_map, check_turntable_png, compute_frame_stats, count_bright_halo_pixels,
+    decode_png_rgba, delta_e76, detect_sprite_grid, extract_gltf_summary, fast_file_digest,
+    hex_to_lab, iter_dir_files, read_png_dimensions, rgb_to_lab, strip_font_comments,
 )
 from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
 MEDIA_CHECK_KINDS: tuple[str, ...] = ("sprite", "value", "gltf", "audio", "font", "shader", "all")
+AUDIO_EXTS: frozenset[str] = frozenset({".wav", ".ogg"})
 SHADER_EXTS: frozenset[str] = frozenset({".gdshader", ".shader", ".hlsl", ".usf", ".ush", ".wgsl", ".glsl"})
 FONT_EXTS: frozenset[str] = frozenset({".ttf", ".otf", ".woff2"})
 MEDIA_HASH_EXTS: frozenset[str] = frozenset(
@@ -339,9 +341,20 @@ def check_gltf(target: str | Path, root: Path | None = None, category: str | Non
     }
 
 
-def check_audio(target: str | Path, root: Path | None = None, loop: bool = False, style_bible: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Analyze WAV (PCM + 32-bit IEEE_FLOAT via stdlib array) or OGG containers."""
-    tpath = Path(target)
+def check_audio(target: str | Path | None = None, root: Path | None = None, loop: bool = False, style_bible: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Analyze WAV (PCM + 32-bit IEEE_FLOAT via stdlib array) or OGG file(s)."""
+    tpath = find_project_root(root) if target is None else Path(target)
+    if tpath.is_dir():
+        proj_root = find_project_root(root or tpath)
+        base = root.resolve() if root is not None else proj_root.resolve()
+        sb, _ = (style_bible, True) if style_bible is not None else load_style_bible(proj_root)
+        checks = []
+        for fp in iter_dir_files(tpath, AUDIO_EXTS, _SKIP_DIRS):
+            is_lp = loop or fp.stem.lower().startswith(("bgm_", "mus_", "amb_")) or "_loop" in fp.stem.lower()
+            r = check_audio(fp, root=proj_root, loop=is_lp, style_bible=sb)
+            r["target"] = fp.resolve().relative_to(base).as_posix() if fp.resolve().is_relative_to(base) else str(fp).replace("\\", "/")
+            checks.append(r)
+        return aggregate_dir_checks("audio", tpath, checks, {"failed": sum(c["status"] == "FAIL" for c in checks), "warned": sum(c["status"] == "WARN" for c in checks)})
     if not tpath.is_file():
         return {"kind": "audio", "target": str(target), "status": "FAIL", "metrics": {}, "issues": [f"File not found: {target}"]}
     sb, _ = (style_bible, True) if style_bible is not None else load_style_bible(root or tpath.parent)
@@ -480,11 +493,21 @@ def check_shader_text(rel_path: str, text: str) -> dict[str, Any]:
     return {"kind": "shader", "target": norm, "status": "FAIL" if errors else ("WARN" if warns else "PASS"), "metrics": {"errors": len(errors), "warnings": len(warns)}, "errors": errors, "warnings": warns, "issues": errors + warns}
 
 
-def check_shader(target: str | Path, root: Path | None = None) -> dict[str, Any]:
-    tpath = Path(target)
+def check_shader(target: str | Path | None = None, root: Path | None = None) -> dict[str, Any]:
+    tpath = find_project_root(root) if target is None else Path(target)
+    if tpath.is_dir():
+        base = root.resolve() if root is not None else tpath.resolve()
+        checks = [
+            check_shader_text(
+                fp.resolve().relative_to(base).as_posix() if fp.resolve().is_relative_to(base) else str(fp).replace("\\", "/"),
+                fp.read_text(encoding="utf-8-sig", errors="replace"),
+            )
+            for fp in iter_dir_files(tpath, SHADER_EXTS, _SKIP_DIRS)
+        ]
+        return aggregate_dir_checks("shader", tpath, checks, {"errors": sum(len(c.get("errors", [])) for c in checks), "warnings": sum(len(c.get("warnings", [])) for c in checks)})
     if not tpath.is_file():
         return {"kind": "shader", "target": str(target), "status": "FAIL", "metrics": {}, "issues": [f"File not found: {target}"]}
-    rel = tpath.relative_to(root).as_posix() if (root and tpath.resolve().is_relative_to(root.resolve())) else str(tpath).replace("\\", "/")
+    rel = tpath.resolve().relative_to(root.resolve()).as_posix() if (root and tpath.resolve().is_relative_to(root.resolve())) else str(tpath).replace("\\", "/")
     return check_shader_text(rel, tpath.read_text(encoding="utf-8-sig", errors="replace"))
 
 
@@ -595,6 +618,10 @@ def run_media_check(
     if target is None:
         if k == "font":
             return check_font(proj_root, root=proj_root)
+        if k == "shader":
+            return check_shader(proj_root, root=proj_root)
+        if k == "audio":
+            return check_audio(proj_root, root=proj_root, loop=loop)
         raise ValueError(f"media check '{k}' requires a target path")
     tpath = Path(target)
     if not tpath.is_absolute() and (root is not None or (proj_root / target).exists() or not tpath.exists()):
