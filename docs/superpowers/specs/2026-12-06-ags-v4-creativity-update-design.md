@@ -75,8 +75,8 @@ AGS v3.0 ("Max-Out") built an industry-grade engineering, architecture, simulati
 
 ### 3.1 `project.yaml` v4 (`schema_version: 3`) & Machine-Readable `design/art/style-bible.yaml`
 
-#### A. `project.yaml` (`schema_version: 3`) & Scaffold Binary Hygiene
-`ags/config.py` resolves `schema_version: 1`, `2`, and `3` seamlessly (`ENUMS["creative.dimension"] = ("2d", "2.5d", "3d")`, `"creative.strict_visual_gate"` added to `LOCALLY_OVERRIDABLE`), updates `_DEFAULT_PROJECT_YAML` + `core/templates/project.yaml` to `schema_version: 3` (`version: 4.0.0`), protects `*.ttf`, `*.otf`, `*.woff2`, `*.hdr`, `*.exr`, `*.ktx2` as `binary` in `_DEFAULT_GITATTRIBUTES` / `_LFS_GITATTRIBUTES` (preventing Windows CRLF binary corruption), and adds **CLI-only** `python .ags/cli.py check migrate-v3 [--dry-run]` (chains `v1 -> v3` or upgrades `v2 -> v3` idempotently; writes commented `# dimension: "2d"  # set to 2d | 2.5d | 3d` so existing 3D projects are never silently misconfigured as `2d`). New optional config keys in `project.yaml` (safe defaults when omitted):
+#### A. `project.yaml` (`schema_version: 3`) & Scaffold Binary/LFS Hygiene
+`ags/config.py` resolves `schema_version: 1`, `2`, and `3` seamlessly (`schema_version = int(sv_raw) if sv_raw in ("1", "2", "3") else 1`, `ENUMS["creative.dimension"] = ("2d", "2.5d", "3d")`, `ENUMS["creative.strict_visual_gate"] = ("true", "false")`, and `"creative.strict_visual_gate"` added to `LOCALLY_OVERRIDABLE`), updates `_DEFAULT_PROJECT_YAML` + `core/templates/project.yaml` to `schema_version: 3` (`version: 4.0.0`), protects `*.ttf`, `*.otf`, `*.woff2` as `binary` in both `_DEFAULT_GITATTRIBUTES` and `_LFS_GITATTRIBUTES` while adding `*.hdr`, `*.exr`, `*.ktx2` (`binary` in `_DEFAULT_GITATTRIBUTES`, `filter=lfs diff=lfs merge=lfs -text` in `_LFS_GITATTRIBUTES` + `_LFS_HEAVY_EXTS` in `ags/studio_checks.py` so `ags check lfs` matches `ags init --lfs`), extends `run_check_assets()` (`ags/studio_checks.py`) to scan Unreal `Content/` while skipping `design/assets/raw/**`, `design/art/anchors/**`, and `production/qa/evidence/**`, and adds **CLI-only** `python .ags/cli.py check migrate-v3 [--dry-run]` (chains `v1 -> v3` or upgrades `v2 -> v3` idempotently; writes commented `# dimension: "2d"  # set to 2d | 2.5d | 3d` so existing 3D projects are never silently misconfigured as `2d`). New optional config keys in `project.yaml` (safe defaults when omitted):
 ```yaml
 schema_version: 3
 framework:
@@ -351,7 +351,8 @@ python .ags/cli.py media process <contact-sheet|svg-icon|clean-sprite|master-aud
 
 ### 3.6 Context-Aware Anti-Laziness Hooks, Anti-Forgery `story_gate` & MCP
 
-#### A. Zero-False-Positive Creativity Check (`ags/studio_checks.py` + `ags/hooks.py`)
+#### A. Zero-False-Positive Creativity Check & Multi-Engine Hook Coverage (`ags/studio_checks.py` + `ags/hooks.py` + `ags/adapters/`)
+- **Expand `_VALIDATED_EDIT_EXTS` in `ags/hooks.py`**: Add `.cpp`, `.ts`, `.tsx`, `.js`, `.css`, `.uss`, `.uxml`, `.gml`, `.wgsl`, `.glsl`, `.unity`, and `.prefab` (which v3.0 omitted!) so `hook_pre_edit` and `hook_post_edit` actually run creativity, shader, and engine checks across Unreal C++, Web TypeScript/Three.js/CSS, Unity UI Toolkit/Prefabs, GameMaker GML, and Bevy/Web WGSL instead of silently skipping them. Also update `ags/adapters/antigravity.py` `_AGS_RULES_MD` read-only gate-prefix list to include `VC-*`, `LF-*`, `LD-*`, `AU-*`, `UX-*` alongside v4 header strings across `ags/adapters/*.py` and `ags/bridge.py`.
 - New check subcommand **`python .ags/cli.py check creativity [root]`** (and `ags_check(subcommand="creativity")` in MCP) scans `code_root` with **strict context-aware rules** so legitimate shaders/UI/identifiers NEVER false-positive:
   1. **Visible Gameplay Placeholder Primitives (Post-Process & Collider Safe)**:
      - Flags `PlaceholderTexture2D`, `PlaceholderMesh`, `WorldGridMaterial`, `Default-Material`, `/Engine/BasicShapes/` on visible mesh components, `GameObject.CreatePrimitive(PrimitiveType.` without custom material assignment, and untextured `BoxMesh`/`SphereMesh`/`CapsuleMesh`/`BoxGeometry` on visible actor meshes.
