@@ -1,4 +1,4 @@
-# AGS v3 Workflow Catalog
+# AGS v4 Workflow Catalog
 # Consumed deterministically by `python .ags/cli.py check artifacts` and `ags-start` / `ags-gate`.
 #
 # Artifact checks:
@@ -194,6 +194,15 @@ phases:
           glob: "design/accessibility-requirements.md"
         description: "Commit accessibility tier (Basic/Standard/Comprehensive/Exemplary) via `ags-art-ux ux-design accessibility`."
 
+      - id: style-lock
+        name: "Machine-Readable Style Lock & Master Anchors"
+        skill: ags-art-ux
+        mode: style-lock
+        required: false
+        artifact:
+          glob: "design/art/style-bible.yaml"
+        description: "Lock `design/art/style-bible.yaml` (`style_bible_version: 1`) and immutable Master Anchor sheets before mass asset production."
+
   pre-production:
     label: "Pre-Production"
     description: "Visual entity inventory, UX specs, asset specs, prototype core mechanic, plan stories, validate fun"
@@ -217,6 +226,42 @@ phases:
         artifact:
           glob: "design/assets/asset-manifest.md"
         description: "Generate per-asset visual specifications and production prompts."
+
+      - id: lookdev-lighting
+        name: "Look-Dev Lighting & Shader Spec"
+        skill: ags-vfx
+        mode: lookdev-lighting
+        required: false
+        artifact:
+          glob: "design/art/lookdev-shader-spec.md"
+        description: "Lock 2D sRGB vs 3D HDR lighting, biome color script, tonemap/bloom rules, and NaN-safe shader specs."
+
+      - id: juice-matrix
+        name: "3Cs & 6-Channel Juice Matrix"
+        skill: ags-vfx
+        mode: juice-matrix
+        required: false
+        artifact:
+          glob: "design/art/juice-matrix.md"
+        description: "Specify Coyote Time, Input Buffer, Local Hitstop, and synchronized 6-channel gameplay feedback."
+
+      - id: level-blockout
+        name: "Spatial Metric Kit & Level Blockout"
+        skill: ags-world
+        mode: level-blockout
+        required: false
+        artifact:
+          glob: "design/levels/metric-kit.md"
+        description: "Lock hero=1u spatial metrics, 3-tier landmarks, Kishotenketsu pacing, and zero-modal FTUE."
+
+      - id: camera-system
+        name: "Gameplay Camera Spec"
+        skill: ags-world
+        mode: camera-system
+        required: false
+        artifact:
+          glob: "design/levels/camera-spec.md"
+        description: "Specify exponential damping, turnaround hysteresis, ground-latch Y, occlusion fade, and framing bounds."
 
       - id: ux-design
         name: "UX Specs (key screens)"
@@ -364,6 +409,24 @@ phases:
             - glob: "production/qa/smoke-*.md"
             - glob: ".ags/state/receipt.json"
         description: "Run sprint headless/manual smoke gate across completed stories."
+
+      - id: produce-sfx
+        name: "Procedural & Mastered SFX Production"
+        skill: ags-audio
+        mode: produce-sfx
+        required: false
+        repeatable: true
+        description: "Synthesize or master studio-named audio assets and verify polyphony/waveform budgets via `ags media check audio`."
+
+      - id: visual-qa
+        name: "Project Media & Visual QA"
+        skill: ags-art-ux
+        mode: asset-audit
+        required: false
+        repeatable: true
+        artifact:
+          glob: ".ags/state/media-receipt.json"
+        description: "Run `ags media check all` and independent `visual-critic` inspection across sprites, 3D meshes, viewports, fonts, shaders, and audio."
 
       - id: bug-report
         name: "Bug Report / Triage"
@@ -518,7 +581,7 @@ phases:
 
 cross_cutting_skills:
   - skill: ags-new-game
-    role: "Initialize a new AGS v3 game project from the studio core for selected engine, genres, and harnesses."
+    role: "Initialize a new AGS v4 game project from the studio core for selected engine, genres, and harnesses."
   - skill: ags-start
     role: "Guided onboarding, stage detection, contributor onboarding, and next-step help."
   - skill: ags-settings
@@ -526,14 +589,18 @@ cross_cutting_skills:
   - skill: ags-adopt
     role: "Adopt existing repositories, migrate v1/v2 configs, and reverse-document code into GDDs and ADRs."
   - skill: ags-audio
-    role: "Author Sound Bible, adaptive music state machines, spatial SFX, middleware buses, and VO sheets."
+    role: "Author Sound Bible, procedural/mastered SFX, adaptive music state machines, middleware buses, and VO sheets."
+  - skill: ags-vfx
+    role: "Author 2D/3D lighting color scripts, NaN-safe production shaders, VFX budgets, and 3Cs/6-channel juice matrices."
+  - skill: ags-world
+    role: "Design anti-nausea cameras, zero-softlock cutscenes, spatial level metrics, Kishotenketsu/FTUE, and narrative voice."
   - skill: ags-simulate
     role: "Run deterministic Monte Carlo economy, TTK, gacha odds, idle curves, graph locks, and throughput sims."
   - skill: ags-gate
-    role: "Run phase gate checks across Concept -> Release using artifact-check and 35 director gates."
+    role: "Run phase gate checks across Concept -> Release using artifact-check and 38 director gates."
   - skill: ags-localize
     role: "Manage localization extraction, string tables, pseudolocalization, and RTL/CJK/pluralization checks."
   - skill: ags-gtm
     role: "Prepare Steam/App Store/console GTM, cert TRCs/XRs, age ratings, monetization ethics, and live-ops calendars."
   - skill: ags-skill-ops
-    role: "Validate and improve AGS v3 skills, contracts, genres, and agent role definitions."
+    role: "Validate and improve AGS v4 skills, contracts, genres, and agent role definitions."
