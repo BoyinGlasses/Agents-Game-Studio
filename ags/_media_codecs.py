@@ -249,6 +249,11 @@ def decode_png_rgba(source: Path | bytes, stride: int = 1, force_stdlib: bool = 
             from PIL import Image
 
             with Image.open(io.BytesIO(raw)) as im:
+                if im.mode.startswith("I;16") or im.mode == "I":
+                    if not (len(raw) >= 29 and raw[12:16] == b"IHDR" and raw[28] == 1):
+                        w, h, rgba, sw = decode_png_stdlib(raw, stride=stride)
+                        return w, h, rgba, (sw if sw else warns)
+                    im = im.point(lambda v: (v >> 8) & 0xFF, "L")
                 im_rgba = im.convert("RGBA")
                 w, h = im_rgba.size
                 if stride > 1:
