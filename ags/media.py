@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -14,25 +15,11 @@ from pathlib import Path
 from typing import Any
 
 from ags._media_codecs import (
-    SRGB_TO_LIN,
-    analyze_wav_metrics,
-    compute_frame_stats,
-    count_bright_halo_pixels,
-    decode_png_rgba,
-    delta_e76,
-    extract_gltf_summary,
-    hex_to_lab,
-    read_png_dimensions,
-    rgb_to_lab,
+    LSTAR_LUT, SRGB_TO_LIN, analyze_wav_metrics, compute_frame_stats, count_bright_halo_pixels,
+    decode_png_rgba, delta_e76, extract_gltf_summary, hex_to_lab, read_png_dimensions, rgb_to_lab,
     turntable_quadrant_occupancy,
 )
-from ags.config import (
-    DEFAULT_BANNED_DEFAULT_FONTS,
-    find_project_root,
-    load_yaml,
-    resolve_code_root,
-    resolve_config,
-)
+from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
 MEDIA_CHECK_KINDS: tuple[str, ...] = ("sprite", "value", "gltf", "audio", "font", "shader", "all")
 SHADER_EXTS: frozenset[str] = frozenset({".gdshader", ".shader", ".hlsl", ".usf", ".ush", ".wgsl", ".glsl"})
@@ -47,7 +34,7 @@ _SKIP_DIRS: frozenset[str] = frozenset(
 _FAST_HASH_LIMIT = 4 * 1024 * 1024
 _WINDOW_CHUNK = 65536
 _PBR_DATA_MAP_RE = re.compile(r"(?:^|_)(?:normal|nrm|roughness|metallic|orm|ao|height|mask)(?:_|$)", re.I)
-_SPRITE_NAME_RE = re.compile(r"(?:^spr_|^sheet_|_sheet\b|_strip\b|_anim\b)", re.I)
+_SPRITE_NAME_RE = re.compile(r"(?:^spr_|^sheet_|_(?:sheet|strip|anim)(?:_|$))", re.I)
 _VIEWPORT_NAME_RE = re.compile(r"(?:_screenshot|_capture|_viewport)", re.I)
 _FONT_CONTEXT_RE = re.compile(
     r"(?:font-family\s*:\s*[^;\n{}]+|-unity-font(?:-definition)?\s*:\s*[^;\n{}]+"
@@ -218,8 +205,8 @@ def check_sprite(
             h_drift = abs(st["height"] - ref["height"]) / max(1, ref["height"]) * 100.0
             m_drift = abs(st["opaque"] - ref["opaque"]) / max(1, ref["opaque"]) * 100.0
             max_seen_scale = max(max_seen_scale, h_drift, m_drift)
-            if h_drift > max_scale:
-                issues.append(f"frame {fidx} opaque height drift {h_drift:.1f}% > max_scale_drift_pct ({max_scale}%)")
+            if h_drift > max_scale or m_drift > max_scale:
+                issues.append(f"frame {fidx} opaque scale drift (h={h_drift:.1f}%, mass={m_drift:.1f}%) > max_scale_drift_pct ({max_scale}%)")
         if abs(st["foot_y"] - ref["foot_y"]) > max_jitter or abs(st["cx"] - ref["cx"]) > max_jitter * 2.0:
             issues.append(f"frame {fidx} foot-pivot jitter exceeds max_pivot_jitter_px ({max_jitter}px)")
         if render_mode == "pixel_art":
@@ -259,7 +246,7 @@ def check_value(target: str | Path, root: Path | None = None, style_bible: dict[
     if orig_w < 320 or orig_h < 180:
         return {"kind": "value", "target": str(tpath), "status": "FAIL", "metrics": {"width": orig_w, "height": orig_h}, "issues": [f"Viewport {orig_w}x{orig_h} below minimum 320x180"]}
     sb, _ = (style_bible, True) if style_bible is not None else load_style_bible(root or tpath.parent)
-    stride = 4 if orig_w * orig_h > 2560 * 1440 else (2 if orig_w * orig_h > 1280 * 720 else 1)
+    stride = max(1, math.isqrt((orig_w * orig_h) // (320 * 180))) if orig_w * orig_h > 640 * 360 else 1
     try:
         w, h, rgba, warns = decode_png_rgba(tpath, stride=stride, force_stdlib=force_stdlib)
     except Exception as exc:
@@ -270,8 +257,9 @@ def check_value(target: str | Path, root: Path | None = None, style_bible: dict[
     rgb_counts: dict[int, int] = {}
     all_lstar: list[float] = []
     zone_lstar: list[list[float]] = [[] for _ in range(9)]
+    srgb_lut, l_lut = SRGB_TO_LIN, LSTAR_LUT
     for y in range(h):
-        zy = min(2, (y * 3) // h)
+        zy3 = min(2, (y * 3) // h) * 3
         ro = y * w * 4
         for x in range(w):
             p = ro + x * 4
@@ -283,10 +271,10 @@ def check_value(target: str | Path, root: Path | None = None, style_bible: dict[
             sluma = 0.2126 * r + 0.7152 * g + 0.0722 * b
             if sluma >= 250.0: clipped += 1
             if sluma <= 12.0: crushed += 1
-            ylin = 0.2126 * SRGB_TO_LIN[r] + 0.7152 * SRGB_TO_LIN[g] + 0.0722 * SRGB_TO_LIN[b]
-            lstar = max(0.0, min(1.0, (1.16 * (ylin ** (1.0 / 3.0)) - 0.16) if ylin > 0.008856 else (9.033 * ylin)))
+            ylin = 0.2126 * srgb_lut[r] + 0.7152 * srgb_lut[g] + 0.0722 * srgb_lut[b]
+            lstar = l_lut[min(4095, int(ylin * 4095.0 + 0.5))]
             all_lstar.append(lstar)
-            zone_lstar[zy * 3 + min(2, (x * 3) // w)].append(lstar)
+            zone_lstar[zy3 + min(2, (x * 3) // w)].append(lstar)
 
     dom_pct = 100.0 * max(rgb_counts.values()) / max(1, total)
     clear_pct = 100.0 * clear_hits / max(1, total)
@@ -388,6 +376,7 @@ def check_audio(target: str | Path, root: Path | None = None, loop: bool = False
                 if pr.returncode == 0 and pr.stdout.strip():
                     st = (json.loads(pr.stdout).get("streams") or [{}])[0]
                     if st.get("sample_rate"): metrics["sample_rate_hz"] = int(st["sample_rate"])
+                    if st.get("duration"): metrics["duration_ms"] = round(float(st["duration"]) * 1000.0, 2)
             except Exception:
                 pass
         return {"kind": "audio", "target": str(tpath).replace("\\", "/"), "status": "FAIL" if issues else "PASS", "metrics": metrics, "issues": issues}
@@ -477,14 +466,31 @@ def check_shader_text(rel_path: str, text: str) -> dict[str, Any]:
         arg1 = "".join(buf).strip()
         if arg1 and not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?f?", arg1) and not re.search(r"\b(?:clamp|saturate|max|abs)\s*\(", arg1):
             errors.append(f"SHADER: {norm}:{lineno}: unguarded pow({arg1}, ...) risks negative-base NaN in HDR bloom")
-    loop_depth = 0
+    tex_re = re.compile(r"\b(?:texture|tex2D|SAMPLE_TEXTURE2D|Texture2DSample|textureSample)\s*\(")
+    loop_depth, pending = 0, False
     for lineno, ln in enumerate(stripped.splitlines(), 1):
-        if re.search(r"\b(?:for|while)\s*\(", ln):
-            loop_depth += max(1, ln.count("{"))
+        in_loop = loop_depth > 0 or pending
+        m_lp = re.search(r"\b(?:for|while)\s*\(", ln)
+        if m_lp:
+            tail = ln[m_lp.end():]
+            opens, closes = tail.count("{"), tail.count("}")
+            if opens > 0:
+                loop_depth += max(0, opens - closes)
+                in_loop = True
+            else:
+                if tex_re.search(tail): in_loop = True
+                if not ln.rstrip().endswith(";"): pending = True
+        elif pending:
+            if "{" in ln:
+                loop_depth += max(0, ln.count("{") - ln.count("}"))
+                pending = False
+            elif ln.rstrip().endswith(";"): pending = False
         elif loop_depth > 0:
-            if re.search(r"\b(?:texture|tex2D|SAMPLE_TEXTURE2D|Texture2DSample|textureSample)\s*\(", ln):
-                warns.append(f"SHADER: {norm}:{lineno}: texture fetch inside hot loop")
             loop_depth = max(0, loop_depth + ln.count("{") - ln.count("}"))
+        if in_loop and tex_re.search(ln):
+            warns.append(f"SHADER: {norm}:{lineno}: texture fetch inside hot loop")
+    if len(re.findall(r"\bPass\s*\{", stripped, re.I)) >= 2 and not re.search(r"pso|warmup", text, re.I):
+        warns.append(f"SHADER: {norm}: multi-pass shader missing PSO warmup note")
     return {"kind": "shader", "target": norm, "status": "FAIL" if errors else ("WARN" if warns else "PASS"), "metrics": {"errors": len(errors), "warnings": len(warns)}, "errors": errors, "warnings": warns, "issues": errors + warns}
 
 
@@ -551,6 +557,13 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
                     checks.append({"kind": "contact_sheet", "target": rel, "status": "PASS" if dims else "FAIL", "metrics": {"dims": list(dims) if dims else None}, "issues": [] if dims else [f"{rel}: invalid PNG"]})
                     if in_ev and dims:
                         evidence_pngs.append(rel)
+                elif (_SPRITE_NAME_RE.search(stem_l) or "/sprites/" in f"/{low}") and not _VIEWPORT_NAME_RE.search(stem_l):
+                    res = check_sprite(fp, root=proj_root, style_bible=sb)
+                    res["target"] = rel
+                    checks.append(res)
+                    dims = read_png_dimensions(fp)
+                    if in_ev and dims and res["status"] != "FAIL":
+                        evidence_pngs.append(rel)
                 elif in_ev or _VIEWPORT_NAME_RE.search(stem_l):
                     res = check_value(fp, root=proj_root, style_bible=sb)
                     res["target"] = rel
@@ -560,10 +573,6 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
                         evidence_pngs.append(rel)
                         if dims[0] >= 320 and dims[1] >= 180 and res["status"] != "FAIL":
                             viewport_pngs.append(rel)
-                elif _SPRITE_NAME_RE.search(stem_l) or "/sprites/" in f"/{low}":
-                    res = check_sprite(fp, root=proj_root, style_bible=sb)
-                    res["target"] = rel
-                    checks.append(res)
                 else:
                     try:
                         w, h, halo, semi, dw = count_bright_halo_pixels(fp, skip_emissive=("_emissive" in stem_l))
@@ -576,7 +585,7 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
                 res["target"] = rel
                 checks.append(res)
             elif ext in (".wav", ".ogg"):
-                res = check_audio(fp, root=proj_root, loop=stem_l.startswith(("bgm_", "mus_", "amb_")) or stem_l.endswith("_loop"), style_bible=sb)
+                res = check_audio(fp, root=proj_root, loop=stem_l.startswith(("bgm_", "mus_", "amb_")) or "_loop" in stem_l, style_bible=sb)
                 res["target"] = rel
                 checks.append(res)
             elif ext in FONT_EXTS:
@@ -628,14 +637,9 @@ def run_media_check(
     tpath = Path(target)
     if not tpath.is_absolute() and not tpath.exists():
         tpath = proj_root / target
-    if k == "sprite":
-        return check_sprite(tpath, root=proj_root, anchor=anchor, cols=cols, rows=rows, cell=cell, allow_burst=allow_burst)
-    if k == "value":
-        return check_value(tpath, root=proj_root)
-    if k == "gltf":
-        return check_gltf(tpath, root=proj_root, category=category)
-    if k == "audio":
-        return check_audio(tpath, root=proj_root, loop=loop)
-    if k == "font":
-        return check_font(tpath, root=proj_root)
+    if k == "sprite": return check_sprite(tpath, root=proj_root, anchor=anchor, cols=cols, rows=rows, cell=cell, allow_burst=allow_burst)
+    if k == "value": return check_value(tpath, root=proj_root)
+    if k == "gltf": return check_gltf(tpath, root=proj_root, category=category)
+    if k == "audio": return check_audio(tpath, root=proj_root, loop=loop)
+    if k == "font": return check_font(tpath, root=proj_root)
     return check_shader(tpath, root=proj_root)
