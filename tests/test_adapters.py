@@ -84,6 +84,10 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertTrue((proj / ".gitignore").is_file())
                     self.assertTrue((proj / ".gitattributes").is_file())
                     self.assertTrue((proj / ".ags" / "cli.py").is_file())
+                    self.assertLess((proj / ".ags" / "cli.py").stat().st_size, 240 * 1024)
+                    ga_text = (proj / ".gitattributes").read_text(encoding="utf-8")
+                    for ext_pat in ("*.ttf binary", "*.otf binary", "*.woff2 binary", "*.hdr binary", "*.exr binary", "*.ktx2 binary"):
+                        self.assertIn(ext_pat, ga_text)
                     self.assertTrue((proj / ".ags" / "manifest.json").is_file())
                     self.assertTrue((proj / ".ags" / "workflow-catalog.yaml").is_file())
                     self.assertEqual(len(list((proj / ".agents" / "skills").glob("*/SKILL.md"))), 24)
@@ -148,13 +152,16 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertIsInstance(ag_hooks["Stop"], list)
                     self.assertEqual(
                         ag_hooks["PreToolUse"][0]["matcher"],
-                        "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|mcp_.*apply_edits",
+                        "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_call_tool|mcp_.*(?:apply_edits|run_checks)",
                     )
                     self.assertEqual(
                         ag_hooks["PostToolUse"][0]["matcher"],
-                        "edit_file|write_file|replace_file_content|multi_replace_file_content|mcp_.*apply_edits",
+                        "edit_file|write_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_call_tool|mcp_.*apply_edits",
                     )
                     self.assertTrue((proj / ".agents" / "rules" / "ags-rules.md").is_file())
+                    ags_rules_txt = (proj / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8")
+                    for pref in ("VC-*", "LF-*", "LD-*", "AU-*", "UX-*"):
+                        self.assertIn(pref, ags_rules_txt)
                     agy_glob_rules = [
                         p for p in (proj / ".agents" / "rules").glob("ags-*.md") if p.name != "ags-rules.md"
                     ]
