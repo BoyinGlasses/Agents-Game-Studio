@@ -41,7 +41,7 @@ Maintains `tests/regression-suite.md` — a curated manifest of critical-path an
    - `COVERED`: targets criterion logic
    - `PARTIAL`: happy-path only
    - `MISSING`: no test found (elevate formulas and state machines to **`HIGH PRIORITY`**)
-   - `EXEMPT`: `Visual/Feel` or `UI` criterion (not automatable)
+   - `EXEMPT`: `Visual/Feel`, `UI`, `Asset`, or `Audio` criterion (covered by `ags media check` / visual-critic evidence rather than unit tests)
 2. **Fixed bugs**: Check `tests/{unit,integration}/[system]/` for tests referencing each bug ID or failure scenario -> `HAS REGRESSION TEST` or `MISSING REGRESSION TEST` (suggest `tests/unit/[system]/[bug-slug]_regression_test.[ext]`).
 3. **Coverage drift**: Flag stories completed this sprint lacking test files, new systems in `systems-index.md`, GDD sections modified since manifest `Last Updated`, or manifests untouched for >2 sprints (`STALE`).
 
