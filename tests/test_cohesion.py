@@ -1,4 +1,4 @@
-"""Repository-wide cohesion, structural compliance, budget, and parity tests for AGS v3."""
+"""Repository-wide cohesion, structural compliance, budget, and parity tests for AGS v4."""
 
 from __future__ import annotations
 
@@ -31,6 +31,8 @@ EXPECTED_SKILLS = (
     "ags-gdd",
     "ags-art-ux",
     "ags-audio",
+    "ags-vfx",
+    "ags-world",
     "ags-simulate",
     "ags-design-review",
     "ags-architect",
@@ -51,6 +53,7 @@ EXPECTED_SKILLS = (
 
 EXPECTED_CONTRACTS = (
     "ags-architect",
+    "ags-art-ux",
     "ags-audio",
     "ags-dev",
     "ags-gate",
@@ -60,6 +63,8 @@ EXPECTED_CONTRACTS = (
     "ags-simulate",
     "ags-team",
     "ags-verify",
+    "ags-vfx",
+    "ags-world",
 )
 
 TIER1_ENGINE_PACKS = ("godot", "unity", "unreal")
@@ -118,6 +123,7 @@ EXPECTED_CORE_ROLES = (
     "technical-director",
     "qa-lead",
     "code-reviewer",
+    "visual-critic",
     "producer",
     "game-designer",
     "art-ux-director",
@@ -239,9 +245,9 @@ def _extract_skill_submodes(skill_text: str) -> set[str]:
 
 
 class TestCohesion(unittest.TestCase):
-    """Verify AGS v3 skill compliance, budgets, cross-references, parity, and build sync."""
+    """Verify AGS v4 skill compliance, budgets, cross-references, parity, and build sync."""
 
-    def test_all_24_skills_and_10_contracts_comply(self) -> None:
+    def test_all_26_skills_and_13_contracts_comply(self) -> None:
         self.assertTrue(SKILLS_DIR.is_dir(), f"Missing {SKILLS_DIR}")
         actual = sorted(p.name for p in SKILLS_DIR.iterdir() if p.is_dir())
         self.assertEqual(actual, sorted(EXPECTED_SKILLS))
@@ -315,7 +321,7 @@ class TestCohesion(unittest.TestCase):
 
     def test_skill_and_agents_references_resolve(self) -> None:
         role_stems = _all_role_stems()
-        self.assertEqual(len(role_stems), 81)
+        self.assertEqual(len(role_stems), 84)
         skill_set = set(EXPECTED_SKILLS)
         agents_md = RULES_DIR / "AGENTS.md"
         self.assertTrue(agents_md.is_file(), f"Missing {agents_md}")
@@ -393,7 +399,13 @@ class TestCohesion(unittest.TestCase):
                         f"{skill_name} references missing role {role}.md",
                     )
 
-    def test_v3_budgets_bidirectional_lenses_genres_gates_and_parity(self) -> None:
+    def test_v4_budgets_bidirectional_lenses_genres_gates_and_parity(self) -> None:
+        # Runtime media module line-count caps
+        media_lines = (ROOT / "ags" / "media.py").read_text(encoding="utf-8").splitlines()
+        workshop_lines = (ROOT / "ags" / "media_workshop.py").read_text(encoding="utf-8").splitlines()
+        self.assertLessEqual(len(media_lines), 650, f"ags/media.py has {len(media_lines)} lines (>650)")
+        self.assertLessEqual(len(workshop_lines), 450, f"ags/media_workshop.py has {len(workshop_lines)} lines (>450)")
+
         ledger = ROOT / "docs" / "PARITY-LEDGER.md"
         self.assertTrue(ledger.is_file(), f"Missing {ledger}")
         ledger_text = ledger.read_text(encoding="utf-8")
@@ -424,9 +436,9 @@ class TestCohesion(unittest.TestCase):
                 )
             self.assertTrue(gbody.strip(), f"{gpath.name} has empty body")
 
-        # Templates: 42 .md files and 0 orphaned templates
+        # Templates: 46 .md files and 0 orphaned templates
         templates = sorted(TEMPLATES_DIR.rglob("*.md"))
-        self.assertEqual(len(templates), 42, f"Expected 42 templates, got {len(templates)}")
+        self.assertEqual(len(templates), 46, f"Expected 46 templates, got {len(templates)}")
         skills_corpus = "\n".join(p.read_text(encoding="utf-8") for p in SKILLS_DIR.rglob("*.md"))
         for tpl in templates:
             rel = tpl.relative_to(TEMPLATES_DIR).as_posix()
@@ -456,9 +468,9 @@ class TestCohesion(unittest.TestCase):
                 f"{mod_md.relative_to(ROOT)} has {len(mlines)} lines (>180)",
             )
 
-        # Gates: 35 gates + INDEX.md, NOT ASSESSED + Special Handling, 0 orphans
+        # Gates: 38 gates + INDEX.md, NOT ASSESSED + Special Handling, 0 orphans
         gate_files = sorted(p for p in GATES_DIR.glob("*.md") if p.name != "INDEX.md")
-        self.assertEqual(len(gate_files), 35, f"Expected 35 gate files, got {len(gate_files)}")
+        self.assertEqual(len(gate_files), 38, f"Expected 38 gate files, got {len(gate_files)}")
         index_text = (GATES_DIR / "INDEX.md").read_text(encoding="utf-8")
         for gpath in gate_files:
             gtext = gpath.read_text(encoding="utf-8")
@@ -473,7 +485,7 @@ class TestCohesion(unittest.TestCase):
                 f"Orphaned gate {gpath.name} never referenced in core/skills/",
             )
 
-        # Agents: 12 core + 33 engine (5x3 + 3x6) <= 2500B; 36 lenses <= 3000B + bidirectional sync
+        # Agents: 13 core + 33 engine (5x3 + 3x6) <= 2500B; 38 lenses <= 3000B + bidirectional sync
         core_files = sorted((AGENTS_DIR / "core").glob("*.md"))
         self.assertEqual({p.stem for p in core_files}, set(EXPECTED_CORE_ROLES))
         core_to_lenses: dict[str, set[str]] = {}
@@ -496,7 +508,7 @@ class TestCohesion(unittest.TestCase):
                 self.assertLessEqual(len(ef.read_bytes()), 2500, f"{ef.name} > 2500B")
 
         lens_files = sorted((AGENTS_DIR / "lenses").glob("*.md"))
-        self.assertEqual(len(lens_files), 36, f"Expected 36 lens files, got {len(lens_files)}")
+        self.assertEqual(len(lens_files), 38, f"Expected 38 lens files, got {len(lens_files)}")
         lens_to_parents: dict[str, set[str]] = {}
         for lmd in lens_files:
             raw = lmd.read_bytes()
@@ -526,9 +538,9 @@ class TestCohesion(unittest.TestCase):
                     f"{l_stem} lists parent {c_stem}, but {c_stem}.lenses lacks {l_stem}",
                 )
 
-        # Rules: AGENTS.md + 20 rule files, each <= 45 lines with paths frontmatter
+        # Rules: AGENTS.md + 22 rule files, each <= 45 lines with paths frontmatter
         rule_files = sorted(p for p in RULES_DIR.glob("*.md") if p.name != "AGENTS.md")
-        self.assertEqual(len(rule_files), 20, f"Expected 20 rule files, got {len(rule_files)}")
+        self.assertEqual(len(rule_files), 22, f"Expected 22 rule files, got {len(rule_files)}")
         for rfile in rule_files:
             rtext = rfile.read_text(encoding="utf-8")
             rlines = rtext.splitlines()
@@ -536,10 +548,10 @@ class TestCohesion(unittest.TestCase):
             rmeta, _ = _shared_parse_frontmatter(rtext)
             self.assertTrue(rmeta.get("paths"), f"{rfile.name} missing paths frontmatter")
 
-        # Eval catalog must cover all 24 skills and 81 roles with verified static status
+        # Eval catalog must cover all 26 skills and 84 roles with verified static status
         eval_cat = load_yaml(ROOT / "tests" / "eval" / "catalog.yaml").data
         cat_skills = eval_cat.get("skills") or []
-        self.assertEqual(len(cat_skills), 24)
+        self.assertEqual(len(cat_skills), 26)
         for entry in cat_skills:
             spec_rel = entry.get("spec")
             self.assertTrue(spec_rel, f"Skill {entry.get('name')} has empty spec in catalog.yaml")
@@ -547,8 +559,8 @@ class TestCohesion(unittest.TestCase):
             self.assertTrue(entry.get("last_static"), f"Skill {entry.get('name')} missing last_static")
             self.assertEqual(entry.get("last_static_result"), "COMPLIANT", f"Skill {entry.get('name')} not COMPLIANT")
         cat_agents = eval_cat.get("agents") or []
-        self.assertEqual(len(cat_agents), 81)
-        read_only_cores = {"scout", "creative-director", "technical-director", "qa-lead", "code-reviewer"}
+        self.assertEqual(len(cat_agents), 84)
+        read_only_cores = {"scout", "creative-director", "technical-director", "qa-lead", "code-reviewer", "visual-critic"}
         for aentry in cat_agents:
             aname = aentry.get("name")
             rpath = aentry.get("role_path")
@@ -618,7 +630,17 @@ class TestCohesion(unittest.TestCase):
         """Scan ALL core/**/*.md (including references/, CONTRACT.md, genres/, agents/, gates/, rules/, templates/)."""
         role_stems = _all_role_stems()
         skill_set = set(EXPECTED_SKILLS)
-        allowed_non_skill_ags = {"ags-hooks", "ags-rules", "ags-rotate", "ags-bundle", "ags-v2", "ags-v3"}
+        allowed_non_skill_ags = {
+            "ags-hooks",
+            "ags-rules",
+            "ags-rotate",
+            "ags-bundle",
+            "ags-v2",
+            "ags-v3",
+            "ags-v4",
+            "ags-allow-placeholder",
+            "ags-studio",
+        }
 
         all_core_mds = sorted(CORE.rglob("*.md"))
         self.assertGreaterEqual(len(all_core_mds), 350)
@@ -649,6 +671,16 @@ class TestCohesion(unittest.TestCase):
                 stale_schema_v1_re.search(text),
                 f"{rel} contains stale schema_version: 1 snippet",
             )
+            self.assertNotIn(
+                "[category]_[name]_[variant]_[size]",
+                text,
+                f"{rel} contains stale 4-segment asset naming pattern",
+            )
+            for gdoc in re.findall(r"\.ags/templates/guidance/([A-Za-z0-9_./-]+\.md)\b", text):
+                self.assertTrue(
+                    (TEMPLATES_DIR / "guidance" / gdoc).is_file(),
+                    f"{rel} references missing guidance template guidance/{gdoc}",
+                )
             for label, pattern in FORBIDDEN_SKILL_PATTERNS:
                 m = pattern.search(text)
                 self.assertIsNone(
@@ -686,6 +718,19 @@ class TestCohesion(unittest.TestCase):
                             skill_set,
                             f"{rel} references unknown skill token {token!r}",
                         )
+
+        # Assert schema_version: 3 alignment across AGENTS.md, ags-settings, ags-start, and ags-new-game
+        for rel_check in (
+            RULES_DIR / "AGENTS.md",
+            SKILLS_DIR / "ags-settings" / "SKILL.md",
+            SKILLS_DIR / "ags-start" / "SKILL.md",
+            SKILLS_DIR / "ags-new-game" / "SKILL.md",
+        ):
+            self.assertIn(
+                "schema_version: 3",
+                rel_check.read_text(encoding="utf-8"),
+                f"{rel_check.relative_to(ROOT)} missing schema_version: 3 reference",
+            )
 
     def test_build_check_passes(self) -> None:
         result = subprocess.run(
