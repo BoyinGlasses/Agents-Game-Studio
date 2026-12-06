@@ -15,9 +15,9 @@ critical gate-keeping skill in the pipeline.
 
 Verified automatically by `ags-skill-ops static` — no fixture needed.
 
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
+- [ ] Has exact S2 2-key frontmatter: `name` (`ags-gate`) and `description` (`"Use when ... Do NOT use when ..."`), with no obsolete keys (`argument-hint`, `user-invocable`, `sandbox_mode`)
 - [ ] Has ≥2 phase headings (numbered Phase N or ## sections)
-- [ ] Contains verdict keywords: PASS, CONCERNS, FAIL
+- [ ] Contains verdict keywords: PASS, CONCERNS, NOT ASSESSED, FAIL
 - [ ] Contains explicit user confirmation where required collaborative protocol language
 - [ ] Has a next-step handoff at the end (Follow-Up Actions section)
 
@@ -40,16 +40,16 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 3. Skill checks quality items (core loop described, target audience identified)
 4. Skill outputs structured checklist with all items marked
 5. Skill presents PASS/CONCERNS/FAIL verdict
-6. If PASS: skill asks "May I update `production/stage.txt` to 'Systems Design'?"
+6. If PASS: skill asks explicit confirmation before updating `project.stage` in `project.yaml` (`schema_version: 3`) to `'Systems Design'` (syncing legacy `production/stage.txt` only if already present)
 
 **Assertions:**
 - [ ] Skill uses file search or read to verify `design/gdd/game-concept.md` exists before marking it checked
 - [ ] Output includes a "Required Artifacts" section with check status per item
 - [ ] Output includes a "Quality Checks" section with check status per item
-- [ ] Output includes a "Verdict" line with one of PASS / CONCERNS / FAIL
+- [ ] Output includes a "Verdict" line with one of PASS / CONCERNS / NOT ASSESSED / FAIL
 - [ ] Skill asks about unverifiable quality items (e.g., "Has this been reviewed?") rather than assuming PASS
-- [ ] Skill asks explicit user confirmation where required before updating `production/stage.txt`
-- [ ] Skill does NOT write `production/stage.txt` without explicit user confirmation
+- [ ] Skill asks explicit user confirmation where required before updating `project.stage` in `project.yaml`
+- [ ] Skill does NOT write `project.yaml` (`project.stage`) or legacy `production/stage.txt` without explicit user confirmation
 
 ---
 
@@ -74,27 +74,27 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 - [ ] Output explicitly names `design/gdd/game-concept.md` as missing
 - [ ] Output includes a "Blockers" section with at least 1 item
 - [ ] Output recommends `ags-ideate` as the remediation action
-- [ ] Skill does NOT write `production/stage.txt` when verdict is FAIL
+- [ ] Skill does NOT write `project.yaml` (`project.stage`) or `production/stage.txt` when verdict is FAIL
 
 ---
 
 ### Case 3: No Argument — Auto-detect current stage
 
 **Fixture:**
-- `production/stage.txt` contains `Concept`
+- `project.yaml` (`schema_version: 3`) has `project.stage: Concept`
 - `design/gdd/game-concept.md` exists with content
 - No systems index yet
 
 **Input:** `ags-gate` (no argument)
 
 **Expected behavior:**
-1. Skill reads `production/stage.txt` to determine current stage
+1. Skill reads `project.yaml` (`project.stage`, falling back to legacy `production/stage.txt` only if absent) via preflight to determine current stage
 2. Skill determines the next gate is Concept → Systems Design
 3. Skill proceeds with the Systems Design gate checks
 4. Output clearly states which transition is being validated
 
 **Assertions:**
-- [ ] Skill reads `production/stage.txt` (or uses project-stage-detect heuristics) to determine current stage
+- [ ] Skill reads `project.yaml` (`project.stage`, or legacy `production/stage.txt` / stage-detect heuristics) to determine current stage
 - [ ] Output header names both current and target phases (e.g., "Gate Check: Concept → Systems Design")
 - [ ] Skill does not ask the user which gate to check if current stage is determinable
 
@@ -127,12 +127,12 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 ### Case 5: Director Gate — lean vs full vs solo mode
 
 **Fixture:**
-- `production/session-state/review-mode.txt` exists (or equivalent state file)
+- `project.yaml` (`schema_version: 3`) configures `modes.review_mode` (and `modes.workflow: full` for 4-director panel width)
 - All required artifacts for the target gate are present
 - `design/gdd/game-concept.md` exists
 
 **Case 5a — full mode:**
-- `review-mode.txt` contains `full`
+- `project.yaml` sets `modes.review_mode: full` and `modes.workflow: full`
 
 **Input:** `ags-gate systems-design` (with full mode active)
 
@@ -154,7 +154,7 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 - [ ] Verdict is NOT auto-PASS if any director returns CONCERNS or REJECT
 
 **Case 5b — solo mode:**
-- `review-mode.txt` contains `solo`
+- `project.yaml` sets `modes.review_mode: solo`
 
 **Input:** `ags-gate systems-design` (with solo mode active)
 
@@ -179,11 +179,11 @@ Case 3 must not treat this confirmation as a failure.
 
 ## Protocol Compliance
 
-- [ ] Uses explicit user confirmation where required before updating `production/stage.txt`
+- [ ] Uses explicit user confirmation where required before updating `project.stage` in `project.yaml` (syncing legacy `production/stage.txt` only if already present)
 - [ ] Presents the full checklist report before asking for write approval
 - [ ] Ends with a "Follow-Up Actions" section listing next steps per verdict
 - [ ] Never advances the stage without explicit user confirmation
-- [ ] Never auto-creates `production/stage.txt` if it doesn't exist without asking
+- [ ] Never auto-creates `project.yaml` or legacy `production/stage.txt` if absent without asking
 
 ---
 
