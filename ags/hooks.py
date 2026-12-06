@@ -1,10 +1,12 @@
-"""Unified multi-harness hooks for AGS v3 (codex, antigravity, opencode, claude)."""
+"""Unified multi-harness hooks for AGS v4 (codex, antigravity, opencode, claude)."""
 
 from __future__ import annotations
 
 import datetime as _dt
+import fnmatch
 import hashlib
 import json
+import posixpath
 import re
 import shutil
 import subprocess
@@ -13,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import fnmatch
 from ags.checks import compute_tree_hash, validate_file_content
 from ags.config import (
     find_project_root,
@@ -22,6 +23,7 @@ from ags.config import (
     resolve_config,
     session_state_enabled,
 )
+from ags.media import compute_media_hash, is_media_hash_path, read_png_dimensions
 from ags.studio_checks import check_lfs_files
 
 HARNESSES = ("codex", "antigravity", "opencode", "claude")
@@ -51,13 +53,27 @@ _VALIDATED_EDIT_EXTS = frozenset(
         ".gdshader",
         ".shader",
         ".hlsl",
+        ".usf",
+        ".ush",
+        ".wgsl",
+        ".glsl",
         ".cs",
+        ".cpp",
         ".h",
         ".hpp",
         ".rs",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".css",
+        ".uss",
+        ".uxml",
+        ".gml",
         ".luau",
         ".lua",
         ".verse",
+        ".unity",
+        ".prefab",
     }
 )
 
@@ -87,11 +103,11 @@ _STORY_PATH_RE = re.compile(
     re.I,
 )
 _STATUS_COMPLETE_RE = re.compile(
-    r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Status(?:\*\*)?\s*:\s*(?:\*\*)?Complete(?:\*\*)?\b",
+    r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?",
     re.I,
 )
 _STATUS_IN_PROGRESS_RE = re.compile(
-    r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Status(?:\*\*)?\s*:\s*(?:\*\*)?In Progress(?:\*\*)?\b",
+    r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Status(?:\*\*)?\s*:\s*(?:`|\*\*)?In Progress\b(?:`|\*\*)?",
     re.I,
 )
 _NOT_VERIFIED_RATIONALE_RE = re.compile(
@@ -100,6 +116,14 @@ _NOT_VERIFIED_RATIONALE_RE = re.compile(
 )
 _PLACEHOLDER_RATIONALE_RE = re.compile(
     r"(?:NOT VERIFIED|STATIC_ONLY)(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*(?:<[^>]+>|\[[^\]]+\]|reason(?:\s+(?:here|if\b))?\b)",
+    re.I,
+)
+_WAIVED_VISUAL_RE = re.compile(
+    r"WAIVED_VISUAL(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*\S{2,}",
+    re.I,
+)
+_PLACEHOLDER_WAIVED_VISUAL_RE = re.compile(
+    r"WAIVED_VISUAL(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*(?:<[^>]+>|\[[^\]]+\]|(?:reason|todo|placeholder|tbd|none)(?:\s+(?:here|if\b))?\b)",
     re.I,
 )
 _GIT_COMMIT_SEGMENT_RE = re.compile(
@@ -111,13 +135,23 @@ _GIT_PUSH_SEGMENT_RE = re.compile(
 _GIT_ADD_SEGMENT_RE = re.compile(
     r"(?:^|[;&|]\s*)git(?:\s+(?:-[A-Za-z]\s+\S+|--[a-z-]+=\S+))*\s+add\s+([^;&|\n]+)"
 )
-_RECEIPT_TAMPER_RE = re.compile(
-    r"(?:>|>>|\btee\b|\brm\b|\bmv\b|\bcp\b|\bsed\s+-i\b|\btouch\b|\btruncate\b)[^\n]*\.ags/state/(?:receipt\.json)?",
+_RECEIPT_FILE_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:media-|sim-|perf-)?receipt\.json\b", re.I)
+_SESSION_RULES_SEEN_RE = re.compile(r"(?<![A-Za-z0-9_.-])session-rules-seen\.json\b", re.I)
+_STATE_DIR_WIPE_RE = re.compile(
+    r"\b(?:rm(?:\s+-[A-Za-z]+)*|rmdir|remove-item|ri|del|erase|mv|move-item|mi)\b[^\n;&|]*\.ags/state(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]|/\*)",
     re.I,
 )
+_READONLY_VIEWERS = frozenset(
+    {"cat", "type", "get-content", "gc", "select-string", "head", "tail", "less", "more", "jq", "test-path", "ls", "dir", "get-item", "stat"}
+)
+_INLINE_EVAL_RE = re.compile(
+    r"(?:\b(?:python3?|py|node|perl|ruby|pwsh|powershell|bash|sh)\b[^\n]*\s-(?:c|e|command|encodedcommand)\b|writealltext|writeallbytes)",
+    re.I,
+)
+_SEGMENT_UNSAFE_RE = re.compile(r"(?:>>?|\|>|\$\(|`|\b(?:out-file|set-content|add-content|clear-content|tee)\b)", re.I)
 _STORY_SHELL_COMPLETE_RE = re.compile(
-    r"Status(?:\*\*)?\s*:\s*(?:\*\*)?Complete\b[^\n]*(?:story-[^\s'\"/]*\.md|production/stories/)"
-    r"|(?:story-[^\s'\"/]*\.md|production/stories/)[^\n]*Status(?:\*\*)?\s*:\s*(?:\*\*)?Complete\b",
+    r"Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?[^\n]*(?:story-[^\s'\"/]*\.md|production/stories/)"
+    r"|(?:story-[^\s'\"/]*\.md|production/stories/)[^\n]*Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?",
     re.I,
 )
 _FORCE_GENERATED_ADD_RE = re.compile(
@@ -203,12 +237,41 @@ def _extract_cwd(payload: dict[str, Any]) -> str | None:
     return None
 
 
-def _extract_command(tool_input: dict[str, Any]) -> str:
+def _prepend_cwd(cmd: str, cwd_val: Any) -> str:
+    if isinstance(cwd_val, str) and cwd_val.strip():
+        return f"cd {cwd_val.strip()} && {cmd}"
+    return cmd
+
+
+def _extract_commands(tool_input: dict[str, Any]) -> list[str]:
+    cmds: list[str] = []
+    top_cwd = tool_input.get("cwd")
     for key in ("command", "cmd", "commandLine", "CommandLine"):
         val = tool_input.get(key)
-        if isinstance(val, str):
-            return val
-    return ""
+        if isinstance(val, str) and val.strip():
+            # Skip raw apply_patch payloads passed under `command`
+            if "*** " in val and ("Add File:" in val or "Update File:" in val or "Delete File:" in val):
+                continue
+            cmds.append(_prepend_cwd(val, top_cwd))
+            break
+    verify_val = tool_input.get("verify")
+    if isinstance(verify_val, str) and verify_val.strip():
+        cmds.append(_prepend_cwd(verify_val, top_cwd))
+    batch_cmds = tool_input.get("commands")
+    if isinstance(batch_cmds, list):
+        for entry in batch_cmds:
+            if isinstance(entry, str) and entry.strip():
+                cmds.append(_prepend_cwd(entry, top_cwd))
+            elif isinstance(entry, dict):
+                cstr = entry.get("command") or entry.get("cmd")
+                if isinstance(cstr, str) and cstr.strip():
+                    cmds.append(_prepend_cwd(cstr, entry.get("cwd") or top_cwd))
+    return cmds
+
+
+def _extract_command(tool_input: dict[str, Any]) -> str:
+    cmds = _extract_commands(tool_input)
+    return "\n".join(cmds) if cmds else ""
 
 
 def _reconstruct_apply_patch_hunks(disk_text: str, raw_patch_lines: list[str], mode: str) -> str:
@@ -322,8 +385,29 @@ def _resolve_mcp_edits_list(tool_input: dict[str, Any]) -> list[dict[str, Any]] 
     return None
 
 
+def _join_with_tool_cwd(raw_path: str, tool_cwd: str | None) -> str:
+    norm = _norm_path(raw_path)
+    if tool_cwd and not Path(norm).is_absolute() and not re.match(r"^[A-Za-z]:/", norm):
+        norm_cwd = _norm_path(tool_cwd).rstrip("/")
+        return f"{norm_cwd}/{norm}" if norm_cwd else norm
+    return norm
+
+
+def _resolve_edit_base_dir(root: Path | None, tool_cwd: str | None) -> Path | None:
+    if tool_cwd:
+        cp = Path(_norm_path(tool_cwd))
+        if cp.is_absolute():
+            return cp
+        return (root / cp) if root is not None else cp
+    return root
+
+
 def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list[tuple[str, str]]:
     """Extract [(normalized_path, proposed_or_reconstructed_text)] from any harness tool payload."""
+    raw_cwd = tool_input.get("cwd")
+    tool_cwd = raw_cwd.strip() if isinstance(raw_cwd, str) and raw_cwd.strip() else None
+    base_dir = _resolve_edit_base_dir(root, tool_cwd)
+
     patch_str = ""
     for k in ("command", "patch", "input"):
         v = tool_input.get(k)
@@ -333,24 +417,25 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
             patch_str = v
             break
     if patch_str:
-        parsed = _parse_apply_patch(patch_str, root=root)
+        parsed = _parse_apply_patch(patch_str, root=base_dir)
         if parsed:
-            return parsed
+            return [(_join_with_tool_cwd(p, tool_cwd), txt) for p, txt in parsed]
 
     # Multi-file MCP apply_edits (`edits: [{path, create?, hunks?: [{target, replacement}]}]` or lazy JSON string)
     mcp_edits = _resolve_mcp_edits_list(tool_input)
     if mcp_edits is not None:
         multi_out: list[tuple[str, str]] = []
         for entry in mcp_edits:
-            epath = _norm_path(str(entry.get("path") or entry.get("file_path") or "").strip())
-            if not epath:
+            raw_epath = _norm_path(str(entry.get("path") or entry.get("file_path") or "").strip())
+            if not raw_epath:
                 continue
+            epath = _join_with_tool_cwd(raw_epath, tool_cwd)
             if isinstance(entry.get("create"), str):
                 multi_out.append((epath, entry["create"]))
                 continue
             disk_txt = ""
-            if root is not None:
-                cand = Path(epath) if Path(epath).is_absolute() else (root / epath)
+            if base_dir is not None:
+                cand = Path(raw_epath) if Path(raw_epath).is_absolute() else (base_dir / raw_epath)
                 if cand.is_file():
                     try:
                         disk_txt = cand.read_text(encoding="utf-8-sig", errors="replace")
@@ -378,7 +463,7 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
     for k in ("file_path", "filePath", "path", "Path", "TargetFile", "targetFile", "target_file"):
         v = tool_input.get(k)
         if isinstance(v, str) and v.strip():
-            path_val = _norm_path(v.strip())
+            path_val = _join_with_tool_cwd(v.strip(), tool_cwd)
             break
 
     content_val = ""
@@ -532,22 +617,67 @@ def hook_session_start(root: Path) -> HookOutcome:
     return HookOutcome(message="\n".join(lines))
 
 
+def _is_readonly_protected_segment(segment: str) -> bool:
+    """Default-deny allowlist check: permit ONLY pure read-only viewers with zero redirects or subshells."""
+    seg = segment.strip()
+    if not seg or _SEGMENT_UNSAFE_RE.search(seg):
+        return False
+    while True:
+        m_env = re.match(r"^[A-Za-z_][A-Za-z0-9_]*=\S+\s+(.+)$", seg)
+        if not m_env:
+            break
+        seg = m_env.group(1).strip()
+    m_head = re.match(r"^([^\s;&|]+)(?:\s+(.*))?$", seg)
+    if not m_head:
+        return False
+    head = m_head.group(1).strip("\"'").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    rest = (m_head.group(2) or "").lstrip()
+    if rest.startswith("="):
+        return False
+    if head.endswith(".exe"):
+        head = head[:-4]
+    return head in _READONLY_VIEWERS
+
+
+def _check_shell_receipt_tamper(cmd_norm: str) -> str | None:
+    """Block `.ags/state` wipes, `session-rules-seen.json` writes, and any non-readonly access to studio receipts."""
+    if _STATE_DIR_WIPE_RE.search(cmd_norm):
+        return (
+            "BLOCKED: Deleting or moving the `.ags/state` directory is prohibited. "
+            "Use explicit collaborative commands (e.g., `rm .ags/state/hotfix.lock`) for non-receipt locks."
+        )
+    if _RECEIPT_FILE_RE.search(cmd_norm) and _INLINE_EVAL_RE.search(cmd_norm):
+        return (
+            "BLOCKED: Inline script or API mutation of `.ags/state/*receipt.json` is prohibited. "
+            "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
+        )
+    if _SESSION_RULES_SEEN_RE.search(cmd_norm) and _INLINE_EVAL_RE.search(cmd_norm):
+        return "BLOCKED: Inline script mutation of `.ags/state/session-rules-seen.json` is prohibited."
+    segments = [s for s in re.split(r"(?:&&|\|\||[;|\n])", cmd_norm) if s.strip()]
+    for seg in segments:
+        if _RECEIPT_FILE_RE.search(seg) and not _is_readonly_protected_segment(seg):
+            return (
+                "BLOCKED: Direct shell modification of `.ags/state/*receipt.json` "
+                "(receipt.json, media-receipt.json, sim-receipt.json, perf-receipt.json) is prohibited. "
+                "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
+            )
+        if _SESSION_RULES_SEEN_RE.search(seg) and not _is_readonly_protected_segment(seg):
+            return "BLOCKED: Direct shell modification of `.ags/state/session-rules-seen.json` is prohibited."
+    return None
+
+
 def hook_pre_command(root: Path, command: str) -> HookOutcome:
     """Block direct receipt/generated-dir tampering and invalid commit JSON."""
     cmd = command.strip()
     if not cmd:
         return HookOutcome()
 
-    if _RECEIPT_TAMPER_RE.search(cmd):
-        return HookOutcome(
-            blocked=True,
-            message=(
-                "BLOCKED: Direct modification of .ags/state/receipt.json is prohibited. "
-                "Run 'python .ags/cli.py verify' to generate a verified receipt."
-            ),
-        )
+    cmd_norm = cmd.replace("\\", "/")
+    tamper_msg = _check_shell_receipt_tamper(cmd_norm)
+    if tamper_msg:
+        return HookOutcome(blocked=True, message=tamper_msg)
 
-    if _STORY_SHELL_COMPLETE_RE.search(cmd):
+    if _STORY_SHELL_COMPLETE_RE.search(cmd_norm):
         return HookOutcome(
             blocked=True,
             message=(
@@ -556,7 +686,7 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
             ),
         )
 
-    if _FORCE_GENERATED_ADD_RE.search(cmd):
+    if _FORCE_GENERATED_ADD_RE.search(cmd_norm):
         return HookOutcome(
             blocked=True,
             message="BLOCKED: Force-staging generated engine/cache directories is prohibited.",
@@ -707,16 +837,21 @@ def _rel_path_for_root(root: Path, raw_path: str) -> str:
         try:
             return _norm_path(str(p.resolve().relative_to(root_res)))
         except ValueError:
-            return norm
-    if not (root_res / norm).exists():
+            return posixpath.normpath(norm)
+    cand_root = (root_res / norm).resolve()
+    try:
+        rel_root = _norm_path(str(cand_root.relative_to(root_res)))
+    except ValueError:
+        rel_root = posixpath.normpath(norm)
+    if not cand_root.exists() and ".." not in norm.split("/"):
         cwd_cand = (Path.cwd() / norm).resolve()
         try:
             rel_from_cwd = _norm_path(str(cwd_cand.relative_to(root_res)))
-            if cwd_cand.exists() or cwd_cand.parent.exists():
+            if cwd_cand.exists() or (cwd_cand.parent.exists() and cwd_cand.parent != root_res):
                 return rel_from_cwd
         except ValueError:
             pass
-    return norm
+    return rel_root
 
 
 def _extract_completion_notes(text: str) -> str:
@@ -908,7 +1043,20 @@ def hook_pre_edit(
     tool_input: dict[str, Any] | None = None,
     harness: str | None = None,
 ) -> HookOutcome:
-    """Gate Story Status: Complete, enforce rigor-aware code_root guard, and validate syntax pre-write."""
+    """Block `.ags/state/**` edits/deletes, gate Story Status: Complete, guard code_root, and validate syntax."""
+    for raw_path, _proposed in edits:
+        rel_chk = _rel_path_for_root(root, raw_path)
+        rel_low = rel_chk.lower()
+        if rel_low == ".ags/state" or rel_low.startswith(".ags/state/"):
+            return HookOutcome(
+                blocked=True,
+                error_feedback=True,
+                message=(
+                    f"BLOCKED: Direct file-tool write or deletion of '{rel_chk}' under `.ags/state/` is prohibited. "
+                    "Use AGS CLI commands (`verify`, `media check all`, `simulate`, `bridge probe`) to manage state."
+                ),
+            )
+
     gate_out = hook_story_gate(root, edits, tool_input=tool_input, pre_write=True)
     if gate_out.blocked:
         return gate_out
@@ -978,7 +1126,7 @@ def hook_pre_edit(
             if merged is not None:
                 candidate_text = merged
             elif proposed_text:
-                if ext in (".gd", ".tscn", ".tres", ".gdshader", ".cs", ".rs", ".luau", ".lua", ".verse"):
+                if ext not in (".json", ".yaml", ".yml", ".toml"):
                     candidate_text = proposed_text
                 elif ext == ".json" and proposed_text.lstrip().startswith(("{", "[")) and not disk_text:
                     candidate_text = proposed_text
@@ -1077,17 +1225,133 @@ def _batch_mutates_tree_hash(root: Path, edits: list[tuple[str, str]]) -> bool:
     return False
 
 
+def _batch_mutates_media_hash(root: Path, edits: list[tuple[str, str]]) -> bool:
+    """Return True if any edit in `edits` modifies a file covered by `compute_media_hash` (incl. evidence PNGs)."""
+    for raw_path, proposed_text in edits:
+        rel = _rel_path_for_root(root, raw_path)
+        if not is_media_hash_path(rel):
+            continue
+        disk_path = Path(raw_path) if Path(raw_path).is_absolute() else (root / rel)
+        if proposed_text == _DELETED_FILE_SENTINEL:
+            if disk_path.is_file():
+                return True
+            continue
+        if not disk_path.is_file():
+            return True
+        try:
+            if proposed_text != disk_path.read_text(encoding="utf-8-sig", errors="replace"):
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _clean_story_field(raw: str) -> str:
+    val = raw.strip()
+    if "|" in val:
+        return ""
+    return re.sub(r"^[`*_\[\]\"'\s]+|[`*_\[\]\"'\s]+$", "", val).strip().lower()
+
+
+def _extract_story_meta(text: str) -> tuple[str, str]:
+    """Return `(story_type, handoff_class)` stripped of Markdown formatting."""
+    m_type = re.search(r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Type(?:\*\*)?\s*:\s*([^\n]+)", text, re.I)
+    if not m_type:
+        m_type = re.search(r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Story\s+Type(?:\*\*)?\s*:\s*([^\n]+)", text, re.I)
+    m_hc = re.search(r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Handoff\s+Class(?:\*\*)?\s*:\s*([^\n]+)", text, re.I)
+    return (
+        _clean_story_field(m_type.group(1)) if m_type else "",
+        _clean_story_field(m_hc.group(1)) if m_hc else "",
+    )
+
+
+def _creative_branch(story_type: str, handoff_class: str) -> tuple[int, str, bool]:
+    """Map `(story_type, handoff_class)` to deterministic `(rank, branch_id, also_audio_gate)`."""
+    st = story_type.lower()
+    hc = handoff_class.lower()
+    if st in ("visual/feel", "visual", "ui") or hc == "player-facing":
+        return 3, "visual_ui_player", st == "audio"
+    if st == "asset":
+        return 2, "asset", False
+    if st == "audio":
+        return 1, "audio", False
+    return 0, "non_creative", False
+
+
+def _extract_evidence_and_notes(text: str) -> str:
+    """Extract `## Test Evidence` and `## Completion Notes` sections."""
+    lines = text.splitlines()
+    in_sec = False
+    collected: list[str] = []
+    for line in lines:
+        if re.match(r"^##\s+(?:Test Evidence|Completion Notes)\b", line, re.I):
+            in_sec = True
+            continue
+        if in_sec and line.startswith("## "):
+            in_sec = False
+            continue
+        if in_sec:
+            collected.append(line)
+    return "\n".join(collected)
+
+
+def _has_valid_waived_visual(effective_text: str, proposed_text: str, disk_text: str) -> bool:
+    """Isolated `WAIVED_VISUAL: <reason>` matcher (NEVER shares scope with NOT VERIFIED)."""
+    candidates = [t for t in (effective_text, proposed_text, _extract_evidence_and_notes(disk_text)) if t]
+    for text in candidates:
+        for line in text.splitlines():
+            if _WAIVED_VISUAL_RE.search(line) and not _PLACEHOLDER_WAIVED_VISUAL_RE.search(line):
+                return True
+    return False
+
+
+def _find_matching_evidence_pngs(
+    root: Path,
+    story_rel: str,
+    effective_text: str,
+    recorded_pngs: list[str],
+    require_viewport: bool,
+) -> list[str]:
+    slug = Path(story_rel).stem.lower()
+    short_slug = slug[6:] if slug.startswith("story-") else slug
+    cited = {m.group(0).replace("\\", "/").lower() for m in re.finditer(r"production/qa/evidence/[A-Za-z0-9_./-]+\.png", effective_text, re.I)}
+    valid: list[str] = []
+    for raw_rel in recorded_pngs:
+        rel_p = str(raw_rel).replace("\\", "/")
+        low_p = rel_p.lower()
+        if require_viewport and (low_p.endswith("_contact.png") or low_p.endswith("_turntable.png")):
+            continue
+        in_slug_dir = (
+            low_p.startswith(f"production/qa/evidence/{slug}/")
+            or (short_slug and low_p.startswith(f"production/qa/evidence/{short_slug}/"))
+        )
+        if not in_slug_dir and low_p not in cited:
+            continue
+        fpath = root / rel_p
+        if not fpath.is_file():
+            continue
+        dims = read_png_dimensions(fpath)
+        if dims is None:
+            continue
+        min_w, min_h = (320, 180) if require_viewport else (128, 128)
+        if dims[0] >= min_w and dims[1] >= min_h:
+            valid.append(rel_p)
+    return valid
+
+
 def hook_story_gate(
     root: Path,
     edits: list[tuple[str, str]],
     tool_input: dict[str, Any] | None = None,
     pre_write: bool = False,
 ) -> HookOutcome:
-    """Block setting Status: Complete on story files without fresh PASS receipt (and FULL tier when strict)."""
+    """Block setting Status: Complete on story files without fresh PASS receipt and 4-branch creative media proof."""
     cfg = resolve_config(root)
     strict_tier = cfg["values"].get("rigor") == "full" or cfg["testing_strict"].get("logic") == "true"
+    strict_visual = bool((cfg.get("creative") or {}).get("strict_visual_gate_effective"))
     notes: list[str] = []
     batch_dirties_hash = _batch_mutates_tree_hash(root, edits) if (pre_write and len(edits) > 1) else False
+    batch_dirties_media = _batch_mutates_media_hash(root, edits) if (pre_write and len(edits) > 1) else False
 
     for raw_path, proposed_text in edits:
         if proposed_text == _DELETED_FILE_SENTINEL:
@@ -1109,7 +1373,10 @@ def hook_story_gate(
         if not _STATUS_COMPLETE_RE.search(effective_text):
             continue
 
+        # 1) Mandatory engineering receipt.json verification (never waivable by WAIVED_VISUAL)
         receipt_path = root / ".ags" / "state" / "receipt.json"
+        receipt_ok_genuine = False
+        reason_detail: str | None = None
         if batch_dirties_hash:
             reason_detail = (
                 "same tool call modifies source/project files covered by tree_hash; "
@@ -1122,11 +1389,12 @@ def hook_story_gate(
                 tier = str(rdata.get("verification_tier") or "FULL")
                 if rdata.get("verdict") == "PASS" and rdata.get("tree_hash") == cur_hash:
                     if not strict_tier or tier == "FULL":
-                        continue
-                    reason_detail = (
-                        "receipt verification_tier is STATIC_ONLY while rigor=full or testing.strict.logic=true "
-                        "(configure `commands.test` / engine CLI for FULL verification, or record `STATIC_ONLY: <reason>`)"
-                    )
+                        receipt_ok_genuine = True
+                    else:
+                        reason_detail = (
+                            "receipt verification_tier is STATIC_ONLY while rigor=full or testing.strict.logic=true "
+                            "(configure `commands.test` / engine CLI for FULL verification, or record `STATIC_ONLY: <reason>`)"
+                        )
                 else:
                     reason_detail = (
                         f"receipt verdict is {rdata.get('verdict')}"
@@ -1138,22 +1406,148 @@ def hook_story_gate(
         else:
             reason_detail = ".ags/state/receipt.json does not exist"
 
-        if _has_valid_not_verified_rationale(proposed_text, disk_text):
-            notes.append(
-                f"Story gate: allowing Status: Complete on {rel} via explicit NOT VERIFIED / STATIC_ONLY rationale "
-                f"({reason_detail})."
-            )
+        if not receipt_ok_genuine:
+            if _has_valid_not_verified_rationale(proposed_text, disk_text):
+                notes.append(
+                    f"Story gate: allowing Status: Complete on {rel} via explicit NOT VERIFIED / STATIC_ONLY rationale "
+                    f"({reason_detail})."
+                )
+            else:
+                return HookOutcome(
+                    blocked=True,
+                    error_feedback=True,
+                    message=(
+                        f"BLOCKED by story_gate: cannot mark {rel} as Status: Complete ({reason_detail}). "
+                        "Run `python .ags/cli.py verify` to generate a matching PASS receipt, or include an "
+                        "explicit `NOT VERIFIED: <reason>` / `STATIC_ONLY: <reason>` rationale in the story."
+                    ),
+                )
+
+        # 2) Deterministic 4-branch Creative Visual/Media Gate (when strict_visual_gate is active)
+        if not strict_visual:
+            continue
+        disk_branch = _creative_branch(*_extract_story_meta(disk_text)) if disk_text else (0, "non_creative", False)
+        eff_branch = _creative_branch(*_extract_story_meta(effective_text))
+        # Anti-downgrade: enforce stricter of (disk_text, effective_text) when transitioning to Complete
+        rank, branch_id, also_audio = max(disk_branch, eff_branch, key=lambda b: b[0])
+        if rank == 0:
             continue
 
-        return HookOutcome(
-            blocked=True,
-            error_feedback=True,
-            message=(
-                f"BLOCKED by story_gate: cannot mark {rel} as Status: Complete ({reason_detail}). "
-                "Run `python .ags/cli.py verify` to generate a matching PASS receipt, or include an "
-                "explicit `NOT VERIFIED: <reason>` / `STATIC_ONLY: <reason>` rationale in the story."
-            ),
-        )
+        media_receipt_path = root / ".ags" / "state" / "media-receipt.json"
+        mdata: dict[str, Any] | None = None
+        media_err: str | None = None
+        waivable = False
+
+        if media_receipt_path.is_file():
+            try:
+                loaded = json.loads(media_receipt_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    mdata = loaded
+            except (OSError, ValueError):
+                mdata = None
+                media_err = "media-receipt.json is unreadable or invalid JSON"
+
+        # Non-waivable FAIL invariant
+        if mdata is not None and str(mdata.get("verdict") or "") == "FAIL":
+            return HookOutcome(
+                blocked=True,
+                error_feedback=True,
+                message=(
+                    f"BLOCKED by story_gate (non-waivable): {rel} cannot close while `.ags/state/media-receipt.json` "
+                    "verdict is FAIL. Fix media QA failures and re-run `python .ags/cli.py media check all`."
+                ),
+            )
+
+        if batch_dirties_media:
+            media_err = (
+                "same tool call modifies media/evidence/style-bible files covered by media_hash; "
+                "commit media/evidence changes first, run `python .ags/cli.py media check all`, then mark Status: Complete"
+            )
+            waivable = False
+        elif mdata is None:
+            media_err = media_err or ".ags/state/media-receipt.json does not exist (run `python .ags/cli.py media check all`)"
+            waivable = True
+        else:
+            m_scope = str(mdata.get("scope") or "")
+            m_verdict = str(mdata.get("verdict") or "")
+            cur_mhash = compute_media_hash(root)
+            rec_mhash = str(mdata.get("media_hash") or "")
+            if m_scope != "project":
+                media_err = f"media-receipt.json scope is '{m_scope}' (must be 'project' from `media check all`)"
+                waivable = False
+            elif rec_mhash != cur_mhash:
+                media_err = "media-receipt.json media_hash is stale (assets/evidence/style-bible changed since last `media check all`)"
+                waivable = False
+            elif m_verdict == "NOT_ASSESSED":
+                media_err = "media-receipt.json verdict is NOT_ASSESSED (no verified project media/evidence)"
+                waivable = True
+            elif m_verdict not in ("PASS", "WARN"):
+                media_err = f"media-receipt.json verdict is '{m_verdict}'"
+                waivable = False
+            else:
+                ev_sec = _extract_evidence_and_notes(effective_text) or effective_text
+                hash_prefix = cur_mhash[:8]
+                if branch_id == "visual_ui_player":
+                    vp_matches = _find_matching_evidence_pngs(
+                        root, rel, effective_text, list(mdata.get("viewport_pngs") or []), require_viewport=True
+                    )
+                    has_gate = bool(re.search(r"\b(?:VC-VISUAL-QA|LF-LOOKDEV-JUICE)\b", ev_sec))
+                    has_audio_gate = (not also_audio) or bool(re.search(r"\bAU-SOUND-BIBLE\b", ev_sec))
+                    has_hash = bool(hash_prefix and hash_prefix in ev_sec)
+                    if not vp_matches:
+                        media_err = (
+                            "missing viewport screenshot (>=320x180, non-_contact/_turntable, recorded in media-receipt.json `viewport_pngs`) "
+                            "under `production/qa/evidence/<story-slug>/` or cited in story"
+                        )
+                        waivable = True
+                    elif not has_gate or not has_audio_gate:
+                        need = "VC-VISUAL-QA or LF-LOOKDEV-JUICE" + (" + AU-SOUND-BIBLE" if also_audio else "")
+                        media_err = f"missing required visual gate citation ({need}) in `## Test Evidence` / `## Completion Notes`"
+                        waivable = True
+                    elif not has_hash:
+                        media_err = f"visual gate citation missing current media_hash prefix `{hash_prefix}`"
+                        waivable = True
+                elif branch_id == "asset":
+                    ev_matches = _find_matching_evidence_pngs(
+                        root, rel, effective_text, list(mdata.get("evidence_pngs") or []), require_viewport=False
+                    )
+                    has_gate = bool(re.search(r"\bVC-VISUAL-QA\b", ev_sec))
+                    has_hash = bool(hash_prefix and hash_prefix in ev_sec)
+                    if not ev_matches:
+                        media_err = (
+                            "missing asset evidence PNG (`*_contact.png`/`*_turntable.png` or >=128x128 sheet recorded in `evidence_pngs`) "
+                            "under `production/qa/evidence/<story-slug>/` or cited in story"
+                        )
+                        waivable = True
+                    elif not has_gate:
+                        media_err = "missing required `VC-VISUAL-QA` citation in `## Test Evidence` / `## Completion Notes`"
+                        waivable = True
+                    elif not has_hash:
+                        media_err = f"VC-VISUAL-QA citation missing current media_hash prefix `{hash_prefix}`"
+                        waivable = True
+                elif branch_id == "audio":
+                    has_gate = bool(re.search(r"\bAU-SOUND-BIBLE\b", ev_sec))
+                    has_hash = bool(hash_prefix and hash_prefix in ev_sec)
+                    if not has_gate:
+                        media_err = "missing required `AU-SOUND-BIBLE` citation in `## Test Evidence` / `## Completion Notes`"
+                        waivable = True
+                    elif not has_hash:
+                        media_err = f"AU-SOUND-BIBLE citation missing current media_hash prefix `{hash_prefix}`"
+                        waivable = True
+
+        if media_err:
+            if waivable and receipt_ok_genuine and _has_valid_waived_visual(effective_text, proposed_text, disk_text):
+                notes.append(f"Story gate: allowing creative story {rel} via explicit WAIVED_VISUAL ({media_err}).")
+                continue
+            return HookOutcome(
+                blocked=True,
+                error_feedback=True,
+                message=(
+                    f"BLOCKED by story_gate (visual/media gate for branch={branch_id}): cannot mark {rel} as Status: Complete ({media_err}). "
+                    "Run `python .ags/cli.py media check all`, attach verified evidence + hash-anchored gate citation, "
+                    "or record `WAIVED_VISUAL: <reason>` (only when receipt.json PASSES and media verdict is not FAIL)."
+                ),
+            )
 
     return HookOutcome(message="\n".join(notes))
 
@@ -1283,11 +1677,25 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
 
     if ev_low in ("pre_command", "pretooluse"):
         edits = _extract_edits(tool_input, root=proj_root)
+        cmds = _extract_commands(tool_input)
         is_edit_tool = t_low in _EDIT_TOOL_NAMES or t_low.endswith("apply_edits")
-        if is_edit_tool or (edits and not _extract_command(tool_input)):
-            return hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input, harness=harness.lower()), canon_event
-        cmd = _extract_command(tool_input)
-        return hook_pre_command(proj_root, cmd), canon_event
+        has_edits = is_edit_tool or (bool(edits) and not cmds and not t_low.startswith("mcp_"))
+        edit_out = (
+            hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input, harness=harness.lower())
+            if has_edits
+            else HookOutcome()
+        )
+        cmd_outs = [hook_pre_command(proj_root, c) for c in cmds]
+        blocked_cmd = next((co for co in cmd_outs if co.blocked), None)
+        if edit_out.blocked or blocked_cmd is not None:
+            msgs = [m for m in (edit_out.message, *(co.message for co in cmd_outs if co.blocked)) if m]
+            return HookOutcome(
+                blocked=True,
+                error_feedback=edit_out.error_feedback or (blocked_cmd.error_feedback if blocked_cmd else False),
+                message="\n".join(msgs),
+            ), canon_event
+        msgs = [m for m in (edit_out.message, *(co.message for co in cmd_outs)) if m]
+        return HookOutcome(message="\n".join(msgs)), canon_event
 
     if ev_low in ("post_edit", "posttooluse"):
         edits = _extract_edits(tool_input, root=proj_root)
