@@ -12,6 +12,7 @@ import threading
 import unittest
 from pathlib import Path
 
+from ags._media_codecs import encode_png_rgba
 from ags.bridge import bridge_install, bridge_probe, bridge_status
 from ags.mcp import handle_mcp_request
 from ags.sim import BigDouble, format_sim_markdown, load_sim_spec, run_simulation
@@ -271,6 +272,57 @@ class TestMcpStdioAndProtocol(unittest.TestCase):
             )
             self.assertFalse(mc_resp["result"]["isError"])
             self.assertFalse((root / ".ags" / "state" / "media-receipt.json").exists())
+
+            # ags_media_check schema exposes cell + allow_burst and passes them through without leaking receipts
+            mc_tool = next(t for t in tools_resp["result"]["tools"] if t["name"] == "ags_media_check")
+            mc_props = mc_tool["inputSchema"]["properties"]
+            self.assertEqual(mc_props["cell"], {"type": "string"})
+            self.assertEqual(mc_props["allow_burst"], {"type": "boolean"})
+
+            burst_buf = bytearray(64 * 32 * 4)
+            for y in range(20, 28):
+                for x in range(12, 20):
+                    burst_buf[(y * 64 + x) * 4 : (y * 64 + x) * 4 + 4] = bytes((220, 80, 40, 255))
+            for y in range(4, 28):
+                for x in range(36, 60):
+                    burst_buf[(y * 64 + x) * 4 : (y * 64 + x) * 4 + 4] = bytes((220, 80, 40, 255))
+            (root / "vfx_burst.png").write_bytes(encode_png_rgba(64, 32, burst_buf))
+
+            mc_fail = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 54, "method": "tools/call", "params": {"name": "ags_media_check", "arguments": {"kind": "sprite", "target": "vfx_burst.png", "cell": "32x32", "allow_burst": False}}},
+                default_root=root,
+            )
+            self.assertTrue(mc_fail["result"]["isError"])
+            mc_pass = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 55, "method": "tools/call", "params": {"name": "ags_media_check", "arguments": {"kind": "sprite", "target": "vfx_burst.png", "cell": "32x32", "allow_burst": True, "write_receipt": True}}},
+                default_root=root,
+            )
+            self.assertFalse(mc_pass["result"]["isError"], mc_pass)
+            mc_pass_data = json.loads(mc_pass["result"]["content"][0]["text"])
+            self.assertEqual((mc_pass_data["status"], mc_pass_data["metrics"]["cols"]), ("PASS", 2))
+            self.assertFalse((root / ".ags" / "state" / "media-receipt.json").exists())
+
+            for sweep_kind in ("shader", "audio"):
+                sw_resp = handle_mcp_request(
+                    {"jsonrpc": "2.0", "id": 56, "method": "tools/call", "params": {"name": "ags_media_check", "arguments": {"kind": sweep_kind, "write_receipt": True}}},
+                    default_root=root,
+                )
+                self.assertFalse(sw_resp["result"]["isError"], sw_resp)
+                self.assertEqual(json.loads(sw_resp["result"]["content"][0]["text"])["status"], "NOT_ASSESSED")
+            self.assertFalse((root / ".ags" / "state" / "media-receipt.json").exists())
+
+            all_no_wr = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 57, "method": "tools/call", "params": {"name": "ags_media_check", "arguments": {"kind": "all", "write_receipt": False}}},
+                default_root=root,
+            )
+            self.assertFalse(all_no_wr["result"]["isError"])
+            self.assertFalse((root / ".ags" / "state" / "media-receipt.json").exists())
+            all_wr = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 58, "method": "tools/call", "params": {"name": "ags_media_check", "arguments": {"kind": "all", "write_receipt": True}}},
+                default_root=root,
+            )
+            self.assertFalse(all_wr["result"]["isError"])
+            self.assertTrue((root / ".ags" / "state" / "media-receipt.json").is_file())
 
             # Unknown tool -> JSON-RPC -32601
             unk = handle_mcp_request(
