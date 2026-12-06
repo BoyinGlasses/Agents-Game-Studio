@@ -2,7 +2,7 @@
 
 - **Epic**: `production/epics/[epic-slug]/EPIC.md`
 - **Layer**: `[Foundation | Core | Feature | Presentation]`
-- **Type**: `[Logic | Integration | Visual/Feel | UI | Config/Data]`
+- **Type**: `[Logic | Integration | Visual/Feel | UI | Asset | Audio | Config/Data]`
 - **Status**: `Ready` *(lifecycle: `Draft | Blocked | Ready | In Progress` -> closed only by `ags-verify`)*
 - **Handoff Class**: `[Player-facing | Technical | Mixed]`
 - **Estimate**: `[S | M | L]`
@@ -45,8 +45,8 @@
 ## Test Evidence
 
 - **Verification Method**: `[Exact build/test command + evidence path + playable launch steps for Player-facing/Mixed]`
-- **Story Type**: `[Logic | Integration | Visual/Feel | UI | Config/Data]`
-- **Required evidence**: `[Unit/integration test output + FULL receipt | Playable run + bridge/screenshot capture]`
+- **Story Type**: `[Logic | Integration | Visual/Feel | UI | Asset | Audio | Config/Data]`
+- **Required evidence**: `[Logic/Integration/Config: tests + receipt.json | Visual/Feel/UI/Player-facing: viewport PNG (>=320x180) + media-receipt.json + VC-VISUAL-QA/LF-LOOKDEV-JUICE + media_hash[:8] | Asset: _contact/_turntable PNG + media-receipt.json + VC-VISUAL-QA + media_hash[:8] | Audio: media-receipt.json + AU-SOUND-BIBLE + media_hash[:8]]`
 - **Status**: `[Pending | Verified FULL | STATIC_ONLY]`
 - **Automated Tests**: `[Pending — tests/unit/<system>/<slug>_test.<ext> | Waived at qa.level: minimal]`
 - **Run & Visual Observation**: `[Pending — production/qa/evidence/<story-slug>/ | N/A — Technical]`
