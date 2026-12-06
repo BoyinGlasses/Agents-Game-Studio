@@ -25,8 +25,10 @@ from ags.config import (
 )
 from ags.studio_checks import (
     migrate_v2_config as _migrate_v2_impl,
+    migrate_v3_config as _migrate_v3_impl,
     run_check_assets,
     run_check_compliance,
+    run_check_creativity,
     run_check_l10n,
     run_check_lfs,
     run_check_save_compat,
@@ -1939,6 +1941,16 @@ def compliance_check(root: Path | None = None) -> CheckResult:
 
 def migrate_v2_check(dry_run: bool = False, root: Path | None = None) -> CheckResult:
     rc, out = _migrate_v2_impl(dry_run=dry_run, root=root)
+    return CheckResult(rc, out)
+
+
+def migrate_v3_check(dry_run: bool = False, root: Path | None = None) -> CheckResult:
+    rc, out = _migrate_v3_impl(dry_run=dry_run, root=root)
+    return CheckResult(rc, out)
+
+
+def creativity_check(root: Path | None = None) -> CheckResult:
+    rc, out = run_check_creativity(root=root)
     return CheckResult(rc, out)
 
 
