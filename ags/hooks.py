@@ -215,6 +215,13 @@ _IN_STATE_WILDCARD_WIPE_RE = re.compile(
     rf"\b{_DESTRUCTIVE_VERBS}\b[^\n;&|]*(?:[*?\[{{]|(?:^|\s)\.(?:/|\s|$)|(?:^|\s)state(?:/|\s|$))",
     re.I,
 )
+_CD_VERBS = frozenset({"cd", "chdir", "pushd", "popd", "set-location", "sl"})
+_CD_VALUE_FLAGS = frozenset({"-stackname"})
+_CD_SKIP_FLAGS = frozenset({"-l", "-p", "-e", "-@", "-path", "-literalpath", "-lp", "-passthru"})
+_SHELL_WORD_RE = re.compile(r"""(?:[^\s"']|"[^"]*(?:"|$)|'[^']*(?:'|$))+""")
+_DRIVE_ABS_RE = re.compile(r"^[A-Za-z]:/")
+_DRIVE_REL_RE = re.compile(r"^[A-Za-z]:(?!/|$)|^[A-Za-z]:$")
+_AMBIGUOUS_CD_RE = re.compile(r"[$%~(*?\[{]|`[^`]+`")
 _STATE_DIR_REF_RE = re.compile(r"\.ags/state(?:/|\b)", re.I)
 _READONLY_VIEWERS = frozenset(
     {"cat", "type", "get-content", "gc", "select-string", "head", "tail", "less", "more", "jq", "test-path", "ls", "dir", "get-item", "stat"}
@@ -738,6 +745,141 @@ def _is_readonly_protected_segment(segment: str) -> bool:
 def _deobfuscate_shell(text: str) -> str:
     """Strip inline shell quotes and PowerShell backtick escapes for tamper target matching."""
     return text.replace('"', "").replace("'", "").replace("`", "")
+
+
+def _is_protected_state_dir(vdir: str) -> bool:
+    """Return True if normalized virtual directory is `.ags`, `.ags/state`, or inside `.ags/state/`."""
+    norm = posixpath.normpath(vdir.replace("\\", "/").strip() or ".")
+    p = norm.rstrip("/").lower()
+    return (
+        p in (".ags", ".ags/state")
+        or p.endswith(("/.ags", "/.ags/state"))
+        or "/.ags/state/" in p
+        or p.startswith(".ags/state/")
+    )
+
+
+def _resolve_vdir(vdir: str, target: str) -> str:
+    t = target.replace("\\", "/").strip()
+    if t.startswith("/") or _DRIVE_ABS_RE.match(t):
+        return posixpath.normpath(t)
+    return posixpath.normpath(posixpath.join(vdir, t))
+
+
+def _parse_cd_segment(seg: str) -> tuple[str, str | None, bool] | None:
+    """Extract (verb, cleaned_target, is_ambiguous) from a shell cd/pushd/popd/Set-Location segment."""
+    s = seg.strip().lstrip("({ \t")
+    while True:
+        m_pre = re.match(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+|builtin|command)\s+(.+)$", s, re.I)
+        if not m_pre:
+            break
+        s = m_pre.group(1).strip()
+    tokens = _SHELL_WORD_RE.findall(s)
+    if not tokens:
+        return None
+    verb = _deobfuscate_shell(tokens[0]).rstrip(")}").lower()
+    if verb not in _CD_VERBS:
+        return None
+    if verb == "popd":
+        amb = any(_deobfuscate_shell(t).lower().startswith("-stackname") for t in tokens[1:])
+        return ("popd", None, amb)
+
+    after_dd = False
+    skip_next = False
+    ambiguous = False
+    raw_parts: list[str] = []
+    clean_parts: list[str] = []
+    args = tokens[1:]
+    for i, raw_tok in enumerate(args):
+        if skip_next:
+            skip_next = False
+            continue
+        if re.search(r"[<>]\(", raw_tok):
+            return (verb, None, True)
+        if re.match(r"^\d*[<>]+&?\d*$", raw_tok):
+            if raw_tok.endswith((">", "<")):
+                skip_next = True
+            continue
+        if re.search(r"\d*[<>]", raw_tok) and not raw_tok.startswith(('"', "'")):
+            continue
+        tok_clean = _deobfuscate_shell(raw_tok)
+        tok_low = tok_clean.lower()
+        if not after_dd:
+            if tok_clean == "--":
+                after_dd = True
+                continue
+            if tok_low in _CD_VALUE_FLAGS:
+                ambiguous = True
+                skip_next = True
+                continue
+            if tok_low.startswith("-stackname:"):
+                ambiguous = True
+                continue
+            if tok_low in _CD_SKIP_FLAGS:
+                continue
+            if tok_low.startswith(("-path:", "-literalpath:", "-lp:")):
+                raw_tok = raw_tok.split(":", 1)[1]
+                tok_clean = tok_clean.split(":", 1)[1]
+            elif tok_low == "/d" and i + 1 < len(args) and not clean_parts:
+                continue
+            elif tok_clean.startswith("-") and len(tok_clean) > 1 and all(c in "lpe@" for c in tok_low[1:]):
+                continue
+        raw_parts.append(raw_tok)
+        clean_parts.append(tok_clean)
+
+    raw_target = " ".join(raw_parts)
+    clean_target = " ".join(clean_parts)
+    if "(" not in raw_target and "{" not in raw_target:
+        raw_target = raw_target.rstrip(")}")
+        clean_target = clean_target.rstrip(")}")
+    if not clean_target:
+        return (verb, None, True)
+    if clean_target == "-":
+        return (verb, "-", True)
+    if _AMBIGUOUS_CD_RE.search(raw_target) or _DRIVE_REL_RE.match(clean_target):
+        ambiguous = True
+    return (verb, clean_target, ambiguous)
+
+
+def _step_virtual_dir(
+    vdir: str | None,
+    stack: list[tuple[str | None, bool]],
+    old_state: tuple[str | None, bool] | None,
+    protected: bool,
+    seg: str,
+) -> tuple[str | None, list[tuple[str | None, bool]], tuple[str | None, bool] | None, bool, bool]:
+    """Advance normalized virtual directory state for a segment; conservatively retain protection on ambiguity."""
+    parsed = _parse_cd_segment(seg)
+    if parsed is None:
+        return vdir, stack, old_state, protected, False
+    verb, target, ambiguous = parsed
+    if verb == "popd":
+        if ambiguous or not stack:
+            return (None if protected else vdir), stack, old_state, protected, True
+        prev_vdir, prev_prot = stack.pop()
+        return prev_vdir, stack, (vdir, protected), prev_prot, True
+
+    if target == "-":
+        if old_state is not None and old_state[1]:
+            return old_state[0], stack, (vdir, protected), True, True
+        return (None if protected else vdir), stack, old_state, protected, True
+
+    if target is None or ambiguous:
+        if target and not protected:
+            cand = _resolve_vdir(vdir or ".", target)
+            if _is_protected_state_dir(cand):
+                if verb == "pushd":
+                    stack.append((vdir, protected))
+                return cand, stack, (vdir, protected), True, True
+        return None, stack, old_state, protected, True
+
+    is_abs = target.startswith("/") or bool(_DRIVE_ABS_RE.match(target))
+    if vdir is None and protected and not is_abs:
+        return None, stack, old_state, True, True
+    next_vdir = _resolve_vdir(vdir or ".", target)
+    if verb == "pushd":
+        stack.append((vdir, protected))
+    return next_vdir, stack, (vdir, protected), _is_protected_state_dir(next_vdir), True
 
 
 def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> str | None:
