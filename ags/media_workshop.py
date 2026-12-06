@@ -259,14 +259,15 @@ def clean_sprite(
         return {"status": "FAIL", "operation": "clean-sprite", "error": f"Input not found: {input_path}"}
     dst.parent.mkdir(parents=True, exist_ok=True)
     sb, _ = load_style_bible(proj_root)
-    render_mode = str(((sb.get("sprites_2d") or {}) if isinstance(sb.get("sprites_2d"), dict) else {}).get("render_mode") or "hd_hand_painted").lower()
+    s2d = sb.get("sprites_2d") if isinstance(sb.get("sprites_2d"), dict) else {}
+    render_mode, cc = str(s2d.get("render_mode") or "hd_hand_painted").lower(), s2d.get("cell_px")
     max_de = float(((sb.get("palette") or {}) if isinstance(sb.get("palette"), dict) else {}).get("max_delta_e") or 28.0)
     if tools["available"]["pillow"]:
         from PIL import Image
-
         with Image.open(src) as im:
             rgba = im.convert("RGBA")
-            ow, oh, cleaned = clean_sprite_rgba(*rgba.size, bytearray(rgba.tobytes()), gutter=gutter, render_mode=render_mode, pal_entries=parse_palette_entries(sb), max_de=max_de)
+            cpx = (int(cc[0]), int(cc[1])) if isinstance(cc, list) and len(cc) == 2 and all(str(v).isdigit() and int(v) > 0 for v in cc) and rgba.width % int(cc[0]) == 0 and rgba.height % int(cc[1]) == 0 else None
+            ow, oh, cleaned = clean_sprite_rgba(*rgba.size, bytearray(rgba.tobytes()), gutter=gutter, render_mode=render_mode, pal_entries=parse_palette_entries(sb), max_de=max_de, cell_px=cpx)
             Image.frombytes("RGBA", (ow, oh), bytes(cleaned)).save(dst, "PNG")
         return {"status": "PASS", "operation": "clean-sprite", "tool": "pillow", "path": str(dst).replace("\\", "/"), "width": ow, "height": oh}
     magick = tools["paths"]["imagemagick"]
