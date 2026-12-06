@@ -28,9 +28,9 @@ HEADLESS_ONLY_ENGINES: frozenset[str] = frozenset(
 _GODOT_PLUGIN_CFG = """\
 [plugin]
 name="AGS Bridge"
-description="Opt-in local HTTP JSON-RPC inspector for Agents Game Studio v3 (127.0.0.1:6077)."
+description="Opt-in local HTTP JSON-RPC inspector for Agents Game Studio v4 (127.0.0.1:6077)."
 author="Agents Game Studio"
-version="3.0.0"
+version="4.0.0"
 script="ags_bridge.gd"
 """
 
@@ -210,7 +210,7 @@ namespace AgsBridge
 """
 
 _UNREAL_BRIDGE_PY = """\
-\"\"\"Unreal Engine 5 Remote Control helper for Agents Game Studio v3 (port 30010).\"\"\"
+\"\"\"Unreal Engine 5 Remote Control helper for Agents Game Studio v4 (port 30010).\"\"\"
 
 # Enable plugin `RemoteControl` in your .uproject or run Editor with `-RCWebControlEnable`.
 REMOTE_CONTROL_ENDPOINT = "http://127.0.0.1:30010/remote/info"
