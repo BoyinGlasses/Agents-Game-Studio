@@ -194,8 +194,16 @@ _GIT_ADD_SEGMENT_RE = re.compile(
 )
 _RECEIPT_FILE_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:media-|sim-|perf-)?receipt\.json\b", re.I)
 _SESSION_RULES_SEEN_RE = re.compile(r"(?<![A-Za-z0-9_.-])session-rules-seen\.json\b", re.I)
+_DESTRUCTIVE_VERBS = r"(?:rm(?:\s+-[A-Za-z]+)*|rmdir|rd|remove-item|ri|del|erase|mv|move-item|mi|ren|rename-item|rni)"
 _STATE_DIR_WIPE_RE = re.compile(
-    r"\b(?:rm(?:\s+-[A-Za-z]+)*|rmdir|rd|remove-item|ri|del|erase|mv|move-item|mi|ren|rename-item|rni)\b[^\n;&|]*\.ags/state(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]|/[?*])",
+    rf"(?:\b{_DESTRUCTIVE_VERBS}\b[^\n;&|]*\.ags(?:/state(?:(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]|/[^\s;&|]*[*?\[])|$)|(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]))"
+    r"|\bfind\b[^\n;&|]*\.ags(?:/state)?(?:/|\b)[^\n;&|]*-(?:delete|exec|execdir)\b)",
+    re.I,
+)
+_CD_STATE_DIR_RE = re.compile(r"^(?:cd|chdir|pushd|set-location|sl)\s+[^\n;&|]*\.ags(?:/state)?(?:/|\s|$)", re.I)
+_CD_ANY_RE = re.compile(r"^(?:cd|chdir|pushd|popd|set-location|sl)\b", re.I)
+_IN_STATE_WILDCARD_WIPE_RE = re.compile(
+    rf"\b{_DESTRUCTIVE_VERBS}\b[^\n;&|]*(?:[*?\[]|(?:^|\s)\.(?:/|\s|$)|(?:^|\s)state(?:/|\s|$))",
     re.I,
 )
 _STATE_DIR_REF_RE = re.compile(r"\.ags/state(?:/|\b)", re.I)
@@ -203,10 +211,10 @@ _READONLY_VIEWERS = frozenset(
     {"cat", "type", "get-content", "gc", "select-string", "head", "tail", "less", "more", "jq", "test-path", "ls", "dir", "get-item", "stat"}
 )
 _INLINE_EVAL_RE = re.compile(
-    r"(?:\b(?:python3?|py|node|perl|ruby|pwsh|powershell|bash|sh)\b[^\n]*\s-(?:c|e|command|encodedcommand)\b|writealltext|writeallbytes)",
+    r"(?:\b(?:python3?|py|node|perl|ruby|pwsh|powershell|bash|sh)\b[^\n]*\s-(?:c|e|ec|enc|command|encodedcommand)\b|writealltext|writeallbytes)",
     re.I,
 )
-_SEGMENT_UNSAFE_RE = re.compile(r"(?:>>?|\|>|\$\(|`|\b(?:out-file|set-content|add-content|clear-content|tee)\b)", re.I)
+_SEGMENT_UNSAFE_RE = re.compile(r"(?:>>?|\|>|[<$]\(|`|\b(?:out-file|set-content|add-content|clear-content|tee)\b)", re.I)
 _STORY_SHELL_COMPLETE_RE = re.compile(
     r"Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?[^\n]*(?:story-[^\s'\"/]*\.md|production/stories/)"
     r"|(?:story-[^\s'\"/]*\.md|production/stories/)[^\n]*Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?",
@@ -697,29 +705,49 @@ def _is_readonly_protected_segment(segment: str) -> bool:
     return head in _READONLY_VIEWERS
 
 
+def _deobfuscate_shell(text: str) -> str:
+    """Strip inline shell quotes and PowerShell backtick escapes for tamper target matching."""
+    return text.replace('"', "").replace("'", "").replace("`", "")
+
+
 def _check_shell_receipt_tamper(cmd_norm: str) -> str | None:
     """Block `.ags/state` wipes, `session-rules-seen.json` writes, and any non-readonly access to studio receipts."""
-    if _STATE_DIR_WIPE_RE.search(cmd_norm):
+    norm = _norm_eol(cmd_norm)
+    deobf = _deobfuscate_shell(norm)
+    if _STATE_DIR_WIPE_RE.search(norm) or _STATE_DIR_WIPE_RE.search(deobf):
         return (
             "BLOCKED: Deleting or moving the `.ags/state` directory is prohibited. "
             "Use explicit collaborative commands (e.g., `rm .ags/state/hotfix.lock`) for non-receipt locks."
         )
-    if _INLINE_EVAL_RE.search(cmd_norm) and (
-        _RECEIPT_FILE_RE.search(cmd_norm) or _SESSION_RULES_SEEN_RE.search(cmd_norm) or _STATE_DIR_REF_RE.search(cmd_norm)
+    if (_INLINE_EVAL_RE.search(norm) or _INLINE_EVAL_RE.search(deobf)) and (
+        _RECEIPT_FILE_RE.search(deobf) or _SESSION_RULES_SEEN_RE.search(deobf) or _STATE_DIR_REF_RE.search(deobf)
     ):
         return (
             "BLOCKED: Inline script or API mutation of `.ags/state/` or studio receipts is prohibited. "
             "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
         )
-    segments = [s for s in re.split(r"(?:&&|\|\||(?<![<>])&(?!>)|[;|\n])", cmd_norm) if s.strip()]
+    segments = [s for s in re.split(r"(?:&&|\|\||(?<![<>])&(?!>)|[;|\n])", norm) if s.strip()]
+    in_state_dir = False
     for seg in segments:
-        if _RECEIPT_FILE_RE.search(seg) and not _is_readonly_protected_segment(seg):
+        seg_deobf = _deobfuscate_shell(seg).strip()
+        if _CD_STATE_DIR_RE.match(seg_deobf):
+            in_state_dir = True
+            continue
+        if _CD_ANY_RE.match(seg_deobf):
+            in_state_dir = False
+            continue
+        if in_state_dir and _IN_STATE_WILDCARD_WIPE_RE.search(seg_deobf):
+            return (
+                "BLOCKED: Wildcard or directory deletion inside `.ags/state` is prohibited. "
+                "Use explicit collaborative commands (e.g., `rm .ags/state/hotfix.lock`) for non-receipt locks."
+            )
+        if _RECEIPT_FILE_RE.search(seg_deobf) and not _is_readonly_protected_segment(seg):
             return (
                 "BLOCKED: Direct shell modification of `.ags/state/*receipt.json` "
                 "(receipt.json, media-receipt.json, sim-receipt.json, perf-receipt.json) is prohibited. "
                 "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
             )
-        if _SESSION_RULES_SEEN_RE.search(seg) and not _is_readonly_protected_segment(seg):
+        if _SESSION_RULES_SEEN_RE.search(seg_deobf) and not _is_readonly_protected_segment(seg):
             return "BLOCKED: Direct shell modification of `.ags/state/session-rules-seen.json` is prohibited."
     return None
 
