@@ -137,8 +137,10 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "anchor": {"type": "string"},
                 "cols": {"type": "integer"},
                 "rows": {"type": "integer"},
+                "cell": {"type": "string"},
                 "category": {"type": "string"},
                 "loop": {"type": "boolean"},
+                "allow_burst": {"type": "boolean"},
                 "write_receipt": {"type": "boolean"},
                 "root": {"type": "string"},
             },
@@ -253,8 +255,10 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
             anchor=args.get("anchor"),
             cols=int(args["cols"]) if args.get("cols") is not None else None,
             rows=int(args["rows"]) if args.get("rows") is not None else None,
+            cell=str(args["cell"]) if args.get("cell") else None,
             category=str(args["category"]) if args.get("category") else None,
             loop=bool(args.get("loop", False)),
+            allow_burst=bool(args.get("allow_burst", False)),
             write_receipt=wr,
         )
         verdict = res.get("verdict") or res.get("status")
