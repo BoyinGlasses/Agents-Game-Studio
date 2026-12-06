@@ -15,13 +15,14 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from ags._media_codecs import decode_png_stdlib, encode_png_rgba
+from ags._media_codecs import clean_sprite_rgba, decode_png_stdlib, encode_png_rgba, turntable_quadrant_occupancy
 from ags.adapters.common import bundle_standalone_cli
 from ags.checks import verify_project
 from ags.config import resolve_config
 from ags.hooks import run_hook_cli
 from ags.mcp import handle_mcp_request
 from ags.media import (
+    _SPRITE_NAME_RE,
     check_audio,
     check_font,
     check_gltf,
@@ -462,8 +463,9 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertEqual(json.loads(out_wnr)["decision"], "deny")
 
             # Generate FULL PASS receipt.json (via commands.test)
+            py_exe = sys.executable.replace("\\", "/")
             (root / "project.yaml").write_text(
-                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Web\nmodes:\n  rigor: full\ncommands:\n  test: \"python -c \\\"print('ok')\\\"\"\n",
+                f"schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Web\nmodes:\n  rigor: full\ncommands:\n  test: \"\\\"{py_exe}\\\" -c \\\"print('ok')\\\"\"\n",
                 encoding="utf-8",
             )
             verify_project(root=root, write_receipt=True)
@@ -675,6 +677,138 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             res24 = check_audio(wav24)
             self.assertEqual(res24["status"], "PASS", res24)
             self.assertEqual(res24["metrics"]["bits"], 24)
+
+    def test_red_team_audit_regressions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) Sprite mass collapse (same height, 83% mass drop) -> FAIL + 4-segment _SPRITE_NAME_RE
+            buf = _make_rgba_canvas(64, 32)
+            _fill_rect(buf, 64, 4, 4, 28, 28, (180, 60, 60, 255))
+            _fill_rect(buf, 64, 46, 4, 50, 28, (180, 60, 60, 255))
+            sp = root / "chr_hero_sheet_01.png"
+            sp.write_bytes(encode_png_rgba(64, 32, buf))
+            res_m = check_sprite(sp, cols=2, rows=1)
+            self.assertEqual(res_m["status"], "FAIL", res_m)
+            for nm in ("chr_hero_sheet_01", "vfx_hit_anim_01", "chr_walk_strip_02"):
+                self.assertTrue(_SPRITE_NAME_RE.search(nm), nm)
+
+            # 2) 128x128 asset sheet under production/qa/evidence/ routes to sprite + evidence_pngs (NOT viewport_pngs)
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            ev_asset = root / "production" / "qa" / "evidence" / "prop-crate"
+            ev_asset.mkdir(parents=True)
+            abuf = _make_rgba_canvas(128, 128)
+            _fill_rect(abuf, 128, 24, 24, 104, 104, (180, 120, 60, 255))
+            (ev_asset / "crate_sheet.png").write_bytes(encode_png_rgba(128, 128, abuf))
+            mrec = check_media_all(root=root, write_receipt=False)
+            self.assertEqual(mrec["verdict"], "PASS", mrec)
+            self.assertIn("production/qa/evidence/prop-crate/crate_sheet.png", mrec["evidence_pngs"])
+            self.assertEqual(mrec["viewport_pngs"], [])
+
+            # 3) Shader loop tracker (same-line loop, Allman empty loop, multi-pass PSO note)
+            sh_same = "shader_type canvas_item;\nvoid fragment() {\n    for (int i=0; i<4; i++) { COLOR += texture(TEXTURE, UV); }\n    vec4 ok = texture(TEXTURE, UV);\n}"
+            r_same = check_shader_text("a.gdshader", sh_same)
+            self.assertEqual(len(r_same["warnings"]), 1, r_same)
+            self.assertIn(":3:", r_same["warnings"][0])
+            sh_allman = "shader_type canvas_item;\nvoid fragment() {\n    for (int i=0; i<4; i++)\n    {\n        float x = float(i);\n    }\n    vec4 ok = texture(TEXTURE, UV);\n}"
+            self.assertEqual(check_shader_text("b.gdshader", sh_allman)["status"], "PASS")
+            sh_mp = "Shader \"Test\" { SubShader { Pass { } Pass { } } }"
+            self.assertTrue(any("PSO warmup" in w for w in check_shader_text("c.shader", sh_mp)["warnings"]))
+
+            # 4) Stereo WAV loop seam compares matching channels (L0 vs Ln, R0 vs Rn)
+            sr = 48000
+            n_fr = sr // 4
+            stereo = array.array("h")
+            for i in range(n_fr):
+                # Left channel wraps smoothly at 0.4, Right channel wraps smoothly at -0.4 (opposite signs across channels!)
+                stereo.append(int(0.4 * 32767 * math.cos(2.0 * math.pi * 4.0 * i / n_fr)))
+                stereo.append(int(-0.4 * 32767 * math.cos(2.0 * math.pi * 4.0 * i / n_fr)))
+            sraw = stereo.tobytes()
+            shdr = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(sraw), b"WAVE", b"fmt ", 16, 1, 2, sr, sr * 4, 4, 16, b"data", len(sraw))
+            swav = root / "bgm_stereo_loop.wav"
+            swav.write_bytes(shdr + sraw)
+            res_st = check_audio(swav, loop=True)
+            self.assertEqual(res_st["status"], "PASS", res_st)
+            self.assertLess(res_st["metrics"]["loop_seam_delta"], 0.05)
+
+            # 5) Non-GLB .gltf external .bin 4K texture & LINES primitive mode=1 (0 tris)
+            fake_4k = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", 4096, 4096, 8, 6, 0, 0, 0) + b"\x00" * 16
+            (root / "mesh.bin").write_bytes(fake_4k)
+            gltf_ext = {
+                "asset": {"version": "2.0"},
+                "buffers": [{"uri": "mesh.bin", "byteLength": len(fake_4k)}],
+                "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(fake_4k)}],
+                "images": [{"bufferView": 0, "mimeType": "image/png"}],
+                "scenes": [{"nodes": [0]}],
+                "nodes": [{"mesh": 0}],
+                "meshes": [{"primitives": [{"mode": 1, "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}}]}],
+                "accessors": [{"count": 200, "min": [0, 0, 0], "max": [1, 1, 1]}, {"count": 200}, {"count": 200}],
+            }
+            p_gltf = root / "prop_ext.gltf"
+            p_gltf.write_text(json.dumps(gltf_ext), encoding="utf-8")
+            res_g = check_gltf(p_gltf, category="prop")
+            self.assertEqual(res_g["metrics"]["triangles"], 0)
+            self.assertEqual(res_g["metrics"]["max_texture_px"], 4096)
+            self.assertEqual(res_g["status"], "FAIL")
+
+            # 6) Transparent turntable with dark silhouette + clean_sprite_rgba black outline preservation + bpy syntax
+            tt_buf = _make_rgba_canvas(64, 64, (0, 0, 0, 0))
+            for qx, qy in ((8, 8), (40, 8), (8, 40), (40, 40)):
+                _fill_rect(tt_buf, 64, qx, qy, qx + 16, qy + 16, (5, 5, 5, 255))
+            tt_p = root / "dark_turntable.png"
+            tt_p.write_bytes(encode_png_rgba(64, 64, tt_buf))
+            self.assertTrue(all(v >= 20.0 for v in turntable_quadrant_occupancy(tt_p)))
+
+            s16 = _make_rgba_canvas(16, 16, (0, 0, 0, 0))
+            for y in range(4, 12):
+                for x in range(4, 12):
+                    col = (5, 5, 5, 255) if (x in (4, 11) or y in (4, 11)) else (200, 40, 40, 255)
+                    s16[(y * 16 + x) * 4 : (y * 16 + x) * 4 + 4] = bytes(col)
+            ow, oh, cleaned = clean_sprite_rgba(16, 16, s16, gutter=2)
+            self.assertEqual((ow, oh), (20, 20))
+            self.assertEqual(sum(1 for i in range(0, len(cleaned), 4) if cleaned[i + 3] == 255 and cleaned[i] == 5), 28)
+
+            bpy_code = build_clean_3d_bpy_script(root / "in.glb", root / "out.glb", root / "tt.png")
+            compile(bpy_code, "<bpy>", "exec")
+            for tok in ("TURNTABLE_PATH", "_lod1", "_lod2", "remove_doubles", "normals_make_consistent"):
+                self.assertIn(tok, bpy_code)
+
+            # 7) 1/2/4-bit non-byte-aligned PNG decode
+            def ck(t: bytes, d: bytes) -> bytes:
+                return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+            for bd in (1, 2, 4):
+                rb = (5 * bd + 7) // 8
+                rs = bytearray()
+                for _ in range(3):
+                    rs.append(0)
+                    rs.extend(bytes(rb))
+                p_sub = b"\x89PNG\r\n\x1a\n" + ck(b"IHDR", struct.pack(">IIBBBBB", 5, 3, bd, 0, 0, 0, 0)) + ck(b"tRNS", struct.pack(">H", 0)) + ck(b"IDAT", zlib.compress(bytes(rs))) + ck(b"IEND", b"")
+                dw, dh, drgba, _ = decode_png_stdlib(p_sub)
+                self.assertEqual((dw, dh, drgba[3]), (5, 3, 0))
+
+            # 8) Logic -> Audio upgrade while Player-facing enforces AU-SOUND-BIBLE alongside VC-VISUAL-QA
+            (root / "project.yaml").write_text("schema_version: 3\nproject:\n  stage: Production\nmodes:\n  rigor: standard\ncreative:\n  strict_visual_gate: true\n", encoding="utf-8")
+            verify_project(root=root, write_receipt=True)
+            ev_vp = root / "production" / "qa" / "evidence" / "combat-sfx"
+            ev_vp.mkdir(parents=True)
+            vp_b = _make_rgba_canvas(320, 180, (24, 28, 44, 255))
+            _fill_rect(vp_b, 320, 16, 20, 120, 160, (220, 200, 165, 255))
+            (ev_vp / "hud_capture.png").write_bytes(encode_png_rgba(320, 180, vp_b))
+            mrec_au = check_media_all(root=root, write_receipt=True)
+            mh8 = mrec_au["media_hash"][:8]
+            st_au = root / "production" / "stories" / "story-combat-sfx.md"
+            st_au.parent.mkdir(parents=True)
+            st_au.write_text("- **Status**: `In Progress`\n- **Type**: `Logic`\n- **Handoff Class**: `Player-facing`\n", encoding="utf-8")
+            up_no_au = json.dumps({
+                "tool_name": "edit_file",
+                "tool_input": {
+                    "Path": "production/stories/story-combat-sfx.md",
+                    "Target": "- **Status**: `In Progress`\n- **Type**: `Logic`",
+                    "Replacement": f"- **Status**: `Complete`\n- **Type**: `Audio`\n## Test Evidence\nVC-VISUAL-QA: APPROVE ({mh8})\n",
+                },
+            })
+            _, out_no_au, _ = run_hook_cli("antigravity", "PreToolUse", up_no_au, root=root)
+            self.assertEqual(json.loads(out_no_au)["decision"], "deny", out_no_au)
+            self.assertIn("AU-SOUND-BIBLE", out_no_au)
 
 
 if __name__ == "__main__":
