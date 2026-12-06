@@ -6,7 +6,7 @@
 development phase. It checks for required artifacts, runs quality checks, asks
 the user about unverifiable items, and produces a PASS/CONCERNS/FAIL verdict.
 On PASS with user confirmation, it writes the new stage name to
-`production/stage.txt`. It governs all 6 phase transitions and is the most
+`project.yaml` (`schema_version: 3`, syncing legacy `production/stage.txt` only if already present on disk). It governs all 6 phase transitions and is the most
 critical gate-keeping skill in the pipeline.
 
 ---
@@ -139,10 +139,10 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 **Expected behavior:**
 1. Skill reads review mode — determines `full`
 2. Skill spawns all 4 PHASE-GATE director prompts in parallel:
-   - CD-PHASE-GATE (creative-director)
-   - TD-PHASE-GATE (technical-director)
-   - PR-PHASE-GATE (producer)
-   - AD-PHASE-GATE (art-director)
+   - CD-PHASE-GATE (`creative-director`)
+   - TD-PHASE-GATE (`technical-director`)
+   - PR-PHASE-GATE (`producer`)
+   - AD-PHASE-GATE (`visual-critic`, lens: `art-director` — independent read-only review)
 3. If one director returns CONCERNS → overall gate verdict is at minimum CONCERNS
 4. All 4 verdicts are collected before producing final output
 
