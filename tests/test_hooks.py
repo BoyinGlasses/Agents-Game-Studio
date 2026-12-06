@@ -1279,6 +1279,145 @@ class TestHooksUnified(unittest.TestCase):
                 rc, _, err = run_hook_cli("claude", "PreToolUse", json.dumps({"tool_name": "Bash", "tool_input": {"command": ok_cmd}}), root=root)
                 self.assertEqual((rc, err), (0, ""), f"Expected ALLOW for {ok_cmd!r}")
 
+    def test_v4_git_commit_creativity_and_shader_scans(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
+            (root / "scenes").mkdir()
+            (root / "shaders").mkdir()
+            (root / "prototypes").mkdir()
+            (root / "tests").mkdir()
+
+            bad_tscn = (
+                '[gd_scene format=3]\n'
+                '[node name="Hero" type="CharacterBody2D"]\n'
+                '[node name="BodyRect" type="ColorRect" parent="."]\n'
+            )
+            bad_shader = (
+                "shader_type spatial;\n"
+                "void fragment() {\n"
+                "    float rim = pow(1.0 - dot(NORMAL, VIEW), 3.0);\n"
+                "}\n"
+            )
+            warn_shader = (
+                "shader_type spatial;\n"
+                "uniform vec4 rim_color;\n"
+                "void fragment() {\n"
+                "    float rim = pow(clamp(1.0 - dot(NORMAL, VIEW), 0.0, 1.0), 3.0);\n"
+                "}\n"
+            )
+            (root / "scenes" / "hero.tscn").write_text(bad_tscn, encoding="utf-8")
+            (root / "shaders" / "rim.gdshader").write_text(bad_shader, encoding="utf-8")
+            (root / "prototypes" / "toy.tscn").write_text(bad_tscn, encoding="utf-8")
+            (root / "tests" / "test_fx.gdshader").write_text(bad_shader, encoding="utf-8")
+
+            commit_payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -m ship"}})
+
+            # 1) rigor=full + active Production stage blocks creativity & shader errors on staged files
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "scenes/hero.tscn", "shaders/rim.gdshader"], cwd=root, check=True, capture_output=True)
+            rc, _, err = run_hook_cli("claude", "pre_command", commit_payload, root=root)
+            self.assertEqual(rc, 2)
+            self.assertIn("CREATIVITY_BLOCKER", err)
+            self.assertIn("BodyRect", err)
+            self.assertIn("SHADER:", err)
+            self.assertIn("unguarded pow", err)
+            self.assertEqual(err.count("BodyRect"), 1)
+            self.assertEqual(err.count("unguarded pow"), 1)
+
+            # 2) rigor=standard + active Production stage emits advisory warnings without blocking
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: standard\n",
+                encoding="utf-8",
+            )
+            rc_std, out_std, err_std = run_hook_cli("claude", "pre_command", commit_payload, root=root)
+            self.assertEqual((rc_std, err_std), (0, ""))
+            self.assertIn("CREATIVITY_ADVISORY", out_std)
+            self.assertIn("BodyRect", out_std)
+            self.assertIn("unguarded pow", out_std)
+            self.assertEqual(out_std.count("BodyRect"), 1)
+
+            # 3) rigor=full with shader warning only (missing source_color) warns without blocking
+            subprocess.run(["git", "rm", "--cached", "-q", "-rf", "."], cwd=root, check=True, capture_output=True)
+            (root / "shaders" / "warn_only.gdshader").write_text(warn_shader, encoding="utf-8")
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "shaders/warn_only.gdshader"], cwd=root, check=True, capture_output=True)
+            rc_w, out_w, err_w = run_hook_cli("claude", "pre_command", commit_payload, root=root)
+            self.assertEqual((rc_w, err_w), (0, ""))
+            self.assertIn("source_color", out_w)
+
+            # 4) Unified exemptions: prototypes/**, tests/**, allow_placeholders_in_stages, and rigor=minimal
+            subprocess.run(["git", "rm", "--cached", "-q", "-rf", "."], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "add", "prototypes/toy.tscn", "tests/test_fx.gdshader"], cwd=root, check=True, capture_output=True)
+            rc_ex, out_ex, err_ex = run_hook_cli("claude", "pre_command", commit_payload, root=root)
+            self.assertEqual((rc_ex, out_ex, err_ex), (0, "", ""))
+
+            subprocess.run(["git", "add", "scenes/hero.tscn", "shaders/rim.gdshader"], cwd=root, check=True, capture_output=True)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Concept\nengine:\n  name: Godot\nmodes:\n  rigor: full\n",
+                encoding="utf-8",
+            )
+            rc_stg, out_stg, err_stg = run_hook_cli("claude", "pre_command", commit_payload, root=root)
+            self.assertEqual((rc_stg, out_stg, err_stg), (0, "", ""))
+
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: minimal\n",
+                encoding="utf-8",
+            )
+            rc_min, out_min, err_min = run_hook_cli("claude", "pre_command", commit_payload, root=root)
+            self.assertEqual((rc_min, out_min, err_min), (0, "", ""))
+
+    def test_v4_story_meta_trailing_markdown_annotations(self) -> None:
+        from ags.hooks import _clean_story_field, _extract_story_meta
+
+        self.assertEqual(_clean_story_field("`UI` *(visual)*"), "ui")
+        self.assertEqual(_clean_story_field("`Player-facing` (HUD)"), "player-facing")
+        self.assertEqual(_clean_story_field("Visual/Feel — HUD update"), "visual/feel")
+        self.assertEqual(_clean_story_field("`Visual/Feel` (UI — combat)"), "visual/feel")
+        self.assertEqual(_clean_story_field("`Audio` *(SFX)* — weapon hits"), "audio")
+        self.assertEqual(_clean_story_field("[Logic | UI] *(pick one)*"), "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Godot\nmodes:\n  rigor: standard\ncreative:\n  strict_visual_gate: true\n",
+                encoding="utf-8",
+            )
+            (root / "src").mkdir()
+            (root / "src" / "main.gd").write_text("extends Node\n", encoding="utf-8")
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                verify_project(root=root, write_receipt=True)
+
+            stories_dir = root / "production" / "stories"
+            stories_dir.mkdir(parents=True)
+            cases = [
+                ("story-10-ui.md", "- **Status**: `In Progress`\n- **Type**: `UI` *(visual)*\n", ("ui", "")),
+                ("story-11-hud.md", "- **Status**: `In Progress`\n- **Type**: `Logic`\n- **Handoff Class**: `Player-facing` (HUD)\n", ("logic", "player-facing")),
+                ("story-12-feel.md", "- **Status**: `In Progress`\n- **Type**: Visual/Feel — HUD update\n", ("visual/feel", "")),
+            ]
+            for fname, body, expected_meta in cases:
+                spath = stories_dir / fname
+                spath.write_text(body, encoding="utf-8")
+                self.assertEqual(_extract_story_meta(body), expected_meta)
+                close_payload = json.dumps({
+                    "tool_name": "edit_file",
+                    "tool_input": {
+                        "Path": f"production/stories/{fname}",
+                        "Target": "- **Status**: `In Progress`",
+                        "Replacement": "- **Status**: `Complete`",
+                    },
+                })
+                _, out, _ = run_hook_cli("antigravity", "PreToolUse", close_payload, root=root)
+                data = json.loads(out)
+                self.assertEqual(data["decision"], "deny", f"Creative story was silently downgraded: {fname} -> {data}")
+                self.assertIn("visual_ui_player", data["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()
