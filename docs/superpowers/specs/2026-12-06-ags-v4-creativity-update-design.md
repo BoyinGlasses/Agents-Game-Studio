@@ -389,15 +389,15 @@ python .ags/cli.py media process <contact-sheet|svg-icon|clean-sprite|master-aud
 
 ## 4. Parallel Execution Wave Architecture (Designed for `/boost`)
 
-Every wave owns **strictly disjoint file paths** after Wave 1 lands schema/config enums, allowing parallel multi-agent execution with zero merge conflicts:
+Every wave owns **strictly disjoint file paths** after Wave 1 lands runtime modules & schema enums, enabling parallel multi-agent execution with zero merge conflicts:
 
 ```mermaid
 flowchart TD
-    W1["Wave 1: Runtime Kernel v4 (ags/*.py)<br/>__init__ 4.0.0, config schema v3, ags/media.py,<br/>ags/media_workshop.py, studio_checks creativity+migrate-v3,<br/>hooks anti-placeholder + dual-receipt, mcp +2 tools, doctor, cli"]
-    W2A["Wave 2A: New Creative Skills & Contracts<br/>core/skills/ags-vfx/ + CONTRACT.md + 3 refs<br/>core/skills/ags-world/ + CONTRACT.md + 3 refs"]
-    W2B["Wave 2B: Upgraded Art/UX & Audio Skills + Templates<br/>core/skills/ags-art-ux/ (+CONTRACT, 3 refs, fix guidance links)<br/>core/skills/ags-audio/ (+synth/mastering ref)<br/>core/templates/ (+4 creative templates, update story.md)"]
-    W2C["Wave 2C: Personas, Lenses, Gates, Rules & Catalog<br/>visual-critic (RO), fix tech-artist, +2 lenses (38),<br/>+3 gates (38) & INDEX, ags-gate panel update,<br/>+2 hybrid rules (22), AGENTS.md, workflow-catalog.yaml"]
-    W3["Wave 3: Cohesion, Media Unit Tests, Eval Catalog & Build<br/>tests/test_media.py (synthetic PNG/GLB/WAV/TTF/hook/MCP),<br/>tests/test_cohesion.py (26 skills, 13 contracts, 13 core, 38 lenses, 38 gates, 22 rules),<br/>tests/eval/catalog.yaml (26 skills, 84 agents),<br/>python -m ags.build + README/CHANGELOG/MIGRATION v4.0.0"]
+    W1["Wave 1: Runtime Kernel v4 (ags/**/*.py, pyproject.toml)<br/>__init__/pyproject 4.0.0, config schema v3, ags/media.py (<=650L),<br/>ags/media_workshop.py (<=450L), studio_checks creativity+migrate-v3,<br/>hooks context-aware anti-placeholder + anti-forgery dual-receipt + PS tamper,<br/>adapters/common.py (13 core_names + binary gitattributes + v3 yaml),<br/>build.py (26 skills v4 metadata), mcp +2 tools, doctor, __main__"]
+    W2A["Wave 2A: New Creative Skills & Contracts<br/>core/skills/ags-vfx/ (SKILL.md + CONTRACT.md + 3 refs)<br/>core/skills/ags-world/ (SKILL.md + CONTRACT.md + 3 refs)"]
+    W2B["Wave 2B: Upgraded Creative & Delivery Skills + Templates<br/>core/skills/ags-art-ux/ (+CONTRACT, 3 refs, fix guidance links)<br/>core/skills/ags-audio/ (+synth/split-mastering/polyphony ref)<br/>core/skills/{ags-dev,ags-verify,ags-team}/ (media check + visual-critic wiring)<br/>core/templates/ (+4 creative templates w/ style_bible_version: 1, story.md, project.yaml)"]
+    W2C["Wave 2C: Personas, Lenses, Gates, Rules & Catalog<br/>core/agents/core/{visual-critic,art-ux-director,tech-artist}.md,<br/>core/agents/lenses/ (+lighting-artist, +asset-pipeline-artist, 5 parent syncs -> 38),<br/>core/gates/ (+3 gates -> 38 & INDEX.md), core/skills/ags-gate/ panel update,<br/>core/rules/ (+2 rules -> 22 & AGENTS.md), core/workflow-catalog.yaml"]
+    W3["Wave 3: Cohesion, Red-Team Media Suite, Eval Catalog & Build<br/>tests/test_media.py (PNG/GLB/IEEE-WAV/OGG/TTF/Shader/Hook/Tamper/MCP),<br/>tests/test_cohesion.py (26 skills, 13 contracts, 13 core, 38 lenses, 38 gates, 22 rules, <280KB cli.py),<br/>tests/eval/catalog.yaml + static specs (26 skills, 84 agents),<br/>python -m ags.build + README/CHANGELOG/MIGRATION v4.0.0"]
 
     W1 --> W2A
     W1 --> W2B
@@ -412,22 +412,18 @@ flowchart TD
 ## 5. Verification, Testing & Eval Gate Bar
 
 Before v4.0.0 can be declared complete, all of the following MUST pass cleanly with zero skips on core stdlib checks:
-1. **`tests/test_media.py` (New Dedicated Creative QA & Workshop Suite)**:
-   - Synthetic PNG sprite sheet test: Frame 0 red hair + Frame 1 red hair -> `PASS`; Frame 2 white hair -> `FAIL` naming frame 2 + `top` band!
-   - Synthetic PNG pivot jitter & bright alpha-halo test -> `FAIL`.
-   - Synthetic PNG Grayscale Squint Test: balanced scene -> `PASS`; clipped bloom whiteout (`>=250`) -> `FAIL`; muddy low-contrast image -> `WARN`/`FAIL`.
-   - Synthetic `.glb` test: valid grounded mesh with `NORMAL`+`TEXCOORD_0` -> `PASS`; unapplied `scale=[2,2,2]` or floating `min_y=1.2` or missing `TEXCOORD_0` or tri-budget overflow -> `FAIL`.
-   - Synthetic WAV & OGG test: clean `-16 dBFS` tone -> `PASS`; clipped `0 dBFS` wave -> `FAIL`; `80ms` leading silence -> `FAIL`; non-zero-crossing `--loop` seam -> `FAIL`; valid `OggS` container -> `PASS` (no `.ogg`-only deadlock).
-   - `synth-sfx` test: generates valid WAV files for presets + `--variations 3` that pass `check_audio_wav()`.
-   - `contact-sheet` & `svg-icon` pure-Python tests: emit valid PNG signature/IHDR and valid XML SVG using `style-bible.yaml` colors.
-   - Tier-B missing-tool test: monkeypatching `shutil.which` -> `None` returns honest `TOOL_MISSING` (never crashes or fakes `PASS`).
-   - Anti-placeholder & default-font hook tests: exempt in `prototypes/`, `tests/`, `concept` stage, and `jam` rigor; `ADVISORY` in `indie` production; `BLOCKED` in `studio` production unless `ags-allow-placeholder: <real reason>`.
-   - Dual-receipt `story_gate` tests: Technical story needs only `receipt.json`; `Visual/Feel`/`UI`/`Audio`/`Player-facing` story in `studio` production requires fresh `receipt.json` + `media-receipt.json` + `VC-VISUAL-QA` (or explicit `WAIVED_VISUAL: <reason>`), and shell-tampering `media-receipt.json` is blocked.
-   - MCP JSON-RPC tests for `ags_media_check` and `ags_media_process`.
+1. **`tests/test_media.py` (Dedicated Creative QA, Workshop & Red-Team Anti-Bypass Suite)**:
+   - *Sprite 2D*: Frame 0+1 red hair -> `PASS`; Frame 2 white hair -> `FAIL` (`frame 2`, `top` band); 35% mid-cycle height shrink -> `FAIL` (`max_scale_drift_pct`); `pixel_art` blurry semi-alpha edge -> `FAIL`; CIE Lab $\Delta E_{76}$ out-of-palette -> `WARN`/`FAIL`; 16-bit PNG & indexed `PLTE+tRNS` decode -> `PASS` without crash.
+   - *Viewport Value Squint*: Asymmetric Rule-of-Thirds menu -> `PASS`; `dark_mood: true` gothic `#141622` scene with crisp focal contrast -> `PASS` (zero false positive); Unity `#314D79` & Godot `#4D4D4D` flat clear-color greybox -> `FAIL`; clipped bloom whiteout (`>=250`) -> `FAIL`.
+   - *glTF / GLB 3D*: Grounded mesh with parent TRS translation offsetting local `-0.5` to world `min_y = 0.0` -> `PASS` (hierarchy-aware); 100x FBX cm/m `180m` tall hero -> `FAIL` (`unit_height_range_m`); embedded `4096x4096` PNG inside prop `.glb` -> `FAIL` (`max_texture_px`); missing `TEXCOORD_0` or tri-budget overflow -> `FAIL`.
+   - *Audio WAV / OGG*: `16`-bit PCM & `32`-bit `IEEE_FLOAT` (`format=3`) `-14 dBFS` WAV -> `PASS` (zero `wave.Error` crash!); `0 dBFS` clipped wave -> `FAIL`; `80ms` leading silence on SFX -> `FAIL`; `--loop` boundary step jump -> `FAIL`; valid `OggS` Vorbis/Opus header -> `PASS`.
+   - *Shader & Font*: `.gdshader` missing `: source_color` on color uniform or unguarded `pow(1.0 - dot(N,V), 3.0)` -> `WARN`/`FAIL`; `"Inter"` inside `InteractionController.cs` / `IInteractable` -> `PASS` (zero substring false positive); `font_names = ["Inter"]` -> `FAIL` in `studio` production.
+   - *Workshop & Fast Hash*: `synth-sfx` emits valid `sfx_ui_hover_01..03.wav` passing both `check_audio_wav()` and `run_check_assets()`; `contact-sheet` & `svg-icon` emit valid PNG/SVG; missing Tier-B binaries return `TOOL_MISSING`; `> 4 MB` synthetic binary hashes in `< 10ms` via windowed `media_hash`.
+   - *Hooks, Tamper & Anti-Forgery*: `ColorRect` with `ShaderMaterial` in post-process `CanvasLayer` -> `PASS`; raw actor `ColorRect.new()` in `studio` production -> `BLOCKED`; `Engine.time_scale = 0.0` + scaled `create_timer(0.05)` -> flagged; PowerShell `Set-Content .ags/state/media-receipt.json` & `python -c` tamper -> `BLOCKED`; fake `VC-VISUAL-QA` text in `story.md` WITHOUT real `production/qa/evidence/*.png` or matching `media_hash[:8]` -> `BLOCKED`; MCP `ags_media_check(kind="sprite", write_receipt=True)` does NOT overwrite `.ags/state/media-receipt.json`.
 2. **Updated `tests/test_cohesion.py` & `tests/eval/catalog.yaml`**:
-   - Assert exact counts: `26` skills, `13` contracts, `13` core roles (`6` read-only incl. `visual-critic`, `7` workspace-write), `38` lenses, `38` gates, `22` rules, `46` templates (0 orphans), `84` total agents in `tests/eval/catalog.yaml` with `COMPLIANT` static eval specs.
-   - Add `ags-v4`, `ags-allow-placeholder`, `ags-studio` to `allowed_non_skill_ags` in `test_cohesion.py`.
-   - Enforce zero broken `.ags/templates/guidance/` links (while preserving `core/templates/guidance/accessibility-requirements-guide.md`).
+   - Assert exact counts: `26` skills, `13` contracts, `13` core roles (`6` read-only incl. `visual-critic`, `7` workspace-write), `38` lenses, `38` gates, `22` rules, `46` templates (`0` orphans, `0` `^schema_version: 1` leaks), `84` total agents in `tests/eval/catalog.yaml` with `COMPLIANT` static eval specs.
+   - Assert module & bundle caps: `ags/media.py <= 650` lines, `ags/media_workshop.py <= 450` lines, bundled `.ags/cli.py < 280 KB`.
+   - Add `ags-v4`, `ags-allow-placeholder`, `ags-studio` to `allowed_non_skill_ags` in `test_cohesion.py`, and enforce zero broken `.ags/templates/guidance/` links.
 3. **Full Repo Checks**:
    - `python -B -m unittest discover -s tests -p "test_*.py"` -> 100% PASS.
    - `python -B -m ags.build --check` -> build in sync.
@@ -436,20 +432,16 @@ Before v4.0.0 can be declared complete, all of the following MUST pass cleanly w
 
 ---
 
-## 6. What Is Left to the Builder (Implementation Latitude) & Designer Calls Made
+## 6. Designer Calls Made & Implementation Latitude
 
-### Designer Calls Made (Reviewable by User — Incl. All 8 Builder-Check Resolutions)
-1. **Independent `visual-critic` (`read-only`) + Gate Split**: Added `visual-critic` as a 13th core role and reassigned `AD-VISUAL`, `UX-FLOW`, and `AD-PHASE-GATE` to it so `art-ux-director` (`workspace-write`) never self-grades production visual/UX/phase reviews while keeping concept/bible authoring and early `AD-CONCEPT-VISUAL` / `AD-ART-BIBLE`.
-2. **Added 2 Focused Creative Lenses (`lighting-artist`, `asset-pipeline-artist`)** rather than bloating `vfx-specialist` or `tech-animator` past the `3.0 KB` lens cap.
-3. **Whole-Project vs Targeted Receipt Scope**: Only `ags media check all` writes gate-eligible `.ags/state/media-receipt.json` (`scope: "project"`); targeted single-file checks print JSON/stdout without clobbering or spoofing the whole-project receipt.
-4. **Tri-State `creative.strict_visual_gate` & Unified Stage Matrix**: Explicit `false` in `project.local.yaml` always disables strict blocking locally; unset auto-enables in `production+` (`indie`/`studio`) or when `testing.strict.{visual,ui} == true`. Placeholders/default fonts are exempt in `concept..pre-production`, unset stage, `jam`, `prototypes/**`, and `tests/**`.
-5. **Deterministic Auto-Classification + `.ogg` Container Verification**: `media check all` skips PBR data maps (`*_normal`, `*_orm`, etc.) and anchors, routes screenshots to `value` squint test, multi-frame sheets to `sprite` 3-band drift, `char_`/`env_`/`prop_` GLBs to matching tri budgets, `bgm_`/`amb_`/`*_loop*` WAVs to `--loop` checks, and validates `.ogg` headers (+ optional `ffmpeg` probe) so `.ogg`-only builds pass `story_gate` cleanly.
-6. **Hard-Block on `FAIL` Media Receipt & Bounded Waivers**: A `FAIL` `media-receipt.json` is never waivable by text; `WAIVED_VISUAL: <reason>` waives only missing visual-review citations or absent/`NOT_ASSESSED` receipts when zero media exists.
-7. **Zero Breakage on v1/v2 Repos & Read-Only MCP `ags_check`**: New v4 `workflow-catalog.yaml` steps are `required: false`; `migrate-v3` stays CLI-only and writes commented `# dimension:` so 3D v2 projects are never misconfigured as `2d`; `ags_check` in MCP stays 100% read-only.
-8. **Preserved `accessibility-requirements-guide.md` (`42 -> 46` templates)** + fixed the 6 genuinely broken `guidance/*` links in `hud-design.md`, `ux-spec.md`, `interaction-pattern-library.md`, and `tech-artist.md:15` naming contradiction.
+### Designer Calls Locked (Incl. 8 Builder Resolutions + 9-Discipline Red-Team Audit)
+1. **Zero Self-Grading + Mechanical Anti-Forgery**: `visual-critic` (`read-only`) hosts `VC-VISUAL-QA`, `LF-LOOKDEV-JUICE`, `AD-VISUAL`, `UX-FLOW`, and `AD-PHASE-GATE`; `hook_story_gate` additionally verifies on-disk `production/qa/evidence/*.png` (`>= 1 KB` valid PNG) + `media_hash[:8]` prefix in the gate citation, and blocks PowerShell/`python -c`/POSIX receipt tampering + single-file MCP `write_receipt` spoofing.
+2. **Cohesion-Safe `style_bible_version: 1` & Inline YAML Grammar**: Avoids `test_cohesion.py:639`'s `^schema_version: 1` check and stays 100% compatible with `ags/config.py`'s pure-stdlib YAML parser (`key: [...]` same-line inline lists or `- item` sequences).
+3. **Zero-False-Positive Creativity & Squint Checks**: `ColorRect` allowed for post-process `ShaderMaterial` & UI fades; `"Inter"` scoped strictly to font properties; `dark_mood: true` + 3x3 Rule-of-Thirds focal salience protects Gothic/Horror & asymmetric UIs while auto-failing flat `#314D79`/`#4D4D4D` clear-color voids.
+4. **Production-Grade 2D/3D/Shader/Audio/3Cs Realities**: Hierarchy-composed `.glb` world transforms + 100x cm/m bounds + embedded texture px caps; static-vs-skinned `clean-3d` branching (`design/assets/raw/` out-of-engine backups, preserved `UV0`); `32`-bit `IEEE_FLOAT` WAV RIFF parser + split `<1.5s` Peak/HPF vs `>=1.5s` `-16/-22 LUFS` mastering + polyphony anti-clipping; `NaN`-safe `clamp` `pow` + `source_color` shaders; Local Entity Hitstop (banning `time_scale = 0` scaled-timer freezes) + Cutscene Sandbox Contract.
+5. **Fast `< 25ms` Two-Speed `media_hash` & `< 280 KB` Bundle Budget**: Windowed `size + 3x64KB` hashing on `> 4 MB` binaries prevents `PreToolUse` hook timeouts on multi-GB projects; hard line/byte caps keep `.ags/cli.py` lightweight and `dependencies = []`.
 
 ### Left to the Builder (Implementation Latitude)
-- Internal helper decomposition inside `ags/media.py` and `ags/media_workshop.py` (e.g., splitting PNG codec into `ags/_png.py` if cleaner — `collect_ags_sources()` bundles `ags/**/*.py` automatically).
-- Exact DSP envelope curves and filter coefficients for the 14 `synth-sfx` presets, as long as every preset produces clean, non-clipping, `< 10ms`-onset, distinct-sounding WAV output passing `check_audio_wav()`.
-- Exact `bpy` script template structure for `clean-3d` (embedded string or helper module), provided it archives the raw input before mutating and exits non-zero cleanly on Blender errors.
-- Exact threshold defaults in `style-bible.yaml` parser fallback when optional sub-keys are omitted, provided explicit `style-bible.yaml` values always override defaults.
+- Internal private helper split under `ags/` (e.g., `ags/media.py` + `ags/media_workshop.py`, provided line/bundle caps hold and `collect_ags_sources()` bundles cleanly).
+- Exact DSP synthesis coefficients for the 14 `synth-sfx` presets, provided every preset emits `48000 Hz`, clip-free, `< 10ms`-onset, distinct WAVs with 4-segment studio filenames.
+- Exact headless `bpy` script structure for `clean-3d`, provided raw inputs archive to `design/assets/raw/`, baked `TEXCOORD_0` and `Armature` rigs are never destroyed, and Blender errors exit non-zero cleanly.
