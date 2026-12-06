@@ -1,6 +1,6 @@
 # HUD Design: [Game Name]
 
-> Authoring guidance: .ags/templates/guidance/hud-design-guide.md (load per-section as you author — do not read entirely).
+> Authoring guidance: .agents/skills/ags-art-ux/references/sections-hud.md (load per-section as you author — do not read entirely).
 
 > **Status**: Draft | In Review | Approved | Implemented
 > **Author**: [Name or agent — e.g., ui-designer]
