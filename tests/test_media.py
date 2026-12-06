@@ -1086,23 +1086,35 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
         compile(bpy_code, "<bpy>", "exec")
         lines = bpy_code.splitlines()
         start = next(i for i, ln in enumerate(lines) if ln.startswith("if meshes and not has_armature and PIVOT_RULE == 'bottom_center':"))
-        pivot_block = "\n".join(lines[start : start + 5])
+        end = start + 1
+        while end < len(lines) and lines[end].startswith(" "):
+            end += 1
+        pivot_block = "\n".join(lines[start:end])
 
         class _Vec:
             def __init__(self, xyz: tuple[float, float, float]) -> None:
                 self.x, self.y, self.z = float(xyz[0]), float(xyz[1]), float(xyz[2])
 
         class _Mat:
-            def __init__(self, obj: "_Obj") -> None:
-                self._obj = obj
+            def __init__(self, xyz: tuple[float, float, float]) -> None:
+                self.t = (float(xyz[0]), float(xyz[1]), float(xyz[2]))
 
-            def __matmul__(self, v: _Vec) -> _Vec:
-                loc = self._obj.location
-                return _Vec((v.x + loc.x, v.y + loc.y, v.z + loc.z))
+            @staticmethod
+            def Translation(d: tuple[float, float, float]) -> "_Mat":
+                return _Mat(d)
+
+            def __matmul__(self, other: object) -> object:
+                if isinstance(other, _Mat):
+                    return _Mat((self.t[0] + other.t[0], self.t[1] + other.t[1], self.t[2] + other.t[2]))
+                assert isinstance(other, _Vec)
+                return _Vec((other.x + self.t[0], other.y + self.t[1], other.z + self.t[2]))
 
         class _Obj:
             def __init__(self, name: str, mins: tuple[float, float, float], maxs: tuple[float, float, float]) -> None:
                 self.name = name
+                self.type = "MESH"
+                self.parent = None
+                self.children: list["_Obj"] = []
                 self.location = _Vec((0.0, 0.0, 0.0))
                 self.bound_box = [
                     (x, y, z)
@@ -1110,8 +1122,15 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                     for y in (mins[1], maxs[1])
                     for z in (mins[2], maxs[2])
                 ]
-                self.matrix_world = _Mat(self)
                 self.selected = False
+
+            @property
+            def matrix_world(self) -> _Mat:
+                return _Mat((self.location.x, self.location.y, self.location.z))
+
+            @matrix_world.setter
+            def matrix_world(self, val: _Mat) -> None:
+                self.location = _Vec(val.t)
 
             def select_set(self, val: bool) -> None:
                 self.selected = val
@@ -1138,10 +1157,10 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             "meshes": meshes,
             "has_armature": False,
             "PIVOT_RULE": "bottom_center",
-            "mathutils": type("M", (), {"Vector": _Vec})(),
+            "mathutils": type("M", (), {"Vector": _Vec, "Matrix": _Mat})(),
             "bpy": type("B", (), {
                 "ops": type("O", (), {"object": _ObjOps()})(),
-                "context": type("C", (), {"view_layer": type("V", (), {"objects": type("VL", (), {"active": None})()})()})(),
+                "context": type("C", (), {"view_layer": type("V", (), {"objects": type("VL", (), {"active": None})(), "update": staticmethod(lambda: None)})()})(),
             })(),
         }
         exec(pivot_block, ns)
