@@ -5,6 +5,7 @@ from __future__ import annotations
 import array
 import json
 import math
+import os
 import struct
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from ags._media_codecs import clean_sprite_rgba, decode_png_stdlib, encode_png_rgba, turntable_quadrant_occupancy
+from ags._media_codecs import clean_sprite_rgba, decode_png_rgba, decode_png_stdlib, encode_png_rgba, turntable_quadrant_occupancy
 from ags.adapters.common import bundle_standalone_cli
 from ags.checks import verify_project
 from ags.config import resolve_config
@@ -31,6 +32,7 @@ from ags.media import (
     check_sprite,
     check_value,
     compute_media_hash,
+    run_media_check,
     scan_banned_fonts_in_text,
 )
 from ags.media_workshop import (
@@ -860,6 +862,85 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             _, out_no_au, _ = run_hook_cli("antigravity", "PreToolUse", up_no_au, root=root)
             self.assertEqual(json.loads(out_no_au)["decision"], "deny", out_no_au)
             self.assertIn("AU-SOUND-BIBLE", out_no_au)
+
+    def test_11_media_codec_font_comment_root_resolution_and_clean_3d_regressions(self) -> None:
+        # 1) 16-bit grayscale PNG bit-identical parity between Pillow fast-path and pure-stdlib fallback
+        def ck(t: bytes, d: bytes) -> bytes:
+            return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+
+        ihdr16 = struct.pack(">IIBBBBB", 2, 2, 16, 0, 0, 0, 0)
+        rows16 = b"".join(b"\x00" + struct.pack(">HH", 0x8000, 0x4000) for _ in range(2))
+        gray16 = b"\x89PNG\r\n\x1a\n" + ck(b"IHDR", ihdr16) + ck(b"IDAT", zlib.compress(rows16)) + ck(b"IEND", b"")
+        _, _, pil_rgba, _ = decode_png_rgba(gray16, force_stdlib=False)
+        _, _, std_rgba, _ = decode_png_rgba(gray16, force_stdlib=True)
+        self.assertEqual(pil_rgba, std_rgba)
+        self.assertEqual(tuple(pil_rgba[:8]), (128, 128, 128, 255, 64, 64, 64, 255))
+
+        # 2) Scoped banned-font scanner ignores comments while preserving CSS #id selectors & res:// paths
+        self.assertEqual(scan_banned_fonts_in_text("ui.gd", "# Never use SystemFont Arial or LegacyRuntime.ttf"), [])
+        self.assertEqual(scan_banned_fonts_in_text("ui.gd", 'font_names = ["Cinzel"] # replaces Arial'), [])
+        self.assertEqual(scan_banned_fonts_in_text("ui.cs", "// Replace LegacyRuntime.ttf\n/* FontFile Arial */"), [])
+        self.assertEqual(scan_banned_fonts_in_text("ui.css", '/* font-family: "Arial";\n font-family: "Roboto"; */'), [])
+        self.assertEqual(scan_banned_fonts_in_text("ui.lua", 'font_names = "Cinzel" -- not Arial'), [])
+        self.assertEqual(len(scan_banned_fonts_in_text("ui.css", '#title { font-family: "Arial"; }')), 1)
+        self.assertEqual(len(scan_banned_fonts_in_text("ui.gd", 'var f = load("res://assets/fonts/Roboto-Regular.ttf")')), 1)
+        self.assertEqual(
+            len(scan_banned_fonts_in_text("ui.cs", 'var f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); // ok')),
+            1,
+        )
+
+        # 3) Explicit-root resolution in run_media_check & build_contact_sheet beats CWD shadowing
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as cwd_tmp:
+            root = Path(tmp)
+            cwd_dir = Path(cwd_tmp)
+            (cwd_dir / "ui.css").write_text('body { font-family: "Cinzel"; }\n', encoding="utf-8")
+            (root / "ui.css").write_text('body { font-family: "Arial"; }\n', encoding="utf-8")
+            (cwd_dir / "tile.png").write_bytes(encode_png_rgba(4, 4, _make_rgba_canvas(4, 4, (10, 10, 10, 255))))
+            (root / "tile.png").write_bytes(encode_png_rgba(8, 8, _make_rgba_canvas(8, 8, (200, 100, 50, 255))))
+            old_cwd = Path.cwd()
+            try:
+                os.chdir(cwd_dir)
+                f_res = run_media_check("font", "ui.css", root=root)
+                cs_res = build_contact_sheet(["tile.png"], "sheet_contact.png", cols=1, pad=2, root=root)
+            finally:
+                os.chdir(old_cwd)
+            self.assertEqual(f_res["status"], "FAIL")
+            self.assertEqual(cs_res["status"], "PASS")
+            self.assertEqual((cs_res["width"], cs_res["height"]), (12, 12))  # 8 + 2*2 from root, NOT 4 + 2*2 from cwd
+
+            # 4) clean_3d honors assets_3d.env_chunk_max_tris, passes --python-exit-code 1, verifies output, and lights turntable
+            (root / "design" / "art").mkdir(parents=True)
+            (root / "design" / "art" / "style-bible.yaml").write_text(
+                "style_bible_version: 1\nassets_3d:\n  env_chunk_max_tris: 12345\n", encoding="utf-8"
+            )
+            (root / "assets").mkdir()
+            (root / "assets" / "env_room.fbx").write_bytes(b"FBX")
+            captured: dict[str, object] = {}
+
+            def _fake_blender_no_out(cmd, **_kw):
+                captured["cmd"] = list(cmd)
+                captured["script"] = Path(cmd[cmd.index("--python") + 1]).read_text(encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (
+                mock.patch(
+                    "ags.media_workshop.detect_workshop_tools",
+                    return_value={"available": {"blender": True}, "paths": {"blender": "blender"}, "install_hints": {}},
+                ),
+                mock.patch("ags.media_workshop.subprocess.run", side_effect=_fake_blender_no_out),
+            ):
+                res_missing_out = clean_3d("assets/env_room.fbx", category="env", root=root)
+            self.assertEqual(res_missing_out["status"], "FAIL")
+            self.assertIn("Expected output not created", res_missing_out["error"])
+            cmd_list = captured["cmd"]
+            assert isinstance(cmd_list, list)
+            idx_ec = cmd_list.index("--python-exit-code")
+            self.assertEqual(cmd_list[idx_ec + 1], "1")
+            script_txt = str(captured["script"])
+            self.assertIn("MAX_TRIS, PIVOT_RULE, MAKE_LODS = 12345,", script_txt)
+            self.assertIn("sun.rotation_euler", script_txt)
+            self.assertIn("bpy.data.worlds.new('AGS_W')", script_txt)
+            self.assertIn("select_all(action='SELECT'); bpy.ops.uv.smart_project", script_txt)
 
 
 if __name__ == "__main__":
