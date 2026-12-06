@@ -1418,6 +1418,47 @@ class TestHooksUnified(unittest.TestCase):
                 self.assertEqual(data["decision"], "deny", f"Creative story was silently downgraded: {fname} -> {data}")
                 self.assertIn("visual_ui_player", data["reason"])
 
+    def test_v4_shell_cd_virtual_dir_tracking_blocks_noop_and_ambiguous_resets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Godot\n", encoding="utf-8")
+
+            blocked_cmds = (
+                "cd .ags/state && cd . && rm -f -- *",
+                "cd .ags && cd state && rm -f *",
+                "cd .ags/state && cd ./ && rm -f *",
+                "cd .ags/state && cd $PWD && rm -f *",
+                "cd .ags/state && cd .. && rm -rf state",
+                "cd .ags/state && cd && rm -f *",
+                "cd .ags/state && popd && rm -f *",
+                "cd .ags/state && cd ../.. && cd - && rm -f *",
+                "cd -P -- .ags/state && cd -L . && rm -f -- *",
+                r"Set-Location -Path .ags\state; sl .; Remove-Item *",
+            )
+            for cmd in blocked_cmds:
+                rc, _, err = run_hook_cli(
+                    "claude",
+                    "PreToolUse",
+                    json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}),
+                    root=root,
+                )
+                self.assertEqual(rc, 2, f"Expected BLOCKED for {cmd!r}, got rc={rc} err={err!r}")
+
+            allowed_cmds = (
+                "cd .ags/state && cd ../.. && rm -f scratch.tmp",
+                "cd .ags/state && rm hotfix.lock",
+                "cd .ags/state && cd /tmp && rm -f *",
+                "pushd .ags/state && popd && rm -f scratch.tmp",
+            )
+            for cmd in allowed_cmds:
+                rc, _, err = run_hook_cli(
+                    "claude",
+                    "PreToolUse",
+                    json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}),
+                    root=root,
+                )
+                self.assertEqual((rc, err), (0, ""), f"Expected ALLOW for {cmd!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
