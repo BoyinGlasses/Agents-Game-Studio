@@ -32,7 +32,7 @@ def apply_codex(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = Fals
     agents_dir.mkdir(parents=True, exist_ok=True)
 
     config_lines = [
-        "# Agents Game Studio (AGS v3) — Codex multi-agent configuration",
+        "# Agents Game Studio (AGS v4) — Codex multi-agent configuration",
         "",
         "[features]",
         "multi_agent = true",
@@ -99,14 +99,14 @@ def apply_codex(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = Fals
         }
 
     hooks_payload = {
-        "description": "Agents Game Studio v3 hooks for Codex",
+        "description": "Agents Game Studio v4 hooks for Codex",
         "hooks": {
             "SessionStart": [_entry("startup|resume|clear|compact", "SessionStart", timeout=10)],
             "PreToolUse": [
-                _entry("Bash|exec_command|shell|local_shell", "PreToolUse", timeout=15),
-                _entry("Edit|Write|apply_patch", "PreToolUse", timeout=15),
+                _entry("Bash|exec_command|shell|local_shell|mcp.*run_checks", "PreToolUse", timeout=15),
+                _entry("Edit|Write|apply_patch|mcp.*apply_edits", "PreToolUse", timeout=15),
             ],
-            "PostToolUse": [_entry("Edit|Write|apply_patch", "PostToolUse", timeout=10)],
+            "PostToolUse": [_entry("Edit|Write|apply_patch|mcp.*apply_edits", "PostToolUse", timeout=10)],
             "PreCompact": [_entry("manual|auto", "PreCompact", timeout=10)],
             "PostCompact": [_entry("manual|auto", "PostCompact", timeout=10)],
             "Stop": [_entry("", "Stop", timeout=10)],
