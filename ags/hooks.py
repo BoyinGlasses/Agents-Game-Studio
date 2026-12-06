@@ -1661,6 +1661,21 @@ def _resolve_hook_project_root(cwd_hint: str | None, explicit_root: Path | None)
     return base
 
 
+def _is_edit_tool_call(t_low: str, edits: list[tuple[str, str]], cmds: list[str]) -> bool:
+    """Return True when tool call represents a file-edit invocation rather than a read-only MCP/query call."""
+    is_edit_tool = (
+        t_low in _EDIT_TOOL_NAMES
+        or t_low.endswith("apply_edits")
+        or any(t_low.endswith(f"_{n}") for n in _EDIT_TOOL_NAMES)
+    )
+    return is_edit_tool or (
+        bool(edits)
+        and not cmds
+        and not t_low.startswith("mcp_")
+        and t_low not in ("call_mcp_tool", "mcp_call_tool")
+    )
+
+
 def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path | None = None) -> tuple[HookOutcome, str]:
     """Run the unified hook logic for `(harness, event)` and return `(HookOutcome, canonical_event)`."""
     cwd_hint = _extract_cwd(payload)
@@ -1685,12 +1700,7 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
     if ev_low in ("pre_command", "pretooluse"):
         edits = _extract_edits(tool_input, root=proj_root)
         cmds = _extract_commands(tool_input)
-        is_edit_tool = (
-            t_low in _EDIT_TOOL_NAMES
-            or t_low.endswith("apply_edits")
-            or any(t_low.endswith(f"_{n}") for n in _EDIT_TOOL_NAMES)
-        )
-        has_edits = is_edit_tool or (bool(edits) and not cmds and not t_low.startswith("mcp_"))
+        has_edits = _is_edit_tool_call(t_low, edits, cmds)
         edit_out = (
             hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input, harness=harness.lower())
             if has_edits
@@ -1710,6 +1720,9 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
 
     if ev_low in ("post_edit", "posttooluse"):
         edits = _extract_edits(tool_input, root=proj_root)
+        cmds = _extract_commands(tool_input)
+        if not _is_edit_tool_call(t_low, edits, cmds):
+            return HookOutcome(), canon_event
         edit_out = hook_post_edit(proj_root, edits)
         gate_out = hook_story_gate(proj_root, edits, tool_input=tool_input)
         if gate_out.blocked:
