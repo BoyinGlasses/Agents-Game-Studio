@@ -16,8 +16,8 @@ from typing import Any
 
 from ags._media_codecs import (
     LSTAR_LUT, SRGB_TO_LIN, analyze_wav_metrics, compute_frame_stats, count_bright_halo_pixels,
-    decode_png_rgba, delta_e76, extract_gltf_summary, hex_to_lab, read_png_dimensions, rgb_to_lab,
-    strip_font_comments, turntable_quadrant_occupancy,
+    decode_png_rgba, delta_e76, detect_sprite_grid, extract_gltf_summary, hex_to_lab, read_png_dimensions,
+    rgb_to_lab, strip_font_comments, turntable_quadrant_occupancy,
 )
 from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
@@ -145,28 +145,29 @@ def check_sprite(
     except Exception as exc:
         return {"kind": "sprite", "target": str(tpath), "status": "FAIL", "metrics": {}, "issues": [f"PNG decode failed: {exc}"]}
 
+    ox = oy = 0
     if cell is not None:
         cw, ch = (int(x) for x in cell.lower().split("x")) if isinstance(cell, str) else (int(cell[0]), int(cell[1]))
-        if w % cw != 0 or h % ch != 0:
+        grid = detect_sprite_grid(w, h, rgba, cw, ch)
+        if grid is None:
             return {"kind": "sprite", "target": str(tpath), "status": "FAIL", "metrics": {"width": w, "height": h}, "issues": [f"Grid not divisible by cell {cw}x{ch}"]}
-        cols, rows = w // cw, h // ch
+        cols, rows, ox, oy, fw, fh = grid
     elif cols is not None or rows is not None:
         cols, rows = cols or 1, rows or 1
         if w % cols != 0 or h % rows != 0:
             return {"kind": "sprite", "target": str(tpath), "status": "FAIL", "metrics": {"width": w, "height": h}, "issues": [f"Grid {w}x{h} not divisible by {cols}x{rows}"]}
+        fw, fh = w // max(1, cols), h // max(1, rows)
     else:
-        cell_cfg = _sb_val(sb, "sprites_2d.cell_px")
-        if sb_exists and isinstance(cell_cfg, list) and len(cell_cfg) == 2 and all(str(v).isdigit() for v in cell_cfg):
-            cw, ch = int(cell_cfg[0]), int(cell_cfg[1])
-            if w % cw == 0 and h % ch == 0:
-                cols, rows = w // cw, h // ch
-            else:
-                issues.append(f"Grid {w}x{h} not divisible by style-bible cell_px {cw}x{ch}")
-                cols, rows = (w // h, 1) if (w > h and w % h == 0) else (1, 1)
+        cc = _sb_val(sb, "sprites_2d.cell_px")
+        has_cc = sb_exists and isinstance(cc, list) and len(cc) == 2 and all(str(v).isdigit() for v in cc)
+        grid = detect_sprite_grid(w, h, rgba, int(cc[0]), int(cc[1])) if has_cc else None
+        if grid is not None:
+            cols, rows, ox, oy, fw, fh = grid
         else:
+            if has_cc:
+                issues.append(f"Grid {w}x{h} not divisible by style-bible cell_px {cc[0]}x{cc[1]}")
             cols, rows = (w // h, 1) if (w > h and w % h == 0) else (1, 1)
-
-    fw, fh = w // max(1, cols), h // max(1, rows)
+            fw, fh = w // max(1, cols), h // max(1, rows)
     max_drift = _sb_num(sb, "sprites_2d.max_band_color_drift", 0.28)
     max_scale = _sb_num(sb, "sprites_2d.max_scale_drift_pct", 18.0)
     max_jitter = _sb_num(sb, "sprites_2d.max_pivot_jitter_px", 3.0)
@@ -179,7 +180,7 @@ def check_sprite(
     idx = 0
     for r_i in range(rows):
         for c_i in range(cols):
-            st = compute_frame_stats(rgba, w, c_i * fw, r_i * fh, fw, fh, pal_labs, max_de)
+            st = compute_frame_stats(rgba, w, ox + c_i * fw, oy + r_i * fh, fw, fh, pal_labs, max_de)
             if not st["empty"]:
                 frames.append((idx, st))
             idx += 1
