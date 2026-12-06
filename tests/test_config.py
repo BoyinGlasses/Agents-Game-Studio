@@ -405,6 +405,7 @@ class TestConfigResolution(unittest.TestCase):
             )
             cfg = resolve_config(root)
             self.assertEqual(cfg["schema_version"], 3)
+            self.assertFalse(any("schema_version" in n for n in cfg["notes"]), cfg["notes"])
             self.assertEqual(cfg["creative"]["dimension"], "3d")
             self.assertEqual(cfg["testing_strict"]["asset"], "true")
             self.assertEqual(cfg["testing_strict"]["audio"], "true")
