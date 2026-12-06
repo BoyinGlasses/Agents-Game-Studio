@@ -746,7 +746,7 @@ def migrate_v3_config(dry_run: bool = False, root: Path | None = None) -> tuple[
     updated = re.sub(r"(?m)^(\s*version:\s*)(?:2|3)\.0\.0\s*$", r"\g<1>4.0.0", updated)
     updated = updated.replace("AGS v2", "AGS v4").replace("AGS v3", "AGS v4")
 
-    if not re.search(r"(?m)^creative:\s*$", updated):
+    if not re.search(r"(?m)^creative\s*:", updated):
         updated = (
             updated.rstrip()
             + "\n\ncreative:\n"
