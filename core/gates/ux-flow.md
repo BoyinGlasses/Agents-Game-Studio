@@ -2,7 +2,7 @@
 
 # UX-FLOW — Player Journey, HUD Readability & Multi-Input UX Gate
 
-Core role: `art-ux-director` | Lens role: `ux-designer` | Model effort: `medium` | Domain: Screen flows, HUD cognitive load, KBM/gamepad/touch parity, WCAG AA accessibility
+Core role: `visual-critic` | Lens role: `ux-designer` | Model effort: `high` | Domain: Screen flows, HUD cognitive load, KBM/gamepad/touch parity, WCAG AA accessibility (independent read-only review)
 
 **Trigger**: During `ags-art-ux` (`ux-review` mode) and Pre-Production UX validation before UI story breakdown
 
