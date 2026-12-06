@@ -33,11 +33,68 @@ _EDIT_TOOL_NAMES = frozenset(
         "edit",
         "multiedit",
         "write",
+        "patch",
+        "patch_file",
         "apply_patch",
+        "create_file",
+        "delete_file",
+        "remove_file",
+        "move_file",
+        "rename_file",
         "edit_file",
         "write_file",
         "replace_file_content",
         "multi_replace_file_content",
+    }
+)
+
+_READONLY_TOOL_NAMES = frozenset(
+    {
+        "read",
+        "read_file",
+        "view_file",
+        "view_file_outline",
+        "view_code_item",
+        "grep",
+        "grep_search",
+        "glob",
+        "find",
+        "find_by_name",
+        "search",
+        "list",
+        "list_dir",
+        "ls",
+        "stat",
+        "cat",
+        "head",
+        "tail",
+        "todoread",
+        "webfetch",
+        "websearch",
+    }
+)
+
+_EDIT_PAYLOAD_KEYS = frozenset(
+    {
+        "content",
+        "Content",
+        "CodeContent",
+        "codeContent",
+        "new_string",
+        "newString",
+        "old_string",
+        "oldString",
+        "Target",
+        "TargetContent",
+        "targetContent",
+        "Replacement",
+        "ReplacementContent",
+        "replacementContent",
+        "replacement",
+        "ReplacementChunks",
+        "Edits",
+        "edits",
+        "patch",
     }
 )
 
@@ -1661,19 +1718,32 @@ def _resolve_hook_project_root(cwd_hint: str | None, explicit_root: Path | None)
     return base
 
 
-def _is_edit_tool_call(t_low: str, edits: list[tuple[str, str]], cmds: list[str]) -> bool:
-    """Return True when tool call represents a file-edit invocation rather than a read-only MCP/query call."""
+def _is_edit_tool_call(
+    t_low: str,
+    edits: list[tuple[str, str]],
+    cmds: list[str],
+    tool_input: dict[str, Any] | None = None,
+) -> bool:
+    """Return True when tool call represents a file-edit invocation rather than a read-only native/MCP query."""
     is_edit_tool = (
         t_low in _EDIT_TOOL_NAMES
         or t_low.endswith("apply_edits")
         or any(t_low.endswith(f"_{n}") for n in _EDIT_TOOL_NAMES)
     )
-    return is_edit_tool or (
-        bool(edits)
-        and not cmds
-        and not t_low.startswith("mcp_")
-        and t_low not in ("call_mcp_tool", "mcp_call_tool")
-    )
+    if is_edit_tool:
+        return True
+    if not edits or cmds:
+        return False
+    if (
+        t_low.startswith("mcp_")
+        or t_low in ("call_mcp_tool", "mcp_call_tool")
+        or t_low in _READONLY_TOOL_NAMES
+        or any(t_low.endswith(f"_{n}") for n in _READONLY_TOOL_NAMES)
+    ):
+        return False
+    if not t_low:
+        return True
+    return isinstance(tool_input, dict) and any(k in tool_input for k in _EDIT_PAYLOAD_KEYS)
 
 
 def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path | None = None) -> tuple[HookOutcome, str]:
@@ -1700,7 +1770,7 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
     if ev_low in ("pre_command", "pretooluse"):
         edits = _extract_edits(tool_input, root=proj_root)
         cmds = _extract_commands(tool_input)
-        has_edits = _is_edit_tool_call(t_low, edits, cmds)
+        has_edits = _is_edit_tool_call(t_low, edits, cmds, tool_input)
         edit_out = (
             hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input, harness=harness.lower())
             if has_edits
@@ -1721,7 +1791,7 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
     if ev_low in ("post_edit", "posttooluse"):
         edits = _extract_edits(tool_input, root=proj_root)
         cmds = _extract_commands(tool_input)
-        if not _is_edit_tool_call(t_low, edits, cmds):
+        if not _is_edit_tool_call(t_low, edits, cmds, tool_input):
             return HookOutcome(), canon_event
         edit_out = hook_post_edit(proj_root, edits)
         gate_out = hook_story_gate(proj_root, edits, tool_input=tool_input)
