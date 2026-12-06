@@ -16,7 +16,15 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from ags._media_codecs import clean_sprite_rgba, decode_png_rgba, decode_png_stdlib, encode_png_rgba, turntable_quadrant_occupancy
+from ags._media_codecs import (
+    clean_sprite_rgba,
+    decode_png_rgba,
+    decode_png_stdlib,
+    detect_sprite_grid,
+    encode_png_rgba,
+    probe_image_dims,
+    turntable_quadrant_occupancy,
+)
 from ags.adapters.common import bundle_standalone_cli
 from ags.checks import verify_project
 from ags.config import resolve_config
@@ -28,6 +36,7 @@ from ags.media import (
     check_font,
     check_gltf,
     check_media_all,
+    check_shader,
     check_shader_text,
     check_sprite,
     check_value,
@@ -1026,6 +1035,307 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             bad_txt = ok_txt.replace(mhash8, mres2["media_hash"][:8])
             out_bad, _ = evaluate_hook("claude", "PreToolUse", {"tool_name": "write_file", "tool_input": {"path": st_rel, "content": bad_txt}}, root=root)
             self.assertTrue(out_bad.blocked)
+
+    def test_sprite_anchor_color_only_preserves_frame0_geometry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            anc_p = root / "design" / "art" / "anchors" / "hero_anchor.png"
+            anc_p.parent.mkdir(parents=True)
+            anc = _make_rgba_canvas(512, 512, (0, 0, 0, 0))
+            _fill_rect(anc, 512, 128, 40, 384, 180, (210, 40, 40, 255))
+            _fill_rect(anc, 512, 128, 180, 384, 320, (60, 80, 140, 255))
+            _fill_rect(anc, 512, 128, 320, 384, 460, (40, 40, 50, 255))
+            anc_p.write_bytes(encode_png_rgba(512, 512, anc))
+
+            strip = _make_rgba_canvas(128, 64, (0, 0, 0, 0))
+            for fx in (0, 64):
+                _fill_rect(strip, 128, fx + 16, 10, fx + 48, 26, (210, 40, 40, 255))
+                _fill_rect(strip, 128, fx + 16, 26, fx + 48, 42, (60, 80, 140, 255))
+                _fill_rect(strip, 128, fx + 16, 42, fx + 48, 58, (40, 40, 50, 255))
+            sp_ok = root / "spr_hero_walk.png"
+            sp_ok.write_bytes(encode_png_rgba(128, 64, strip))
+            res_ok = check_sprite(sp_ok, root=root, anchor="design/art/anchors/hero_anchor.png", cols=2, rows=1)
+            self.assertEqual(res_ok["status"], "PASS", res_ok)
+            self.assertEqual(res_ok["metrics"]["max_scale_drift_pct"], 0.0)
+
+            # Color drift against anchor still fails
+            drift = bytearray(strip)
+            _fill_rect(drift, 128, 80, 10, 112, 26, (245, 245, 245, 255))
+            sp_cd = root / "spr_hero_cdrift.png"
+            sp_cd.write_bytes(encode_png_rgba(128, 64, drift))
+            res_cd = check_sprite(sp_cd, root=root, anchor=anc_p, cols=2, rows=1)
+            self.assertEqual(res_cd["status"], "FAIL", res_cd)
+            self.assertTrue(any("frame 1 top band color drift" in i for i in res_cd["issues"]), res_cd)
+
+            # Frame-1 scale shrink against frame 0 still fails even with anchor set
+            shrink = _make_rgba_canvas(128, 64, (0, 0, 0, 0))
+            _fill_rect(shrink, 128, 16, 10, 48, 26, (210, 40, 40, 255))
+            _fill_rect(shrink, 128, 16, 26, 48, 42, (60, 80, 140, 255))
+            _fill_rect(shrink, 128, 16, 42, 48, 58, (40, 40, 50, 255))
+            _fill_rect(shrink, 128, 80, 34, 112, 42, (210, 40, 40, 255))
+            _fill_rect(shrink, 128, 80, 42, 112, 50, (60, 80, 140, 255))
+            _fill_rect(shrink, 128, 80, 50, 112, 58, (40, 40, 50, 255))
+            sp_sh = root / "spr_hero_shrink.png"
+            sp_sh.write_bytes(encode_png_rgba(128, 64, shrink))
+            res_sh = check_sprite(sp_sh, root=root, anchor=anc_p, cols=2, rows=1)
+            self.assertEqual(res_sh["status"], "FAIL", res_sh)
+            self.assertTrue(any("max_scale_drift_pct" in i for i in res_sh["issues"]), res_sh)
+
+    def test_clean_3d_unified_multi_mesh_bottom_center_pivot_preserves_parts(self) -> None:
+        bpy_code = build_clean_3d_bpy_script(Path("in.glb"), Path("out.glb"), Path("tt.png"))
+        compile(bpy_code, "<bpy>", "exec")
+        lines = bpy_code.splitlines()
+        start = next(i for i, ln in enumerate(lines) if ln.startswith("if meshes and not has_armature and PIVOT_RULE == 'bottom_center':"))
+        pivot_block = "\n".join(lines[start : start + 5])
+
+        class _Vec:
+            def __init__(self, xyz: tuple[float, float, float]) -> None:
+                self.x, self.y, self.z = float(xyz[0]), float(xyz[1]), float(xyz[2])
+
+        class _Mat:
+            def __init__(self, obj: "_Obj") -> None:
+                self._obj = obj
+
+            def __matmul__(self, v: _Vec) -> _Vec:
+                loc = self._obj.location
+                return _Vec((v.x + loc.x, v.y + loc.y, v.z + loc.z))
+
+        class _Obj:
+            def __init__(self, name: str, mins: tuple[float, float, float], maxs: tuple[float, float, float]) -> None:
+                self.name = name
+                self.location = _Vec((0.0, 0.0, 0.0))
+                self.bound_box = [
+                    (x, y, z)
+                    for x in (mins[0], maxs[0])
+                    for y in (mins[1], maxs[1])
+                    for z in (mins[2], maxs[2])
+                ]
+                self.matrix_world = _Mat(self)
+                self.selected = False
+
+            def select_set(self, val: bool) -> None:
+                self.selected = val
+
+        legs = _Obj("Legs", (4.5, 2.5, 1.0), (5.5, 3.5, 2.0))
+        top = _Obj("Tabletop", (4.0, 2.0, 2.0), (6.0, 4.0, 2.2))
+        meshes = [legs, top]
+        applied: list[str] = []
+
+        class _ObjOps:
+            def select_all(self, action: str = "DESELECT") -> None:
+                for o in meshes:
+                    o.selected = action == "SELECT"
+
+            def transform_apply(self, location: bool = False, rotation: bool = False, scale: bool = False) -> None:
+                assert location and not rotation and not scale
+                for o in meshes:
+                    if o.selected:
+                        o.bound_box = [(x + o.location.x, y + o.location.y, z + o.location.z) for x, y, z in o.bound_box]
+                        o.location = _Vec((0.0, 0.0, 0.0))
+                        applied.append(o.name)
+
+        ns = {
+            "meshes": meshes,
+            "has_armature": False,
+            "PIVOT_RULE": "bottom_center",
+            "mathutils": type("M", (), {"Vector": _Vec})(),
+            "bpy": type("B", (), {
+                "ops": type("O", (), {"object": _ObjOps()})(),
+                "context": type("C", (), {"view_layer": type("V", (), {"objects": type("VL", (), {"active": None})()})()})(),
+            })(),
+        }
+        exec(pivot_block, ns)
+        self.assertEqual(applied, ["Legs", "Tabletop"])
+        self.assertAlmostEqual(min(c[2] for c in legs.bound_box), 0.0, places=5)
+        self.assertAlmostEqual(min(c[2] for c in top.bound_box), 1.0, places=5)
+        self.assertAlmostEqual(max(c[2] for c in top.bound_box), 1.2, places=5)
+        all_xs = [c[0] for o in meshes for c in o.bound_box]
+        all_ys = [c[1] for o in meshes for c in o.bound_box]
+        self.assertAlmostEqual(0.5 * (min(all_xs) + max(all_xs)), 0.0, places=5)
+        self.assertAlmostEqual(0.5 * (min(all_ys) + max(all_ys)), 0.0, places=5)
+
+    def test_clean_sprite_per_cell_gutter_and_extrusion_roundtrip(self) -> None:
+        # 1) Direct clean_sprite_rgba per-cell isolation: adjacent cell edges must never bleed across tiles
+        strip = _make_rgba_canvas(32, 16, (0, 0, 0, 0))
+        _fill_rect(strip, 32, 14, 4, 16, 12, (200, 40, 40, 255))
+        _fill_rect(strip, 32, 16, 4, 18, 12, (40, 40, 200, 255))
+        ow, oh, out = clean_sprite_rgba(32, 16, strip, gutter=2, cell_px=(16, 16))
+        self.assertEqual((ow, oh), (40, 20))
+        self.assertEqual(tuple(out[(8 * 40 + 18) * 4 : (8 * 40 + 18) * 4 + 4]), (200, 40, 40, 0))
+        self.assertEqual(tuple(out[(8 * 40 + 19) * 4 : (8 * 40 + 19) * 4 + 4]), (0, 0, 0, 0))
+        self.assertEqual(tuple(out[(8 * 40 + 20) * 4 : (8 * 40 + 20) * 4 + 4]), (0, 0, 0, 0))
+        self.assertEqual(tuple(out[(8 * 40 + 21) * 4 : (8 * 40 + 21) * 4 + 4]), (40, 40, 200, 0))
+        self.assertEqual(detect_sprite_grid(ow, oh, out, 16, 16), (2, 1, 0, 0, 20, 20))
+
+        # 2) Full clean_sprite() with style-bible sprites_2d.cell_px round-trips check_sprite on multi-frame & single-frame
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            sb = root / "design" / "art" / "style-bible.yaml"
+            sb.parent.mkdir(parents=True)
+            sb.write_text(
+                "style_bible_version: 1\n"
+                "palette:\n  foreground: [\"#D9A05B\"]\n  max_delta_e: 28\n"
+                "sprites_2d:\n  render_mode: \"hd_hand_painted\"\n  cell_px: [64, 64]\n",
+                encoding="utf-8",
+            )
+            s2 = _make_rgba_canvas(128, 64, (0, 0, 0, 0))
+            _fill_rect(s2, 128, 16, 12, 48, 58, (217, 160, 91, 255))
+            _fill_rect(s2, 128, 80, 12, 112, 58, (217, 160, 91, 255))
+            raw_multi = root / "raw_multi.png"
+            raw_multi.write_bytes(encode_png_rgba(128, 64, s2))
+            s1 = _make_rgba_canvas(64, 64, (0, 0, 0, 0))
+            _fill_rect(s1, 64, 16, 12, 48, 58, (217, 160, 91, 255))
+            raw_single = root / "raw_single.png"
+            raw_single.write_bytes(encode_png_rgba(64, 64, s1))
+
+            out_multi = root / "assets" / "sprites" / "spr_hero_multi.png"
+            out_single = root / "assets" / "sprites" / "spr_hero_single.png"
+            rm = clean_sprite(raw_multi, out_multi, root=root, gutter=2)
+            rs = clean_sprite(raw_single, out_single, root=root, gutter=2)
+            if rm["status"] == "PASS" and rm.get("tool") == "pillow":
+                self.assertEqual((rm["width"], rm["height"]), (136, 68))
+                self.assertEqual((rs["width"], rs["height"]), (68, 68))
+                chk_m = check_sprite(out_multi, root=root)
+                chk_s = check_sprite(out_single, root=root)
+                self.assertEqual(chk_m["status"], "PASS", chk_m)
+                self.assertEqual((chk_m["metrics"]["cols"], chk_m["metrics"]["active_frames"]), (2, 2))
+                self.assertEqual(chk_s["status"], "PASS", chk_s)
+                self.assertEqual((chk_s["metrics"]["cols"], chk_s["metrics"]["active_frames"]), (1, 1))
+
+    def test_gltf_null_scene_and_jpeg_fill_bytes_probe(self) -> None:
+        # 1) JPEG with RFC/ITU 0xFF fill bytes and 0xFF 0x00 stuffing returns (4096, 4096)
+        jpg_fill_4k = b"\xff\xd8\xff\x00\xff\xff\xff\xc0\x00\x11\x08\x10\x00\x10\x00\x03\x01\x11\x00"
+        self.assertEqual(probe_image_dims(jpg_fill_4k), (4096, 4096))
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            gltf_null_scene = {
+                "asset": {"version": "2.0"},
+                "scene": None,
+                "scenes": [{"nodes": [0]}],
+                "nodes": [{"mesh": 0}],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}}]}],
+                "accessors": [{"count": 36, "min": [-0.5, 0.0, -0.5], "max": [0.5, 1.2, 0.5]}, {"count": 36}, {"count": 36}],
+            }
+            p_null = root / "prop_null_scene.gltf"
+            p_null.write_text(json.dumps(gltf_null_scene), encoding="utf-8")
+            res_null = check_gltf(p_null, category="prop")
+            self.assertEqual(res_null["status"], "PASS", res_null)
+            self.assertEqual(res_null["metrics"]["triangles"], 12)
+
+            # 2) Embedded 4K JPEG with 0xFF fill bytes inside prop .glb fails max_texture_px
+            gltf_jpg = json.loads(json.dumps(gltf_null_scene))
+            gltf_jpg["bufferViews"] = [{"buffer": 0, "byteOffset": 0, "byteLength": len(jpg_fill_4k)}]
+            gltf_jpg["images"] = [{"bufferView": 0, "mimeType": "image/jpeg"}]
+            p_jpg = root / "prop_4k_jpg.glb"
+            p_jpg.write_bytes(_build_glb(gltf_jpg, jpg_fill_4k))
+            res_jpg = check_gltf(p_jpg, category="prop")
+            self.assertEqual(res_jpg["status"], "FAIL", res_jpg)
+            self.assertEqual(res_jpg["metrics"]["max_texture_px"], 4096)
+
+    def test_shader_and_audio_directory_and_project_sweeps(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+
+            # Empty project sweeps return NOT_ASSESSED and never write media-receipt.json
+            sh_empty = run_media_check("shader", root=root, write_receipt=True)
+            au_empty = run_media_check("audio", root=root, write_receipt=True)
+            self.assertEqual((sh_empty["status"], sh_empty["metrics"]["checked"], sh_empty["checks"]), ("NOT_ASSESSED", 0, []))
+            self.assertEqual((au_empty["status"], au_empty["metrics"]["checked"], au_empty["checks"]), ("NOT_ASSESSED", 0, []))
+            self.assertFalse((root / ".ags" / "state" / "media-receipt.json").exists())
+
+            # Raw and skipped directories are ignored by directory/project sweeps
+            (root / "design" / "assets" / "raw").mkdir(parents=True)
+            (root / "design" / "assets" / "raw" / "broken_raw.gdshader").write_text("shader_type spatial; void fragment() {\n", encoding="utf-8")
+            (root / "Library").mkdir()
+            (root / "Library" / "ignored.hlsl").write_text("float f(float x){ return pow(x, 2.0); }\n", encoding="utf-8")
+
+            sh_dir = root / "assets" / "shaders"
+            sh_dir.mkdir(parents=True)
+            (sh_dir / "ok.gdshader").write_text("shader_type canvas_item;\nvoid fragment() {}\n", encoding="utf-8")
+            (sh_dir / "warn.gdshader").write_text("shader_type spatial;\nuniform vec4 rim_color;\nvoid fragment() {}\n", encoding="utf-8")
+            sh_warn = run_media_check("shader", root=root)
+            self.assertEqual(sh_warn["status"], "WARN", sh_warn)
+            self.assertEqual(sh_warn["metrics"]["checked"], 2)
+            self.assertEqual(len(sh_warn["checks"]), 2)
+
+            (sh_dir / "bad.usf").write_text("float f(float3 N, float3 V){ return pow(1.0 - dot(N, V), 3.0); }\n", encoding="utf-8")
+            sh_fail = check_shader(sh_dir, root=root)
+            self.assertEqual(sh_fail["status"], "FAIL", sh_fail)
+            self.assertEqual(sh_fail["metrics"]["checked"], 3)
+            # Single-file check_shader preserves existing shape (no checks key)
+            sh_one = check_shader(sh_dir / "ok.gdshader", root=root)
+            self.assertEqual(sh_one["status"], "PASS")
+            self.assertNotIn("checks", sh_one)
+
+            # Audio sweep skips design/assets/raw and handles loop/one-shot files
+            sr = 48000
+            n = sr // 4
+            amp = 10 ** (-14.0 / 20.0)
+            clean_wave = [amp * math.sin(2.0 * math.pi * 440.0 * i / sr) for i in range(n)]
+            _write_wav(root / "design" / "assets" / "raw" / "clip_raw.wav", [1.0] * n, sr=sr, fmt=3)
+            au_dir = root / "assets" / "audio"
+            au_dir.mkdir(parents=True)
+            _write_wav(au_dir / "sfx_ok.wav", clean_wave, sr=sr, fmt=1)
+            (au_dir / "bgm_loop.ogg").write_bytes(b"OggS" + b"\x00" * 24 + b"\x01vorbis" + b"\x00" * 64)
+            au_pass = run_media_check("audio", root=root, write_receipt=True)
+            self.assertEqual(au_pass["status"], "PASS", au_pass)
+            self.assertEqual(au_pass["metrics"]["checked"], 2)
+            self.assertEqual(len(au_pass["checks"]), 2)
+            self.assertFalse((root / ".ags" / "state" / "media-receipt.json").exists())
+
+            _write_wav(au_dir / "sfx_clip.wav", [1.0 * math.sin(2.0 * math.pi * 440.0 * i / sr) for i in range(n)], sr=sr, fmt=3)
+            au_fail = check_audio(au_dir, root=root)
+            self.assertEqual(au_fail["status"], "FAIL", au_fail)
+            self.assertEqual(au_fail["metrics"]["checked"], 3)
+            # Single-file check_audio preserves existing shape (no checks key)
+            au_one = check_audio(au_dir / "sfx_ok.wav", root=root)
+            self.assertEqual(au_one["status"], "PASS")
+            self.assertNotIn("checks", au_one)
+
+    def test_check_media_all_decodes_contact_sheet_pixels_and_blocks_spoofs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            ev = root / "production" / "qa" / "evidence" / "story-prop"
+            ev.mkdir(parents=True)
+            cs = ev / "prop_contact.png"
+
+            # 1) Corrupt IDAT with valid 64x64 IHDR -> FAIL and excluded from evidence_pngs
+            corrupt = (
+                b"\x89PNG\r\n\x1a\n"
+                + struct.pack(">I4sIIBBBBB", 13, b"IHDR", 64, 64, 8, 6, 0, 0, 0)
+                + b"\x00\x00\x00\x00"
+                + struct.pack(">I4s", 4, b"IDAT")
+                + b"BAD!"
+                + b"\x00\x00\x00\x00"
+            )
+            cs.write_bytes(corrupt)
+            r_corrupt = check_media_all(root, write_receipt=False)
+            self.assertEqual(r_corrupt["verdict"], "FAIL", r_corrupt)
+            self.assertEqual(r_corrupt["evidence_pngs"], [])
+
+            # 2) Flat-uniform solid 64x64 PNG spoof -> FAIL and excluded from evidence_pngs
+            cs.write_bytes(encode_png_rgba(64, 64, _make_rgba_canvas(64, 64, (26, 29, 38, 255))))
+            r_flat = check_media_all(root, write_receipt=False)
+            self.assertEqual(r_flat["verdict"], "FAIL", r_flat)
+            self.assertEqual(r_flat["evidence_pngs"], [])
+
+            # 3) Fully transparent 64x64 PNG spoof -> FAIL and excluded from evidence_pngs
+            cs.write_bytes(encode_png_rgba(64, 64, _make_rgba_canvas(64, 64, (0, 0, 0, 0))))
+            r_empty = check_media_all(root, write_receipt=False)
+            self.assertEqual(r_empty["verdict"], "FAIL", r_empty)
+            self.assertEqual(r_empty["evidence_pngs"], [])
+
+            # 4) Real contact sheet with opaque tiles on background -> PASS and recorded in evidence_pngs
+            ok_buf = _make_rgba_canvas(64, 64, (26, 29, 38, 255))
+            _fill_rect(ok_buf, 64, 8, 8, 56, 56, (217, 160, 91, 255))
+            cs.write_bytes(encode_png_rgba(64, 64, ok_buf))
+            r_ok = check_media_all(root, write_receipt=False)
+            self.assertEqual(r_ok["verdict"], "PASS", r_ok)
+            self.assertIn("production/qa/evidence/story-prop/prop_contact.png", r_ok["evidence_pngs"])
 
 
 if __name__ == "__main__":
