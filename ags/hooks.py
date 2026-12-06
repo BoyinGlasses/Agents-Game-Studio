@@ -23,8 +23,8 @@ from ags.config import (
     resolve_config,
     session_state_enabled,
 )
-from ags.media import compute_media_hash, is_media_hash_path, read_png_dimensions
-from ags.studio_checks import check_lfs_files
+from ags.media import SHADER_EXTS, check_shader_text, compute_media_hash, is_media_hash_path, read_png_dimensions
+from ags.studio_checks import _CREATIVITY_SCAN_EXTS, check_lfs_files, scan_creativity_content
 
 HARNESSES = ("codex", "antigravity", "opencode", "claude")
 
@@ -883,7 +883,21 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
         if not staged:
             return HookOutcome()
 
+        cfg = resolve_config(root)
+        rigor = cfg["values"].get("rigor") or "minimal"
+        raw_stage = cfg["values"].get("project.stage")
+        norm_stage = str(raw_stage).strip().lower().replace("_", "-").replace(" ", "-") if raw_stage else ""
+        creative_cfg = cfg.get("creative") or {}
+        raw_allow = creative_cfg.get("allow_placeholders_in_stages")
+        allow_stages = (
+            {str(s).strip().lower().replace("_", "-").replace(" ", "-") for s in raw_allow}
+            if isinstance(raw_allow, (list, tuple, set))
+            else {"concept", "systems-design", "technical-setup", "pre-production"}
+        )
+        active_creative = bool(norm_stage) and rigor != "minimal" and norm_stage not in allow_stages
+
         blockers: list[str] = []
+        creativity_warnings: list[str] = []
         for rel in staged:
             if any(rel.startswith(pref) or f"/{pref}" in rel for pref in _GENERATED_COMMIT_PREFIXES):
                 blockers.append(f"BLOCKED: {rel} is in a generated/ephemeral directory and cannot be committed.")
@@ -896,6 +910,26 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
                         json.loads(fpath.read_text(encoding="utf-8-sig"))
                     except Exception:
                         blockers.append(f"BLOCKED: {rel} is not valid JSON.")
+            if active_creative and not _is_exempt_code_path(rel):
+                ext = Path(rel).suffix.lower()
+                if ext in _CREATIVITY_SCAN_EXTS or ext in SHADER_EXTS:
+                    fpath = root / rel
+                    if fpath.is_file():
+                        txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
+                        if ext in _CREATIVITY_SCAN_EXTS:
+                            c_errs, c_warns = scan_creativity_content(rel, txt, root, cfg=cfg)
+                            blockers.extend(c_errs)
+                            creativity_warnings.extend(c_warns)
+                        if ext in SHADER_EXTS:
+                            sh_res = check_shader_text(rel, txt)
+                            sh_errs = sh_res.get("errors") or []
+                            sh_warns = sh_res.get("warnings") or []
+                            if rigor == "full":
+                                blockers.extend(sh_errs)
+                                creativity_warnings.extend(sh_warns)
+                            else:
+                                creativity_warnings.extend(sh_errs)
+                                creativity_warnings.extend(sh_warns)
 
         _, lfs_blockers, lfs_advisories = check_lfs_files(root=root, candidate_rels=staged)
         blockers.extend(lfs_blockers)
@@ -903,10 +937,9 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
             return HookOutcome(blocked=True, message="\n".join(blockers))
 
         # Advisory commit checks
-        cfg = resolve_config(root)
         workflow = cfg["values"].get("workflow") or "standard"
         code_root = cfg["engine"].get("code_root")
-        warnings: list[str] = list(lfs_advisories)
+        warnings: list[str] = list(lfs_advisories) + creativity_warnings
 
         if workflow != "minimal":
             req_sections = (
