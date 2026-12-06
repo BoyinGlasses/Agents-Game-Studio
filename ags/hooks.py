@@ -1407,6 +1407,15 @@ def _batch_mutates_media_hash(root: Path, edits: list[tuple[str, str]]) -> bool:
 
 def _clean_story_field(raw: str) -> str:
     val = raw.strip()
+    while True:
+        prev = val
+        val = re.sub(r"\s*<!--.*?-->\s*$", "", val).strip()
+        val = re.sub(r"\s*[*_`]*\([^()]*\)[*_`]*\s*$", "", val).strip()
+        val = re.sub(r"\s+(?:\*{1,2}[^*]+\*{1,2}|_{1,2}[^_]+_{1,2})\s*$", "", val).strip()
+        val = re.sub(r"\s*(?:[—–]|--+|\s+-\s+)[^()]*$", "", val).strip()
+        if val == prev:
+            break
+    val = re.sub(r"^([^(]*?)\s*(?:[—–]|--+|\s+-\s+).*$", r"\1", val).strip()
     if "|" in val:
         return ""
     return re.sub(r"^[`*_\[\]\"'\s]+|[`*_\[\]\"'\s]+$", "", val).strip().lower()
