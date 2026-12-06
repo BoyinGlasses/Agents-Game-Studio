@@ -2,7 +2,7 @@
 
 # AD-PHASE-GATE — Visual Readiness at Phase Transition
 
-Core role: `art-ux-director` | Lens role: `art-director` | Model effort: `medium` | Domain: Visual identity, art bible, visual production readiness
+Core role: `visual-critic` | Lens role: `art-director` | Model effort: `high` | Domain: Visual identity, art bible, style lock, visual production readiness (independent read-only phase review)
 
 **Trigger**: Always at `ags-gate` (when included by `modes.workflow` panel width) — dispatch in parallel with CD-PHASE-GATE, TD-PHASE-GATE, and PR-PHASE-GATE
 
