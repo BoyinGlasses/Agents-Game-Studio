@@ -4,7 +4,7 @@
 **Domain owned:** Music direction and palette, sound design philosophy, audio implementation strategy, mix balance, audio aspects of phase gates.
 **Does NOT own:** Visual design (art-director), code implementation (lead-programmer), narrative story content (narrative-director), UX interaction flows (ux-designer).
 **Model tier:** medium reasoning (`model_reasoning_effort: medium` — individual system analysis — audio direction and spec review).
-**Gate IDs handled:** AD-VISUAL (audio aspect of the phase gate; may be referenced as part of AD-PHASE-GATE in the audio dimension).
+**Gate IDs handled:** `AU-SOUND-BIBLE` (Sound Bible, bus/LUFS mix, split SFX/stream mastering, polyphony caps, and `Type: Audio` `media-receipt.json` + `media_hash[:8]` verification).
 
 ---
 
