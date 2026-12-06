@@ -877,12 +877,21 @@ def validate_single_engine_file(
         g_root = _find_nearest_godot_root(root, norm_rel)
         errors.extend(scan_godot_ext_resources(norm_rel, clean, g_root, prefix="GODOT: "))
     elif ext == ".gdshader":
-        errors.extend(scan_gdshader(norm_rel, clean, prefix="GODOT: "))
-    elif ext in (".shader", ".hlsl"):
-        stripped = re.sub(r"//[^\n]*", "", clean)
-        stripped = re.sub(r"/\*.*?\*/", "", stripped, flags=re.S)
-        if stripped.count("{") != stripped.count("}"):
-            errors.append(f"SHADER: {norm_rel}: unbalanced braces")
+        gd_errs = scan_gdshader(norm_rel, clean, prefix="GODOT: ")
+        errors.extend(gd_errs)
+        from ags.media import check_shader_text
+
+        sh_res = check_shader_text(norm_rel, clean)
+        for se in sh_res.get("errors") or []:
+            if "unbalanced braces" not in se and "shader_type" not in se:
+                errors.append(se)
+        warnings.extend(sh_res.get("warnings") or [])
+    elif ext in (".shader", ".hlsl", ".usf", ".ush", ".wgsl", ".glsl"):
+        from ags.media import check_shader_text
+
+        sh_res = check_shader_text(norm_rel, clean)
+        errors.extend(sh_res.get("errors") or [])
+        warnings.extend(sh_res.get("warnings") or [])
     elif ext == ".cs":
         if eng == "godot":
             e, w = scan_godot_csharp(norm_rel, clean, prefix="GODOT: ")
@@ -912,5 +921,11 @@ def validate_single_engine_file(
         e, w = scan_verse_syntax(norm_rel, clean, prefix="UEFN: ")
         errors.extend(e)
         warnings.extend(w)
+
+    from ags.studio_checks import scan_creativity_content
+
+    c_errs, c_warns = scan_creativity_content(norm_rel, clean, root)
+    errors.extend(c_errs)
+    warnings.extend(c_warns)
 
     return errors, warnings
