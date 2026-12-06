@@ -1,14 +1,14 @@
-# AGS v3 Skill & Agent Eval Framework — Agent Instructions
+# AGS v4 Skill & Agent Eval Framework — Agent Instructions
 
 This directory (`tests/eval/`) is the behavioral and rubric evaluation suite for the
-Agents Game Studio (AGS v3) framework repository. It is NOT copied into generated game projects.
+Agents Game Studio (AGS v4) framework repository. It is NOT copied into generated game projects.
 
 ## Key files
 
 | File | Purpose |
 |---|---|
-| `catalog.yaml` | Registry mapping the 24 `ags-*` skills, their consolidated legacy behavioral specs, and all 81 core/engine/lens role specs. |
-| `quality-rubric.md` | AGS v3 pass/fail metrics (`core-structural`, `story-harness`, `gate`, `review`, `authoring`, `pipeline`, `analysis`, `team`, `sprint`, `utility`, and agent roles). |
+| `catalog.yaml` | Registry mapping the 26 `ags-*` skills, their consolidated legacy behavioral specs, and all 84 core/engine/lens role specs. |
+| `quality-rubric.md` | AGS v4 pass/fail metrics (`core-structural`, `story-harness`, `gate`, `review`, `authoring`, `pipeline`, `analysis`, `team`, `sprint`, `utility`, and agent roles). |
 | `skills/<category>/<name>.md` | Behavioral test specs + protocol assertions. |
 | `agents/<tier>/<name>.md` | Behavioral test specs for core, engine, and lens roles. |
 | `templates/skill-test-spec.md` | Template for authoring new skill test specs. |
