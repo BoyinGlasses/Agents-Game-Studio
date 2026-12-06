@@ -203,7 +203,7 @@ def build_contact_sheet(
     decoded: list[tuple[int, int, bytearray]] = []
     for raw_in in inputs:
         p = Path(raw_in)
-        if not p.is_absolute() and not p.exists():
+        if not p.is_absolute() and (root is not None or (proj_root / raw_in).exists() or not p.exists()):
             p = proj_root / raw_in
         if not p.is_file():
             return {"status": "FAIL", "operation": "contact-sheet", "error": f"Input PNG not found: {raw_in}"}
