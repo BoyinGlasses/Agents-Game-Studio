@@ -370,13 +370,16 @@ def check_audio(target: str | Path, root: Path | None = None, loop: bool = False
         elif b"\x01vorbis" not in raw[:128] and b"OpusHead" not in raw[:128]:
             issues.append("Missing Vorbis/Opus ID header in OGG stream")
         metrics: dict[str, Any] = {"ogg_container_verified": not issues, "bytes": len(raw)}
-        if not issues and shutil.which("ffprobe"):
+        ffp = shutil.which("ffprobe")
+        if not issues and ffp:
             try:
-                pr = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,duration", "-of", "json", str(tpath)], capture_output=True, text=True, timeout=5, check=False)
+                pr = subprocess.run([ffp, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,duration:format=duration", "-of", "json", str(tpath)], capture_output=True, text=True, timeout=5, check=False)
                 if pr.returncode == 0 and pr.stdout.strip():
-                    st = (json.loads(pr.stdout).get("streams") or [{}])[0]
+                    pdata = json.loads(pr.stdout)
+                    st = (pdata.get("streams") or [{}])[0]
                     if st.get("sample_rate"): metrics["sample_rate_hz"] = int(st["sample_rate"])
-                    if st.get("duration"): metrics["duration_ms"] = round(float(st["duration"]) * 1000.0, 2)
+                    dur_s = st.get("duration") or (pdata.get("format") or {}).get("duration")
+                    if dur_s and str(dur_s) != "N/A": metrics["duration_ms"] = round(float(dur_s) * 1000.0, 2)
             except Exception:
                 pass
         return {"kind": "audio", "target": str(tpath).replace("\\", "/"), "status": "FAIL" if issues else "PASS", "metrics": metrics, "issues": issues}
