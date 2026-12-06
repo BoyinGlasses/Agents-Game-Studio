@@ -1,6 +1,6 @@
 # UX Specification: [Screen / Flow Name]
 
-> Authoring guidance: .ags/templates/guidance/ux-spec-guide.md (load per-section as you author — do not read entirely).
+> Authoring guidance: .agents/skills/ags-art-ux/references/sections-ux-spec.md (load per-section as you author — do not read entirely).
 
 > **Status**: Draft | In Review | Approved | Implemented
 > **Author**: [Name or agent — e.g., ui-designer]
