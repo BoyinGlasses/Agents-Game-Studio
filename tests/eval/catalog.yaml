@@ -818,7 +818,7 @@ agents:
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
-  # Domain Lenses (36)
+  # Domain Lenses (38)
   - name: accessibility-specialist
     role_path: core/agents/lenses/accessibility-specialist.md
     spec: tests/eval/agents/qa/accessibility-specialist.md
