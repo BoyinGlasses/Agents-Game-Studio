@@ -32,6 +32,7 @@ _PLACEHOLDER_PRIM_RE = re.compile(
 )
 _INVISIBLE_COLLIDER_RE = re.compile(r"(?:visible\s*=\s*false\b|\b(?:BoxShape3D|SphereShape3D|CapsuleShape3D|BoxCollider|SphereCollider|CapsuleCollider|UBoxComponent)\b)", re.I)
 _TIME_SCALE_ZERO_RE = re.compile(r"\b(?:Engine\.time_scale|Time\.timeScale)\s*=\s*0(?:\.0*)?f?\b")
+_TIME_SCALE_NONZERO_RE = re.compile(r"\b(?:Engine\.time_scale|Time\.timeScale)\s*=\s*(?!0(?:\.0*)?f?\b)[^\s;#/]+")
 _MENU_SCRIPT_RE = re.compile(r"(?:^|/)(?:main_?menu|pause_?menu|title_?screen)\.[a-z]+$", re.I)
 _GAMEPAD_FOCUS_RE = re.compile(r"\b(?:grab_focus|firstSelectedGameObject|SetSelectedGameObject|GetDesiredFocusTarget)\b")
 _CREATIVITY_SCAN_EXTS = frozenset(
@@ -581,7 +582,8 @@ def scan_creativity_content(
         s_raw = raw.strip()
         if not s_raw or s_raw.startswith(("//", "#", "/*", "*", "--")):
             continue
-        if _TIME_SCALE_ZERO_RE.search(raw) and not _has_valid_allow_placeholder(lines, idx0):
+        m_zero = _TIME_SCALE_ZERO_RE.search(raw)
+        if m_zero and not _has_valid_allow_placeholder(lines, idx0):
             end_i = min(len(lines), idx0 + 25)
             for j in range(idx0, end_i):
                 ln_j = lines[j]
@@ -589,7 +591,10 @@ def scan_creativity_content(
                     break
                 if j > idx0 and ln_j.strip().startswith(("//", "#", "/*", "*", "--")):
                     continue
-                m_ct = re.search(r"\bcreate_timer\s*\(([^)]*)\)", ln_j)
+                scan_seg = ln_j[m_zero.end():] if j == idx0 else ln_j
+                m_restore = _TIME_SCALE_NONZERO_RE.search(scan_seg)
+                scan_ln = scan_seg[: m_restore.start()] if m_restore else scan_seg
+                m_ct = re.search(r"\bcreate_timer\s*\(([^)]*)\)", scan_ln)
                 if m_ct:
                     args = [a.strip() for a in m_ct.group(1).split(",") if a.strip()]
                     has_ignore = ("ignore_time_scale" in m_ct.group(1) and "true" in m_ct.group(1).lower()) or (
@@ -600,10 +605,12 @@ def scan_creativity_content(
                             f"{prefix}: {norm_rel}:{j + 1}: hitstop deadlock — `time_scale = 0` paired with scaled `create_timer(...)` (use local hitstop or `ignore_time_scale=true`)"
                         )
                         break
-                if re.search(r"\bnew\s+WaitForSeconds\s*\(", ln_j):
+                if re.search(r"\bnew\s+WaitForSeconds\s*\(", scan_ln):
                     findings.append(
                         f"{prefix}: {norm_rel}:{j + 1}: hitstop deadlock — `Time.timeScale = 0` paired with scaled `WaitForSeconds(...)` (use `WaitForSecondsRealtime` or local hitstop)"
                     )
+                    break
+                if m_restore:
                     break
 
     # 4. Gamepad focus advisory on main/pause menu scripts
