@@ -433,21 +433,24 @@ def _is_creativity_exempt_path(rel: str) -> bool:
 def _scan_tscn_color_rects(rel: str, lines: list[str]) -> list[tuple[int, str]]:
     """Stateful Godot .tscn ColorRect scanner exempting UI/CanvasLayer and ShaderMaterial post-process rects."""
     shader_sub_ids: set[str] = set()
+    shader_ext_ids: set[str] = set()
     node_types: dict[str, str] = {}
     sections: list[tuple[int, str, str, str, list[str]]] = []
     cur_node: tuple[int, str, str, str, list[str]] | None = None
     for idx0, raw in enumerate(lines):
         s = raw.strip()
-        m_sub = re.match(r'^\[sub_resource\s+[^\]]*type="([^"]+)"[^\]]*id="([^"]+)"', s) or re.match(
-            r'^\[sub_resource\s+[^\]]*id="([^"]+)"[^\]]*type="([^"]+)"', s
-        )
-        if m_sub:
+        if s.startswith(("[sub_resource ", "[ext_resource ")):
             if cur_node is not None:
                 sections.append(cur_node)
                 cur_node = None
-            t_val, id_val = (m_sub.group(1), m_sub.group(2)) if 'type="' in s.split('id="')[0] else (m_sub.group(2), m_sub.group(1))
-            if t_val == "ShaderMaterial":
-                shader_sub_ids.add(id_val)
+            mt = re.search(r'type="([^"]+)"', s)
+            mi = re.search(r'id=(?:"([^"]+)"|([A-Za-z0-9_]+))', s)
+            if mt and mi and mt.group(1) == "ShaderMaterial":
+                rid = mi.group(1) or mi.group(2)
+                if s.startswith("[sub_resource "):
+                    shader_sub_ids.add(rid)
+                else:
+                    shader_ext_ids.add(rid)
             continue
         if s.startswith("[node "):
             if cur_node is not None:
@@ -488,9 +491,11 @@ def _scan_tscn_color_rects(rel: str, lines: list[str]) -> list[tuple[int, str]]:
             continue
         if "ShaderMaterial" in btxt:
             continue
-        m_mat = re.search(r'material\s*=\s*SubResource\(\s*"([^"]+)"\s*\)', btxt)
-        if m_mat and m_mat.group(1) in shader_sub_ids:
-            continue
+        m_mat = re.search(r'material\s*=\s*(SubResource|ExtResource)\(\s*(?:"([^"]+)"|([A-Za-z0-9_]+))\s*\)', btxt)
+        if m_mat:
+            rid = m_mat.group(2) or m_mat.group(3)
+            if (m_mat.group(1) == "SubResource" and rid in shader_sub_ids) or (m_mat.group(1) == "ExtResource" and rid in shader_ext_ids):
+                continue
         # Walk ancestor chain from nparent up to "."
         anc_paths: list[str] = []
         if nparent:
@@ -573,12 +578,17 @@ def scan_creativity_content(
 
     # 3. Hitstop time_scale = 0 + scaled timer infinite-deadlock guard
     for idx0, raw in enumerate(lines):
+        s_raw = raw.strip()
+        if not s_raw or s_raw.startswith(("//", "#", "/*", "*", "--")):
+            continue
         if _TIME_SCALE_ZERO_RE.search(raw) and not _has_valid_allow_placeholder(lines, idx0):
             end_i = min(len(lines), idx0 + 25)
-            for j in range(idx0 + 1, end_i):
+            for j in range(idx0, end_i):
                 ln_j = lines[j]
-                if re.match(r"^\s*(?:func|def|public|private|protected|void|IEnumerator|async)\b", ln_j):
+                if j > idx0 and re.match(r"^\s*(?:func|def|public|private|protected|void|IEnumerator|async)\b", ln_j):
                     break
+                if j > idx0 and ln_j.strip().startswith(("//", "#", "/*", "*", "--")):
+                    continue
                 m_ct = re.search(r"\bcreate_timer\s*\(([^)]*)\)", ln_j)
                 if m_ct:
                     args = [a.strip() for a in m_ct.group(1).split(",") if a.strip()]
@@ -613,7 +623,7 @@ def run_check_creativity(root: Path | None = None) -> tuple[int, str]:
     cfg = resolve_config(proj_root)
     code_root, _ = resolve_code_root(proj_root)
     scan_dirs: list[Path] = []
-    for d in ((proj_root / code_root) if code_root else None, proj_root / "scenes", proj_root / "ui"):
+    for d in ((proj_root / code_root) if code_root else None, proj_root / "scenes", proj_root / "ui", proj_root / "assets" / "ui", proj_root / "Assets" / "UI"):
         if d is not None and d.is_dir() and d not in scan_dirs:
             scan_dirs.append(d)
     if not scan_dirs:
