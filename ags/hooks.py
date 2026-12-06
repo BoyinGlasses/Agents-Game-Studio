@@ -525,12 +525,33 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
         if multi_out:
             return multi_out
 
-    path_val = ""
-    for k in ("file_path", "filePath", "path", "Path", "TargetFile", "targetFile", "target_file"):
+    paths: list[str] = []
+    seen_paths: set[str] = set()
+    for k in (
+        "file_path",
+        "filePath",
+        "path",
+        "Path",
+        "TargetFile",
+        "targetFile",
+        "target_file",
+        "source",
+        "src",
+        "old_path",
+        "oldPath",
+        "from",
+        "destination",
+        "dest",
+        "new_path",
+        "newPath",
+        "to",
+    ):
         v = tool_input.get(k)
         if isinstance(v, str) and v.strip():
-            path_val = _join_with_tool_cwd(v.strip(), tool_cwd)
-            break
+            joined = _join_with_tool_cwd(v.strip(), tool_cwd)
+            if joined not in seen_paths:
+                seen_paths.add(joined)
+                paths.append(joined)
 
     content_val = ""
     if isinstance(tool_input.get("ReplacementChunks"), list) and tool_input["ReplacementChunks"]:
@@ -574,8 +595,8 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
                 content_val = v
                 break
 
-    if path_val:
-        return [(path_val, content_val)]
+    if paths:
+        return [(p, content_val) for p in paths]
     return []
 
 
