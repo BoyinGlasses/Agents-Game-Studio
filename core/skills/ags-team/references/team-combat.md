@@ -11,12 +11,13 @@ Orchestrates design, engine-validated architecture, parallel implementation, int
 
 - **`individual`** (default): `gameplay-coder` runs the pipeline; escalate `ai-programmer` lens only if the feature requires enemy/NPC AI behavior. All other roles consulted through `gameplay-coder`.
 - **`small`**: Full Team Composition pipeline below.
-- **`studio`**: Full pipeline + engine sub-specialists + adversarial review pass (`code-reviewer`).
+- **`studio`**: Full pipeline + engine sub-specialists + adversarial review pass (`code-reviewer`, `visual-critic`).
 - **Role map**:
   - `game-designer` -> `.ags/roles/game-designer.md`
   - `gameplay-coder` -> `.ags/roles/gameplay-coder.md`
   - `ai-programmer` lens -> `gameplay-coder` (`.ags/roles/ai-programmer.md`)
-  - `tech-artist` -> `.ags/roles/tech-artist.md`
+  - `tech-artist` -> `.ags/roles/tech-artist.md` (lenses: `vfx-specialist.md`, `lighting-artist.md`, `asset-pipeline-artist.md`)
+  - `visual-critic` -> `.ags/roles/visual-critic.md` (read-only `LF-LOOKDEV-JUICE` / `VC-VISUAL-QA` on combat feel/VFX)
   - `sound-designer` lens -> `tech-artist` (`.ags/roles/sound-designer.md`)
   - Engine specialist -> `.ags/roles/<engine>-specialist.md`
   - `test-engineer` -> `.ags/roles/test-engineer.md`
@@ -73,7 +74,7 @@ Requires an approved `Status: In Progress` story (Checkpoint #1). Issue parallel
 
 - Wire together gameplay code, AI, VFX, and audio.
 - Ensure all tuning knobs are exposed and data-driven (external config/data files, zero magic numbers).
-- Verify compatibility with existing combat systems and run `python .ags/cli.py verify` so `.ags/state/receipt.json` is fresh.
+- Verify compatibility with existing combat systems, run `python .ags/cli.py check creativity`, `python .ags/cli.py media check all`, and `python .ags/cli.py verify` so `.ags/state/receipt.json` and `.ags/state/media-receipt.json` are fresh (enforcing Local Entity Hitstop and `ags-vfx` 6-channel juice).
 
 ### Phase 5: Validation (`test-engineer`)
 
