@@ -1,4 +1,4 @@
-"""Studio v3 deterministic checks (`lfs`, `save-compat`, `l10n`, `assets`, `compliance`, `migrate-v2`)."""
+"""Studio v4 deterministic checks (`lfs`, `save-compat`, `l10n`, `assets`, `compliance`, `creativity`, `migrate-v2`, `migrate-v3`)."""
 
 from __future__ import annotations
 
@@ -17,9 +17,26 @@ from ags.config import (
     resolve_config,
     resolve_genres,
 )
+from ags.media import scan_banned_fonts_in_text
 
-_LFS_HEAVY_EXTS = frozenset({".psd", ".wav", ".ogg", ".fbx", ".glb", ".uasset", ".umap", ".blend", ".mp4"})
+_LFS_HEAVY_EXTS = frozenset({".psd", ".wav", ".ogg", ".fbx", ".glb", ".uasset", ".umap", ".blend", ".mp4", ".hdr", ".exr", ".ktx2"})
 _ASSET_NAME_RE = re.compile(r"^[a-z0-9]+_[a-z0-9]+_[a-z0-9_]+_[a-z0-9]+\.[a-z0-9]+$")
+_UNREAL_ASSET_NAME_RE = re.compile(
+    r"^(?:SM|SK|SKM|SKEL|PHYS|A|AS|AM|ABP|BS|CR|IK|M|MI|MF|MPC|PPM|T|TC|HDR|RT|LUT|S|SW|SC|MSS|SB|ATT|NS|NE|PS|BP|WBP|DA|DT|CT|LS|L|LVL|MAP|F|IA|IMC)_[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*\.[A-Za-z0-9]+$"
+)
+_ALLOW_PLACEHOLDER_RE = re.compile(r"ags-allow-placeholder\s*:\s*(.+)", re.I)
+_BAD_ALLOW_REASONS = frozenset({"reason", "todo", "placeholder", "tbd", "none", "fixme", "wip", "temp"})
+_PLACEHOLDER_PRIM_RE = re.compile(
+    r"(?:\bPlaceholderTexture2D\b|\bPlaceholderMesh\b|\bWorldGridMaterial\b|Default-Material|/Engine/BasicShapes/"
+    r"|GameObject\.CreatePrimitive\s*\(\s*PrimitiveType\.|\b(?:BoxMesh|SphereMesh|CapsuleMesh|BoxGeometry)\b)"
+)
+_INVISIBLE_COLLIDER_RE = re.compile(r"(?:visible\s*=\s*false\b|\b(?:BoxShape3D|SphereShape3D|CapsuleShape3D|BoxCollider|SphereCollider|CapsuleCollider|UBoxComponent)\b)", re.I)
+_TIME_SCALE_ZERO_RE = re.compile(r"\b(?:Engine\.time_scale|Time\.timeScale)\s*=\s*0(?:\.0*)?f?\b")
+_MENU_SCRIPT_RE = re.compile(r"(?:^|/)(?:main_?menu|pause_?menu|title_?screen)\.[a-z]+$", re.I)
+_GAMEPAD_FOCUS_RE = re.compile(r"\b(?:grab_focus|firstSelectedGameObject|SetSelectedGameObject|GetDesiredFocusTarget)\b")
+_CREATIVITY_SCAN_EXTS = frozenset(
+    {".gd", ".tscn", ".tres", ".cs", ".cpp", ".h", ".hpp", ".rs", ".ts", ".tsx", ".js", ".css", ".uss", ".uxml", ".gml", ".luau", ".lua", ".verse", ".unity", ".prefab"}
+)
 _VALID_PROVENANCE = frozenset({"human", "ai-assisted", "ai-generated"})
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+)\}|%([sdif])")
 _HARDCODED_UI_RE = re.compile(
@@ -269,16 +286,34 @@ def run_check_assets(root: Path | None = None) -> tuple[int, str]:
                                 f"ASSET_PROVENANCE: row {r_idx} has invalid provenance '{cells[prov_idx]}' (expected: human | ai-assisted | ai-generated)"
                             )
 
-    asset_dirs = [d for d in (proj_root / "assets", proj_root / "Assets" / "Art", proj_root / "Assets" / "Audio") if d.is_dir()]
+    asset_dirs = [
+        d for d in (proj_root / "assets", proj_root / "Assets" / "Art", proj_root / "Assets" / "Audio", proj_root / "Content")
+        if d.is_dir()
+    ]
+    cfg = resolve_config(proj_root)
+    is_unreal_proj = (cfg["engine"].get("name") or "").strip().lower() == "unreal"
     checked = 0
-    media_exts = {".png", ".jpg", ".webp", ".ogg", ".wav", ".mp3", ".fbx", ".glb"}
+    media_exts = {
+        ".png", ".jpg", ".webp", ".ogg", ".wav", ".mp3", ".fbx", ".glb",
+        ".uasset", ".umap", ".gltf", ".hdr", ".exr", ".ktx2", ".ttf", ".otf", ".woff2",
+    }
     for adir in asset_dirs:
         for fpath in sorted(adir.rglob("*")):
             if not fpath.is_file() or fpath.suffix.lower() not in media_exts:
                 continue
-            checked += 1
             rel = str(fpath.relative_to(proj_root)).replace("\\", "/")
-            if not _ASSET_NAME_RE.match(fpath.name):
+            low_rel = rel.lower()
+            if low_rel.startswith(
+                ("content/collections/", "content/developers/", "design/assets/raw/", "design/art/anchors/", "production/qa/evidence/")
+            ):
+                continue
+            checked += 1
+            under_content = low_rel.startswith("content/")
+            if under_content or is_unreal_proj:
+                valid_name = bool(_UNREAL_ASSET_NAME_RE.match(fpath.name) or _ASSET_NAME_RE.match(fpath.name))
+            else:
+                valid_name = bool(_ASSET_NAME_RE.match(fpath.name))
+            if not valid_name:
                 warnings.append(
                     f"ASSET_NAMING: {rel} does not match `[category]_[context]_[name]_[variant].[ext]`"
                 )
@@ -374,3 +409,286 @@ def migrate_v2_config(dry_run: bool = False, root: Path | None = None) -> tuple[
 
     py_path.write_text(updated, encoding="utf-8")
     return 0, "MIGRATE_V2: upgraded project.yaml to schema_version: 2 (AGS v3.0.0).\n"
+
+
+def _has_valid_allow_placeholder(lines: list[str], idx0: int) -> bool:
+    for check_i in (idx0, idx0 - 1):
+        if 0 <= check_i < len(lines):
+            m = _ALLOW_PLACEHOLDER_RE.search(lines[check_i])
+            if m:
+                reason = re.sub(r"[\s<>\"'\[\]()#*;/]+", " ", m.group(1)).strip().lower()
+                if len(reason) >= 4 and reason not in _BAD_ALLOW_REASONS and not re.match(r"^(?:todo|placeholder|reason)\b", reason):
+                    return True
+    return False
+
+
+def _is_creativity_exempt_path(rel: str) -> bool:
+    low = rel.replace("\\", "/").lower()
+    return (
+        low.startswith(("prototypes/", "tests/", "assets/tests/", "addons/ags_bridge/"))
+        or "/tests/" in low
+    )
+
+
+def _scan_tscn_color_rects(rel: str, lines: list[str]) -> list[tuple[int, str]]:
+    """Stateful Godot .tscn ColorRect scanner exempting UI/CanvasLayer and ShaderMaterial post-process rects."""
+    shader_sub_ids: set[str] = set()
+    node_types: dict[str, str] = {}
+    sections: list[tuple[int, str, str, str, list[str]]] = []
+    cur_node: tuple[int, str, str, str, list[str]] | None = None
+    for idx0, raw in enumerate(lines):
+        s = raw.strip()
+        m_sub = re.match(r'^\[sub_resource\s+[^\]]*type="([^"]+)"[^\]]*id="([^"]+)"', s) or re.match(
+            r'^\[sub_resource\s+[^\]]*id="([^"]+)"[^\]]*type="([^"]+)"', s
+        )
+        if m_sub:
+            if cur_node is not None:
+                sections.append(cur_node)
+                cur_node = None
+            t_val, id_val = (m_sub.group(1), m_sub.group(2)) if 'type="' in s.split('id="')[0] else (m_sub.group(2), m_sub.group(1))
+            if t_val == "ShaderMaterial":
+                shader_sub_ids.add(id_val)
+            continue
+        if s.startswith("[node "):
+            if cur_node is not None:
+                sections.append(cur_node)
+            m_name = re.search(r'name="([^"]+)"', s)
+            m_type = re.search(r'type="([^"]+)"', s)
+            m_parent = re.search(r'parent="([^"]+)"', s)
+            nname = m_name.group(1) if m_name else ""
+            ntype = m_type.group(1) if m_type else ""
+            nparent = m_parent.group(1) if m_parent else ""
+            npath = "." if not nparent else (nname if nparent == "." else f"{nparent}/{nname}")
+            if ntype:
+                node_types[npath] = ntype
+            cur_node = (idx0, nname, ntype, nparent, [])
+            continue
+        if s.startswith("["):
+            if cur_node is not None:
+                sections.append(cur_node)
+                cur_node = None
+            continue
+        if cur_node is not None:
+            cur_node[4].append(raw)
+    if cur_node is not None:
+        sections.append(cur_node)
+
+    hits: list[tuple[int, str]] = []
+    ui_types = {"CanvasLayer", "Control", "Panel", "MarginContainer", "CenterContainer", "VBoxContainer", "HBoxContainer", "SubViewport"}
+    gameplay_types = {"CharacterBody2D", "RigidBody2D", "Area2D", "StaticBody2D", "Node2D"}
+    ui_name_re = re.compile(r"(?:ui|hud|menu|postprocess|post_process|transition|fade|vignette|dim|overlay|backdrop|screen)", re.I)
+
+    for idx0, nname, ntype, nparent, body in sections:
+        if ntype != "ColorRect":
+            continue
+        if _has_valid_allow_placeholder(lines, idx0):
+            continue
+        btxt = "\n".join(body)
+        if re.search(r"\bvisible\s*=\s*false\b", btxt, re.I):
+            continue
+        if "ShaderMaterial" in btxt:
+            continue
+        m_mat = re.search(r'material\s*=\s*SubResource\(\s*"([^"]+)"\s*\)', btxt)
+        if m_mat and m_mat.group(1) in shader_sub_ids:
+            continue
+        # Walk ancestor chain from nparent up to "."
+        anc_paths: list[str] = []
+        if nparent:
+            cur_p = nparent
+            while cur_p and cur_p != ".":
+                anc_paths.append(cur_p)
+                cur_p = cur_p.rsplit("/", 1)[0] if "/" in cur_p else "."
+            anc_paths.append(".")
+        anc_types = [node_types.get(p, "") for p in anc_paths]
+        if any(t in ui_types for t in anc_types):
+            continue
+        if ui_name_re.search(nname) or any(ui_name_re.search(p) for p in anc_paths):
+            continue
+        if any(t in gameplay_types for t in anc_types):
+            hits.append((idx0 + 1, f"{rel}:{idx0 + 1}: gameplay ColorRect '{nname}' under {anc_types[0] or 'Node2D'} without ShaderMaterial"))
+    return hits
+
+
+def scan_creativity_content(
+    rel: str,
+    text: str,
+    root: Path,
+    cfg: dict[str, Any] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Context-aware single-file creativity scanner (placeholders, scoped slop fonts, hitstop deadlock, gamepad focus)."""
+    norm_rel = rel.replace("\\", "/")
+    if _is_creativity_exempt_path(norm_rel):
+        return [], []
+    ext = Path(norm_rel).suffix.lower()
+    if ext not in _CREATIVITY_SCAN_EXTS:
+        return [], []
+
+    resolved = cfg or resolve_config(root)
+    rigor = resolved["values"].get("rigor") or "minimal"
+    raw_stage = resolved["values"].get("project.stage")
+    if not raw_stage or rigor == "minimal":
+        return [], []
+    norm_stage = str(raw_stage).strip().lower().replace("_", "-").replace(" ", "-")
+    creative_cfg = resolved.get("creative") or {}
+    allow_stages = set(creative_cfg.get("allow_placeholders_in_stages") or ("concept", "systems-design", "technical-setup", "pre-production"))
+    if norm_stage in allow_stages:
+        return [], []
+
+    prefix = "CREATIVITY_BLOCKER" if rigor == "full" else "CREATIVITY_ADVISORY"
+    findings: list[str] = []
+    advisories: list[str] = []
+    lines = text.splitlines()
+
+    # 1. Stateful .tscn ColorRect + placeholder primitives
+    if ext == ".tscn":
+        for _ln, msg in _scan_tscn_color_rects(norm_rel, lines):
+            findings.append(f"{prefix}: {msg}")
+
+    for idx0, raw in enumerate(lines):
+        s = raw.strip()
+        if not s or s.startswith(("//", "#", "/*", "*", "--")) or _INVISIBLE_COLLIDER_RE.search(raw):
+            continue
+        if _has_valid_allow_placeholder(lines, idx0):
+            continue
+        m_prim = _PLACEHOLDER_PRIM_RE.search(raw)
+        if m_prim:
+            tok = m_prim.group(0)
+            window = "\n".join(lines[idx0 : min(len(lines), idx0 + 4)])
+            if "CreatePrimitive" in tok and re.search(r"\b(?:sharedMaterial|material)\s*=", window):
+                continue
+            if tok in ("BoxMesh", "SphereMesh", "CapsuleMesh", "BoxGeometry") and re.search(
+                r"(?:albedo_texture|ShaderMaterial|map\s*:|texture\s*:)", window, re.I
+            ):
+                continue
+            findings.append(f"{prefix}: {norm_rel}:{idx0 + 1}: visible placeholder primitive `{tok}` in production")
+
+    # 2. Property-scoped banned default fonts
+    banned_fonts = creative_cfg.get("banned_default_fonts")
+    for fhit in scan_banned_fonts_in_text(norm_rel, text, banned_fonts):
+        m_ln = re.search(r":(\d+):", fhit)
+        ln_i = int(m_ln.group(1)) - 1 if m_ln else -1
+        if ln_i >= 0 and _has_valid_allow_placeholder(lines, ln_i):
+            continue
+        findings.append(f"{prefix}: {fhit}")
+
+    # 3. Hitstop time_scale = 0 + scaled timer infinite-deadlock guard
+    for idx0, raw in enumerate(lines):
+        if _TIME_SCALE_ZERO_RE.search(raw) and not _has_valid_allow_placeholder(lines, idx0):
+            end_i = min(len(lines), idx0 + 25)
+            for j in range(idx0 + 1, end_i):
+                ln_j = lines[j]
+                if re.match(r"^\s*(?:func|def|public|private|protected|void|IEnumerator|async)\b", ln_j):
+                    break
+                m_ct = re.search(r"\bcreate_timer\s*\(([^)]*)\)", ln_j)
+                if m_ct:
+                    args = [a.strip() for a in m_ct.group(1).split(",") if a.strip()]
+                    has_ignore = ("ignore_time_scale" in m_ct.group(1) and "true" in m_ct.group(1).lower()) or (
+                        len(args) >= 4 and args[3].lower() == "true"
+                    )
+                    if not has_ignore:
+                        findings.append(
+                            f"{prefix}: {norm_rel}:{j + 1}: hitstop deadlock — `time_scale = 0` paired with scaled `create_timer(...)` (use local hitstop or `ignore_time_scale=true`)"
+                        )
+                        break
+                if re.search(r"\bnew\s+WaitForSeconds\s*\(", ln_j):
+                    findings.append(
+                        f"{prefix}: {norm_rel}:{j + 1}: hitstop deadlock — `Time.timeScale = 0` paired with scaled `WaitForSeconds(...)` (use `WaitForSecondsRealtime` or local hitstop)"
+                    )
+                    break
+
+    # 4. Gamepad focus advisory on main/pause menu scripts
+    if _MENU_SCRIPT_RE.search(norm_rel) and not _GAMEPAD_FOCUS_RE.search(text):
+        advisories.append(
+            f"CREATIVITY_ADVISORY: {norm_rel}: menu script missing initial gamepad focus call (`grab_focus` / `firstSelectedGameObject` / `GetDesiredFocusTarget`)"
+        )
+
+    if rigor == "full":
+        return findings, advisories
+    return [], findings + advisories
+
+
+def run_check_creativity(root: Path | None = None) -> tuple[int, str]:
+    """Run context-aware creativity checks across `code_root` and UI/scene files."""
+    proj_root = find_project_root(root)
+    cfg = resolve_config(proj_root)
+    code_root, _ = resolve_code_root(proj_root)
+    scan_dirs: list[Path] = []
+    for d in ((proj_root / code_root) if code_root else None, proj_root / "scenes", proj_root / "ui"):
+        if d is not None and d.is_dir() and d not in scan_dirs:
+            scan_dirs.append(d)
+    if not scan_dirs:
+        scan_dirs = [proj_root]
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    checked = 0
+    seen: set[Path] = set()
+    for sdir in scan_dirs:
+        for fpath in sorted(sdir.rglob("*")):
+            if not fpath.is_file() or fpath in seen:
+                continue
+            if any(part in _SKIP_WALK_DIRS for part in fpath.relative_to(proj_root).parts):
+                continue
+            if fpath.suffix.lower() not in _CREATIVITY_SCAN_EXTS:
+                continue
+            seen.add(fpath)
+            rel = str(fpath.relative_to(proj_root)).replace("\\", "/")
+            if _is_creativity_exempt_path(rel):
+                continue
+            checked += 1
+            txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
+            e, w = scan_creativity_content(rel, txt, proj_root, cfg=cfg)
+            errors.extend(e)
+            warnings.extend(w)
+
+    status = "FAIL" if errors else ("WARN" if warnings else "PASS")
+    lines = [f"CREATIVITY_CHECK: status={status} files_checked={checked} errors={len(errors)} warnings={len(warnings)}"]
+    lines.extend(errors)
+    lines.extend(warnings)
+    return (1 if errors else 0), "\n".join(lines) + "\n"
+
+
+def migrate_v3_config(dry_run: bool = False, root: Path | None = None) -> tuple[int, str]:
+    """Upgrade `project.yaml` idempotently from `schema_version: 1|2` to `schema_version: 3` (AGS v4.0.0)."""
+    proj_root = find_project_root(root)
+    py_path = proj_root / "project.yaml"
+    if not py_path.is_file():
+        return 1, "MIGRATE_V3: project.yaml not found.\n"
+
+    orig = py_path.read_text(encoding="utf-8-sig", errors="replace")
+    data = load_yaml(py_path).data
+    updated = orig
+
+    # Chain v1 -> v2 structural additions if upgrading from v1
+    if re.search(r"(?m)^schema_version:\s*1\s*$", updated):
+        canonical_genres, _ = resolve_genres(data)
+        if "genres:" not in updated:
+            g_val = "[" + ", ".join(canonical_genres) + "]" if canonical_genres else "[]"
+            updated = updated.rstrip() + f"\n\ngenres: {g_val}\n"
+        ct = get_yaml_key(data, "platform.cert_tier")
+        if ct in ("steam", "itch") and "cert_targets:" not in updated:
+            if "platform:" in updated:
+                updated = re.sub(r"(?m)^platform:\s*$", f"platform:\n  cert_targets: [{ct}]", updated, count=1)
+            else:
+                updated = updated.rstrip() + f"\nplatform:\n  cert_targets: [{ct}]\n"
+        if get_yaml_key(data, "platform.online") == "true" and "network:" not in updated:
+            updated = updated.rstrip() + "\nnetwork:\n  topology: dedicated-server\n"
+
+    updated = re.sub(r"(?m)^schema_version:\s*[12]\s*$", "schema_version: 3", updated)
+    updated = re.sub(r"(?m)^(\s*version:\s*)(?:2|3)\.0\.0\s*$", r"\g<1>4.0.0", updated)
+    updated = updated.replace("AGS v2", "AGS v4").replace("AGS v3", "AGS v4")
+
+    if not re.search(r"(?m)^creative:\s*$", updated):
+        updated = (
+            updated.rstrip()
+            + "\n\ncreative:\n"
+            + '  # dimension: "2d"  # set to 2d | 2.5d | 3d\n'
+            + '  style_bible: "design/art/style-bible.yaml"\n'
+            + "  allow_placeholders_in_stages: [concept, systems-design, technical-setup, pre-production]\n"
+        )
+
+    if dry_run:
+        return 0, "DRY RUN — migrate-v3 preview:\n" + updated
+
+    py_path.write_text(updated, encoding="utf-8")
+    return 0, "MIGRATE_V3: upgraded project.yaml to schema_version: 3 (AGS v4.0.0).\n"
