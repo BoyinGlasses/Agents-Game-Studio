@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -819,14 +820,31 @@ def assemble_common(
 
     manifest_path = target_dir / ".ags" / "manifest.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_payload = {
+    manifest_payload: dict[str, Any] = {
         "framework_version": __version__,
         "engine": engine,
         "genres": norm_genres,
         "mcp_enabled": bool(enable_mcp),
         "managed_files": dict(sorted(new_managed.items())),
     }
-    manifest_path.write_text(json.dumps(manifest_payload, indent=2) + "\n", encoding="utf-8")
+    if "harness_files" in prev_manifest:
+        manifest_payload["harness_files"] = list(prev_manifest.get("harness_files") or [])
+    if "harness_file_hashes" in prev_manifest:
+        manifest_payload["harness_file_hashes"] = dict(prev_manifest.get("harness_file_hashes") or {})
+    manifest_bytes = (json.dumps(manifest_payload, indent=2) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=".manifest.json.", suffix=".tmp", dir=str(manifest_path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(manifest_bytes)
+            fh.flush()
+        os.replace(tmp_path, manifest_path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
     if preserved_out is not None:
         preserved_out.extend(preserved)
