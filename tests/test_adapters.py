@@ -4,15 +4,70 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 
+try:
+    import tomllib  # type: ignore[import-not-found]
+except ModuleNotFoundError:  # Python 3.10 fallback
+    tomllib = None  # type: ignore[assignment]
+
 from ags.adapters import ENGINE_PACK_MAP
+from ags.checks import _validate_toml_fallback
 from ags.config import parse_frontmatter
+
+
+def _loads_toml(text: str) -> dict:
+    """Parse TOML using stdlib tomllib on Python 3.11+ or a strict stdlib fallback on 3.10."""
+    if tomllib is not None:
+        return tomllib.loads(text)
+    err = _validate_toml_fallback(text)
+    if err:
+        raise ValueError(err)
+    root: dict = {}
+    cur = root
+    in_ml = False
+    ml_key = ""
+    ml_buf: list[str] = []
+    for raw in text.splitlines():
+        if in_ml:
+            if raw.strip() == '"""':
+                cur[ml_key] = "\n".join(ml_buf)
+                in_ml = False
+                ml_key = ""
+                ml_buf = []
+            else:
+                ml_buf.append(raw)
+            continue
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            cur = root
+            for part in stripped[1:-1].split("."):
+                cur = cur.setdefault(part.strip().strip('"').strip("'"), {})
+            continue
+        if "=" in stripped:
+            k, v = stripped.split("=", 1)
+            key = k.strip().strip('"').strip("'")
+            val = v.strip()
+            if val == '"""':
+                in_ml = True
+                ml_key = key
+                ml_buf = []
+            elif val == "true":
+                cur[key] = True
+            elif val == "false":
+                cur[key] = False
+            elif val.startswith("[") or val.startswith('"'):
+                cur[key] = json.loads(val)
+            else:
+                cur[key] = val
+    return root
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,18 +185,18 @@ class TestAdaptersInit(unittest.TestCase):
                     # Codex adapter validation: core (13) + Tier-1 engine (5) = 18 subagents; + 38 lenses = 56 roles
                     expected_subagent_count = 18
                     self.assertEqual(len(role_stems), 56)
-                    cfg_toml = tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))
+                    cfg_toml = _loads_toml((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))
                     self.assertTrue(cfg_toml["features"]["multi_agent"])
                     codex_agents = list((proj / ".codex" / "agents").glob("*.toml"))
                     self.assertEqual(len(codex_agents), expected_subagent_count)
                     for agent_toml in codex_agents:
                         raw_toml = agent_toml.read_text(encoding="utf-8")
                         self.assertIn('developer_instructions = """', raw_toml)
-                        parsed = tomllib.loads(raw_toml)
+                        parsed = _loads_toml(raw_toml)
                         self.assertIn("sandbox_mode", parsed)
                         self.assertIn("model_reasoning_effort", parsed)
                         self.assertIn(parsed["sandbox_mode"], ("read-only", "workspace-write"))
-                    vc_toml = tomllib.loads((proj / ".codex" / "agents" / "visual-critic.toml").read_text(encoding="utf-8"))
+                    vc_toml = _loads_toml((proj / ".codex" / "agents" / "visual-critic.toml").read_text(encoding="utf-8"))
                     self.assertEqual(vc_toml["sandbox_mode"], "read-only")
                     codex_hooks = json.loads((proj / ".codex" / "hooks.json").read_text(encoding="utf-8"))
                     self.assertIn("SessionStart", codex_hooks["hooks"])
@@ -309,7 +364,7 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertEqual(mounted_genres, ["roguelike-arpg", "shooter"])
                     # MCP server mounted across Claude (.mcp.json), Codex (.codex/config.toml), OpenCode (opencode.json)
                     self.assertIn("ags-studio", json.loads((proj / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"])
-                    codex_toml = tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))
+                    codex_toml = _loads_toml((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))
                     self.assertIn("ags-studio", codex_toml["mcp_servers"])
                     oc_json = json.loads((proj / "opencode.json").read_text(encoding="utf-8"))
                     self.assertIn("ags-studio", oc_json["mcp"])
@@ -329,7 +384,7 @@ class TestAdaptersInit(unittest.TestCase):
                         self.assertTrue((proj / ".mcp.json").is_file())
                         self.assertIn(
                             "ags-studio",
-                            tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"],
+                            _loads_toml((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"],
                         )
 
     def test_non_destructive_sync_preserves_user_files_local_edits_and_offline_fallback(self) -> None:
@@ -502,7 +557,7 @@ class TestAdaptersInit(unittest.TestCase):
                 )
                 self.assertIn(
                     "ags-studio",
-                    tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"],
+                    _loads_toml((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"],
                 )
                 self.assertIn(
                     "ags-studio",
@@ -536,7 +591,7 @@ class TestAdaptersInit(unittest.TestCase):
             self.assertFalse((opt_out / ".mcp.json").exists())
             self.assertNotIn(
                 "mcp_servers",
-                tomllib.loads((opt_out / ".codex" / "config.toml").read_text(encoding="utf-8")),
+                _loads_toml((opt_out / ".codex" / "config.toml").read_text(encoding="utf-8")),
             )
             self.assertNotIn(
                 "mcp",
