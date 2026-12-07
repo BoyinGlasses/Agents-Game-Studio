@@ -77,11 +77,21 @@ IGNORED_DIRS = frozenset(
     {
         ".git",
         ".godot",
+        ".vs",
+        ".idea",
+        ".internal",
+        ".next",
+        ".nuxt",
         "Library",
         "Temp",
         "Obj",
         "Logs",
         "UserSettings",
+        "Build",
+        "Builds",
+        "build",
+        "out",
+        "coverage",
         "Binaries",
         "DerivedDataCache",
         "Intermediate",
@@ -1747,11 +1757,21 @@ _HASH_EXCLUDE_PREFIXES = (
     "production/",
     "docs/tech-debt-register.md",
     ".godot/",
+    ".vs/",
+    ".idea/",
+    ".internal/",
+    ".next/",
+    ".nuxt/",
     "Library/",
     "Temp/",
     "Obj/",
     "Logs/",
     "UserSettings/",
+    "Build/",
+    "Builds/",
+    "build/",
+    "out/",
+    "coverage/",
     "Binaries/",
     "DerivedDataCache/",
     "Intermediate/",
@@ -1836,6 +1856,8 @@ def _validate_toml_fallback(text: str) -> str | None:
 
 def _is_jsonc_filename(name: str) -> bool:
     low = name.lower()
+    if low in (".eslintrc.json", "devcontainer.json"):
+        return True
     return (low.startswith("tsconfig") or low.startswith("jsconfig")) and low.endswith(".json")
 
 
@@ -1847,7 +1869,7 @@ def _is_jsonc_path(path_or_rel: str | Path) -> bool:
     fname = parts[-1]
     if fname.endswith(".jsonc") or _is_jsonc_filename(fname):
         return True
-    return ".vscode" in parts[:-1] and fname.endswith(".json")
+    return any(d in parts[:-1] for d in (".vscode", ".devcontainer")) and fname.endswith(".json")
 
 
 _JSONC_TRAILING_COMMA_RE = re.compile(r'"(?:\\.|[^"\\])*"|(,)(?=\s*[}\]])')
