@@ -2,7 +2,9 @@ __pycache__/
 *.pyc
 .ags/state/
 .pytest_cache/
+build/
 dist/
+release-bundle/
 *.egg-info/
 .DS_Store
 Thumbs.db

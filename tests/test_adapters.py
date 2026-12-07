@@ -4,15 +4,70 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 
+try:
+    import tomllib  # type: ignore[import-not-found]
+except ModuleNotFoundError:  # Python 3.10 fallback
+    tomllib = None  # type: ignore[assignment]
+
 from ags.adapters import ENGINE_PACK_MAP
+from ags.checks import _validate_toml_fallback
 from ags.config import parse_frontmatter
+
+
+def _loads_toml(text: str) -> dict:
+    """Parse TOML using stdlib tomllib on Python 3.11+ or a strict stdlib fallback on 3.10."""
+    if tomllib is not None:
+        return tomllib.loads(text)
+    err = _validate_toml_fallback(text)
+    if err:
+        raise ValueError(err)
+    root: dict = {}
+    cur = root
+    in_ml = False
+    ml_key = ""
+    ml_buf: list[str] = []
+    for raw in text.splitlines():
+        if in_ml:
+            if raw.strip() == '"""':
+                cur[ml_key] = "\n".join(ml_buf)
+                in_ml = False
+                ml_key = ""
+                ml_buf = []
+            else:
+                ml_buf.append(raw)
+            continue
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            cur = root
+            for part in stripped[1:-1].split("."):
+                cur = cur.setdefault(part.strip().strip('"').strip("'"), {})
+            continue
+        if "=" in stripped:
+            k, v = stripped.split("=", 1)
+            key = k.strip().strip('"').strip("'")
+            val = v.strip()
+            if val == '"""':
+                in_ml = True
+                ml_key = key
+                ml_buf = []
+            elif val == "true":
+                cur[key] = True
+            elif val == "false":
+                cur[key] = False
+            elif val.startswith("[") or val.startswith('"'):
+                cur[key] = json.loads(val)
+            else:
+                cur[key] = val
+    return root
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,18 +185,18 @@ class TestAdaptersInit(unittest.TestCase):
                     # Codex adapter validation: core (13) + Tier-1 engine (5) = 18 subagents; + 38 lenses = 56 roles
                     expected_subagent_count = 18
                     self.assertEqual(len(role_stems), 56)
-                    cfg_toml = tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))
+                    cfg_toml = _loads_toml((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))
                     self.assertTrue(cfg_toml["features"]["multi_agent"])
                     codex_agents = list((proj / ".codex" / "agents").glob("*.toml"))
                     self.assertEqual(len(codex_agents), expected_subagent_count)
                     for agent_toml in codex_agents:
                         raw_toml = agent_toml.read_text(encoding="utf-8")
                         self.assertIn('developer_instructions = """', raw_toml)
-                        parsed = tomllib.loads(raw_toml)
+                        parsed = _loads_toml(raw_toml)
                         self.assertIn("sandbox_mode", parsed)
                         self.assertIn("model_reasoning_effort", parsed)
                         self.assertIn(parsed["sandbox_mode"], ("read-only", "workspace-write"))
-                    vc_toml = tomllib.loads((proj / ".codex" / "agents" / "visual-critic.toml").read_text(encoding="utf-8"))
+                    vc_toml = _loads_toml((proj / ".codex" / "agents" / "visual-critic.toml").read_text(encoding="utf-8"))
                     self.assertEqual(vc_toml["sandbox_mode"], "read-only")
                     codex_hooks = json.loads((proj / ".codex" / "hooks.json").read_text(encoding="utf-8"))
                     self.assertIn("SessionStart", codex_hooks["hooks"])
@@ -156,23 +211,29 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertIsInstance(ag_hooks["Stop"], list)
                     self.assertEqual(
                         ag_hooks["PreToolUse"][0]["matcher"],
-                        "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_call_tool|mcp_.*(?:apply_edits|run_checks)",
+                        "run_command|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|remove_file|move_file|rename_file|call_mcp_tool|mcp_call_tool|mcp_.*(?:apply_edits|run_checks)",
                     )
                     self.assertEqual(
                         ag_hooks["PostToolUse"][0]["matcher"],
-                        "edit_file|write_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_call_tool|mcp_.*apply_edits",
+                        "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|remove_file|move_file|rename_file|call_mcp_tool|mcp_call_tool|mcp_.*apply_edits",
                     )
                     self.assertTrue((proj / ".agents" / "rules" / "ags-rules.md").is_file())
                     ags_rules_txt = (proj / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8")
+                    ags_rules_meta, _ = parse_frontmatter(ags_rules_txt)
+                    self.assertEqual(ags_rules_meta.get("trigger"), "always_on")
                     for pref in ("VC-*", "LF-*", "LD-*", "AU-*", "UX-*"):
                         self.assertIn(pref, ags_rules_txt)
                     agy_glob_rules = [
                         p for p in (proj / ".agents" / "rules").glob("ags-*.md") if p.name != "ags-rules.md"
                     ]
                     self.assertEqual(len(agy_glob_rules), 22)
-                    sample_meta, _ = parse_frontmatter(agy_glob_rules[0].read_text(encoding="utf-8"))
-                    self.assertEqual(sample_meta.get("trigger"), "glob")
-                    self.assertTrue(sample_meta.get("globs"))
+                    for rpath in agy_glob_rules:
+                        rmeta, _ = parse_frontmatter(rpath.read_text(encoding="utf-8"))
+                        self.assertEqual(rmeta.get("trigger"), "glob", rpath.name)
+                        self.assertIsInstance(rmeta.get("globs"), str, rpath.name)
+                        self.assertTrue(rmeta["globs"].strip(), rpath.name)
+                        for part in [s.strip() for s in rmeta["globs"].split(",")]:
+                            self.assertTrue(part.startswith(("**/", "/")), f"{rpath.name}: {part}")
 
                     # OpenCode adapter validation
                     oc_cfg = json.loads((proj / "opencode.json").read_text(encoding="utf-8"))
@@ -303,7 +364,7 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertEqual(mounted_genres, ["roguelike-arpg", "shooter"])
                     # MCP server mounted across Claude (.mcp.json), Codex (.codex/config.toml), OpenCode (opencode.json)
                     self.assertIn("ags-studio", json.loads((proj / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"])
-                    codex_toml = tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))
+                    codex_toml = _loads_toml((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))
                     self.assertIn("ags-studio", codex_toml["mcp_servers"])
                     oc_json = json.loads((proj / "opencode.json").read_text(encoding="utf-8"))
                     self.assertIn("ags-studio", oc_json["mcp"])
@@ -323,7 +384,7 @@ class TestAdaptersInit(unittest.TestCase):
                         self.assertTrue((proj / ".mcp.json").is_file())
                         self.assertIn(
                             "ags-studio",
-                            tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"],
+                            _loads_toml((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"],
                         )
 
     def test_non_destructive_sync_preserves_user_files_local_edits_and_offline_fallback(self) -> None:
@@ -496,7 +557,7 @@ class TestAdaptersInit(unittest.TestCase):
                 )
                 self.assertIn(
                     "ags-studio",
-                    tomllib.loads((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"],
+                    _loads_toml((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"],
                 )
                 self.assertIn(
                     "ags-studio",
@@ -530,7 +591,7 @@ class TestAdaptersInit(unittest.TestCase):
             self.assertFalse((opt_out / ".mcp.json").exists())
             self.assertNotIn(
                 "mcp_servers",
-                tomllib.loads((opt_out / ".codex" / "config.toml").read_text(encoding="utf-8")),
+                _loads_toml((opt_out / ".codex" / "config.toml").read_text(encoding="utf-8")),
             )
             self.assertNotIn(
                 "mcp",
@@ -624,6 +685,268 @@ class TestAdaptersInit(unittest.TestCase):
                 timeout=60,
             )
             self.assertFalse((studio_proj / ".mcp.json").exists())
+
+    def test_antigravity_glob_formatting_and_doctor_rejects_invalid_rule_frontmatter(self) -> None:
+        from ags.adapters.antigravity import _format_agy_globs
+        from ags.doctor import run_doctor
+
+        self.assertEqual(
+            _format_agy_globs(["src/**/*.{ts,tsx}", "Assets/Shaders/**", "**/*.gdshader"]),
+            "**/src/**/*.ts, **/src/**/*.tsx, **/Assets/Shaders/**, **/*.gdshader",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "agy_bad_rules"
+            self._run_init(proj, engine="unity", harness="antigravity")
+            self.assertTrue(run_doctor(proj)["ok"])
+
+            # Corrupt a glob rule to a YAML sequence and strip trigger from ags-rules.md
+            (proj / ".agents" / "rules" / "ags-rules.md").write_text("# No frontmatter\n", encoding="utf-8")
+            (proj / ".agents" / "rules" / "ags-shader-code.md").write_text(
+                '---\ntrigger: glob\nglobs:\n  - "**/*.hlsl"\n---\n# Shader\n',
+                encoding="utf-8",
+            )
+            rep = run_doctor(proj)
+            self.assertFalse(rep["ok"])
+            joined = "\n".join(rep["errors"])
+            self.assertIn("ags-rules.md", joined)
+            self.assertIn("ags-shader-code.md", joined)
+
+    def test_cross_harness_brownfield_sync_opencode_v2_codex_matcher_and_spaced_cmd(self) -> None:
+        from ags.adapters.common import build_hook_command
+        from ags.init_cmd import run_init, run_sync
+
+        # 1) Spaced Windows python executable wrapped in outer quotes for cmd /c
+        spaced = build_hook_command('"C:\\Program Files\\Python312\\python.exe"', "antigravity", "PreToolUse", "{'decision':'allow'}")
+        self.assertTrue(spaced.startswith('""C:\\Program Files\\Python312\\python.exe" -c "'))
+        self.assertTrue(spaced.endswith('""'))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 2) Brownfield first-time sync preserves existing user files & harness configs
+            bf = Path(tmp) / "brownfield"
+            (bf / ".claude").mkdir(parents=True)
+            (bf / ".agents" / "skills" / "ags-dev").mkdir(parents=True)
+            (bf / "AGENTS.md").write_text("# Custom AGENTS\n", encoding="utf-8")
+            (bf / "CLAUDE.md").write_text("# Custom CLAUDE\n", encoding="utf-8")
+            (bf / ".claude" / "settings.json").write_text('{"permissions":{"allow":["Bash(npm test)"]}}\n', encoding="utf-8")
+            (bf / ".mcp.json").write_text('{"mcpServers":{"user-mcp":{"command":"node","args":["m.js"]}}}\n', encoding="utf-8")
+            (bf / ".agents" / "hooks.json").write_text('{"custom-hook":{"Stop":[]}}\n', encoding="utf-8")
+            (bf / ".agents" / "skills" / "ags-dev" / "SKILL.md").write_text("# Custom skill\n", encoding="utf-8")
+
+            res = run_sync(bf, engine="unity", harnesses=["claude", "antigravity", "codex", "opencode"], enable_mcp=True)
+            self.assertEqual((bf / "AGENTS.md").read_text(encoding="utf-8"), "# Custom AGENTS\n")
+            self.assertEqual((bf / "CLAUDE.md").read_text(encoding="utf-8"), "# Custom CLAUDE\n")
+            self.assertIn("npm test", (bf / ".claude" / "settings.json").read_text(encoding="utf-8"))
+            bf_mcp = json.loads((bf / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+            self.assertIn("user-mcp", bf_mcp)
+            self.assertIn("ags-studio", bf_mcp)
+            self.assertIn("custom-hook", (bf / ".agents" / "hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual((bf / ".agents" / "skills" / "ags-dev" / "SKILL.md").read_text(encoding="utf-8"), "# Custom skill\n")
+            for rel in ("AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".agents/hooks.json"):
+                self.assertIn(rel, res["preserved_local_edits"])
+
+            # 3) OpenCode v2 plugin export, tool/compaction hooks & agent permissions + Codex shell_command matcher
+            oc_ts = (bf / ".opencode" / "plugins" / "ags-hooks.ts").read_text(encoding="utf-8")
+            self.assertIn('id: "ags-hooks"', oc_ts)
+            self.assertIn("async setup(", oc_ts)
+            self.assertIn('ctx.session.hook("compaction"', oc_ts)
+            self.assertIn('ctx.tool.hook("execute.before"', oc_ts)
+            self.assertIn('ctx.tool.hook("execute.after"', oc_ts)
+            self.assertIn("windowsHide: true", oc_ts)
+            self.assertIn("event: async", oc_ts)
+            oc_rev = (bf / ".opencode" / "agents" / "code-reviewer.md").read_text(encoding="utf-8")
+            self.assertIn("shell: deny", oc_rev)
+            codex_hooks = json.loads((bf / ".codex" / "hooks.json").read_text(encoding="utf-8"))
+            self.assertIn("shell_command", codex_hooks["hooks"]["PreToolUse"][0]["matcher"])
+
+            # 4) .mcp.json structured merge/unmerge: team server + sync --mcp keeps BOTH;
+            #    sync --no-mcp strips only ags-studio; whitespace-edited ags-only .mcp.json unlinks on --no-mcp
+            p2 = Path(tmp) / "mcp_preserve"
+            run_init(p2, engine="godot", harnesses=["claude"], rigor="studio")
+            mdata = json.loads((p2 / ".mcp.json").read_text(encoding="utf-8"))
+            mdata["mcpServers"]["user-srv"] = {"command": "echo", "args": ["ok"]}
+            (p2 / ".mcp.json").write_text(json.dumps(mdata), encoding="utf-8")
+            run_sync(p2, enable_mcp=True)
+            after_on = json.loads((p2 / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+            self.assertIn("user-srv", after_on)
+            self.assertIn("ags-studio", after_on)
+            run_sync(p2, enable_mcp=False)
+            self.assertTrue((p2 / ".mcp.json").is_file())
+            after_off = json.loads((p2 / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+            self.assertIn("user-srv", after_off)
+            self.assertNotIn("ags-studio", after_off)
+
+            p_ws = Path(tmp) / "mcp_whitespace"
+            run_init(p_ws, engine="godot", harnesses=["claude"], rigor="studio")
+            (p_ws / ".mcp.json").write_text((p_ws / ".mcp.json").read_text(encoding="utf-8") + "\n\n", encoding="utf-8")
+            run_sync(p_ws, enable_mcp=False)
+            self.assertFalse((p_ws / ".mcp.json").exists())
+
+            # 5) Legacy manifest migration (missing harness_file_hashes) preserves custom CLAUDE.md,
+            #    narrowed agent tool restrictions, customized opencode.json["agent"], and custom .codex/config.toml
+            #    while upgrading stock v4.0.0 rules/agents
+            leg = Path(tmp) / "legacy_migrate"
+            run_init(leg, engine="unity", harnesses=["claude", "antigravity", "opencode", "codex"], rigor="studio")
+            mpath = leg / ".ags" / "manifest.json"
+            mraw = json.loads(mpath.read_text(encoding="utf-8"))
+            mraw.pop("harness_file_hashes", None)
+            mpath.write_text(json.dumps(mraw, indent=2), encoding="utf-8")
+            (leg / "CLAUDE.md").write_text("# Team Custom CLAUDE\n@AGENTS.md\n", encoding="utf-8")
+            # Narrow gameplay-coder tools in legacy Claude + OpenCode agents (must be preserved)
+            cl_gc = leg / ".claude" / "agents" / "gameplay-coder.md"
+            cl_gc.write_text(cl_gc.read_text(encoding="utf-8").replace("Read, Write, Edit, Bash, Grep, Glob", "Read, Grep, Glob"), encoding="utf-8")
+            oc_gc = leg / ".opencode" / "agents" / "gameplay-coder.md"
+            oc_gc_body = oc_gc.read_text(encoding="utf-8").split("---\n\n", 1)[1]
+            oc_gc_desc = parse_frontmatter(oc_gc.read_text(encoding="utf-8"))[0]["description"]
+            oc_gc.write_text(
+                f'---\ndescription: "{oc_gc_desc}"\nmode: subagent\ntools:\n  write: true\n  edit: true\n  bash: false\n---\n\n{oc_gc_body}',
+                encoding="utf-8",
+            )
+            # Narrow gameplay-coder bash permission inside opencode.json (must be preserved)
+            oc_cfg_p = leg / "opencode.json"
+            oc_cfg_data = json.loads(oc_cfg_p.read_text(encoding="utf-8"))
+            oc_cfg_data["agent"]["gameplay-coder"]["permission"]["bash"] = "deny"
+            oc_cfg_p.write_text(json.dumps(oc_cfg_data, indent=2) + "\n", encoding="utf-8")
+            # Add custom agent section & top-level setting in .codex/config.toml (must be preserved)
+            codex_cfg_p = leg / ".codex" / "config.toml"
+            codex_cfg_p.write_text(
+                codex_cfg_p.read_text(encoding="utf-8")
+                + '\n[agents.custom-bot]\ndescription = "Custom"\nconfig_file = "agents/custom-bot.toml"\n',
+                encoding="utf-8",
+            )
+            # Legacy stock OpenCode scout agent using old `tools:` (must upgrade to `permission:`)
+            oc_sc = leg / ".opencode" / "agents" / "scout.md"
+            oc_sc_body = oc_sc.read_text(encoding="utf-8").split("---\n\n", 1)[1]
+            oc_sc_desc = parse_frontmatter(oc_sc.read_text(encoding="utf-8"))[0]["description"]
+            oc_sc.write_text(
+                f'---\ndescription: "{oc_sc_desc}"\nmode: subagent\ntools:\n  write: false\n  edit: false\n  bash: false\n---\n\n{oc_sc_body}',
+                encoding="utf-8",
+            )
+            stock_body = (leg / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8").split("---\n\n", 1)[1]
+            (leg / ".agents" / "rules" / "ags-rules.md").write_text(stock_body, encoding="utf-8")
+            res_leg = run_sync(leg, engine="unity", harnesses=["claude", "antigravity", "opencode", "codex"])
+            self.assertIn("# Team Custom CLAUDE", (leg / "CLAUDE.md").read_text(encoding="utf-8"))
+            self.assertIn("CLAUDE.md", res_leg["preserved_local_edits"])
+            self.assertIn("tools: Read, Grep, Glob", cl_gc.read_text(encoding="utf-8"))
+            self.assertIn(".claude/agents/gameplay-coder.md", res_leg["preserved_local_edits"])
+            self.assertIn("bash: false", oc_gc.read_text(encoding="utf-8"))
+            self.assertIn(".opencode/agents/gameplay-coder.md", res_leg["preserved_local_edits"])
+            self.assertEqual(
+                json.loads(oc_cfg_p.read_text(encoding="utf-8"))["agent"]["gameplay-coder"]["permission"]["bash"],
+                "deny",
+            )
+            self.assertIn("opencode.json", res_leg["preserved_local_edits"])
+            self.assertIn("[agents.custom-bot]", codex_cfg_p.read_text(encoding="utf-8"))
+            self.assertIn(".codex/config.toml", res_leg["preserved_local_edits"])
+            self.assertIn("permission:", oc_sc.read_text(encoding="utf-8"))
+            self.assertTrue((leg / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8").startswith("---\ntrigger: always_on\n---"))
+            mraw_after = json.loads(mpath.read_text(encoding="utf-8"))
+            self.assertIn(".agents/rules/ags-rules.md", mraw_after["harness_file_hashes"])
+            self.assertIn(".opencode/agents/scout.md", mraw_after["harness_file_hashes"])
+            self.assertNotIn("CLAUDE.md", mraw_after["harness_file_hashes"])
+            self.assertNotIn(".claude/agents/gameplay-coder.md", mraw_after["harness_file_hashes"])
+            self.assertNotIn("opencode.json", mraw_after["harness_file_hashes"])
+            self.assertNotIn(".codex/config.toml", mraw_after["harness_file_hashes"])
+
+            # 6) Atomic write + full rollback on read-only settings.json, mid-write .mcp.json error, and manifest failure;
+            #    retrying sync after restoring permissions cleanly upgrades settings.json without losing manifest tracking
+            import hashlib
+            import stat
+            from unittest import mock
+
+            ro = Path(tmp) / "readonly_fail"
+            run_init(ro, engine="unity", harnesses=["claude"], rigor="studio")
+            (ro / "CLAUDE.md").write_text("# Protected Before Fail\n", encoding="utf-8")
+            settings_p = ro / ".claude" / "settings.json"
+            settings_p.write_text('{"hooks": {}}\n', encoding="utf-8")
+            mp_ro = ro / ".ags" / "manifest.json"
+            md_ro = json.loads(mp_ro.read_text(encoding="utf-8"))
+            md_ro["harness_file_hashes"][".claude/settings.json"] = hashlib.sha256(settings_p.read_bytes()).hexdigest()
+            mp_ro.write_text(json.dumps(md_ro, indent=2), encoding="utf-8")
+            if getattr(os, "geteuid", lambda: 1)() != 0:
+                os.chmod(settings_p, stat.S_IREAD)
+                try:
+                    with self.assertRaises(PermissionError):
+                        run_sync(ro, engine="unity", harnesses=["claude"])
+                    self.assertEqual((ro / "CLAUDE.md").read_text(encoding="utf-8"), "# Protected Before Fail\n")
+                    md_failed = json.loads(mp_ro.read_text(encoding="utf-8"))
+                    self.assertIn(".claude/settings.json", md_failed.get("harness_files", []))
+                    self.assertIn(".claude/settings.json", md_failed.get("harness_file_hashes", {}))
+                finally:
+                    os.chmod(settings_p, stat.S_IREAD | stat.S_IWRITE)
+            else:
+                from ags import init_cmd as _ic
+
+                orig_aw = _ic._atomic_write_bytes
+
+                def _fail_settings(dest: Path, data: bytes) -> None:
+                    if dest.resolve() == settings_p.resolve():
+                        raise PermissionError("simulated read-only settings.json")
+                    orig_aw(dest, data)
+
+                with mock.patch.object(_ic, "_atomic_write_bytes", side_effect=_fail_settings):
+                    with self.assertRaises(PermissionError):
+                        run_sync(ro, engine="unity", harnesses=["claude"])
+                self.assertEqual((ro / "CLAUDE.md").read_text(encoding="utf-8"), "# Protected Before Fail\n")
+                md_failed = json.loads(mp_ro.read_text(encoding="utf-8"))
+                self.assertIn(".claude/settings.json", md_failed.get("harness_files", []))
+                self.assertIn(".claude/settings.json", md_failed.get("harness_file_hashes", {}))
+
+            # Retry sync after permissions are writable: settings.json must upgrade cleanly (NOT preserved as brownfield)
+            res_retry = run_sync(ro, engine="unity", harnesses=["claude"])
+            self.assertNotIn(".claude/settings.json", res_retry["preserved_local_edits"])
+            self.assertIn("SessionStart", json.loads(settings_p.read_text(encoding="utf-8"))["hooks"])
+            self.assertEqual((ro / "CLAUDE.md").read_text(encoding="utf-8"), "# Protected Before Fail\n")
+
+            # 6b) Partial .mcp.json write failure leaves team .mcp.json, manifest, and project.yaml intact
+            mcp_fail = Path(tmp) / "mcp_io_fail"
+            run_init(mcp_fail, engine="godot", harnesses=["claude"], rigor="jam")
+            mcp_fp = mcp_fail / ".mcp.json"
+            orig_team = json.dumps({"mcpServers": {"team-srv": {"command": "node", "args": ["t.js"]}}}, indent=2) + "\n"
+            mcp_fp.write_text(orig_team, encoding="utf-8")
+            mf_manifest_before = (mcp_fail / ".ags" / "manifest.json").read_text(encoding="utf-8")
+            mf_py_before = (mcp_fail / "project.yaml").read_text(encoding="utf-8")
+            orig_replace = os.replace
+
+            def _fail_mcp_replace(src, dst):
+                if Path(dst).resolve() == mcp_fp.resolve():
+                    raise OSError("simulated disk full during .mcp.json replace")
+                return orig_replace(src, dst)
+
+            with mock.patch("ags.init_cmd.os.replace", side_effect=_fail_mcp_replace):
+                with self.assertRaises(OSError):
+                    run_sync(mcp_fail, enable_mcp=True)
+            self.assertEqual(mcp_fp.read_text(encoding="utf-8"), orig_team)
+            self.assertEqual((mcp_fail / ".ags" / "manifest.json").read_text(encoding="utf-8"), mf_manifest_before)
+            self.assertEqual((mcp_fail / "project.yaml").read_text(encoding="utf-8"), mf_py_before)
+
+            # Force sync --mcp preserves valid team servers in .mcp.json while merging ags-studio
+            run_sync(mcp_fail, enable_mcp=True, force=True)
+            forced_mcp = json.loads(mcp_fp.read_text(encoding="utf-8"))["mcpServers"]
+            self.assertIn("team-srv", forced_mcp)
+            self.assertIn("ags-studio", forced_mcp)
+
+            # 6c) Manifest write failure rolls back unlinked .mcp.json and preserves harness tracking in manifest
+            man_fail = Path(tmp) / "manifest_fail"
+            run_init(man_fail, engine="godot", harnesses=["claude"], rigor="studio")
+            man_mcp_before = (man_fail / ".mcp.json").read_text(encoding="utf-8")
+            man_path = man_fail / ".ags" / "manifest.json"
+            from ags import init_cmd as _ic2
+
+            orig_aw2 = _ic2._atomic_write_bytes
+
+            def _fail_manifest(dest: Path, data: bytes) -> None:
+                if dest.resolve() == man_path.resolve():
+                    raise OSError("simulated manifest write failure")
+                orig_aw2(dest, data)
+
+            with mock.patch.object(_ic2, "_atomic_write_bytes", side_effect=_fail_manifest):
+                with self.assertRaises(OSError):
+                    run_sync(man_fail, enable_mcp=False)
+            self.assertTrue((man_fail / ".mcp.json").is_file(), ".mcp.json should be restored after manifest write failure")
+            self.assertEqual((man_fail / ".mcp.json").read_text(encoding="utf-8"), man_mcp_before)
+            man_after_fail = json.loads(man_path.read_text(encoding="utf-8"))
+            self.assertIn(".claude/settings.json", man_after_fail.get("harness_files", []))
+            self.assertIn(".claude/settings.json", man_after_fail.get("harness_file_hashes", {}))
 
 
 if __name__ == "__main__":

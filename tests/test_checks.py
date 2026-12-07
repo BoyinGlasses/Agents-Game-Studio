@@ -1009,6 +1009,154 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             migrated_c = (root / "project.yaml").read_text(encoding="utf-8")
             self.assertIn("\ncreative:\n", migrated_c)
 
+    def test_unity_slnx_commands_build_vscode_jsonc_and_cli_root_flag(self) -> None:
+        import io
+        from ags.__main__ import main as ags_main
+        from ags.checks import _strip_jsonc
+        from ags.validators import detect_engine, validate_unity
+
+        # 1) _strip_jsonc preserves commas inside strings while stripping comments & trailing commas
+        parsed = json.loads(
+            _strip_jsonc('{\n  // comment\n  "keep": "a, }", /* block */\n  "a": [1, 2,],\n}')
+        )
+        self.assertEqual(parsed, {"keep": "a, }", "a": [1, 2]})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "MyUnityGame"
+            (root / "Assets").mkdir(parents=True)
+            (root / ".vscode").mkdir(parents=True)
+            (root / ".vscode" / "settings.json").write_text(
+                '{\n  // VS Code JSONC\n  "files.associations": {\n    "*.unity": "yaml",\n  },\n}\n',
+                encoding="utf-8",
+            )
+            (root / "MyUnityGame.slnx").write_text("<Solution />\n", encoding="utf-8")
+            (root / "Core.csproj").write_text("<Project />\n", encoding="utf-8")
+            (root / "Combat.csproj").write_text("<Project />\n", encoding="utf-8")
+            self.assertEqual(detect_engine(root), "unity")
+
+            # 2) Single .slnx passed explicitly to `dotnet build` instead of bare `dotnet build` (MSB1011)
+            seen_cmds: list = []
+
+            def fake_run(cmd, **kwargs):
+                seen_cmds.append(cmd)
+                return mock.Mock(returncode=0, stdout="ok", stderr="")
+
+            with mock.patch("ags.validators.subprocess.run", side_effect=fake_run):
+                chks = validate_unity(root, [], which_fn=lambda b: "dotnet" if b == "dotnet" else None)
+            build_chk = {c["name"]: c for c in chks}["unity_dotnet_build"]
+            self.assertEqual(build_chk["status"], "PASS")
+            self.assertEqual(seen_cmds[-1], ["dotnet", "build", "MyUnityGame.slnx", "--nologo"])
+
+            # 3) Multiple .csproj without .sln/.slnx skips gracefully instead of MSB1011 crash
+            (root / "MyUnityGame.slnx").unlink()
+            chks_multi = validate_unity(root, [], which_fn=lambda b: "dotnet" if b == "dotnet" else None)
+            multi_chk = {c["name"]: c for c in chks_multi}["unity_dotnet_build"]
+            self.assertEqual(multi_chk["status"], "SKIPPED")
+            self.assertIn("commands.build", multi_chk["reason"])
+
+            # 4) commands.build in project.yaml overrides auto-detection in verify_project + .vscode JSONC passes
+            (root / "project.yaml").write_text(
+                'engine:\n  name: Unity\ncommands:\n  build: "echo custom-build"\n',
+                encoding="utf-8",
+            )
+            with mock.patch("ags.validators.subprocess.run", side_effect=fake_run):
+                rec = verify_project(root=root, write_receipt=False)
+            self.assertEqual(rec["verdict"], "PASS", rec["errors"])
+            self.assertEqual(seen_cmds[-1], "echo custom-build")
+
+            # 5) CLI --root flag accepted before/after check subcommand and receipts
+            (root / "sample_doc.md").write_text("# Sample\nok\n", encoding="utf-8")
+            for argv in (
+                ["doctor", "--root", str(root), "--json"],
+                ["verify", "--fast", "--no-receipt", "--root", str(root), "--json"],
+                ["check", "creativity", "--root", str(root)],
+                ["check", "--root", str(root), "coherence"],
+                ["check", "receipts", "--root", str(root), "hash", "sample_doc.md"],
+                ["check", "--root", str(root), "receipts", "hash", "sample_doc.md"],
+                ["check", "receipts", "hash", "sample_doc.md", "--root", str(root)],
+            ):
+                out_buf = io.StringIO()
+                with mock.patch("sys.stdout", new=out_buf), mock.patch("sys.stderr", new=io.StringIO()):
+                    rc = ags_main(argv)
+                self.assertEqual(rc, 0, f"CLI failed for {argv}")
+                if "receipts" in argv:
+                    self.assertIn("Reviewed-Content-Hash: sample_doc.md", out_buf.getvalue())
+
+    def test_multi_engine_false_fail_guards_ignored_dirs_bevy_unreal_godot_web(self) -> None:
+        from ags.validators import scan_bevy_rust, scan_gdscript_legacy, validate_unreal, validate_web
+
+        # 1) Bevy ParamSet allowed; tuple Query conflicts and outer conflicts alongside ParamSet caught
+        self.assertEqual(
+            scan_bevy_rust("sys.rs", "fn ok(mut s: ParamSet<(Query<&mut Transform>, Query<&Transform>)>) {}")[0],
+            [],
+        )
+        bevy_errs, _ = scan_bevy_rust(
+            "sys.rs",
+            "fn bad(mut q1: Query<(&mut Transform, &Player)>, q2: Query<(&Transform, &Enemy)>) {}",
+        )
+        self.assertEqual(len(bevy_errs), 1)
+        self.assertIn("Transform", bevy_errs[0])
+        bevy_mixed_errs, _ = scan_bevy_rust(
+            "sys.rs",
+            "fn bad2(mut s: ParamSet<(Query<&mut Velocity>, Query<&Velocity>)>, mut q1: Query<&mut Transform>, q2: Query<&Transform>) {}",
+        )
+        self.assertEqual(len(bevy_mixed_errs), 1)
+        self.assertIn("Transform", bevy_mixed_errs[0])
+
+        # 2) GDScript docstrings & string literals ignored while real 3-arg connect() still fails
+        self.assertEqual(
+            scan_gdscript_legacy("ok.gd", '"""\nexport var a = 1\nyield(x, y)\n"""\nvar s = "foo.instance()"\n'),
+            [],
+        )
+        self.assertEqual(len(scan_gdscript_legacy("bad.gd", 'func f():\n\tconnect("hit", self, "_on_hit")\n')), 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 3) Ignored build/IDE dirs (.vs, Build, build, .idea) and .eslintrc.json / devcontainer JSONC
+            for rel in (".vs/v17/bad.json", "Build/out/bad.json", "build/_deps/bad.json", ".idea/bad.json"):
+                fp = root / rel
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text("{broken", encoding="utf-8")
+            (root / ".eslintrc.json").write_text('{\n  // comment\n  "root": true,\n}\n', encoding="utf-8")
+            (root / ".devcontainer").mkdir(parents=True)
+            (root / ".devcontainer" / "devcontainer.json").write_text('{\n  "name": "dev",\n}\n', encoding="utf-8")
+            (root / "project.yaml").write_text("engine:\n  name: custom\n", encoding="utf-8")
+            rec = verify_project(root=root, write_receipt=False, fast=True)
+            self.assertEqual(rec["verdict"], "PASS", rec["errors"])
+
+            # 3b) Authored nested Assets/Build/settings.json MUST be validated and hashed (only root Build/ is ignored)
+            nested_build = root / "Assets" / "Build" / "settings.json"
+            nested_build.parent.mkdir(parents=True, exist_ok=True)
+            nested_build.write_text('{"ok": true}\n', encoding="utf-8")
+            rec_ok = verify_project(root=root, write_receipt=False, fast=True)
+            self.assertEqual(rec_ok["verdict"], "PASS", rec_ok["errors"])
+            nested_build.write_text("{broken", encoding="utf-8")
+            rec_bad = verify_project(root=root, write_receipt=False, fast=True)
+            self.assertEqual(rec_bad["verdict"], "FAIL")
+            self.assertNotEqual(rec_ok["tree_hash"], rec_bad["tree_hash"])
+            nested_build.write_text('{"ok": true}\n', encoding="utf-8")
+
+            # 4) Unreal .Build.cs ignores braces inside comments and string literals
+            bcs = root / "Game.Build.cs"
+            bcs.write_text('public class Game : ModuleRules {\n  // {\n  string s = "{";\n}\n', encoding="utf-8")
+            self.assertEqual(validate_unreal(root, [bcs])[0]["status"], "PASS")
+
+            # 5) Web validator finds local node_modules/.bin/tsc before global PATH
+            web_root = Path(tmp) / "webgame"
+            tsc_name = "tsc.cmd" if os.name == "nt" else "tsc"
+            local_tsc = web_root / "node_modules" / ".bin" / tsc_name
+            local_tsc.parent.mkdir(parents=True)
+            local_tsc.write_text("echo ok\n", encoding="utf-8")
+            (web_root / "tsconfig.json").write_text("{}\n", encoding="utf-8")
+            seen: list = []
+            with mock.patch(
+                "ags.validators.subprocess.run",
+                side_effect=lambda cmd, **kw: (seen.append(cmd), mock.Mock(returncode=0, stdout="", stderr=""))[1],
+            ):
+                wchks = validate_web(web_root, [], which_fn=lambda _: None)
+            self.assertEqual({c["name"]: c for c in wchks}["web_tsc_check"]["status"], "PASS")
+            self.assertEqual(seen[-1][0], str(local_tsc))
+
 
 if __name__ == "__main__":
     unittest.main()
