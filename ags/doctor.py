@@ -46,6 +46,8 @@ def _check_antigravity_rules(rules_dir: Path) -> list[str]:
     for rpath in sorted(rules_dir.glob("*.md")):
         if rpath.name in ("AGENTS.md", "GEMINI.md"):
             continue
+        if rpath.stat().st_size > 24000:
+            issues.append(f"antigravity/{rpath.name}: exceeds 24,000-byte Antigravity rule cap ({rpath.stat().st_size} bytes)")
         meta, _ = parse_frontmatter(rpath.read_text(encoding="utf-8-sig", errors="replace"))
         trigger = meta.get("trigger")
         if not isinstance(trigger, str) or trigger not in _VALID_AGY_TRIGGERS:
@@ -68,7 +70,7 @@ def _detect_enabled_harnesses(root: Path) -> list[str]:
         found.append("antigravity")
     if (root / "opencode.json").is_file() or (root / ".opencode").is_dir():
         found.append("opencode")
-    if (root / ".claude" / "settings.json").is_file() or (root / "CLAUDE.md").is_file():
+    if (root / ".claude" / "settings.json").is_file() or (root / ".claude").is_dir():
         found.append("claude")
     return found
 
@@ -129,6 +131,12 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
                     harness_issues.append(f"codex/{err}")
             else:
                 harness_issues.append("codex: missing .codex/hooks.json")
+            codex_agents_dir = proj_root / ".codex" / "agents"
+            if codex_agents_dir.is_dir():
+                for apath in sorted(codex_agents_dir.glob("*.toml")):
+                    err = _check_toml_file(apath)
+                    if err:
+                        harness_issues.append(f"codex/agents/{err}")
         elif h == "antigravity":
             hooks_json = proj_root / ".agents" / "hooks.json"
             if hooks_json.is_file():
@@ -149,6 +157,10 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
                 harness_issues.append("opencode: missing opencode.json")
             if not plugin_ts.is_file():
                 harness_issues.append("opencode: missing .opencode/plugins/ags-hooks.ts")
+            else:
+                ptxt = plugin_ts.read_text(encoding="utf-8-sig", errors="replace")
+                if "export default" not in ptxt or "setup(" not in ptxt:
+                    harness_issues.append("opencode/ags-hooks.ts: missing OpenCode v2 default { id, setup } export")
         elif h == "claude":
             settings_json = proj_root / ".claude" / "settings.json"
             if settings_json.is_file():
@@ -157,6 +169,17 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
                     harness_issues.append(f"claude/{err}")
             else:
                 harness_issues.append("claude: missing .claude/settings.json")
+            mcp_json = proj_root / ".mcp.json"
+            if mcp_json.is_file():
+                err = _check_json_file(mcp_json)
+                if err:
+                    harness_issues.append(f"claude/{err}")
+            claude_agents_dir = proj_root / ".claude" / "agents"
+            if claude_agents_dir.is_dir():
+                for apath in sorted(claude_agents_dir.glob("*.md")):
+                    ameta, _ = parse_frontmatter(apath.read_text(encoding="utf-8-sig", errors="replace"))
+                    if not ameta.get("name") or not ameta.get("description"):
+                        harness_issues.append(f"claude/agents/{apath.name}: missing frontmatter name or description")
 
     errors.extend(harness_issues)
     checks.append(
