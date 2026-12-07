@@ -546,7 +546,7 @@ def _sync_managed_bytes(
                 preserved.append(rel_path)
                 new_managed[rel_path] = prev_managed[rel_path]
                 return
-        elif prev_managed:
+        else:
             preserved.append(rel_path)
             return
 
