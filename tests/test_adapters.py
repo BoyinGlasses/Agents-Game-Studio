@@ -782,27 +782,53 @@ class TestAdaptersInit(unittest.TestCase):
             self.assertFalse((p_ws / ".mcp.json").exists())
 
             # 5) Legacy manifest migration (missing harness_file_hashes) preserves custom CLAUDE.md
-            #    while upgrading stock v4.0.0 rules and recording hashes
+            #    and locally narrowed agent tool restrictions while upgrading stock v4.0.0 rules/agents
             leg = Path(tmp) / "legacy_migrate"
-            run_init(leg, engine="unity", harnesses=["claude", "antigravity"], rigor="studio")
+            run_init(leg, engine="unity", harnesses=["claude", "antigravity", "opencode"], rigor="studio")
             mpath = leg / ".ags" / "manifest.json"
             mraw = json.loads(mpath.read_text(encoding="utf-8"))
             mraw.pop("harness_file_hashes", None)
             mpath.write_text(json.dumps(mraw, indent=2), encoding="utf-8")
             (leg / "CLAUDE.md").write_text("# Team Custom CLAUDE\n@AGENTS.md\n", encoding="utf-8")
+            # Narrow gameplay-coder tools in legacy Claude + OpenCode agents (must be preserved)
+            cl_gc = leg / ".claude" / "agents" / "gameplay-coder.md"
+            cl_gc.write_text(cl_gc.read_text(encoding="utf-8").replace("Read, Write, Edit, Bash, Grep, Glob", "Read, Grep, Glob"), encoding="utf-8")
+            oc_gc = leg / ".opencode" / "agents" / "gameplay-coder.md"
+            oc_gc_body = oc_gc.read_text(encoding="utf-8").split("---\n\n", 1)[1]
+            oc_gc_desc = parse_frontmatter(oc_gc.read_text(encoding="utf-8"))[0]["description"]
+            oc_gc.write_text(
+                f'---\ndescription: "{oc_gc_desc}"\nmode: subagent\ntools:\n  write: true\n  edit: true\n  bash: false\n---\n\n{oc_gc_body}',
+                encoding="utf-8",
+            )
+            # Legacy stock OpenCode scout agent using old `tools:` (must upgrade to `permission:`)
+            oc_sc = leg / ".opencode" / "agents" / "scout.md"
+            oc_sc_body = oc_sc.read_text(encoding="utf-8").split("---\n\n", 1)[1]
+            oc_sc_desc = parse_frontmatter(oc_sc.read_text(encoding="utf-8"))[0]["description"]
+            oc_sc.write_text(
+                f'---\ndescription: "{oc_sc_desc}"\nmode: subagent\ntools:\n  write: false\n  edit: false\n  bash: false\n---\n\n{oc_sc_body}',
+                encoding="utf-8",
+            )
             stock_body = (leg / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8").split("---\n\n", 1)[1]
             (leg / ".agents" / "rules" / "ags-rules.md").write_text(stock_body, encoding="utf-8")
-            res_leg = run_sync(leg, engine="unity", harnesses=["claude", "antigravity"])
+            res_leg = run_sync(leg, engine="unity", harnesses=["claude", "antigravity", "opencode"])
             self.assertIn("# Team Custom CLAUDE", (leg / "CLAUDE.md").read_text(encoding="utf-8"))
             self.assertIn("CLAUDE.md", res_leg["preserved_local_edits"])
+            self.assertIn("tools: Read, Grep, Glob", cl_gc.read_text(encoding="utf-8"))
+            self.assertIn(".claude/agents/gameplay-coder.md", res_leg["preserved_local_edits"])
+            self.assertIn("bash: false", oc_gc.read_text(encoding="utf-8"))
+            self.assertIn(".opencode/agents/gameplay-coder.md", res_leg["preserved_local_edits"])
+            self.assertIn("permission:", oc_sc.read_text(encoding="utf-8"))
             self.assertTrue((leg / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8").startswith("---\ntrigger: always_on\n---"))
             mraw_after = json.loads(mpath.read_text(encoding="utf-8"))
             self.assertIn(".agents/rules/ags-rules.md", mraw_after["harness_file_hashes"])
+            self.assertIn(".opencode/agents/scout.md", mraw_after["harness_file_hashes"])
             self.assertNotIn("CLAUDE.md", mraw_after["harness_file_hashes"])
+            self.assertNotIn(".claude/agents/gameplay-coder.md", mraw_after["harness_file_hashes"])
 
-            # 6) Staged sync + rollback: read-only .claude/settings.json failure never clobbers protected CLAUDE.md
+            # 6) Atomic write + full rollback on read-only settings.json, mid-write .mcp.json error, and manifest failure
             import hashlib
             import stat
+            from unittest import mock
 
             ro = Path(tmp) / "readonly_fail"
             run_init(ro, engine="unity", harnesses=["claude"], rigor="studio")
@@ -822,19 +848,57 @@ class TestAdaptersInit(unittest.TestCase):
                 finally:
                     os.chmod(settings_p, stat.S_IREAD | stat.S_IWRITE)
             else:
-                from unittest import mock
+                from ags import init_cmd as _ic
 
-                orig_write = Path.write_bytes
+                orig_aw = _ic._atomic_write_bytes
 
-                def _fail_settings(self_p: Path, data: bytes) -> int:
-                    if self_p.resolve() == settings_p.resolve():
+                def _fail_settings(dest: Path, data: bytes) -> None:
+                    if dest.resolve() == settings_p.resolve():
                         raise PermissionError("simulated read-only settings.json")
-                    return orig_write(self_p, data)
+                    orig_aw(dest, data)
 
-                with mock.patch.object(Path, "write_bytes", autospec=True, side_effect=_fail_settings):
+                with mock.patch.object(_ic, "_atomic_write_bytes", side_effect=_fail_settings):
                     with self.assertRaises(PermissionError):
                         run_sync(ro, engine="unity", harnesses=["claude"])
                 self.assertEqual((ro / "CLAUDE.md").read_text(encoding="utf-8"), "# Protected Before Fail\n")
+
+            # 6b) Partial .mcp.json write failure leaves team .mcp.json intact (zero truncation)
+            mcp_fail = Path(tmp) / "mcp_io_fail"
+            run_init(mcp_fail, engine="godot", harnesses=["claude"], rigor="studio")
+            mcp_fp = mcp_fail / ".mcp.json"
+            orig_team = json.dumps({"mcpServers": {"team-srv": {"command": "node", "args": ["t.js"]}}}, indent=2) + "\n"
+            mcp_fp.write_text(orig_team, encoding="utf-8")
+            orig_replace = os.replace
+
+            def _fail_mcp_replace(src, dst):
+                if Path(dst).resolve() == mcp_fp.resolve():
+                    raise OSError("simulated disk full during .mcp.json replace")
+                return orig_replace(src, dst)
+
+            with mock.patch("ags.init_cmd.os.replace", side_effect=_fail_mcp_replace):
+                with self.assertRaises(OSError):
+                    run_sync(mcp_fail, enable_mcp=True)
+            self.assertEqual(mcp_fp.read_text(encoding="utf-8"), orig_team)
+
+            # 6c) Manifest write failure rolls back unlinked .mcp.json during sync --no-mcp
+            man_fail = Path(tmp) / "manifest_fail"
+            run_init(man_fail, engine="godot", harnesses=["claude"], rigor="studio")
+            man_mcp_before = (man_fail / ".mcp.json").read_text(encoding="utf-8")
+            man_path = man_fail / ".ags" / "manifest.json"
+            from ags import init_cmd as _ic2
+
+            orig_aw2 = _ic2._atomic_write_bytes
+
+            def _fail_manifest(dest: Path, data: bytes) -> None:
+                if dest.resolve() == man_path.resolve():
+                    raise OSError("simulated manifest write failure")
+                orig_aw2(dest, data)
+
+            with mock.patch.object(_ic2, "_atomic_write_bytes", side_effect=_fail_manifest):
+                with self.assertRaises(OSError):
+                    run_sync(man_fail, enable_mcp=False)
+            self.assertTrue((man_fail / ".mcp.json").is_file(), ".mcp.json should be restored after manifest write failure")
+            self.assertEqual((man_fail / ".mcp.json").read_text(encoding="utf-8"), man_mcp_before)
 
 
 if __name__ == "__main__":
