@@ -164,15 +164,21 @@ class TestAdaptersInit(unittest.TestCase):
                     )
                     self.assertTrue((proj / ".agents" / "rules" / "ags-rules.md").is_file())
                     ags_rules_txt = (proj / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8")
+                    ags_rules_meta, _ = parse_frontmatter(ags_rules_txt)
+                    self.assertEqual(ags_rules_meta.get("trigger"), "always_on")
                     for pref in ("VC-*", "LF-*", "LD-*", "AU-*", "UX-*"):
                         self.assertIn(pref, ags_rules_txt)
                     agy_glob_rules = [
                         p for p in (proj / ".agents" / "rules").glob("ags-*.md") if p.name != "ags-rules.md"
                     ]
                     self.assertEqual(len(agy_glob_rules), 22)
-                    sample_meta, _ = parse_frontmatter(agy_glob_rules[0].read_text(encoding="utf-8"))
-                    self.assertEqual(sample_meta.get("trigger"), "glob")
-                    self.assertTrue(sample_meta.get("globs"))
+                    for rpath in agy_glob_rules:
+                        rmeta, _ = parse_frontmatter(rpath.read_text(encoding="utf-8"))
+                        self.assertEqual(rmeta.get("trigger"), "glob", rpath.name)
+                        self.assertIsInstance(rmeta.get("globs"), str, rpath.name)
+                        self.assertTrue(rmeta["globs"].strip(), rpath.name)
+                        for part in [s.strip() for s in rmeta["globs"].split(",")]:
+                            self.assertTrue(part.startswith(("**/", "/")), f"{rpath.name}: {part}")
 
                     # OpenCode adapter validation
                     oc_cfg = json.loads((proj / "opencode.json").read_text(encoding="utf-8"))
@@ -624,6 +630,31 @@ class TestAdaptersInit(unittest.TestCase):
                 timeout=60,
             )
             self.assertFalse((studio_proj / ".mcp.json").exists())
+
+    def test_antigravity_glob_formatting_and_doctor_rejects_invalid_rule_frontmatter(self) -> None:
+        from ags.adapters.antigravity import _format_agy_globs
+        from ags.doctor import run_doctor
+
+        self.assertEqual(
+            _format_agy_globs(["src/**/*.{ts,tsx}", "Assets/Shaders/**", "**/*.gdshader"]),
+            "**/src/**/*.ts, **/src/**/*.tsx, **/Assets/Shaders/**, **/*.gdshader",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "agy_bad_rules"
+            self._run_init(proj, engine="unity", harness="antigravity")
+            self.assertTrue(run_doctor(proj)["ok"])
+
+            # Corrupt a glob rule to a YAML sequence and strip trigger from ags-rules.md
+            (proj / ".agents" / "rules" / "ags-rules.md").write_text("# No frontmatter\n", encoding="utf-8")
+            (proj / ".agents" / "rules" / "ags-shader-code.md").write_text(
+                '---\ntrigger: glob\nglobs:\n  - "**/*.hlsl"\n---\n# Shader\n',
+                encoding="utf-8",
+            )
+            rep = run_doctor(proj)
+            self.assertFalse(rep["ok"])
+            joined = "\n".join(rep["errors"])
+            self.assertIn("ags-rules.md", joined)
+            self.assertIn("ags-shader-code.md", joined)
 
 
 if __name__ == "__main__":
