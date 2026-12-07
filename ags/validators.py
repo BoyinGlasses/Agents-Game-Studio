@@ -727,19 +727,41 @@ def _iter_rust_fn_params(clean_text: str) -> list[tuple[str, str]]:
     return out
 
 
+def _strip_param_sets(sig: str) -> str:
+    """Remove balanced `ParamSet<...>` generic blocks so inner queries are exempt without hiding outer conflicts."""
+    out: list[str] = []
+    pos = 0
+    n = len(sig)
+    for m in re.finditer(r"\bParamSet\s*<", sig):
+        if m.start() < pos:
+            continue
+        out.append(sig[pos : m.start()])
+        depth = 1
+        i = m.end()
+        while i < n and depth > 0:
+            ch = sig[i]
+            if ch == "<":
+                depth += 1
+            elif ch == ">" and (i == 0 or sig[i - 1] != "-"):
+                depth -= 1
+            i += 1
+        pos = i
+    out.append(sig[pos:])
+    return "".join(out)
+
+
 def scan_bevy_rust(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
     errs: list[str] = []
     warns: list[str] = []
     clean = _strip_c_comments_and_strings(text)
     if ".spawn_bundle(" in clean:
         errs.append(f"{prefix}{rel}: deprecated Bevy `.spawn_bundle(...)` (use `commands.spawn((...))` / Required Components)")
-    # Detect obvious conflicting `Query<&mut T>` + `Query<&T>` without `Without<` or `ParamSet<` in same system signature
+    # Detect conflicting outer `Query<&mut T>` + `Query<&T>` without `Without<` (exempting queries inside ParamSet<...>)
     for fn_name, sig in _iter_rust_fn_params(clean):
-        if "ParamSet<" in sig:
-            continue
-        if sig.count("Query<") >= 2 and "&mut " in sig and "Without<" not in sig:
-            mut_types = set(re.findall(r"&\s*mut\s+([A-Z][A-Za-z0-9_]*)", sig))
-            ref_types = set(re.findall(r"&\s*([A-Z][A-Za-z0-9_]*)", sig))
+        outer_sig = _strip_param_sets(sig)
+        if outer_sig.count("Query<") >= 2 and "&mut " in outer_sig and "Without<" not in outer_sig:
+            mut_types = set(re.findall(r"&\s*mut\s+([A-Z][A-Za-z0-9_]*)", outer_sig))
+            ref_types = set(re.findall(r"&\s*([A-Z][A-Za-z0-9_]*)", outer_sig))
             overlap = mut_types & ref_types
             if overlap:
                 errs.append(
