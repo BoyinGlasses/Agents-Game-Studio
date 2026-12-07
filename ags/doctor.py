@@ -36,6 +36,30 @@ def _check_toml_file(path: Path) -> str | None:
         return f"{path.name}: invalid TOML ({exc})"
 
 
+_VALID_AGY_TRIGGERS = frozenset({"always_on", "glob", "model_decision", "manual"})
+
+
+def _check_antigravity_rules(rules_dir: Path) -> list[str]:
+    issues: list[str] = []
+    if not rules_dir.is_dir():
+        return issues
+    for rpath in sorted(rules_dir.glob("*.md")):
+        if rpath.name in ("AGENTS.md", "GEMINI.md"):
+            continue
+        meta, _ = parse_frontmatter(rpath.read_text(encoding="utf-8-sig", errors="replace"))
+        trigger = meta.get("trigger")
+        if not isinstance(trigger, str) or trigger not in _VALID_AGY_TRIGGERS:
+            issues.append(f"antigravity/{rpath.name}: missing or invalid frontmatter trigger ({trigger!r})")
+            continue
+        if trigger == "glob":
+            globs = meta.get("globs")
+            if not isinstance(globs, str) or not globs.strip():
+                issues.append(
+                    f"antigravity/{rpath.name}: trigger=glob requires comma-separated string globs (got {type(globs).__name__})"
+                )
+    return issues
+
+
 def _detect_enabled_harnesses(root: Path) -> list[str]:
     found: list[str] = []
     if (root / ".codex").is_dir():
@@ -113,6 +137,7 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
                     harness_issues.append(f"antigravity/{err}")
             else:
                 harness_issues.append("antigravity: missing .agents/hooks.json")
+            harness_issues.extend(_check_antigravity_rules(proj_root / ".agents" / "rules"))
         elif h == "opencode":
             oc_json = proj_root / "opencode.json"
             plugin_ts = proj_root / ".opencode" / "plugins" / "ags-hooks.ts"
