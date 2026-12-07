@@ -736,16 +736,21 @@ class TestAdaptersInit(unittest.TestCase):
             self.assertEqual((bf / "AGENTS.md").read_text(encoding="utf-8"), "# Custom AGENTS\n")
             self.assertEqual((bf / "CLAUDE.md").read_text(encoding="utf-8"), "# Custom CLAUDE\n")
             self.assertIn("npm test", (bf / ".claude" / "settings.json").read_text(encoding="utf-8"))
-            self.assertIn("user-mcp", (bf / ".mcp.json").read_text(encoding="utf-8"))
+            bf_mcp = json.loads((bf / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+            self.assertIn("user-mcp", bf_mcp)
+            self.assertIn("ags-studio", bf_mcp)
             self.assertIn("custom-hook", (bf / ".agents" / "hooks.json").read_text(encoding="utf-8"))
             self.assertEqual((bf / ".agents" / "skills" / "ags-dev" / "SKILL.md").read_text(encoding="utf-8"), "# Custom skill\n")
-            for rel in ("AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".mcp.json", ".agents/hooks.json"):
+            for rel in ("AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".agents/hooks.json"):
                 self.assertIn(rel, res["preserved_local_edits"])
 
-            # 3) OpenCode v2 plugin export & agent permissions + Codex shell_command matcher
+            # 3) OpenCode v2 plugin export, tool/compaction hooks & agent permissions + Codex shell_command matcher
             oc_ts = (bf / ".opencode" / "plugins" / "ags-hooks.ts").read_text(encoding="utf-8")
             self.assertIn('id: "ags-hooks"', oc_ts)
             self.assertIn("async setup(", oc_ts)
+            self.assertIn('ctx.session.hook("compaction"', oc_ts)
+            self.assertIn('ctx.tool.hook("execute.before"', oc_ts)
+            self.assertIn('ctx.tool.hook("execute.after"', oc_ts)
             self.assertIn("windowsHide: true", oc_ts)
             self.assertIn("event: async", oc_ts)
             oc_rev = (bf / ".opencode" / "agents" / "code-reviewer.md").read_text(encoding="utf-8")
@@ -753,17 +758,83 @@ class TestAdaptersInit(unittest.TestCase):
             codex_hooks = json.loads((bf / ".codex" / "hooks.json").read_text(encoding="utf-8"))
             self.assertIn("shell_command", codex_hooks["hooks"]["PreToolUse"][0]["matcher"])
 
-            # 4) Sync --no-mcp strips only ags-studio when user-owned MCP servers coexist in .mcp.json
+            # 4) .mcp.json structured merge/unmerge: team server + sync --mcp keeps BOTH;
+            #    sync --no-mcp strips only ags-studio; whitespace-edited ags-only .mcp.json unlinks on --no-mcp
             p2 = Path(tmp) / "mcp_preserve"
             run_init(p2, engine="godot", harnesses=["claude"], rigor="studio")
             mdata = json.loads((p2 / ".mcp.json").read_text(encoding="utf-8"))
             mdata["mcpServers"]["user-srv"] = {"command": "echo", "args": ["ok"]}
             (p2 / ".mcp.json").write_text(json.dumps(mdata), encoding="utf-8")
+            run_sync(p2, enable_mcp=True)
+            after_on = json.loads((p2 / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+            self.assertIn("user-srv", after_on)
+            self.assertIn("ags-studio", after_on)
             run_sync(p2, enable_mcp=False)
             self.assertTrue((p2 / ".mcp.json").is_file())
-            after = json.loads((p2 / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
-            self.assertIn("user-srv", after)
-            self.assertNotIn("ags-studio", after)
+            after_off = json.loads((p2 / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+            self.assertIn("user-srv", after_off)
+            self.assertNotIn("ags-studio", after_off)
+
+            p_ws = Path(tmp) / "mcp_whitespace"
+            run_init(p_ws, engine="godot", harnesses=["claude"], rigor="studio")
+            (p_ws / ".mcp.json").write_text((p_ws / ".mcp.json").read_text(encoding="utf-8") + "\n\n", encoding="utf-8")
+            run_sync(p_ws, enable_mcp=False)
+            self.assertFalse((p_ws / ".mcp.json").exists())
+
+            # 5) Legacy manifest migration (missing harness_file_hashes) preserves custom CLAUDE.md
+            #    while upgrading stock v4.0.0 rules and recording hashes
+            leg = Path(tmp) / "legacy_migrate"
+            run_init(leg, engine="unity", harnesses=["claude", "antigravity"], rigor="studio")
+            mpath = leg / ".ags" / "manifest.json"
+            mraw = json.loads(mpath.read_text(encoding="utf-8"))
+            mraw.pop("harness_file_hashes", None)
+            mpath.write_text(json.dumps(mraw, indent=2), encoding="utf-8")
+            (leg / "CLAUDE.md").write_text("# Team Custom CLAUDE\n@AGENTS.md\n", encoding="utf-8")
+            stock_body = (leg / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8").split("---\n\n", 1)[1]
+            (leg / ".agents" / "rules" / "ags-rules.md").write_text(stock_body, encoding="utf-8")
+            res_leg = run_sync(leg, engine="unity", harnesses=["claude", "antigravity"])
+            self.assertIn("# Team Custom CLAUDE", (leg / "CLAUDE.md").read_text(encoding="utf-8"))
+            self.assertIn("CLAUDE.md", res_leg["preserved_local_edits"])
+            self.assertTrue((leg / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8").startswith("---\ntrigger: always_on\n---"))
+            mraw_after = json.loads(mpath.read_text(encoding="utf-8"))
+            self.assertIn(".agents/rules/ags-rules.md", mraw_after["harness_file_hashes"])
+            self.assertNotIn("CLAUDE.md", mraw_after["harness_file_hashes"])
+
+            # 6) Staged sync + rollback: read-only .claude/settings.json failure never clobbers protected CLAUDE.md
+            import hashlib
+            import stat
+
+            ro = Path(tmp) / "readonly_fail"
+            run_init(ro, engine="unity", harnesses=["claude"], rigor="studio")
+            (ro / "CLAUDE.md").write_text("# Protected Before Fail\n", encoding="utf-8")
+            settings_p = ro / ".claude" / "settings.json"
+            settings_p.write_text('{"hooks": {}}\n', encoding="utf-8")
+            mp_ro = ro / ".ags" / "manifest.json"
+            md_ro = json.loads(mp_ro.read_text(encoding="utf-8"))
+            md_ro["harness_file_hashes"][".claude/settings.json"] = hashlib.sha256(settings_p.read_bytes()).hexdigest()
+            mp_ro.write_text(json.dumps(md_ro, indent=2), encoding="utf-8")
+            if getattr(os, "geteuid", lambda: 1)() != 0:
+                os.chmod(settings_p, stat.S_IREAD)
+                try:
+                    with self.assertRaises(PermissionError):
+                        run_sync(ro, engine="unity", harnesses=["claude"])
+                    self.assertEqual((ro / "CLAUDE.md").read_text(encoding="utf-8"), "# Protected Before Fail\n")
+                finally:
+                    os.chmod(settings_p, stat.S_IREAD | stat.S_IWRITE)
+            else:
+                from unittest import mock
+
+                orig_write = Path.write_bytes
+
+                def _fail_settings(self_p: Path, data: bytes) -> int:
+                    if self_p.resolve() == settings_p.resolve():
+                        raise PermissionError("simulated read-only settings.json")
+                    return orig_write(self_p, data)
+
+                with mock.patch.object(Path, "write_bytes", autospec=True, side_effect=_fail_settings):
+                    with self.assertRaises(PermissionError):
+                        run_sync(ro, engine="unity", harnesses=["claude"])
+                self.assertEqual((ro / "CLAUDE.md").read_text(encoding="utf-8"), "# Protected Before Fail\n")
 
 
 if __name__ == "__main__":
