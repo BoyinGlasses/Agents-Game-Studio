@@ -108,14 +108,21 @@ def _update_manifest_harness_files(
     for old_rel in prev_harness_files:
         if any(old_rel == p or old_rel.startswith(p) for p in active_prefixes):
             if old_rel not in written_set:
+                stale = target_path / old_rel
+                if old_rel == ".mcp.json" and stale.is_file():
+                    if not _can_safely_unlink_mcp_json(stale):
+                        prev_hashes.pop(old_rel, None)
+                        continue
+                    if old_rel in preserved_set:
+                        kept_other.append(old_rel)
+                        continue
+                    stale.unlink()
+                    prev_hashes.pop(old_rel, None)
+                    continue
                 if old_rel in preserved_set:
                     kept_other.append(old_rel)
                     continue
-                stale = target_path / old_rel
                 if stale.is_file():
-                    if old_rel == ".mcp.json" and not _can_safely_unlink_mcp_json(stale):
-                        kept_other.append(old_rel)
-                        continue
                     stale.unlink()
                 prev_hashes.pop(old_rel, None)
         else:

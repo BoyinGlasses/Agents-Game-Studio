@@ -708,6 +708,7 @@ class TestAdaptersInit(unittest.TestCase):
             self.assertTrue((p2 / ".mcp.json").is_file())
             after = json.loads((p2 / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
             self.assertIn("user-srv", after)
+            self.assertNotIn("ags-studio", after)
 
 
 if __name__ == "__main__":
