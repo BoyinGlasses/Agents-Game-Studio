@@ -73,6 +73,7 @@ def detect_engine(proj_root: Path, engine_override: str | None = None) -> str:
         (proj_root / "ProjectSettings").is_dir()
         or any(proj_root.glob("*.csproj"))
         or any(proj_root.glob("*.sln"))
+        or any(proj_root.glob("*.slnx"))
     ):
         return "unity"
     if any(proj_root.glob("*.uproject")) or (proj_root / "Source").is_dir():
@@ -346,6 +347,7 @@ def validate_unity(
     files: list[Path],
     which_fn: Callable[[str], str | None] = shutil.which,
     fast: bool = False,
+    build_cmd: str | None = None,
 ) -> list[dict[str, Any]]:
     checks: list[dict[str, Any]] = []
     meta_errors: list[str] = []
@@ -462,16 +464,18 @@ def validate_unity(
         }
     )
 
-    csproj_files = sorted(proj_root.glob("*.csproj")) + sorted(proj_root.glob("*.sln"))
+    sln_files = sorted(proj_root.glob("*.slnx")) + sorted(proj_root.glob("*.sln"))
+    csproj_files = sorted(proj_root.glob("*.csproj"))
     dotnet_bin = None if fast else which_fn("dotnet")
-    if csproj_files and dotnet_bin:
+    if build_cmd and not fast:
         try:
             proc = subprocess.run(
-                [dotnet_bin, "build", "--nologo"],
+                build_cmd,
                 cwd=str(proj_root),
+                shell=True,
                 capture_output=True,
                 text=True,
-                timeout=60,
+                timeout=90,
                 check=False,
             )
             cli_err = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
@@ -485,13 +489,53 @@ def validate_unity(
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             checks.append({"name": "unity_dotnet_build", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+    elif (sln_files or csproj_files) and dotnet_bin:
+        target_proj: Path | None = None
+        if len(sln_files) == 1:
+            target_proj = sln_files[0]
+        elif len(sln_files) > 1:
+            root_low = proj_root.name.lower()
+            target_proj = next((p for p in sln_files if p.stem.lower() == root_low), None)
+        elif len(csproj_files) == 1:
+            target_proj = csproj_files[0]
+
+        if target_proj is None:
+            checks.append(
+                {
+                    "name": "unity_dotnet_build",
+                    "tier": "compiler",
+                    "status": "SKIPPED",
+                    "reason": "multiple .sln/.csproj files found; configure commands.build in project.yaml",
+                }
+            )
+        else:
+            try:
+                proc = subprocess.run(
+                    [dotnet_bin, "build", target_proj.name, "--nologo"],
+                    cwd=str(proj_root),
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                cli_err = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
+                checks.append(
+                    {
+                        "name": "unity_dotnet_build",
+                        "tier": "compiler",
+                        "status": "PASS" if proc.returncode == 0 else "FAIL",
+                        "errors": cli_err,
+                    }
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                checks.append({"name": "unity_dotnet_build", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
     else:
         checks.append(
             {
                 "name": "unity_dotnet_build",
                 "tier": "compiler",
                 "status": "SKIPPED",
-                "reason": "--fast" if fast else "no .csproj/.sln or dotnet in PATH",
+                "reason": "--fast" if fast else "no .csproj/.sln/.slnx or dotnet in PATH",
             }
         )
 
