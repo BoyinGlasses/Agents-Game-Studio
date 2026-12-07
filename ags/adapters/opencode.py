@@ -166,8 +166,26 @@ export default {
           out,
         );
         if (out.output !== currentOutput) {
+          const advisory = out.output.slice(currentOutput.length).trim();
           if (event?.result && typeof event.result === "object") {
-            event.result = { ...event.result, output: out.output };
+            const nextResult: Record<string, any> = { ...event.result };
+            let updated = false;
+            if (typeof nextResult.output === "string") {
+              nextResult.output = out.output;
+              updated = true;
+            }
+            if (typeof nextResult.content === "string") {
+              nextResult.content = `${nextResult.content}\n\n${advisory}`;
+              updated = true;
+            } else if (Array.isArray(nextResult.content)) {
+              nextResult.content = [...nextResult.content, { type: "text", text: advisory }];
+              updated = true;
+            }
+            if (!updated) {
+              nextResult.output = advisory;
+              nextResult.content = advisory;
+            }
+            event.result = nextResult;
           } else if (event && typeof event === "object") {
             event.output = out.output;
           }
