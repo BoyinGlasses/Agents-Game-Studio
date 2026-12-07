@@ -84,6 +84,49 @@ def _atomic_write_bytes(dest: Path, data: bytes) -> None:
         raise
 
 
+def _parse_simple_toml_sections(text: str) -> dict[str, list[str]]:
+    """Parse non-empty, non-comment lines grouped by `[section]` header (root lines under `""`)."""
+    sections: dict[str, list[str]] = {"": []}
+    current = ""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1].strip()
+            sections.setdefault(current, [])
+            continue
+        sections.setdefault(current, []).append(line)
+    return sections
+
+
+def _is_legacy_stock_opencode_agent(disk_entry: Any, staged_entry: Any) -> bool:
+    """Return True iff `disk_entry` matches staged OpenCode agent or unmodified legacy v4.0.0 shape."""
+    if disk_entry == staged_entry:
+        return True
+    if not isinstance(disk_entry, dict) or not isinstance(staged_entry, dict):
+        return False
+    if not (set(disk_entry.keys()) <= {"description", "mode", "tools", "permission"}):
+        return False
+    if disk_entry.get("description") != staged_entry.get("description") or disk_entry.get("mode") != "subagent":
+        return False
+    staged_perm = staged_entry.get("permission")
+    if not isinstance(staged_perm, dict):
+        return False
+    if "permission" in disk_entry:
+        dp = disk_entry["permission"]
+        if not isinstance(dp, dict):
+            return False
+        if dp == staged_perm:
+            return True
+        legacy_perm = {"edit": staged_perm.get("edit"), "bash": staged_perm.get("bash")}
+        return dp == legacy_perm
+    if "tools" in disk_entry and isinstance(disk_entry["tools"], dict):
+        expect_allow = staged_perm.get("edit") == "allow"
+        return disk_entry["tools"] == {"write": expect_allow, "edit": expect_allow, "bash": expect_allow}
+    return False
+
+
 def _is_legacy_stock_harness_file(rel: str, disk_bytes: bytes, staged_bytes: bytes) -> bool:
     """Identify unmodified stock AGS harness files when migrating manifests lacking `harness_file_hashes`."""
     disk_norm = _norm_text(disk_bytes)
@@ -131,10 +174,26 @@ def _is_legacy_stock_harness_file(rel: str, disk_bytes: bytes, staged_bytes: byt
     if rel == ".codex/config.toml":
         if not disk_norm.lstrip().startswith("# Agents Game Studio"):
             return False
-        headers = re.findall(r"(?m)^\[([^\]]+)\]\s*$", disk_norm)
-        return bool(headers) and all(
-            h == "features" or h == "mcp_servers.ags-studio" or h.startswith("agents.") for h in headers
-        )
+        disk_secs = _parse_simple_toml_sections(disk_norm)
+        staged_secs = _parse_simple_toml_sections(staged_norm)
+        # Reject any custom top-level Codex settings outside section headers
+        if disk_secs.get(""):
+            return False
+        allowed_headers = set(staged_secs.keys()) | {"mcp_servers.ags-studio"}
+        if not set(disk_secs.keys()) <= allowed_headers:
+            return False
+        if disk_secs.get("features") != ["multi_agent = true"]:
+            return False
+        for hdr, lines in disk_secs.items():
+            if hdr in ("", "features"):
+                continue
+            if hdr == "mcp_servers.ags-studio":
+                kv_keys = {ln.split("=", 1)[0].strip() for ln in lines if "=" in ln}
+                if kv_keys != {"command", "args"} or not any(".ags/cli.py" in ln for ln in lines):
+                    return False
+            elif lines != staged_secs.get(hdr):
+                return False
+        return True
 
     if rel == ".agents/hooks.json":
         try:
@@ -177,6 +236,15 @@ def _is_legacy_stock_harness_file(rel: str, disk_bytes: bytes, staged_bytes: byt
         mcp = obj.get("mcp")
         if mcp is not None and (not isinstance(mcp, dict) or not (set(mcp.keys()) <= {"ags-studio"})):
             return False
+        disk_agents = obj.get("agent")
+        staged_agents = staged_obj.get("agent")
+        if not isinstance(disk_agents, dict) or not isinstance(staged_agents, dict):
+            return False
+        if set(disk_agents.keys()) != set(staged_agents.keys()):
+            return False
+        for rname, dval in disk_agents.items():
+            if not _is_legacy_stock_opencode_agent(dval, staged_agents[rname]):
+                return False
         return True
 
     if rel == ".opencode/plugins/ags-hooks.ts":
@@ -202,21 +270,24 @@ def _sync_mcp_json(
     """Apply requested `ags-studio` MCP state to `.mcp.json` while preserving other servers and keys."""
     if enable_mcp and staged_bytes is not None:
         ags_entry = json.loads(staged_bytes.decode("utf-8"))["mcpServers"]["ags-studio"]
-        if force or not mcp_path.is_file():
-            prev = mcp_path.read_bytes() if mcp_path.is_file() else None
-            if prev != staged_bytes:
-                _atomic_write_bytes(mcp_path, staged_bytes)
-                applied.append((mcp_path, prev))
+        if not mcp_path.is_file():
+            _atomic_write_bytes(mcp_path, staged_bytes)
+            applied.append((mcp_path, None))
             return "written", True
 
         prev = mcp_path.read_bytes()
         try:
             existing = json.loads(prev.decode("utf-8-sig"))
         except ValueError:
-            return "preserved", False
+            existing = None
         if not isinstance(existing, dict) or (
             "mcpServers" in existing and not isinstance(existing["mcpServers"], dict)
         ):
+            if force:
+                if prev != staged_bytes:
+                    _atomic_write_bytes(mcp_path, staged_bytes)
+                    applied.append((mcp_path, prev))
+                return "written", True
             return "preserved", False
 
         servers = existing.get("mcpServers")
@@ -505,6 +576,9 @@ def run_sync(
         else {}
     )
     prev_manifest_path = target_path / ".ags" / "manifest.json"
+    prev_manifest_bytes = prev_manifest_path.read_bytes() if prev_manifest_path.is_file() else None
+    project_yaml_path = target_path / "project.yaml"
+    prev_project_yaml_bytes = project_yaml_path.read_bytes() if project_yaml_path.is_file() else None
     prev_manifest_data: dict[str, Any] = {}
     prev_harness_files: list[str] = []
     prev_harness_hashes: dict[str, str] = {}
@@ -637,6 +711,13 @@ def run_sync(
                 elif _sha256_bytes(old_path.read_bytes()) != prev_harness_hashes[old_rel]:
                     stale_protected.add(old_rel)
 
+    pre_tx_restore: list[tuple[Path, bytes | None]] = []
+    if prev_project_yaml_bytes is not None and project_yaml_path.is_file():
+        if project_yaml_path.read_bytes() != prev_project_yaml_bytes:
+            pre_tx_restore.append((project_yaml_path, prev_project_yaml_bytes))
+    if prev_manifest_path.is_file() and prev_manifest_path.read_bytes() != prev_manifest_bytes:
+        pre_tx_restore.append((prev_manifest_path, prev_manifest_bytes))
+
     applied: list[tuple[Path, bytes | None]] = []
     try:
         for rel, payload in to_write:
@@ -670,7 +751,7 @@ def run_sync(
             applied=applied,
         )
     except OSError:
-        _rollback_applied_writes(applied)
+        _rollback_applied_writes(pre_tx_restore + applied)
         raise
 
     for rel_p in preserved:
