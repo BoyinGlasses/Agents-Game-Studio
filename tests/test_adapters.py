@@ -656,6 +656,59 @@ class TestAdaptersInit(unittest.TestCase):
             self.assertIn("ags-rules.md", joined)
             self.assertIn("ags-shader-code.md", joined)
 
+    def test_cross_harness_brownfield_sync_opencode_v2_codex_matcher_and_spaced_cmd(self) -> None:
+        from ags.adapters.common import build_hook_command
+        from ags.init_cmd import run_init, run_sync
+
+        # 1) Spaced Windows python executable wrapped in outer quotes for cmd /c
+        spaced = build_hook_command('"C:\\Program Files\\Python312\\python.exe"', "antigravity", "PreToolUse", "{'decision':'allow'}")
+        self.assertTrue(spaced.startswith('""C:\\Program Files\\Python312\\python.exe" -c "'))
+        self.assertTrue(spaced.endswith('""'))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 2) Brownfield first-time sync preserves existing user files & harness configs
+            bf = Path(tmp) / "brownfield"
+            (bf / ".claude").mkdir(parents=True)
+            (bf / ".agents" / "skills" / "ags-dev").mkdir(parents=True)
+            (bf / "AGENTS.md").write_text("# Custom AGENTS\n", encoding="utf-8")
+            (bf / "CLAUDE.md").write_text("# Custom CLAUDE\n", encoding="utf-8")
+            (bf / ".claude" / "settings.json").write_text('{"permissions":{"allow":["Bash(npm test)"]}}\n', encoding="utf-8")
+            (bf / ".mcp.json").write_text('{"mcpServers":{"user-mcp":{"command":"node","args":["m.js"]}}}\n', encoding="utf-8")
+            (bf / ".agents" / "hooks.json").write_text('{"custom-hook":{"Stop":[]}}\n', encoding="utf-8")
+            (bf / ".agents" / "skills" / "ags-dev" / "SKILL.md").write_text("# Custom skill\n", encoding="utf-8")
+
+            res = run_sync(bf, engine="unity", harnesses=["claude", "antigravity", "codex", "opencode"], enable_mcp=True)
+            self.assertEqual((bf / "AGENTS.md").read_text(encoding="utf-8"), "# Custom AGENTS\n")
+            self.assertEqual((bf / "CLAUDE.md").read_text(encoding="utf-8"), "# Custom CLAUDE\n")
+            self.assertIn("npm test", (bf / ".claude" / "settings.json").read_text(encoding="utf-8"))
+            self.assertIn("user-mcp", (bf / ".mcp.json").read_text(encoding="utf-8"))
+            self.assertIn("custom-hook", (bf / ".agents" / "hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual((bf / ".agents" / "skills" / "ags-dev" / "SKILL.md").read_text(encoding="utf-8"), "# Custom skill\n")
+            for rel in ("AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".mcp.json", ".agents/hooks.json"):
+                self.assertIn(rel, res["preserved_local_edits"])
+
+            # 3) OpenCode v2 plugin export & agent permissions + Codex shell_command matcher
+            oc_ts = (bf / ".opencode" / "plugins" / "ags-hooks.ts").read_text(encoding="utf-8")
+            self.assertIn('id: "ags-hooks"', oc_ts)
+            self.assertIn("async setup(", oc_ts)
+            self.assertIn("windowsHide: true", oc_ts)
+            self.assertIn("event: async", oc_ts)
+            oc_rev = (bf / ".opencode" / "agents" / "code-reviewer.md").read_text(encoding="utf-8")
+            self.assertIn("shell: deny", oc_rev)
+            codex_hooks = json.loads((bf / ".codex" / "hooks.json").read_text(encoding="utf-8"))
+            self.assertIn("shell_command", codex_hooks["hooks"]["PreToolUse"][0]["matcher"])
+
+            # 4) Sync --no-mcp strips only ags-studio when user-owned MCP servers coexist in .mcp.json
+            p2 = Path(tmp) / "mcp_preserve"
+            run_init(p2, engine="godot", harnesses=["claude"], rigor="studio")
+            mdata = json.loads((p2 / ".mcp.json").read_text(encoding="utf-8"))
+            mdata["mcpServers"]["user-srv"] = {"command": "echo", "args": ["ok"]}
+            (p2 / ".mcp.json").write_text(json.dumps(mdata), encoding="utf-8")
+            run_sync(p2, enable_mcp=False)
+            self.assertTrue((p2 / ".mcp.json").is_file())
+            after = json.loads((p2 / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
+            self.assertIn("user-srv", after)
+
 
 if __name__ == "__main__":
     unittest.main()
