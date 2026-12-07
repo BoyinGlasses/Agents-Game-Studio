@@ -1,0 +1,405 @@
+"""CI/CD helper checks for Agents Game Studio (pure Python 3.10+ stdlib)."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import venv
+from pathlib import Path
+from typing import Any
+
+try:
+    import tomllib  # type: ignore[import-not-found]
+except ModuleNotFoundError:  # Python 3.10 fallback
+    tomllib = None  # type: ignore[assignment]
+
+_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
+_CLI_BUNDLE_LIMIT_BYTES = 240 * 1024  # 240 KB hard budget
+
+
+def _read_pyproject_version(pyproject_path: Path) -> str:
+    text = pyproject_path.read_text(encoding="utf-8-sig")
+    if tomllib is not None:
+        data = tomllib.loads(text)
+        version = data.get("project", {}).get("version")
+        if isinstance(version, str) and version.strip():
+            return version.strip()
+        raise ValueError("pyproject.toml missing [project].version")
+    in_project = False
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            in_project = line == "[project]"
+            continue
+        if in_project:
+            m = re.match(r'^version\s*=\s*["\']([^"\']+)["\']', line)
+            if m:
+                return m.group(1).strip()
+    raise ValueError("pyproject.toml missing [project].version")
+
+
+def _read_init_version(init_path: Path) -> str:
+    text = init_path.read_text(encoding="utf-8-sig")
+    m = re.search(r'(?m)^__version__\s*=\s*["\']([^"\']+)["\']', text)
+    if not m:
+        raise ValueError("ags/__init__.py missing __version__")
+    return m.group(1).strip()
+
+
+def _read_json_version(path: Path) -> str:
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    version = data.get("version")
+    if not isinstance(version, str) or not version.strip():
+        raise ValueError(f"{path.name} missing string 'version'")
+    return version.strip()
+
+
+def extract_changelog_section(changelog_text: str, version: str) -> str:
+    """Return the Markdown section for `## [<version>] ...` or raise ValueError."""
+    header_re = re.compile(rf"(?m)^## \[{re.escape(version)}\][^\n]*$")
+    match = header_re.search(changelog_text)
+    if not match:
+        raise ValueError(f"CHANGELOG.md missing heading '## [{version}]'")
+    start = match.start()
+    next_heading = re.search(r"(?m)^## \[", changelog_text[match.end() :])
+    end = match.end() + next_heading.start() if next_heading else len(changelog_text)
+    section = changelog_text[start:end].strip()
+    # Trim trailing horizontal rules separating changelog entries
+    section = re.sub(r"(?:\r?\n)+---\s*$", "", section).strip()
+    body_lines = [ln for ln in section.splitlines()[1:] if ln.strip() and ln.strip() != "---"]
+    if not body_lines:
+        raise ValueError(f"CHANGELOG.md section for [{version}] is empty")
+    return section + "\n"
+
+
+def check_version_parity(
+    repo_root: Path,
+    tag: str | None = None,
+    notes_out: Path | None = None,
+) -> tuple[int, str]:
+    """Verify synchronized versions across package/plugin manifests and optional release tag."""
+    versions = {
+        "ags/__init__.py": _read_init_version(repo_root / "ags" / "__init__.py"),
+        "pyproject.toml": _read_pyproject_version(repo_root / "pyproject.toml"),
+        "plugin.json": _read_json_version(repo_root / "plugin.json"),
+        ".codex-plugin/plugin.json": _read_json_version(repo_root / ".codex-plugin" / "plugin.json"),
+    }
+    unique = sorted(set(versions.values()))
+    if len(unique) != 1:
+        detail = ", ".join(f"{k}={v!r}" for k, v in versions.items())
+        return 1, f"VERSION MISMATCH: {detail}\n"
+
+    pkg_version = unique[0]
+    if not _SEMVER_RE.match(pkg_version):
+        return 1, f"INVALID SEMVER: {pkg_version!r}\n"
+
+    if tag is not None:
+        clean_tag = tag.strip()
+        if not clean_tag.startswith("v"):
+            return 1, f"INVALID TAG: {clean_tag!r} must start with 'v'\n"
+        tag_version = clean_tag[1:]
+        if not _SEMVER_RE.match(tag_version):
+            return 1, f"INVALID TAG SEMVER: {clean_tag!r}\n"
+        if tag_version != pkg_version:
+            return 1, f"TAG MISMATCH: tag={clean_tag!r} != package version={pkg_version!r}\n"
+
+        changelog_path = repo_root / "CHANGELOG.md"
+        if not changelog_path.is_file():
+            return 1, "CHANGELOG.md missing\n"
+        try:
+            section = extract_changelog_section(changelog_path.read_text(encoding="utf-8-sig"), pkg_version)
+        except ValueError as exc:
+            return 1, f"CHANGELOG ERROR: {exc}\n"
+        if notes_out is not None:
+            notes_out.parent.mkdir(parents=True, exist_ok=True)
+            notes_out.write_text(section, encoding="utf-8")
+
+    return 0, f"Version parity OK ({pkg_version}).\n"
+
+
+def check_repo_doctor(repo_root: Path) -> tuple[int, str]:
+    """Run `ags_cli.py doctor --json` and enforce zero errors."""
+    proc = subprocess.run(
+        [sys.executable, "-B", str(repo_root / "ags_cli.py"), "doctor", "--root", str(repo_root), "--json"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    if proc.returncode != 0:
+        return 1, f"doctor exited {proc.returncode}:\n{proc.stdout}\n{proc.stderr}\n"
+    try:
+        payload = json.loads(proc.stdout)
+    except ValueError as exc:
+        return 1, f"doctor returned invalid JSON ({exc}):\n{proc.stdout}\n"
+    if not payload.get("ok") or payload.get("errors"):
+        return 1, f"doctor reported errors: {payload.get('errors')}\n"
+    return 0, f"Repo doctor OK ({len(payload.get('checks', []))} checks, 0 errors).\n"
+
+
+def _venv_paths(venv_dir: Path) -> tuple[Path, Path]:
+    if os.name == "nt":
+        return venv_dir / "Scripts" / "python.exe", venv_dir / "Scripts" / "ags.exe"
+    return venv_dir / "bin" / "python", venv_dir / "bin" / "ags"
+
+
+def _clean_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env.pop("PYTHONPATH", None)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _verify_opencode_plugin_node(plugin_path: Path, project_dir: Path, require_node: bool) -> tuple[int, str]:
+    node_bin = shutil.which("node")
+    if not node_bin:
+        if require_node:
+            return 1, "Node.js not found on PATH (--require-node set)\n"
+        return 0, "Node.js absent; skipped live OpenCode v2 ESM probe."
+
+    ver_proc = subprocess.run([node_bin, "-p", "process.versions.node"], capture_output=True, text=True, timeout=15)
+    if ver_proc.returncode != 0:
+        return 1, f"Failed to query node version: {ver_proc.stderr}\n"
+    parts = ver_proc.stdout.strip().split(".")
+    major = int(parts[0]) if parts and parts[0].isdigit() else 0
+    minor = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+    if major < 22 or (major == 22 and minor < 6):
+        msg = f"Node.js {ver_proc.stdout.strip()} < 22.6 cannot strip TypeScript types natively"
+        return (1, msg + "\n") if require_node else (0, f"{msg}; skipped.")
+
+    node_args = [node_bin]
+    if major == 22 and minor < 18:
+        node_args.append("--experimental-strip-types")
+    script = (
+        "import { pathToFileURL } from 'node:url';\n"
+        "const mod = await import(pathToFileURL(process.argv[1]).href);\n"
+        "const def = mod.default;\n"
+        "if (!def || def.id !== 'ags-hooks' || typeof def.server !== 'function' || typeof def.setup !== 'function') {\n"
+        "  throw new Error('Invalid OpenCode v2 default export shape');\n"
+        "}\n"
+        "const hooks = [];\n"
+        "const cleanup = await def.setup({\n"
+        "  location: { directory: process.argv[2] },\n"
+        "  session: { hook: async (name, fn) => hooks.push([name, fn]) },\n"
+        "});\n"
+        "if (hooks.length !== 1 || hooks[0][0] !== 'context') {\n"
+        "  throw new Error(`Expected 1 context hook, got ${hooks.length}`);\n"
+        "}\n"
+        "const evt = { system: [] };\n"
+        "await hooks[0][1](evt);\n"
+        "if (typeof cleanup === 'function') cleanup();\n"
+        "if (!evt.system.some((s) => String(s?.text ?? s).includes('[AGS Compass]'))) {\n"
+        "  throw new Error('OpenCode v2 setup context hook did not emit [AGS Compass]');\n"
+        "}\n"
+        "console.log('OPENCODE_V2_OK');\n"
+    )
+    node_args.extend(["--input-type=module", "-e", script, str(plugin_path), str(project_dir)])
+    proc = subprocess.run(node_args, cwd=project_dir, capture_output=True, text=True, encoding="utf-8", timeout=45)
+    if proc.returncode != 0 or "OPENCODE_V2_OK" not in proc.stdout:
+        return 1, f"OpenCode v2 Node probe failed (rc={proc.returncode}):\n{proc.stdout}\n{proc.stderr}\n"
+    return 0, f"OpenCode v2 Node ESM probe OK (Node {ver_proc.stdout.strip()})."
+
+
+def smoke_wheel(target: Path, require_node: bool = False) -> tuple[int, str]:
+    """Install built wheel into isolated venv outside repo and verify full multi-harness lifecycle."""
+    if target.is_dir():
+        wheels = sorted(target.glob("*.whl"))
+        if len(wheels) != 1:
+            return 1, f"Expected exactly 1 wheel in {target}, found {len(wheels)}\n"
+        wheel_path = wheels[0].resolve()
+    elif target.is_file() and target.suffix == ".whl":
+        wheel_path = target.resolve()
+    else:
+        return 1, f"Wheel not found: {target}\n"
+
+    env = _clean_env()
+    with tempfile.TemporaryDirectory(prefix="ags-wheel-smoke-") as td:
+        tmp = Path(td).resolve()
+        venv_dir = tmp / "venv"
+        venv.create(venv_dir, with_pip=True)
+        vpy, vags = _venv_paths(venv_dir)
+
+        install = subprocess.run(
+            [str(vpy), "-m", "pip", "install", "--no-deps", "--no-index", str(wheel_path)],
+            cwd=tmp,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if install.returncode != 0:
+            return 1, f"Wheel install failed:\n{install.stdout}\n{install.stderr}\n"
+
+        ver = subprocess.run([str(vags), "--version"], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
+        if ver.returncode != 0 or "agents-game-studio" not in ver.stdout:
+            return 1, f"`ags --version` failed:\n{ver.stdout}\n{ver.stderr}\n"
+
+        proj = tmp / "smoke-game"
+        init_proc = subprocess.run(
+            [
+                str(vags),
+                "init",
+                str(proj),
+                "--engine",
+                "unity",
+                "--genre",
+                "roguelike-arpg",
+                "--harness",
+                "all",
+                "--mcp",
+            ],
+            cwd=tmp,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if init_proc.returncode != 0:
+            return 1, f"`ags init` from wheel failed:\n{init_proc.stdout}\n{init_proc.stderr}\n"
+
+        cli_py = proj / ".ags" / "cli.py"
+        if not cli_py.is_file():
+            return 1, "Standalone .ags/cli.py missing after init\n"
+        cli_size = cli_py.stat().st_size
+        if cli_size >= _CLI_BUNDLE_LIMIT_BYTES:
+            return 1, f".ags/cli.py exceeds 240 KB budget ({cli_size} bytes)\n"
+
+        doc_proc = subprocess.run(
+            [str(vpy), "-B", str(cli_py), "doctor", "--json"],
+            cwd=proj,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+        if doc_proc.returncode != 0:
+            return 1, f"Standalone doctor failed:\n{doc_proc.stdout}\n{doc_proc.stderr}\n"
+        doc_data: dict[str, Any] = json.loads(doc_proc.stdout)
+        if not doc_data.get("ok") or doc_data.get("errors"):
+            return 1, f"Standalone doctor reported errors: {doc_data.get('errors')}\n"
+        enabled_entry = next((c for c in doc_data.get("checks", []) if c.get("name") == "enabled_harnesses"), {})
+        enabled = set(enabled_entry.get("harnesses") or [])
+        expected_harnesses = {"codex", "antigravity", "opencode", "claude"}
+        if not expected_harnesses.issubset(enabled):
+            return 1, f"Missing enabled harnesses: expected {sorted(expected_harnesses)}, got {sorted(enabled)}\n"
+
+        verify_proc = subprocess.run(
+            [str(vpy), "-B", str(cli_py), "verify", "--fast", "--no-receipt"],
+            cwd=proj,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+        )
+        if verify_proc.returncode != 0:
+            return 1, f"Standalone verify failed:\n{verify_proc.stdout}\n{verify_proc.stderr}\n"
+
+        # Confirm non-destructive sync preserves user edits in AGENTS.md
+        marker = "<!-- ci-smoke-local-edit -->"
+        agents_md = proj / "AGENTS.md"
+        agents_md.write_text(agents_md.read_text(encoding="utf-8") + f"\n{marker}\n", encoding="utf-8")
+        sync_proc = subprocess.run(
+            [
+                str(vags),
+                "sync",
+                str(proj),
+                "--engine",
+                "unity",
+                "--genre",
+                "roguelike-arpg",
+                "--harness",
+                "all",
+                "--mcp",
+            ],
+            cwd=tmp,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+        )
+        if sync_proc.returncode != 0:
+            return 1, f"`ags sync` failed:\n{sync_proc.stdout}\n{sync_proc.stderr}\n"
+        if marker not in agents_md.read_text(encoding="utf-8"):
+            return 1, "`ags sync` overwrote local edit in AGENTS.md\n"
+
+        node_rc, node_msg = _verify_opencode_plugin_node(
+            proj / ".opencode" / "plugins" / "ags-hooks.ts",
+            proj,
+            require_node=require_node,
+        )
+        if node_rc != 0:
+            return 1, node_msg
+
+    return 0, f"Wheel smoke OK ({wheel_path.name}, .ags/cli.py={cli_size}B, 4 harnesses). {node_msg}\n"
+
+
+def write_sha256sums(dist_dir: Path) -> tuple[int, str]:
+    """Write deterministic SHA256SUMS.txt for release archives in dist_dir."""
+    if not dist_dir.is_dir():
+        return 1, f"Distribution directory not found: {dist_dir}\n"
+    artifacts = sorted(
+        p for p in dist_dir.iterdir() if p.is_file() and (p.name.endswith(".whl") or p.name.endswith(".tar.gz"))
+    )
+    if not artifacts:
+        return 1, f"No .whl or .tar.gz archives found in {dist_dir}\n"
+    lines = []
+    for art in artifacts:
+        digest = hashlib.sha256(art.read_bytes()).hexdigest()
+        lines.append(f"{digest}  {art.name}")
+    out_file = dist_dir / "SHA256SUMS.txt"
+    out_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return 0, f"Wrote {out_file.name} for {len(artifacts)} archive(s).\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="ci_check", description="AGS CI/CD verification helper.")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_par = sub.add_parser("parity", help="Verify package/plugin version parity and optional release tag/changelog.")
+    p_par.add_argument("--root", default=".", help="Repository root.")
+    p_par.add_argument("--tag", default=None, help="Release git tag (e.g. v4.0.0).")
+    p_par.add_argument("--notes-out", default=None, help="Write extracted CHANGELOG section to this path.")
+
+    p_doc = sub.add_parser("doctor-repo", help="Run ags_cli.py doctor --json and fail on errors.")
+    p_doc.add_argument("--root", default=".", help="Repository root.")
+
+    p_whl = sub.add_parser("smoke-wheel", help="Install built wheel in isolated venv and run full multi-harness E2E.")
+    p_whl.add_argument("target", help="Path to built .whl file or dist/ directory.")
+    p_whl.add_argument("--require-node", action="store_true", help="Fail if Node.js >=22.6 is unavailable.")
+
+    p_sha = sub.add_parser("sha256", help="Generate SHA256SUMS.txt for dist archives.")
+    p_sha.add_argument("dist_dir", help="Path to dist/ directory.")
+
+    args = parser.parse_args(argv)
+    if args.cmd == "parity":
+        rc, msg = check_version_parity(
+            Path(args.root).resolve(),
+            tag=args.tag,
+            notes_out=Path(args.notes_out) if args.notes_out else None,
+        )
+    elif args.cmd == "doctor-repo":
+        rc, msg = check_repo_doctor(Path(args.root).resolve())
+    elif args.cmd == "smoke-wheel":
+        rc, msg = smoke_wheel(Path(args.target), require_node=args.require_node)
+    elif args.cmd == "sha256":
+        rc, msg = write_sha256sums(Path(args.dist_dir).resolve())
+    else:
+        rc, msg = 2, f"Unknown command: {args.cmd}\n"
+
+    sys.stdout.write(msg)
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
