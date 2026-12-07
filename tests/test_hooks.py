@@ -394,11 +394,12 @@ class TestHooksUnified(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # PreCompact emits checkpoint and logs compaction
+            # PreCompact emits checkpoint via systemMessage (Codex forbids hookSpecificOutput on PreCompact)
             rc, out, _ = run_hook_cli("codex", "PreCompact", "{}", root=root)
             self.assertEqual(rc, 0)
-            ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
-            self.assertIn("Current: S-02", ctx)
+            pre_obj = json.loads(out)
+            self.assertNotIn("hookSpecificOutput", pre_obj)
+            self.assertIn("Current: S-02", pre_obj["systemMessage"])
             self.assertTrue((root / "production" / "session-logs" / "compaction-log.txt").is_file())
 
             # Stop archives once, then deduplicates repeated firing with unchanged active.md

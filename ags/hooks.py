@@ -2129,6 +2129,14 @@ def format_hook_response(harness: str, event: str, outcome: HookOutcome) -> tupl
         if outcome.blocked or outcome.error_feedback:
             return 2, "", (outcome.message + "\n" if outcome.message else "")
         if outcome.message:
+            if canon_event in ("PreToolUse", "PostToolUse"):
+                body = {
+                    "hookSpecificOutput": {
+                        "hookEventName": canon_event,
+                        "additionalContext": outcome.message,
+                    }
+                }
+                return 0, json.dumps(body), ""
             return 0, outcome.message + "\n", ""
         return 0, "", ""
 
@@ -2142,23 +2150,32 @@ def format_hook_response(harness: str, event: str, outcome: HookOutcome) -> tupl
                         "permissionDecisionReason": outcome.message or "AGS hook blocked this tool call.",
                     }
                 }
-            else:
+            elif canon_event == "PostToolUse":
                 body = {
                     "decision": "block",
                     "reason": outcome.message or "AGS hook blocked this action.",
                     "hookSpecificOutput": {
-                        "hookEventName": canon_event,
+                        "hookEventName": "PostToolUse",
                         "additionalContext": outcome.message or "AGS hook blocked this action.",
                     },
                 }
+            else:
+                # Stop / PreCompact / PostCompact schemas forbid hookSpecificOutput (additionalProperties: false)
+                body = {
+                    "decision": "block",
+                    "reason": outcome.message or "AGS hook blocked this action.",
+                }
             return 0, json.dumps(body), ""
         if outcome.message:
-            body = {
-                "hookSpecificOutput": {
-                    "hookEventName": canon_event,
-                    "additionalContext": outcome.message,
+            if canon_event in ("SessionStart", "PreToolUse", "PostToolUse"):
+                body = {
+                    "hookSpecificOutput": {
+                        "hookEventName": canon_event,
+                        "additionalContext": outcome.message,
+                    }
                 }
-            }
+            else:
+                body = {"systemMessage": outcome.message}
             return 0, json.dumps(body), ""
         return 0, "", ""
 
