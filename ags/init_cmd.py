@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -32,11 +33,63 @@ _HARNESS_PREFIXES = {
 }
 
 
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _snapshot_protected_harness_files(
+    target_path: Path,
+    selected_harnesses: list[str],
+    prev_harness_files: list[str],
+    prev_harness_hashes: dict[str, str],
+) -> dict[str, bytes]:
+    """Snapshot pre-existing unmanaged or user-edited harness files before a non-forced sync."""
+    prev_set = set(prev_harness_files)
+    protected: dict[str, bytes] = {}
+    for h in selected_harnesses:
+        for pref in _HARNESS_PREFIXES.get(h, ()):
+            p = target_path / pref.rstrip("/")
+            candidates: list[Path] = []
+            if p.is_file():
+                candidates.append(p)
+            elif p.is_dir():
+                candidates.extend(sorted(f for f in p.rglob("*") if f.is_file()))
+            for fpath in candidates:
+                rel = str(fpath.relative_to(target_path)).replace("\\", "/")
+                if rel in protected:
+                    continue
+                raw = fpath.read_bytes()
+                if rel not in prev_set:
+                    protected[rel] = raw
+                elif rel in prev_harness_hashes and _sha256_bytes(raw) != prev_harness_hashes[rel]:
+                    protected[rel] = raw
+    return protected
+
+
+def _can_safely_unlink_mcp_json(mcp_path: Path) -> bool:
+    try:
+        data = json.loads(mcp_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return False
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict):
+        return False
+    other_keys = [k for k in servers if k != "ags-studio"]
+    if not other_keys:
+        return True
+    if "ags-studio" in servers:
+        servers.pop("ags-studio", None)
+        mcp_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return False
+
+
 def _update_manifest_harness_files(
     target_path: Path,
     selected_harnesses: list[str],
     written_rels: list[str],
     prev_harness_files: list[str],
+    prev_harness_hashes: dict[str, str] | None = None,
+    preserved_rels: set[str] | None = None,
 ) -> None:
     manifest_path = target_path / ".ags" / "manifest.json"
     if not manifest_path.is_file():
@@ -45,6 +98,8 @@ def _update_manifest_harness_files(
         manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     except ValueError:
         return
+    prev_hashes = dict(prev_harness_hashes or manifest.get("harness_file_hashes") or {})
+    preserved_set = set(preserved_rels or ())
     active_prefixes = tuple(
         pref for h in selected_harnesses for pref in _HARNESS_PREFIXES.get(h, ())
     )
@@ -53,12 +108,30 @@ def _update_manifest_harness_files(
     for old_rel in prev_harness_files:
         if any(old_rel == p or old_rel.startswith(p) for p in active_prefixes):
             if old_rel not in written_set:
+                if old_rel in preserved_set:
+                    kept_other.append(old_rel)
+                    continue
                 stale = target_path / old_rel
                 if stale.is_file():
+                    if old_rel == ".mcp.json" and not _can_safely_unlink_mcp_json(stale):
+                        kept_other.append(old_rel)
+                        continue
                     stale.unlink()
+                prev_hashes.pop(old_rel, None)
         else:
             kept_other.append(old_rel)
-    manifest["harness_files"] = sorted(written_set | set(kept_other))
+
+    new_hashes = dict(prev_hashes)
+    for rel in sorted(written_set):
+        if rel in preserved_set:
+            continue
+        fpath = target_path / rel
+        if fpath.is_file():
+            new_hashes[rel] = _sha256_bytes(fpath.read_bytes())
+
+    all_tracked = sorted(written_set | set(kept_other))
+    manifest["harness_files"] = all_tracked
+    manifest["harness_file_hashes"] = {k: new_hashes[k] for k in all_tracked if k in new_hashes}
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
@@ -247,12 +320,17 @@ def run_sync(
     prev_manifest_path = target_path / ".ags" / "manifest.json"
     prev_manifest_data: dict[str, Any] = {}
     prev_harness_files: list[str] = []
+    prev_harness_hashes: dict[str, str] = {}
     if prev_manifest_path.is_file():
         try:
             prev_manifest_data = json.loads(prev_manifest_path.read_text(encoding="utf-8-sig"))
             prev_harness_files = list(prev_manifest_data.get("harness_files") or [])
+            prev_harness_hashes = {
+                str(k): str(v) for k, v in (prev_manifest_data.get("harness_file_hashes") or {}).items()
+            }
         except ValueError:
             prev_harness_files = []
+            prev_harness_hashes = {}
 
     yaml_mcp = get_yaml_key(local_data, "mcp.enabled") or get_yaml_key(py_data, "mcp.enabled")
     eff_rigor = (get_yaml_key(py_data, "modes.rigor") or "").strip().lower()
@@ -315,17 +393,46 @@ def run_sync(
         bundle_standalone_cli(target_path / ".ags" / "cli.py")
         roles = load_roles_from_mounted(target_path)
 
-    for rel_p in preserved:
-        sys.stderr.write(f"[PRESERVED LOCAL EDIT] {rel_p} (pass --force to overwrite)\n")
+    protected_harness = (
+        {}
+        if force
+        else _snapshot_protected_harness_files(
+            target_path,
+            selected_harnesses,
+            prev_harness_files,
+            prev_harness_hashes,
+        )
+    )
 
     written: list[str] = []
+    preserved_harness: set[str] = set()
     for h in selected_harnesses:
         if h == "universal":
             continue
         adapter_fn = _ADAPTERS[h]
         for wpath in adapter_fn(target_path, roles, enable_mcp=mcp_active):
-            written.append(str(wpath.relative_to(target_path)).replace("\\", "/"))
-    _update_manifest_harness_files(target_path, selected_harnesses, written, prev_harness_files)
+            rel = str(wpath.relative_to(target_path)).replace("\\", "/")
+            if rel in protected_harness:
+                orig_bytes = protected_harness[rel]
+                if wpath.is_file() and wpath.read_bytes() != orig_bytes:
+                    wpath.write_bytes(orig_bytes)
+                    preserved_harness.add(rel)
+                    if rel not in preserved:
+                        preserved.append(rel)
+                    continue
+            written.append(rel)
+
+    for rel_p in preserved:
+        sys.stderr.write(f"[PRESERVED LOCAL EDIT] {rel_p} (pass --force to overwrite)\n")
+
+    _update_manifest_harness_files(
+        target_path,
+        selected_harnesses,
+        written,
+        prev_harness_files,
+        prev_harness_hashes=prev_harness_hashes,
+        preserved_rels=preserved_harness | set(protected_harness.keys()),
+    )
 
     return {
         "target": str(target_path).replace("\\", "/"),
