@@ -1064,20 +1064,28 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual(rec["verdict"], "PASS", rec["errors"])
             self.assertEqual(seen_cmds[-1], "echo custom-build")
 
-            # 5) CLI --root flag accepted by doctor, verify, and check creativity
+            # 5) CLI --root flag accepted before/after check subcommand and receipts
+            (root / "sample_doc.md").write_text("# Sample\nok\n", encoding="utf-8")
             for argv in (
                 ["doctor", "--root", str(root), "--json"],
                 ["verify", "--fast", "--no-receipt", "--root", str(root), "--json"],
                 ["check", "creativity", "--root", str(root)],
+                ["check", "--root", str(root), "coherence"],
+                ["check", "receipts", "--root", str(root), "hash", "sample_doc.md"],
+                ["check", "--root", str(root), "receipts", "hash", "sample_doc.md"],
+                ["check", "receipts", "hash", "sample_doc.md", "--root", str(root)],
             ):
-                with mock.patch("sys.stdout", new=io.StringIO()), mock.patch("sys.stderr", new=io.StringIO()):
+                out_buf = io.StringIO()
+                with mock.patch("sys.stdout", new=out_buf), mock.patch("sys.stderr", new=io.StringIO()):
                     rc = ags_main(argv)
                 self.assertEqual(rc, 0, f"CLI failed for {argv}")
+                if "receipts" in argv:
+                    self.assertIn("Reviewed-Content-Hash: sample_doc.md", out_buf.getvalue())
 
     def test_multi_engine_false_fail_guards_ignored_dirs_bevy_unreal_godot_web(self) -> None:
         from ags.validators import scan_bevy_rust, scan_gdscript_legacy, validate_unreal, validate_web
 
-        # 1) Bevy ParamSet allowed; tuple Query conflicts caught
+        # 1) Bevy ParamSet allowed; tuple Query conflicts and outer conflicts alongside ParamSet caught
         self.assertEqual(
             scan_bevy_rust("sys.rs", "fn ok(mut s: ParamSet<(Query<&mut Transform>, Query<&Transform>)>) {}")[0],
             [],
@@ -1088,6 +1096,12 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
         )
         self.assertEqual(len(bevy_errs), 1)
         self.assertIn("Transform", bevy_errs[0])
+        bevy_mixed_errs, _ = scan_bevy_rust(
+            "sys.rs",
+            "fn bad2(mut s: ParamSet<(Query<&mut Velocity>, Query<&Velocity>)>, mut q1: Query<&mut Transform>, q2: Query<&Transform>) {}",
+        )
+        self.assertEqual(len(bevy_mixed_errs), 1)
+        self.assertIn("Transform", bevy_mixed_errs[0])
 
         # 2) GDScript docstrings & string literals ignored while real 3-arg connect() still fails
         self.assertEqual(
@@ -1109,6 +1123,18 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             (root / "project.yaml").write_text("engine:\n  name: custom\n", encoding="utf-8")
             rec = verify_project(root=root, write_receipt=False, fast=True)
             self.assertEqual(rec["verdict"], "PASS", rec["errors"])
+
+            # 3b) Authored nested Assets/Build/settings.json MUST be validated and hashed (only root Build/ is ignored)
+            nested_build = root / "Assets" / "Build" / "settings.json"
+            nested_build.parent.mkdir(parents=True, exist_ok=True)
+            nested_build.write_text('{"ok": true}\n', encoding="utf-8")
+            rec_ok = verify_project(root=root, write_receipt=False, fast=True)
+            self.assertEqual(rec_ok["verdict"], "PASS", rec_ok["errors"])
+            nested_build.write_text("{broken", encoding="utf-8")
+            rec_bad = verify_project(root=root, write_receipt=False, fast=True)
+            self.assertEqual(rec_bad["verdict"], "FAIL")
+            self.assertNotEqual(rec_ok["tree_hash"], rec_bad["tree_hash"])
+            nested_build.write_text('{"ok": true}\n', encoding="utf-8")
 
             # 4) Unreal .Build.cs ignores braces inside comments and string literals
             bcs = root / "Game.Build.cs"
