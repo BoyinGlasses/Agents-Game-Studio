@@ -43,6 +43,7 @@ _EDIT_TOOL_NAMES = frozenset(
         "rename_file",
         "edit_file",
         "write_file",
+        "write_to_file",
         "replace_file_content",
         "multi_replace_file_content",
     }
@@ -489,7 +490,7 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
     base_dir = _resolve_edit_base_dir(root, tool_cwd)
 
     patch_str = ""
-    for k in ("command", "patch", "input"):
+    for k in ("command", "patch", "patchText", "input"):
         v = tool_input.get(k)
         if isinstance(v, str) and "*** " in v and (
             "Add File:" in v or "Update File:" in v or "Delete File:" in v
@@ -1413,7 +1414,7 @@ def hook_pre_edit(
     is_append = isinstance(tool_input, dict) and (
         tool_input.get("Append") is True or tool_input.get("append") is True
     )
-    is_full_write = t_low in ("write", "write_file") and not is_append
+    is_full_write = t_low in ("write", "write_file", "write_to_file") and not is_append
     errors: list[str] = []
     warnings: list[str] = []
     rel_list: list[str] = []
