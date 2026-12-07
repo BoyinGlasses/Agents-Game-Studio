@@ -1471,6 +1471,63 @@ class TestHooksUnified(unittest.TestCase):
                 )
                 self.assertEqual((rc, err), (0, ""), f"Expected ALLOW for {cmd!r}")
 
+    def test_v4_cross_harness_write_to_file_patchtext_codex_stop_and_claude_json(self) -> None:
+        from ags.hooks import HookOutcome, format_hook_response
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            (root / "project.yaml").write_text("engine:\n  name: Unity\nmodes:\n  rigor: standard\n", encoding="utf-8")
+
+            # 1) Antigravity write_to_file invalid JSON overwrite blocked
+            rc1, out1, _ = run_hook_cli(
+                "antigravity",
+                "PreToolUse",
+                json.dumps({
+                    "toolCall": {
+                        "name": "write_to_file",
+                        "args": {"TargetFile": str(root / "bad.json"), "CodeContent": "{broken"},
+                    }
+                }),
+                root=root,
+            )
+            self.assertEqual(rc1, 0)
+            self.assertEqual(json.loads(out1)["decision"], "deny")
+
+            # 2) OpenCode v2 patch tool (patchText) invalid JSON blocked
+            rc2, out2, _ = run_hook_cli(
+                "opencode",
+                "PreToolUse",
+                json.dumps({
+                    "tool": "patch",
+                    "input": {"patchText": "*** Begin Patch\n*** Add File: bad.json\n+{\n*** End Patch"},
+                }),
+                root=root,
+            )
+            self.assertEqual(rc2, 0)
+            self.assertTrue(json.loads(out2)["blocked"])
+
+            # 3) Codex Stop/PreCompact/PostCompact never emit forbidden hookSpecificOutput
+            for ev in ("Stop", "PreCompact", "PostCompact"):
+                rc_m, out_m, _ = format_hook_response("codex", ev, HookOutcome(message="advisory"))
+                self.assertEqual(rc_m, 0)
+                obj_m = json.loads(out_m)
+                self.assertNotIn("hookSpecificOutput", obj_m)
+                self.assertEqual(obj_m["systemMessage"], "advisory")
+            rc_sb, out_sb, _ = format_hook_response("codex", "Stop", HookOutcome(blocked=True, message="stop denied"))
+            self.assertEqual(rc_sb, 0)
+            obj_sb = json.loads(out_sb)
+            self.assertNotIn("hookSpecificOutput", obj_sb)
+            self.assertEqual(obj_sb["decision"], "block")
+
+            # 4) Claude PreToolUse / PostToolUse non-blocking advisories emit JSON additionalContext
+            for ev in ("PreToolUse", "PostToolUse"):
+                rc_c, out_c, _ = format_hook_response("claude", ev, HookOutcome(message="remember rule"))
+                self.assertEqual(rc_c, 0)
+                obj_c = json.loads(out_c)
+                self.assertEqual(obj_c["hookSpecificOutput"]["hookEventName"], ev)
+                self.assertEqual(obj_c["hookSpecificOutput"]["additionalContext"], "remember rule")
+
 
 if __name__ == "__main__":
     unittest.main()
