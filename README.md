@@ -8,6 +8,7 @@
 
 <br/>
 
+[![CI](https://github.com/BoyinGlasses/Agents-Game-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/BoyinGlasses/Agents-Game-Studio/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0284C7?style=flat-square)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B_zero_deps-059669?style=flat-square)](pyproject.toml)
 [![26 Skills](https://img.shields.io/badge/skills-26_canonical-0D9488?style=flat-square)](core/skills/)
