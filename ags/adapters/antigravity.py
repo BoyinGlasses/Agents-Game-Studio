@@ -89,7 +89,7 @@ def apply_antigravity(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool 
             ],
             "PreToolUse": [
                 {
-                    "matcher": "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_call_tool|mcp_.*(?:apply_edits|run_checks)",
+                    "matcher": "run_command|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|remove_file|move_file|rename_file|call_mcp_tool|mcp_call_tool|mcp_.*(?:apply_edits|run_checks)",
                     "hooks": [
                         {
                             "type": "command",
@@ -101,7 +101,7 @@ def apply_antigravity(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool 
             ],
             "PostToolUse": [
                 {
-                    "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_call_tool|mcp_.*apply_edits",
+                    "matcher": "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|remove_file|move_file|rename_file|call_mcp_tool|mcp_call_tool|mcp_.*apply_edits",
                     "hooks": [
                         {
                             "type": "command",

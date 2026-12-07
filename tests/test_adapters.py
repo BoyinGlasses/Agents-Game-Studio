@@ -156,11 +156,11 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertIsInstance(ag_hooks["Stop"], list)
                     self.assertEqual(
                         ag_hooks["PreToolUse"][0]["matcher"],
-                        "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_call_tool|mcp_.*(?:apply_edits|run_checks)",
+                        "run_command|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|remove_file|move_file|rename_file|call_mcp_tool|mcp_call_tool|mcp_.*(?:apply_edits|run_checks)",
                     )
                     self.assertEqual(
                         ag_hooks["PostToolUse"][0]["matcher"],
-                        "edit_file|write_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_call_tool|mcp_.*apply_edits",
+                        "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|remove_file|move_file|rename_file|call_mcp_tool|mcp_call_tool|mcp_.*apply_edits",
                     )
                     self.assertTrue((proj / ".agents" / "rules" / "ags-rules.md").is_file())
                     ags_rules_txt = (proj / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8")
