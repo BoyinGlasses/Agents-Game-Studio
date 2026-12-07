@@ -73,6 +73,27 @@ class TestCICheckHelper(unittest.TestCase):
             self.assertNotEqual(rc_cl, 0)
             self.assertIn("CHANGELOG ERROR", msg_cl)
 
+            # Strict SemVer rejects leading zeros and empty/malformed prerelease/build identifiers
+            for bad_ver in ("04.0.0", "4.01.0", "4.0.0-", "4.0.0-a..b", "4.0.0-01", "4.0.0+"):
+                (fake / "ags" / "__init__.py").write_text(f'__version__ = "{bad_ver}"\n', encoding="utf-8")
+                (fake / "pyproject.toml").write_text(f'[project]\nname = "x"\nversion = "{bad_ver}"\n', encoding="utf-8")
+                (fake / "plugin.json").write_text(json.dumps({"version": bad_ver}), encoding="utf-8")
+                (fake / ".codex-plugin" / "plugin.json").write_text(json.dumps({"version": bad_ver}), encoding="utf-8")
+                (fake / "CHANGELOG.md").write_text(f"# Changelog\n\n## [{bad_ver}]\n\n- Bad.\n", encoding="utf-8")
+                rc_sv, msg_sv = ci_check.check_version_parity(fake, tag=f"v{bad_ver}")
+                self.assertNotEqual(rc_sv, 0, f"Should reject non-SemVer {bad_ver!r}")
+                self.assertIn("INVALID SEMVER", msg_sv)
+
+            # Valid SemVer prerelease + build metadata passes
+            ok_ver = "4.0.1-rc.1+build.42"
+            (fake / "ags" / "__init__.py").write_text(f'__version__ = "{ok_ver}"\n', encoding="utf-8")
+            (fake / "pyproject.toml").write_text(f'[project]\nname = "x"\nversion = "{ok_ver}"\n', encoding="utf-8")
+            (fake / "plugin.json").write_text(json.dumps({"version": ok_ver}), encoding="utf-8")
+            (fake / ".codex-plugin" / "plugin.json").write_text(json.dumps({"version": ok_ver}), encoding="utf-8")
+            (fake / "CHANGELOG.md").write_text(f"# Changelog\n\n## [{ok_ver}]\n\n- RC.\n", encoding="utf-8")
+            rc_pre, msg_pre = ci_check.check_version_parity(fake, tag=f"v{ok_ver}")
+            self.assertEqual(rc_pre, 0, msg_pre)
+
     def test_write_sha256sums_hashes_only_release_archives(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             dist = Path(td)
