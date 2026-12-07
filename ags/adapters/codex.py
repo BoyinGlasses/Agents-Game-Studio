@@ -83,7 +83,7 @@ def apply_codex(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = Fals
     config_path.write_text("\n".join(config_lines), encoding="utf-8")
     written.append(config_path)
 
-    win_py = resolve_python_command(for_windows=True) if os.name == "nt" else "py"
+    win_py = resolve_python_command(for_windows=True)
 
     def _entry(matcher: str, event: str, timeout: int = 15) -> dict:
         return {
@@ -103,7 +103,7 @@ def apply_codex(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = Fals
         "hooks": {
             "SessionStart": [_entry("startup|resume|clear|compact", "SessionStart", timeout=10)],
             "PreToolUse": [
-                _entry("Bash|exec_command|shell|local_shell|mcp.*run_checks", "PreToolUse", timeout=15),
+                _entry("Bash|exec_command|shell|shell_command|local_shell|mcp.*run_checks", "PreToolUse", timeout=15),
                 _entry("Edit|Write|apply_patch|mcp.*apply_edits", "PreToolUse", timeout=15),
             ],
             "PostToolUse": [_entry("Edit|Write|apply_patch|mcp.*apply_edits", "PostToolUse", timeout=10)],
