@@ -20,7 +20,11 @@ function resolvePythonBin(): string | null {
   const candidates = process.platform === "win32" ? ["python", "py", "python3"] : ["python3", "python"];
   for (const bin of candidates) {
     try {
-      execFileSync(bin, ["-c", "import sys"], { stdio: "ignore", timeout: 3000 });
+      execFileSync(bin, ["-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)"], {
+        stdio: "ignore",
+        timeout: 3000,
+        windowsHide: true,
+      });
       cachedPythonBin = bin;
       return bin;
     } catch {
@@ -56,6 +60,9 @@ function runAgsHook(event: string, payload: Record<string, any>): Record<string,
       cwd: startDir,
       input: JSON.stringify(payload ?? {}),
       encoding: "utf-8",
+      windowsHide: true,
+      timeout: 15000,
+      maxBuffer: 4 * 1024 * 1024,
     }).trim();
     return out ? JSON.parse(out) : { allow: true };
   } catch (err: any) {
@@ -65,40 +72,71 @@ function runAgsHook(event: string, payload: Record<string, any>): Record<string,
 }
 
 export const AgsHooksPlugin = async ({ directory }: { directory: string }) => {
-  let compassSent = false;
+  const dir = directory || process.cwd();
+  const childSessions = new Set<string>();
   return {
-    "session.created": async () => {
-      compassSent = false;
-      runAgsHook("SessionStart", { directory });
+    event: async ({ event }: any) => {
+      const etype = event?.type;
+      const parentId = event?.properties?.info?.parentID ?? event?.data?.parentID;
+      const sid = event?.properties?.info?.id ?? event?.properties?.sessionID ?? event?.data?.sessionID;
+      if (etype === "session.created") {
+        if (parentId && sid) childSessions.add(String(sid));
+        if (!parentId) runAgsHook("SessionStart", { directory: dir });
+      } else if (etype === "session.idle") {
+        if (!sid || !childSessions.has(String(sid))) runAgsHook("Stop", { directory: dir });
+      }
     },
     "experimental.chat.system.transform": async (_input: any, output: any) => {
-      if (compassSent) return;
-      const res = runAgsHook("SessionStart", { directory });
-      if (res.additionalContext && Array.isArray(output?.system)) {
+      if (!Array.isArray(output?.system)) return;
+      const res = runAgsHook("SessionStart", { directory: dir });
+      if (res.additionalContext && !output.system.some((s: any) => String(s?.text ?? s).includes("[AGS Compass]"))) {
         output.system.push(res.additionalContext);
-        compassSent = true;
       }
     },
     "tool.execute.before": async (input: any, output: any) => {
-      const res = runAgsHook("PreToolUse", { directory, tool: input?.tool, input: output?.args ?? input });
+      const res = runAgsHook("PreToolUse", { directory: dir, tool: input?.tool, input: output?.args ?? input });
       if (res.blocked) throw new Error(res.reason || "Blocked by AGS pre-tool hook");
     },
     "tool.execute.after": async (input: any, output: any) => {
-      const res = runAgsHook("PostToolUse", { directory, tool: input?.tool, input: input?.args ?? input });
+      const res = runAgsHook("PostToolUse", { directory: dir, tool: input?.tool, input: input?.args ?? output?.args ?? input });
       const msg = res.blocked ? res.reason : res.additionalContext;
       if (msg && output && typeof output.output === "string") {
         output.output = `${output.output}\n\n[AGS PostToolUse]\n${msg}`;
       }
     },
     "experimental.session.compacting": async (_input: any, output: any) => {
-      const res = runAgsHook("PreCompact", { directory });
+      const res = runAgsHook("PreCompact", { directory: dir });
       if (res.additionalContext && Array.isArray(output?.context)) output.context.push(res.additionalContext);
     },
-    "session.idle": async () => runAgsHook("Stop", { directory }),
   };
 };
 
-export default AgsHooksPlugin;
+export default {
+  id: "ags-hooks",
+  server: AgsHooksPlugin,
+  async setup(ctx: any) {
+    const directory = ctx?.location?.directory ?? ctx?.directory ?? process.cwd();
+    const hooks = await AgsHooksPlugin({ directory });
+    const controller = new AbortController();
+    if (ctx?.event?.subscribe) {
+      (async () => {
+        for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+          await hooks.event({ event });
+        }
+      })().catch(() => {});
+    }
+    if (ctx?.session?.hook) {
+      await ctx.session.hook("context", async (event: any) => {
+        const system: string[] = [];
+        await hooks["experimental.chat.system.transform"]({}, { system });
+        if (Array.isArray(event?.system)) {
+          for (const text of system) event.system.push({ type: "text", text });
+        }
+      });
+    }
+    return () => controller.abort();
+  },
+};
 """
 
 
@@ -126,16 +164,17 @@ def apply_opencode(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = F
             "permission": {
                 "edit": "deny" if is_ro else "allow",
                 "bash": "deny" if is_ro else "allow",
+                "shell": "deny" if is_ro else "allow",
             },
         }
         md_text = (
             "---\n"
             f"description: {_yaml_quote(role.description)}\n"
             "mode: subagent\n"
-            "tools:\n"
-            f"  write: {'false' if is_ro else 'true'}\n"
-            f"  edit: {'false' if is_ro else 'true'}\n"
-            f"  bash: {'false' if is_ro else 'true'}\n"
+            "permission:\n"
+            f"  edit: {'deny' if is_ro else 'allow'}\n"
+            f"  bash: {'deny' if is_ro else 'allow'}\n"
+            f"  shell: {'deny' if is_ro else 'allow'}\n"
             "---\n\n"
             f"{role.body}\n"
         )
