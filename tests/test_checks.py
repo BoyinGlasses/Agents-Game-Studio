@@ -1009,6 +1009,71 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             migrated_c = (root / "project.yaml").read_text(encoding="utf-8")
             self.assertIn("\ncreative:\n", migrated_c)
 
+    def test_unity_slnx_commands_build_vscode_jsonc_and_cli_root_flag(self) -> None:
+        import io
+        from ags.__main__ import main as ags_main
+        from ags.checks import _strip_jsonc
+        from ags.validators import detect_engine, validate_unity
+
+        # 1) _strip_jsonc preserves commas inside strings while stripping comments & trailing commas
+        parsed = json.loads(
+            _strip_jsonc('{\n  // comment\n  "keep": "a, }", /* block */\n  "a": [1, 2,],\n}')
+        )
+        self.assertEqual(parsed, {"keep": "a, }", "a": [1, 2]})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "MyUnityGame"
+            (root / "Assets").mkdir(parents=True)
+            (root / ".vscode").mkdir(parents=True)
+            (root / ".vscode" / "settings.json").write_text(
+                '{\n  // VS Code JSONC\n  "files.associations": {\n    "*.unity": "yaml",\n  },\n}\n',
+                encoding="utf-8",
+            )
+            (root / "MyUnityGame.slnx").write_text("<Solution />\n", encoding="utf-8")
+            (root / "Core.csproj").write_text("<Project />\n", encoding="utf-8")
+            (root / "Combat.csproj").write_text("<Project />\n", encoding="utf-8")
+            self.assertEqual(detect_engine(root), "unity")
+
+            # 2) Single .slnx passed explicitly to `dotnet build` instead of bare `dotnet build` (MSB1011)
+            seen_cmds: list = []
+
+            def fake_run(cmd, **kwargs):
+                seen_cmds.append(cmd)
+                return mock.Mock(returncode=0, stdout="ok", stderr="")
+
+            with mock.patch("ags.validators.subprocess.run", side_effect=fake_run):
+                chks = validate_unity(root, [], which_fn=lambda b: "dotnet" if b == "dotnet" else None)
+            build_chk = {c["name"]: c for c in chks}["unity_dotnet_build"]
+            self.assertEqual(build_chk["status"], "PASS")
+            self.assertEqual(seen_cmds[-1], ["dotnet", "build", "MyUnityGame.slnx", "--nologo"])
+
+            # 3) Multiple .csproj without .sln/.slnx skips gracefully instead of MSB1011 crash
+            (root / "MyUnityGame.slnx").unlink()
+            chks_multi = validate_unity(root, [], which_fn=lambda b: "dotnet" if b == "dotnet" else None)
+            multi_chk = {c["name"]: c for c in chks_multi}["unity_dotnet_build"]
+            self.assertEqual(multi_chk["status"], "SKIPPED")
+            self.assertIn("commands.build", multi_chk["reason"])
+
+            # 4) commands.build in project.yaml overrides auto-detection in verify_project + .vscode JSONC passes
+            (root / "project.yaml").write_text(
+                'engine:\n  name: Unity\ncommands:\n  build: "echo custom-build"\n',
+                encoding="utf-8",
+            )
+            with mock.patch("ags.validators.subprocess.run", side_effect=fake_run):
+                rec = verify_project(root=root, write_receipt=False)
+            self.assertEqual(rec["verdict"], "PASS", rec["errors"])
+            self.assertEqual(seen_cmds[-1], "echo custom-build")
+
+            # 5) CLI --root flag accepted by doctor, verify, and check creativity
+            for argv in (
+                ["doctor", "--root", str(root), "--json"],
+                ["verify", "--fast", "--no-receipt", "--root", str(root), "--json"],
+                ["check", "creativity", "--root", str(root)],
+            ):
+                with mock.patch("sys.stdout", new=io.StringIO()), mock.patch("sys.stderr", new=io.StringIO()):
+                    rc = ags_main(argv)
+                self.assertEqual(rc, 0, f"CLI failed for {argv}")
+
 
 if __name__ == "__main__":
     unittest.main()
