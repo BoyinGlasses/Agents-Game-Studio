@@ -322,7 +322,10 @@ def build_hook_command(
         tail = f"sys.stdout.write(json.dumps({fallback_expr})) if p is None else {exec_tuple}"
     else:
         tail = f"p and {exec_tuple}"
-    return f'{python_bin} -c "{imports}{cands_stmt}{tail}"'
+    cmd = f'{python_bin} -c "{imports}{cands_stmt}{tail}"'
+    if python_bin.startswith('"') and python_bin.endswith('"'):
+        return f'"{cmd}"'
+    return cmd
 
 
 def collect_ags_sources() -> dict[str, str]:
