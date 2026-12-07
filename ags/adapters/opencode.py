@@ -127,10 +127,50 @@ export default {
     }
     if (ctx?.session?.hook) {
       await ctx.session.hook("context", async (event: any) => {
+        if (!Array.isArray(event?.system)) return;
+        if (event.system.some((s: any) => String(s?.text ?? s).includes("[AGS Compass]"))) return;
         const system: string[] = [];
         await hooks["experimental.chat.system.transform"]({}, { system });
-        if (Array.isArray(event?.system)) {
-          for (const text of system) event.system.push({ type: "text", text });
+        for (const text of system) event.system.push({ type: "text", text });
+      });
+      await ctx.session.hook("compaction", async (event: any) => {
+        const context: string[] = [];
+        await hooks["experimental.session.compacting"]({}, { context });
+        for (const text of context) {
+          if (Array.isArray(event?.context)) {
+            if (!event.context.some((c: any) => String(c?.text ?? c) === text)) event.context.push(text);
+          } else if (Array.isArray(event?.system)) {
+            if (!event.system.some((s: any) => String(s?.text ?? s) === text)) event.system.push({ type: "text", text });
+          }
+        }
+      });
+    }
+    if (ctx?.tool?.hook) {
+      await ctx.tool.hook("execute.before", async (event: any) => {
+        await hooks["tool.execute.before"](
+          { tool: event?.tool, sessionID: event?.sessionID, callID: event?.id },
+          { args: event?.input ?? event?.args ?? event },
+        );
+      });
+      await ctx.tool.hook("execute.after", async (event: any) => {
+        if (event?.status === "error") return;
+        const currentOutput =
+          typeof event?.result?.output === "string"
+            ? event.result.output
+            : typeof event?.output === "string"
+              ? event.output
+              : "";
+        const out = { output: currentOutput, args: event?.input ?? event?.args };
+        await hooks["tool.execute.after"](
+          { tool: event?.tool, args: event?.input ?? event?.args ?? event },
+          out,
+        );
+        if (out.output !== currentOutput) {
+          if (event?.result && typeof event.result === "object") {
+            event.result = { ...event.result, output: out.output };
+          } else if (event && typeof event === "object") {
+            event.output = out.output;
+          }
         }
       });
     }
