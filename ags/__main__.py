@@ -124,6 +124,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # check
     p_chk = sub.add_parser("check", help="Run ported deterministic studio observation checks.")
+    p_chk.add_argument("--root", default=None, help="Explicit project root directory.")
     chk_sub = p_chk.add_subparsers(dest="check_cmd", required=True)
 
     p_adr = chk_sub.add_parser("adr-graph", help="Build ADR dependency graph and detect cycles.")
@@ -180,8 +181,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_cmp = chk_sub.add_parser("compliance", help="Scan GDDs, config, and manifests for rating/privacy/AI triggers.")
     p_cmp.add_argument("project_root", nargs="?", default=None)
 
-    for _cp in (p_adr, p_gdd, p_art, p_coh, p_scp, p_rot, p_mig, p_mig2, p_mig3, p_crt, p_lfs, p_sav, p_l10n, p_ast, p_cmp):
-        _cp.add_argument("--root", default=None, help="Explicit project root directory.")
+    for _cp in (p_adr, p_gdd, p_art, p_coh, p_rec, p_scp, p_rot, p_mig, p_mig2, p_mig3, p_crt, p_lfs, p_sav, p_l10n, p_ast, p_cmp):
+        _cp.add_argument("--root", default=argparse.SUPPRESS, help="Explicit project root directory.")
 
     # media
     p_med = sub.add_parser("media", help="Pure-stdlib media QA and hybrid Tier-A/Tier-B creative workshop.")
@@ -363,7 +364,25 @@ def main(argv: list[str] | None = None) -> int:
         if ccmd == "gdd":
             return _emit_check_result(gdd_structure_check(args.target, root=Path(root_flag) if root_flag else None))
         if ccmd == "receipts":
-            return _emit_check_result(review_receipts(list(args.receipt_args)))
+            rec_args: list[str] = []
+            rec_root = root_flag
+            raw_rec = list(args.receipt_args)
+            idx = 0
+            while idx < len(raw_rec):
+                tok = raw_rec[idx]
+                if tok == "--root":
+                    if idx + 1 >= len(raw_rec):
+                        sys.stderr.write("error: argument --root: expected one argument\n")
+                        return 2
+                    rec_root = raw_rec[idx + 1]
+                    idx += 2
+                elif tok.startswith("--root="):
+                    rec_root = tok.split("=", 1)[1]
+                    idx += 1
+                else:
+                    rec_args.append(tok)
+                    idx += 1
+            return _emit_check_result(review_receipts(rec_args, root=Path(rec_root) if rec_root else None))
         root_val = root_flag or getattr(args, "project_root", None)
         root = Path(root_val) if root_val else None
         if ccmd == "artifacts":
