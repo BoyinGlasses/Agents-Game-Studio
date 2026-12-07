@@ -87,11 +87,6 @@ IGNORED_DIRS = frozenset(
         "Obj",
         "Logs",
         "UserSettings",
-        "Build",
-        "Builds",
-        "build",
-        "out",
-        "coverage",
         "Binaries",
         "DerivedDataCache",
         "Intermediate",
@@ -109,6 +104,8 @@ IGNORED_DIRS = frozenset(
         ".pytest_cache",
     }
 )
+
+ROOT_IGNORED_DIRS = frozenset({"Build", "Builds", "build", "out", "coverage"})
 
 _GDD_SECTIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Overview", re.compile(r"^##+\s+(?:[0-9]+[.)]?\s*)?Overview", re.I | re.M)),
@@ -1789,10 +1786,11 @@ _HASH_EXCLUDE_PREFIXES = (
 def _walk_project_files(root: Path, exclude_state_and_stories: bool = False) -> list[Path]:
     files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
         rel_dir = _norm_path(Path(dirpath).relative_to(root))
         if rel_dir == ".":
             rel_dir = ""
+        excluded = IGNORED_DIRS | (ROOT_IGNORED_DIRS if not rel_dir else frozenset())
+        dirnames[:] = sorted(d for d in dirnames if d not in excluded)
         if exclude_state_and_stories and rel_dir:
             rel_prefix = rel_dir + "/"
             if any(rel_prefix.startswith(p) for p in _HASH_EXCLUDE_PREFIXES):
