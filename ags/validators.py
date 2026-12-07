@@ -97,10 +97,88 @@ def detect_engine(proj_root: Path, engine_override: str | None = None) -> str:
     return "none"
 
 
+def _strip_gdscript_strings_and_comments(text: str) -> str:
+    """Replace GDScript string literals and # comments with spaces while preserving newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if text.startswith('"""', i) or text.startswith("'''", i):
+            delim = text[i : i + 3]
+            out.append("   ")
+            i += 3
+            while i < n and not text.startswith(delim, i):
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            if i < n:
+                out.append("   ")
+                i += 3
+        elif ch in ('"', "'"):
+            quote = ch
+            out.append(quote)
+            i += 1
+            while i < n and text[i] != "\n":
+                if text[i] == "\\" and i + 1 < n:
+                    out.append("_")
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    out.append("_" + quote)
+                    i += 1
+                    break
+                i += 1
+        elif ch == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _strip_c_comments_and_strings(text: str) -> str:
+    """Strip //, /* */, and quoted strings while preserving newlines for C#/Rust static checks."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i += 2
+        elif ch == '"':
+            out.append(" ")
+            i += 1
+            while i < n and text[i] != "\n":
+                if text[i] == "\\" and i + 1 < n:
+                    out.append("  ")
+                    i += 2
+                    continue
+                if text[i] == '"':
+                    out.append(" ")
+                    i += 1
+                    break
+                out.append(" ")
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def scan_gdscript_legacy(rel: str, text: str, prefix: str = "") -> list[str]:
     errs: list[str] = []
-    for lineno, line in enumerate(text.splitlines(), 1):
-        code = line.split("#", 1)[0]
+    cleaned = _strip_gdscript_strings_and_comments(text)
+    for lineno, code in enumerate(cleaned.splitlines(), 1):
         if not code.strip():
             continue
         for msg, pat in _GODOT3_LEGACY_PATTERNS:
@@ -553,7 +631,7 @@ def validate_unreal(proj_root: Path, files: list[Path]) -> list[dict[str, Any]]:
         rel = _norm_path(fpath.relative_to(proj_root))
         if fpath.name.endswith(".Build.cs") or fpath.name.endswith(".Target.cs"):
             build_cs_count += 1
-            btxt = fpath.read_text(encoding="utf-8-sig", errors="replace")
+            btxt = _strip_c_comments_and_strings(fpath.read_text(encoding="utf-8-sig", errors="replace"))
             if btxt.count("{") != btxt.count("}"):
                 build_cs_errors.append(f"{rel}: unbalanced braces in Unreal build rules")
             continue
@@ -602,7 +680,8 @@ def validate_web(
             "warnings": warnings,
         }
     ]
-    tsc_bin = None if fast else which_fn("tsc")
+    local_tsc = proj_root / "node_modules" / ".bin" / ("tsc.cmd" if os.name == "nt" else "tsc")
+    tsc_bin = None if fast else (str(local_tsc) if local_tsc.is_file() else which_fn("tsc"))
     if (proj_root / "tsconfig.json").is_file() and tsc_bin:
         try:
             proc = subprocess.run(
@@ -628,21 +707,43 @@ def validate_web(
     return checks
 
 
+def _iter_rust_fn_params(clean_text: str) -> list[tuple[str, str]]:
+    """Extract (fn_name, balanced_param_list) pairs from comment-stripped Rust code."""
+    out: list[tuple[str, str]] = []
+    for m in re.finditer(r"\bfn\s+([a-zA-Z0-9_]+)\s*(?:<[^>{}]*>\s*)?\(", clean_text):
+        start = m.end()
+        depth = 1
+        i = start
+        n = len(clean_text)
+        while i < n and depth > 0:
+            ch = clean_text[i]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            i += 1
+        if depth == 0:
+            out.append((m.group(1), clean_text[start : i - 1]))
+    return out
+
+
 def scan_bevy_rust(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
     errs: list[str] = []
     warns: list[str] = []
-    if ".spawn_bundle(" in text:
+    clean = _strip_c_comments_and_strings(text)
+    if ".spawn_bundle(" in clean:
         errs.append(f"{prefix}{rel}: deprecated Bevy `.spawn_bundle(...)` (use `commands.spawn((...))` / Required Components)")
-    # Detect obvious conflicting `Query<&mut T>` + `Query<&T>` without `Without<` in same system signature
-    for m in re.finditer(r"\bfn\s+([a-zA-Z0-9_]+)\s*\(([^)]*)\)", text, flags=re.S):
-        sig = m.group(2)
+    # Detect obvious conflicting `Query<&mut T>` + `Query<&T>` without `Without<` or `ParamSet<` in same system signature
+    for fn_name, sig in _iter_rust_fn_params(clean):
+        if "ParamSet<" in sig:
+            continue
         if sig.count("Query<") >= 2 and "&mut " in sig and "Without<" not in sig:
             mut_types = set(re.findall(r"&\s*mut\s+([A-Z][A-Za-z0-9_]*)", sig))
             ref_types = set(re.findall(r"&\s*([A-Z][A-Za-z0-9_]*)", sig))
             overlap = mut_types & ref_types
             if overlap:
                 errs.append(
-                    f"{prefix}{rel}: Bevy system `{m.group(1)}` has conflicting Query access on {sorted(overlap)} without `Without<T>`"
+                    f"{prefix}{rel}: Bevy system `{fn_name}` has conflicting Query access on {sorted(overlap)} without `Without<T>`"
                 )
     return errs, warns
 
