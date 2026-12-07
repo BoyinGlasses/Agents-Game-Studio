@@ -1839,6 +1839,20 @@ def _is_jsonc_filename(name: str) -> bool:
     return (low.startswith("tsconfig") or low.startswith("jsconfig")) and low.endswith(".json")
 
 
+def _is_jsonc_path(path_or_rel: str | Path) -> bool:
+    norm = _norm_path(path_or_rel)
+    parts = [p.lower() for p in norm.split("/") if p]
+    if not parts:
+        return False
+    fname = parts[-1]
+    if fname.endswith(".jsonc") or _is_jsonc_filename(fname):
+        return True
+    return ".vscode" in parts[:-1] and fname.endswith(".json")
+
+
+_JSONC_TRAILING_COMMA_RE = re.compile(r'"(?:\\.|[^"\\])*"|(,)(?=\s*[}\]])')
+
+
 def _strip_jsonc(text: str) -> str:
     """Strip // and /* */ comments and trailing commas outside JSON strings for tsconfig/jsconfig."""
     out: list[str] = []
@@ -1876,7 +1890,7 @@ def _strip_jsonc(text: str) -> str:
             out.append(ch)
             i += 1
     no_comments = "".join(out)
-    return re.sub(r",(\s*[}\]])", r"\1", no_comments)
+    return _JSONC_TRAILING_COMMA_RE.sub(lambda m: "" if m.group(1) else m.group(0), no_comments)
 
 
 def _validate_universal_syntax(proj_root: Path) -> tuple[list[str], int]:
@@ -1885,11 +1899,11 @@ def _validate_universal_syntax(proj_root: Path) -> tuple[list[str], int]:
     for fpath in _walk_project_files(proj_root):
         rel = _norm_path(fpath.relative_to(proj_root))
         ext = fpath.suffix.lower()
-        if ext == ".json":
+        if ext in (".json", ".jsonc"):
             checked += 1
             try:
                 raw_json = fpath.read_text(encoding="utf-8-sig")
-                json.loads(_strip_jsonc(raw_json) if _is_jsonc_filename(fpath.name) else raw_json)
+                json.loads(_strip_jsonc(raw_json) if _is_jsonc_path(rel) else raw_json)
             except Exception as exc:
                 errors.append(f"{rel}: invalid JSON ({exc})")
         elif ext in (".yaml", ".yml"):
@@ -1968,9 +1982,9 @@ def validate_file_content(
     eng = (engine or _detect_engine(root)).lower()
     clean = text.lstrip("\ufeff")
 
-    if ext == ".json":
+    if ext in (".json", ".jsonc"):
         try:
-            json.loads(_strip_jsonc(clean) if _is_jsonc_filename(Path(norm_rel).name) else clean)
+            json.loads(_strip_jsonc(clean) if _is_jsonc_path(norm_rel) else clean)
         except Exception as exc:
             errors.append(
                 f"FORMAT: {norm_rel} is not valid JSON — fix syntax errors before continuing ({exc})"
@@ -2018,10 +2032,21 @@ def verify_project(
         }
     ]
 
+    py_data = load_yaml(proj_root / "project.yaml").data if (proj_root / "project.yaml").is_file() else {}
+    build_cmd = get_yaml_key(py_data, "commands.build")
+
     if engine == "godot":
         checks.extend(validate_godot(proj_root, project_files, which_fn=shutil.which, fast=fast))
     elif engine == "unity":
-        checks.extend(validate_unity(proj_root, project_files, which_fn=shutil.which, fast=fast))
+        checks.extend(
+            validate_unity(
+                proj_root,
+                project_files,
+                which_fn=shutil.which,
+                fast=fast,
+                build_cmd=build_cmd,
+            )
+        )
     elif engine == "unreal":
         checks.extend(validate_unreal(proj_root, project_files))
     elif engine == "web":
@@ -2038,7 +2063,6 @@ def verify_project(
         checks.extend(validate_ugc(proj_root, project_files, engine=engine))
 
     # Execute `commands.test` from project.yaml if configured (unless --fast)
-    py_data = load_yaml(proj_root / "project.yaml").data if (proj_root / "project.yaml").is_file() else {}
     test_cmd = get_yaml_key(py_data, "commands.test")
     if test_cmd and not fast:
         try:
