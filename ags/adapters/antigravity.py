@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from ags.adapters.common import RoleSpec, build_hook_command, resolve_python_command
 from ags.config import parse_frontmatter
 
 _AGS_RULES_MD = """\
+---
+trigger: always_on
+---
+
 # Agents Game Studio — Antigravity Workspace Rules
 
 Read `AGENTS.md` at the repository root and `project.yaml` before starting work.
@@ -20,6 +25,39 @@ Read `AGENTS.md` at the repository root and `project.yaml` before starting work.
 - **Verification**: Run `python .ags/cli.py verify` (and `python .ags/cli.py media check all` for creative/UI/asset/audio stories) to refresh receipts before marking a story `Status: Complete`.
 - **Session Recovery**: Keep `production/session-state/active.md` updated as the durable checkpoint.
 """
+
+
+def _expand_glob_braces(pattern: str) -> list[str]:
+    results = [pattern]
+    while True:
+        expanded: list[str] = []
+        changed = False
+        for item in results:
+            match = re.search(r"\{([^{}]+)\}", item)
+            if match and "," in match.group(1):
+                changed = True
+                for option in match.group(1).split(","):
+                    expanded.append(item[: match.start()] + option.strip() + item[match.end() :])
+            else:
+                expanded.append(item)
+        results = expanded
+        if not changed:
+            return results
+
+
+def _format_agy_globs(paths: list[str]) -> str:
+    """Format glob list as one comma-separated Antigravity glob string matched against full paths."""
+    out: list[str] = []
+    for raw in paths:
+        cleaned = str(raw).strip().replace("\\", "/")
+        for pat in _expand_glob_braces(cleaned):
+            if not pat:
+                continue
+            if not pat.startswith(("**/", "/")):
+                pat = f"**/{pat}"
+            if pat not in out:
+                out.append(pat)
+    return ", ".join(out)
 
 
 def _agy_hook_cmd(python_bin: str, event: str) -> str:
@@ -96,11 +134,13 @@ def apply_antigravity(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool 
         for rfile in sorted(src_rules.glob("*.md")):
             meta, body = parse_frontmatter(rfile.read_text(encoding="utf-8-sig", errors="replace"))
             paths = meta.get("paths") or []
+            if isinstance(paths, str):
+                paths = [p.strip() for p in paths.split(",") if p.strip()]
             if isinstance(paths, list) and paths:
-                globs_yaml = "\n".join(f'  - "{p}"' for p in paths)
-                agy_rule = f"---\ntrigger: glob\nglobs:\n{globs_yaml}\n---\n\n{body.strip()}\n"
+                globs_str = _format_agy_globs(paths).replace("\\", "\\\\").replace('"', '\\"')
+                agy_rule = f'---\ntrigger: glob\nglobs: "{globs_str}"\n---\n\n{body.strip()}\n'
             else:
-                agy_rule = body.strip() + "\n"
+                agy_rule = f"---\ntrigger: always_on\n---\n\n{body.strip()}\n"
             out_r = rules_dir / f"ags-{rfile.name}"
             out_r.write_text(agy_rule, encoding="utf-8")
             written.append(out_r)
