@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +17,7 @@ from ags.adapters.claude import apply_claude
 from ags.adapters.codex import apply_codex
 from ags.adapters.common import assemble_common, bundle_standalone_cli, load_roles_from_mounted
 from ags.adapters.opencode import apply_opencode
-from ags.config import GENRE_CHOICES, get_yaml_key, load_yaml, normalize_genre, resolve_genres
+from ags.config import GENRE_CHOICES, get_yaml_key, load_yaml, normalize_genre, parse_frontmatter, resolve_genres
 from ags.doctor import _detect_enabled_harnesses
 
 _ADAPTERS = {
@@ -37,50 +40,191 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _snapshot_protected_harness_files(
-    target_path: Path,
-    selected_harnesses: list[str],
-    prev_harness_files: list[str],
-    prev_harness_hashes: dict[str, str],
-) -> dict[str, bytes]:
-    """Snapshot pre-existing unmanaged or user-edited harness files before a non-forced sync."""
-    prev_set = set(prev_harness_files)
-    protected: dict[str, bytes] = {}
-    for h in selected_harnesses:
-        for pref in _HARNESS_PREFIXES.get(h, ()):
-            p = target_path / pref.rstrip("/")
-            candidates: list[Path] = []
-            if p.is_file():
-                candidates.append(p)
-            elif p.is_dir():
-                candidates.extend(sorted(f for f in p.rglob("*") if f.is_file()))
-            for fpath in candidates:
-                rel = str(fpath.relative_to(target_path)).replace("\\", "/")
-                if rel in protected:
-                    continue
-                raw = fpath.read_bytes()
-                if rel not in prev_set:
-                    protected[rel] = raw
-                elif rel in prev_harness_hashes and _sha256_bytes(raw) != prev_harness_hashes[rel]:
-                    protected[rel] = raw
-    return protected
+def _norm_text(data: bytes) -> str:
+    return data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
 
 
-def _can_safely_unlink_mcp_json(mcp_path: Path) -> bool:
-    try:
-        data = json.loads(mcp_path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return False
-    servers = data.get("mcpServers")
-    if not isinstance(servers, dict):
-        return False
-    other_keys = [k for k in servers if k != "ags-studio"]
-    if not other_keys:
+def _all_hook_cmds_are_ags(obj: Any) -> bool:
+    """Return True if all string `command`/`commandWindows` entries inside a hooks dict invoke `.ags/cli.py`."""
+    cmds: list[str] = []
+
+    def _walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k in ("command", "commandWindows") and isinstance(v, str):
+                    cmds.append(v)
+                else:
+                    _walk(v)
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item)
+
+    _walk(obj)
+    return bool(cmds) and all(".ags/cli.py" in c or ".ags\\cli.py" in c for c in cmds)
+
+
+def _is_legacy_stock_harness_file(rel: str, disk_bytes: bytes, staged_bytes: bytes) -> bool:
+    """Identify unmodified stock AGS harness files when migrating manifests lacking `harness_file_hashes`."""
+    disk_norm = _norm_text(disk_bytes)
+    staged_norm = _norm_text(staged_bytes)
+    if disk_norm == staged_norm:
         return True
-    if "ags-studio" in servers:
-        servers.pop("ags-studio", None)
-        mcp_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    if rel == "CLAUDE.md":
+        return disk_norm.strip() == "@AGENTS.md"
+
+    if rel.endswith(".md") and rel.startswith(
+        (".agents/rules/ags-", ".claude/rules/ags-", ".opencode/agents/", ".claude/agents/")
+    ):
+        _, disk_body = parse_frontmatter(disk_norm)
+        _, staged_body = parse_frontmatter(staged_norm)
+        return disk_body.strip() == staged_body.strip()
+
+    if rel.startswith(".codex/agents/") and rel.endswith(".toml"):
+        marker = 'developer_instructions = """'
+        if marker in disk_norm and marker in staged_norm:
+            return disk_norm.split(marker, 1)[1].strip() == staged_norm.split(marker, 1)[1].strip()
+        return False
+
+    if rel == ".codex/config.toml":
+        if not disk_norm.lstrip().startswith("# Agents Game Studio"):
+            return False
+        headers = re.findall(r"(?m)^\[([^\]]+)\]\s*$", disk_norm)
+        return bool(headers) and all(
+            h == "features" or h == "mcp_servers.ags-studio" or h.startswith("agents.") for h in headers
+        )
+
+    if rel == ".agents/hooks.json":
+        try:
+            obj = json.loads(disk_norm)
+        except ValueError:
+            return False
+        return isinstance(obj, dict) and set(obj.keys()) <= {"ags-hooks", "agents-game-studio"} and _all_hook_cmds_are_ags(obj)
+
+    if rel == ".codex/hooks.json":
+        try:
+            obj = json.loads(disk_norm)
+        except ValueError:
+            return False
+        return isinstance(obj, dict) and set(obj.keys()) <= {"description", "hooks"} and _all_hook_cmds_are_ags(obj)
+
+    if rel == ".claude/settings.json":
+        try:
+            obj = json.loads(disk_norm)
+            staged_obj = json.loads(staged_norm)
+        except ValueError:
+            return False
+        if not isinstance(obj, dict) or not (set(obj.keys()) <= {"$schema", "permissions", "hooks"}):
+            return False
+        if "permissions" in obj and obj["permissions"] != staged_obj.get("permissions"):
+            return False
+        return _all_hook_cmds_are_ags(obj.get("hooks"))
+
+    if rel == "opencode.json":
+        try:
+            obj = json.loads(disk_norm)
+            staged_obj = json.loads(staged_norm)
+        except ValueError:
+            return False
+        if not isinstance(obj, dict) or not (set(obj.keys()) <= {"$schema", "instructions", "permission", "agent", "mcp"}):
+            return False
+        if obj.get("instructions") != ["AGENTS.md"]:
+            return False
+        if "permission" in obj and obj["permission"] != staged_obj.get("permission"):
+            return False
+        mcp = obj.get("mcp")
+        if mcp is not None and (not isinstance(mcp, dict) or not (set(mcp.keys()) <= {"ags-studio"})):
+            return False
+        return True
+
+    if rel == ".opencode/plugins/ags-hooks.ts":
+        imports = re.findall(r'(?m)^import\s+.*?from\s+["\']([^"\']+)["\']', disk_norm)
+        return (
+            "export const AgsHooksPlugin = async (" in disk_norm
+            and "function runAgsHook(" in disk_norm
+            and '".ags"' in disk_norm
+            and '"cli.py"' in disk_norm
+            and set(imports) <= {"node:child_process", "node:fs", "node:path"}
+        )
+
     return False
+
+
+def _sync_mcp_json(
+    mcp_path: Path,
+    staged_bytes: bytes | None,
+    enable_mcp: bool,
+    force: bool,
+    applied: list[tuple[Path, bytes | None]],
+) -> tuple[str, bool]:
+    """Apply requested `ags-studio` MCP state to `.mcp.json` while preserving other servers and keys."""
+    if enable_mcp and staged_bytes is not None:
+        ags_entry = json.loads(staged_bytes.decode("utf-8"))["mcpServers"]["ags-studio"]
+        if force or not mcp_path.is_file():
+            prev = mcp_path.read_bytes() if mcp_path.is_file() else None
+            if prev != staged_bytes:
+                mcp_path.parent.mkdir(parents=True, exist_ok=True)
+                mcp_path.write_bytes(staged_bytes)
+                applied.append((mcp_path, prev))
+            return "written", True
+
+        prev = mcp_path.read_bytes()
+        try:
+            existing = json.loads(prev.decode("utf-8-sig"))
+        except ValueError:
+            return "preserved", False
+        if not isinstance(existing, dict) or (
+            "mcpServers" in existing and not isinstance(existing["mcpServers"], dict)
+        ):
+            return "preserved", False
+
+        servers = existing.get("mcpServers")
+        if servers is None:
+            servers = {}
+            existing["mcpServers"] = servers
+        servers["ags-studio"] = ags_entry
+        merged_bytes = (json.dumps(existing, indent=2) + "\n").encode("utf-8")
+        if prev != merged_bytes:
+            mcp_path.write_bytes(merged_bytes)
+            applied.append((mcp_path, prev))
+        return "merged", True
+
+    # Disable MCP: remove ONLY `ags-studio`, unlinking `.mcp.json` iff no other servers/keys remain.
+    if not mcp_path.is_file():
+        return "absent", False
+    prev = mcp_path.read_bytes()
+    try:
+        existing = json.loads(prev.decode("utf-8-sig"))
+    except ValueError:
+        return "preserved", False
+    if not isinstance(existing, dict) or not isinstance(existing.get("mcpServers"), dict):
+        return "preserved", False
+    servers = existing["mcpServers"]
+    if "ags-studio" not in servers:
+        return "untouched", False
+    servers.pop("ags-studio", None)
+    has_other = bool(servers) or any(k != "mcpServers" for k in existing)
+    if has_other:
+        stripped_bytes = (json.dumps(existing, indent=2) + "\n").encode("utf-8")
+        mcp_path.write_bytes(stripped_bytes)
+        applied.append((mcp_path, prev))
+        return "stripped", False
+    mcp_path.unlink()
+    applied.append((mcp_path, prev))
+    return "unlinked", False
+
+
+def _rollback_applied_writes(applied: list[tuple[Path, bytes | None]]) -> None:
+    for fpath, prev_bytes in reversed(applied):
+        try:
+            if prev_bytes is None:
+                if fpath.is_file():
+                    fpath.unlink()
+            else:
+                fpath.parent.mkdir(parents=True, exist_ok=True)
+                fpath.write_bytes(prev_bytes)
+        except OSError:
+            pass
 
 
 def _update_manifest_harness_files(
@@ -108,20 +252,13 @@ def _update_manifest_harness_files(
     for old_rel in prev_harness_files:
         if any(old_rel == p or old_rel.startswith(p) for p in active_prefixes):
             if old_rel not in written_set:
-                stale = target_path / old_rel
-                if old_rel == ".mcp.json" and stale.is_file():
-                    if not _can_safely_unlink_mcp_json(stale):
-                        prev_hashes.pop(old_rel, None)
-                        continue
-                    if old_rel in preserved_set:
-                        kept_other.append(old_rel)
-                        continue
-                    stale.unlink()
+                if old_rel == ".mcp.json":
                     prev_hashes.pop(old_rel, None)
                     continue
                 if old_rel in preserved_set:
                     kept_other.append(old_rel)
                     continue
+                stale = target_path / old_rel
                 if stale.is_file():
                     stale.unlink()
                 prev_hashes.pop(old_rel, None)
@@ -400,34 +537,89 @@ def run_sync(
         bundle_standalone_cli(target_path / ".ags" / "cli.py")
         roles = load_roles_from_mounted(target_path)
 
-    protected_harness = (
-        {}
-        if force
-        else _snapshot_protected_harness_files(
-            target_path,
-            selected_harnesses,
-            prev_harness_files,
-            prev_harness_hashes,
-        )
-    )
+    # Stage all adapter outputs off-target first so protected files are never clobbered on write/permission failure.
+    staged_files: dict[str, bytes] = {}
+    with tempfile.TemporaryDirectory(prefix="ags-sync-stage-") as stage_tmp:
+        stage_root = Path(stage_tmp)
+        mounted_rules = target_path / ".ags" / "rules"
+        if mounted_rules.is_dir():
+            shutil.copytree(mounted_rules, stage_root / ".ags" / "rules")
+        for h in selected_harnesses:
+            if h == "universal":
+                continue
+            adapter_fn = _ADAPTERS[h]
+            for wpath in adapter_fn(stage_root, roles, enable_mcp=mcp_active):
+                rel = str(wpath.relative_to(stage_root)).replace("\\", "/")
+                staged_files[rel] = wpath.read_bytes()
 
+    prev_set = set(prev_harness_files)
     written: list[str] = []
     preserved_harness: set[str] = set()
-    for h in selected_harnesses:
-        if h == "universal":
+    to_write: list[tuple[str, bytes]] = []
+
+    for rel, staged_bytes in staged_files.items():
+        if rel == ".mcp.json":
             continue
-        adapter_fn = _ADAPTERS[h]
-        for wpath in adapter_fn(target_path, roles, enable_mcp=mcp_active):
-            rel = str(wpath.relative_to(target_path)).replace("\\", "/")
-            if rel in protected_harness:
-                orig_bytes = protected_harness[rel]
-                if wpath.is_file() and wpath.read_bytes() != orig_bytes:
-                    wpath.write_bytes(orig_bytes)
-                    preserved_harness.add(rel)
-                    if rel not in preserved:
-                        preserved.append(rel)
-                    continue
-            written.append(rel)
+        dest = target_path / rel
+        if not force and dest.is_file():
+            disk_bytes = dest.read_bytes()
+            if disk_bytes == staged_bytes:
+                written.append(rel)
+                continue
+            if rel not in prev_set:
+                is_protected = True
+            elif rel in prev_harness_hashes:
+                is_protected = _sha256_bytes(disk_bytes) != prev_harness_hashes[rel]
+            else:
+                is_protected = not _is_legacy_stock_harness_file(rel, disk_bytes, staged_bytes)
+            if is_protected:
+                preserved_harness.add(rel)
+                if rel not in preserved:
+                    preserved.append(rel)
+                continue
+        to_write.append((rel, staged_bytes))
+        written.append(rel)
+
+    # Protect stale files that were locally edited (or legacy-unhashed and still present) from unlinking.
+    stale_protected: set[str] = set()
+    if not force:
+        staged_set = set(staged_files.keys())
+        for old_rel in prev_harness_files:
+            if old_rel == ".mcp.json" or old_rel in staged_set:
+                continue
+            old_path = target_path / old_rel
+            if old_path.is_file():
+                if old_rel not in prev_harness_hashes:
+                    stale_protected.add(old_rel)
+                elif _sha256_bytes(old_path.read_bytes()) != prev_harness_hashes[old_rel]:
+                    stale_protected.add(old_rel)
+
+    applied: list[tuple[Path, bytes | None]] = []
+    try:
+        for rel, payload in to_write:
+            dest = target_path / rel
+            prev_b = dest.read_bytes() if dest.is_file() else None
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(payload)
+            applied.append((dest, prev_b))
+
+        if "claude" in selected_harnesses:
+            mcp_action, track_mcp = _sync_mcp_json(
+                target_path / ".mcp.json",
+                staged_files.get(".mcp.json"),
+                enable_mcp=mcp_active,
+                force=force,
+                applied=applied,
+            )
+            if track_mcp:
+                written.append(".mcp.json")
+            elif mcp_action == "preserved":
+                preserved_harness.add(".mcp.json")
+                if ".mcp.json" not in preserved:
+                    preserved.append(".mcp.json")
+    except OSError:
+        _rollback_applied_writes(applied)
+        raise
 
     for rel_p in preserved:
         sys.stderr.write(f"[PRESERVED LOCAL EDIT] {rel_p} (pass --force to overwrite)\n")
@@ -438,7 +630,7 @@ def run_sync(
         written,
         prev_harness_files,
         prev_harness_hashes=prev_harness_hashes,
-        preserved_rels=preserved_harness | set(protected_harness.keys()),
+        preserved_rels=preserved_harness | stale_protected,
     )
 
     return {
