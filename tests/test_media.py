@@ -191,6 +191,37 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertEqual((wi, hi, rgbai[3]), (16, 16, 0))
             self.assertEqual(check_sprite(pidx, cols=1, rows=1, force_stdlib=True)["status"], "PASS")
 
+    def test_unity_single_sprite_meta_skips_horizontal_strip_heuristic(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 64x32 wide static prop whose left/right halves differ dramatically in color & height
+            buf = _make_rgba_canvas(64, 32)
+            _fill_rect(buf, 64, 4, 2, 28, 30, (210, 40, 40, 255))
+            _fill_rect(buf, 64, 36, 14, 60, 28, (30, 180, 220, 255))
+            prop = root / "exitDoor_00.png"
+            prop.write_bytes(encode_png_rgba(64, 32, buf))
+            meta = root / "exitDoor_00.png.meta"
+
+            # Negative control: spriteMode: 2 (Multiple) still slices 2x1 and flags frame drift
+            meta.write_text("fileFormatVersion: 2\nTextureImporter:\n  spriteMode: 2\n", encoding="utf-8")
+            res_multi = check_sprite(prop, force_stdlib=True)
+            self.assertEqual(res_multi["status"], "FAIL", res_multi)
+
+            # Positive control: spriteMode: 1 (Single static sprite) checks whole image as 1x1 -> PASS
+            meta.write_text("fileFormatVersion: 2\nTextureImporter:\n  spriteMode: 1\n", encoding="utf-8")
+            res_single = check_sprite(prop, force_stdlib=True)
+            self.assertEqual(res_single["status"], "PASS", res_single)
+
+            # Safety guard: empty transparent spriteMode: 1 PNG STILL fails
+            empty_png = root / "emptyProp_00.png"
+            empty_png.write_bytes(encode_png_rgba(64, 32, _make_rgba_canvas(64, 32)))
+            (root / "emptyProp_00.png.meta").write_text(
+                "fileFormatVersion: 2\nTextureImporter:\n  spriteMode: 1\n", encoding="utf-8"
+            )
+            res_empty = check_sprite(empty_png, force_stdlib=True)
+            self.assertEqual(res_empty["status"], "FAIL", res_empty)
+            self.assertTrue(any("fully transparent" in i for i in res_empty["issues"]), res_empty)
+
     def test_viewport_value_squint_dark_mood_clear_color_void_and_bloom_clipping(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
