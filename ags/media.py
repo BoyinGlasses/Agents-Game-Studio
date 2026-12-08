@@ -34,6 +34,7 @@ _SKIP_DIRS: frozenset[str] = frozenset(
 )
 _PBR_DATA_MAP_RE = re.compile(r"(?:^|_)(?:normal|nrm|roughness|metallic|orm|ao|height|mask)(?:_|$)", re.I)
 _SPRITE_NAME_RE = re.compile(r"(?:^spr_|^sheet_|_(?:sheet|strip|anim)(?:_|$))", re.I)
+_UNITY_SINGLE_SPRITE_META_RE = re.compile(r"^\s*spriteMode:\s*1\s*$", re.M)
 _VIEWPORT_NAME_RE = re.compile(r"(?:_screenshot|_capture|_viewport)", re.I)
 _FONT_CONTEXT_RE = re.compile(
     r"(?:font-family\s*:\s*[^;\n{}]+|-unity-font(?:-definition)?\s*:\s*[^;\n{}]+"
@@ -110,6 +111,18 @@ def compute_media_hash(root: Path | None = None) -> str:
     return outer.hexdigest()
 
 
+def _is_unity_single_sprite(tpath: Path) -> bool:
+    """Return True if an adjacent Unity TextureImporter .meta marks this PNG as a single sprite (spriteMode: 1)."""
+    meta = tpath.with_name(tpath.name + ".meta")
+    if not meta.is_file():
+        return False
+    try:
+        text = meta.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return False
+    return "TextureImporter:" in text and bool(_UNITY_SINGLE_SPRITE_META_RE.search(text))
+
+
 def check_sprite(
     target: str | Path, root: Path | None = None, anchor: str | Path | None = None,
     cols: int | None = None, rows: int | None = None, cell: str | tuple[int, int] | None = None,
@@ -141,16 +154,19 @@ def check_sprite(
             return {"kind": "sprite", "target": str(tpath), "status": "FAIL", "metrics": {"width": w, "height": h}, "issues": [f"Grid {w}x{h} not divisible by {cols}x{rows}"]}
         fw, fh = w // max(1, cols), h // max(1, rows)
     else:
-        cc = _sb_val(sb, "sprites_2d.cell_px")
-        has_cc = sb_exists and isinstance(cc, list) and len(cc) == 2 and all(str(v).isdigit() for v in cc)
-        grid = detect_sprite_grid(w, h, rgba, int(cc[0]), int(cc[1])) if has_cc else None
-        if grid is not None:
-            cols, rows, ox, oy, fw, fh = grid
+        if _is_unity_single_sprite(tpath):
+            cols, rows, fw, fh = 1, 1, w, h
         else:
-            if has_cc:
-                issues.append(f"Grid {w}x{h} not divisible by style-bible cell_px {cc[0]}x{cc[1]}")
-            cols, rows = (w // h, 1) if (w > h and w % h == 0) else (1, 1)
-            fw, fh = w // max(1, cols), h // max(1, rows)
+            cc = _sb_val(sb, "sprites_2d.cell_px")
+            has_cc = sb_exists and isinstance(cc, list) and len(cc) == 2 and all(str(v).isdigit() for v in cc)
+            grid = detect_sprite_grid(w, h, rgba, int(cc[0]), int(cc[1])) if has_cc else None
+            if grid is not None:
+                cols, rows, ox, oy, fw, fh = grid
+            else:
+                if has_cc:
+                    issues.append(f"Grid {w}x{h} not divisible by style-bible cell_px {cc[0]}x{cc[1]}")
+                cols, rows = (w // h, 1) if (w > h and w % h == 0) else (1, 1)
+                fw, fh = w // max(1, cols), h // max(1, rows)
     max_drift = _sb_num(sb, "sprites_2d.max_band_color_drift", 0.28)
     max_scale = _sb_num(sb, "sprites_2d.max_scale_drift_pct", 18.0)
     max_jitter = _sb_num(sb, "sprites_2d.max_pivot_jitter_px", 3.0)
