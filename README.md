@@ -264,8 +264,6 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 
 | Document | Contents |
 |---|---|
-| [AGS v4 design spec](docs/superpowers/specs/2026-12-06-ags-v4-creativity-update-design.md) | Locked v4.0 Creativity Update architecture, invariants, and budgets |
-| [AGS v3 design spec](docs/superpowers/specs/2026-12-05-ags-v3-max-out-design.md) | Locked v3.0 Max-Out architecture decisions |
 | [Architecture guide](docs/architecture/ags-v2-architecture.md) | Closed-loop hook pipeline and harness adapter matrix |
 | [Parity and expansion ledger](docs/PARITY-LEDGER.md) | 1-to-1 mapping from 75 legacy `ccgs-*` skills and 49 agents plus v3/v4 expansions |
 | [Migration guide](docs/MIGRATION.md) | Upgrading CCGS v1.x, AGS v2.0, and AGS v3.0 repos (`migrate-v1`, `migrate-v2`, `migrate-v3`) |
