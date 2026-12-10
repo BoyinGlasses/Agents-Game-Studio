@@ -1,4 +1,4 @@
-"""Antigravity harness adapter (.agents/hooks.json and .agents/rules/ags-rules.md)."""
+"""Antigravity harness adapter (.agents/agents/*.md, .agents/hooks.json, .agents/rules/ags-*.md)."""
 
 from __future__ import annotations
 
@@ -19,12 +19,45 @@ trigger: always_on
 Read `AGENTS.md` at the repository root and `project.yaml` before starting work.
 
 ## Core Execution Contract
-- **Preflight**: Run `python .ags/cli.py preflight <skill>` before running any skill in `.agents/skills/ags-*/SKILL.md`.
-- **Roles & Gates**: Role definitions live in `.ags/roles/*.md`; director gates live in `.ags/gates/*.md` (`.ags/gates/INDEX.md`). When delegating review gates (`CD-*`, `TD-*`, `QL-*`, `LP-*`, `PR-*`, `AD-*`, `ND-*`, `UX-*`, `AU-*`, `VC-*`, `LF-*`, `LD-*`), use the read-only `research` subagent so reviewers cannot mutate files under inspection.
+- **Preflight & Persona Activation**: Run `python .ags/cli.py preflight <skill> [target]` before running any skill in `.agents/skills/ags-*/SKILL.md`. Read the resolved `roles.primary` (plus task-relevant `roles.lenses` / `roles.engine`) from `.ags/roles/*.md` before Phase 1 and emit `Active Persona(s): <primary> [+ <lens/engine>]`.
+- **Native Subagents & Gates**: Native core/engine subagents live in `.agents/agents/*.md`; full role and lens definitions live in `.ags/roles/*.md`; director gates live in `.ags/gates/*.md` (`.ags/gates/INDEX.md`). Delegate read-only review gates (`CD-*`, `TD-*`, `QL-*`, `LP-*`, `PR-*`, `AD-*`, `ND-*`, `UX-*`, `AU-*`, `VC-*`, `LF-*`, `LD-*`) to the matching read-only `.agents/agents/<role>.md` subagent (`code-reviewer`, `qa-lead`, `visual-critic`, `creative-director`, `technical-director`, `scout`) or read-only `research` fallback so reviewers cannot mutate files under inspection.
 - **Engine Reference**: Read `docs/engine-reference/<engine>/VERSION.md` before citing engine APIs.
 - **Verification**: Run `python .ags/cli.py verify` (and `python .ags/cli.py media check all` for creative/UI/asset/audio stories) to refresh receipts before marking a story `Status: Complete`.
 - **Session Recovery**: Keep `production/session-state/active.md` updated as the durable checkpoint.
 """
+
+
+def _yaml_quote(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", "") + '"'
+
+
+def _render_antigravity_agent(role: RoleSpec) -> str:
+    """Render a native Antigravity custom subagent markdown file (omits `tools:` to avoid cross-surface hangs)."""
+    is_ro = role.sandbox_mode == "read-only"
+    model = "flash" if role.model_reasoning_effort == "low" else "inherit"
+    exec_policy = "off" if is_ro else "sandbox"
+    if is_ro:
+        header = (
+            "Follow AGENTS.md, project.yaml, and .ags/rules/. "
+            "STRICT READ-ONLY: inspect and report findings only; never edit, write, or delete project files."
+        )
+    else:
+        header = (
+            "Follow AGENTS.md, project.yaml, and .ags/rules/. "
+            "Use python .ags/cli.py preflight/verify as needed."
+        )
+    return (
+        "---\n"
+        f"name: {role.name}\n"
+        f"description: {_yaml_quote(role.description)}\n"
+        "subagent: true\n"
+        "mainAgent: false\n"
+        f"model: {model}\n"
+        f"commandExecutionPolicy: {exec_policy}\n"
+        "---\n\n"
+        f"{header}\n\n"
+        f"{role.body}\n"
+    )
 
 
 def _expand_glob_braces(pattern: str) -> list[str]:
@@ -70,13 +103,21 @@ def _agy_hook_cmd(python_bin: str, event: str) -> str:
 
 
 def apply_antigravity(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = False) -> list[Path]:
-    """Write Antigravity camelCase hooks.json and glob-triggered workspace rules."""
-    del roles, enable_mcp  # Antigravity reads roles dynamically from .ags/roles/ via AGENTS.md
+    """Write Antigravity native subagents, camelCase hooks.json, and glob-triggered workspace rules."""
+    del enable_mcp
     written: list[Path] = []
     agents_dir = target_dir / ".agents"
+    subagents_dir = agents_dir / "agents"
     rules_dir = agents_dir / "rules"
+    subagents_dir.mkdir(parents=True, exist_ok=True)
     rules_dir.mkdir(parents=True, exist_ok=True)
     py_bin = resolve_python_command()
+
+    subagent_roles = [r for r in roles if r.category in ("core", "engine")]
+    for role in subagent_roles:
+        agent_path = subagents_dir / f"{role.name}.md"
+        agent_path.write_text(_render_antigravity_agent(role), encoding="utf-8")
+        written.append(agent_path)
 
     hooks_payload = {
         "ags-hooks": {
