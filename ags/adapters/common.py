@@ -56,7 +56,7 @@ _DEFAULT_PROJECT_YAML = """\
 schema_version: 3
 
 framework:
-  version: 4.0.0
+  version: 4.0.1
 """
 
 _DEFAULT_GITIGNORE = """\

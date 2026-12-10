@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "agents-game-studio",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "Agents Game Studio (AGS v4): universal 9-engine, 12-genre creative multi-harness game studio OS, pure-stdlib media QA & workshop, simulation lab, MCP server, specialist roles, project scaffold, and validation hooks.",
   "author": {
     "name": "BoyinGlasses"
