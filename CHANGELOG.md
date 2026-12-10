@@ -5,6 +5,24 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.0.1] — 2026-12-10
+
+**Agents Game Studio v4.0.1**: Native Antigravity subagents, deterministic preflight persona routing, advisory domain-lens hooks, mandatory Persona Activation Protocol across all 26 skills, plus post-v4.0.0 CI/CD and multi-harness hardening.
+
+### Added
+
+- **Native Antigravity Subagents (`.agents/agents/*.md`)**: `ags init` and `ags sync` now export core and selected engine roles as native Antigravity custom subagents with manifest-tracked preservation of user edits, stale engine-role pruning, and `ags doctor` frontmatter validation.
+- **Deterministic Preflight Persona Routing (`ags/roles.py`)**: Embedded a pure-stdlib skill-to-persona and path-to-lens registry into `python .ags/cli.py preflight <skill> [target]`, returning compact `roles.primary`, `roles.review`, `roles.engine`, and `roles.lenses` metadata (including all 9 `ags-team` sub-modes).
+- **Deduped Advisory Domain-Lens Hints (`ags/hooks.py`)**: `PostToolUse` emits one-line, session-deduped advisory `[AGS Persona]` hints pointing to matching `.ags/roles/<lens>.md` specialists when editing shaders, VFX, audio, UI, AI, networking, or other domain paths (never blocking).
+- **Mandatory Persona Activation Protocol (`core/rules/AGENTS.md` & all 26 `ags-*` skills)**: Standardized startup persona loading from `preflight.roles`, single-line `Active Persona(s): ...` disclosure, and native harness subagent delegation for read-only review/gate roles.
+- **Cross-OS CI/CD & Plugin Branding**: Added GitHub Actions matrix CI/release workflows (`ci.yml`, `release.yml`, `dependabot.yml`), `scripts/ci_check.py` parity/wheel-smoke/OpenCode v2 probes, and the isometric A-G-S prism logo synced across `plugin.json` and `.codex-plugin/plugin.json`.
+
+### Changed & Fixed
+
+- **Multi-Harness Sync & Validator Hardening**: Added transactional rollback and legacy-edit protection for `ags sync` (`.ags/manifest.json`, `opencode.json`, `.codex/config.toml`, `.mcp.json`), Unity `spriteMode: 1` metadata + empty-transparent sprite checks in `ags media check sprite`, and repository hygiene cleanup.
+
+---
+
 ## [4.0.0] — 2026-12-06
 
 **Agents Game Studio v4.0 ("Creativity Update")**: End-to-end creative game studio OS across all 5 layers (Skills + Tools + Hooks + MCP + Personas) for both 2D and 3D games — eliminating greybox placeholders, asset style drift, SaaS-slop UI, `NaN` shaders, hitstop deadlocks, and author self-grading while maintaining zero runtime PyPI dependencies (`dependencies = []`).
