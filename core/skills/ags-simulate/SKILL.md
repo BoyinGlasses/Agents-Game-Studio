@@ -29,6 +29,7 @@ python .ags/cli.py preflight ags-simulate [engine]
   - `idle-curve` — `BigDouble(mantissa, exp)` exponential cost vs production & prestige wall detector (zero float overflow).
   - `graph-solver` — Metroidvania lock-and-key, crafting/tech DAG, and Ink/Yarn dialogue softlock/dead-end detector.
   - `throughput` — RTS/Factory/Colony-Sim recipe DAG per-minute rate & bottleneck solver.
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
 
 ## Phases
 

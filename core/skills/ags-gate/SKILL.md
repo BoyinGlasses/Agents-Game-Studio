@@ -24,6 +24,7 @@ python .ags/cli.py preflight ags-gate [target-phase]
 
 - **Target phase**: `systems-design`, `technical-setup`, `pre-production`, `production`, `polish`, or `release`. If omitted, detect current stage and ask the user to confirm `[Current] -> [Next]` (or choose another gate) before running — never skip confirmation when unargumented.
 - **Mode rules**: `ags-gate` honors `workflow`, `qa.level`, `testing.strict`, `performance.enforce`, `team.size`, and `review_mode`, and is **exempt from `modes.automation`** — phase gates are deliberate human checkpoints and never auto-run or auto-advance. `--review [full|lean|solo]` overrides `review_mode`.
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
 
 ## Phases
 

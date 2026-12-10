@@ -25,6 +25,8 @@ python .ags/cli.py preflight ags-adopt [target-path]
 
 Resolve `modes.automation`, `modes.automation_always_ask`, `modes.workflow`, `workflow_overrides.system_overrides`, `engine.name`, and code root before auditing or scanning code.
 
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+
 ## Phases
 
 ### Phase 1: Route Mode
