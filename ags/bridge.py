@@ -11,6 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from ags import __version__
 from ags.config import find_project_root, resolve_config
 
 DEFAULT_BRIDGE_PORTS: dict[str, int] = {
@@ -25,12 +26,12 @@ HEADLESS_ONLY_ENGINES: frozenset[str] = frozenset(
     {"love2d", "defold", "love2d-defold", "gamemaker", "custom", "roblox", "uefn", "ugc"}
 )
 
-_GODOT_PLUGIN_CFG = """\
+_GODOT_PLUGIN_CFG = f"""\
 [plugin]
 name="AGS Bridge"
 description="Opt-in local HTTP JSON-RPC inspector for Agents Game Studio v4 (127.0.0.1:6077)."
 author="Agents Game Studio"
-version="4.0.0"
+version="{__version__}"
 script="ags_bridge.gd"
 """
 

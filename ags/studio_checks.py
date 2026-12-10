@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ags import __version__
 from ags.config import (
     find_project_root,
     get_yaml_key,
@@ -743,7 +744,7 @@ def migrate_v3_config(dry_run: bool = False, root: Path | None = None) -> tuple[
             updated = updated.rstrip() + "\nnetwork:\n  topology: dedicated-server\n"
 
     updated = re.sub(r"(?m)^schema_version:\s*[12]\s*$", "schema_version: 3", updated)
-    updated = re.sub(r"(?m)^(\s*version:\s*)(?:2|3)\.0\.0\s*$", r"\g<1>4.0.0", updated)
+    updated = re.sub(r"(?m)^(\s*version:\s*)(?:2|3)\.0\.0\s*$", rf"\g<1>{__version__}", updated)
     updated = updated.replace("AGS v2", "AGS v4").replace("AGS v3", "AGS v4")
 
     if not re.search(r"(?m)^creative\s*:", updated):
@@ -759,4 +760,4 @@ def migrate_v3_config(dry_run: bool = False, root: Path | None = None) -> tuple[
         return 0, "DRY RUN — migrate-v3 preview:\n" + updated
 
     py_path.write_text(updated, encoding="utf-8")
-    return 0, "MIGRATE_V3: upgraded project.yaml to schema_version: 3 (AGS v4.0.0).\n"
+    return 0, f"MIGRATE_V3: upgraded project.yaml to schema_version: 3 (AGS v{__version__}).\n"

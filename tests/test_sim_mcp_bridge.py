@@ -12,6 +12,7 @@ import threading
 import unittest
 from pathlib import Path
 
+from ags import __version__
 from ags._media_codecs import encode_png_rgba
 from ags.bridge import bridge_install, bridge_probe, bridge_status
 from ags.mcp import handle_mcp_request
@@ -211,7 +212,7 @@ class TestMcpStdioAndProtocol(unittest.TestCase):
             (root / "src").mkdir()
 
             init_resp = handle_mcp_request({"jsonrpc": "2.0", "id": 1, "method": "initialize"}, default_root=root)
-            self.assertEqual(init_resp["result"]["serverInfo"]["version"], "4.0.0")
+            self.assertEqual(init_resp["result"]["serverInfo"]["version"], __version__)
 
             # Notification (no id) returns None
             self.assertIsNone(handle_mcp_request({"jsonrpc": "2.0", "method": "notifications/initialized"}, default_root=root))
