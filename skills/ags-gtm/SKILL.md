@@ -27,6 +27,7 @@ python .ags/cli.py preflight ags-gtm [sub-mode]
   - `playtest-demo` — prepare Steam Playtest / Next Fest demo slice (`15–30m` pacing, wishlist CTA, in-game `F8` feedback + opt-in crash/funnel telemetry).
   - `press-trailer` — author presskit factsheet + 60–90s gameplay trailer beat-sheet (`< 5s` gameplay hook, zero slow logo cold-opens).
   - `compliance` — run `check compliance` + `check assets` for IARC/ESRB/PEGI age-rating triggers, lootbox odds disclosure, GDPR/COPPA privacy, OSS/font licenses, and Steam AI-provenance ([references/compliance-and-provenance.md](references/compliance-and-provenance.md)).
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
 
 ## Phases
 

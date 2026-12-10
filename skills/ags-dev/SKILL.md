@@ -25,6 +25,7 @@ python .ags/cli.py preflight ags-dev [story-path-or-scope]
 - **Modes**: `readiness [path|sprint|all]` (strictly read-only readiness gate) or `implement [story-path]` (default: runs readiness on a new `Ready` story, pauses at Checkpoint #1, implements, and hands off to `ags-verify`; resumes directly on an approved `In Progress` story with matching session extract).
 - **Per-story tier resolution**: Resolve `modes.workflow` per story from `workflow_overrides.system_overrides.<stem>` where `<stem>` is the `design/gdd/<stem>.md` filename stem (`TR-[system]-NNN` is fallback alias only), else project `workflow`, else `modes.rigor`.
 - **Overrides**: `--review [full|lean|solo]` overrides `modes.review_mode` for this run. `qa.level` and `testing.strict.<type>` govern test-evidence obligations independently of `workflow`; neither waives Checkpoint #1 or player-observable run observation.
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
 
 ## Phases
 

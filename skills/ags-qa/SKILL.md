@@ -29,6 +29,7 @@ python .ags/cli.py preflight ags-qa [sub-mode] [args]
 - **`qa.level`** (`minimal` | `standard` | `full`): Independent axis from `workflow` — controls whether automated tests are required (`qa-plan`), whether smoke failures block (`smoke-check`), and whether `regression-suite` runs (`minimal` stops early).
 - **`testing.strict.config`**: Controls `smoke-check` FAIL blocking when `qa.level` is `standard` or `full` (defaults to **blocking** if unset).
 - **`engine.name` / `testing.framework` / `performance.*`**: Read from preflight (`project.yaml` plus any legacy technical-preferences fallback). Never guess an unconfigured engine or fall back to Godot defaults.
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
 
 ## Phases
 

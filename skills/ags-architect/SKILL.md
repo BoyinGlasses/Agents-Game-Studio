@@ -25,6 +25,8 @@ python .ags/cli.py preflight ags-architect [target]
 
 Read `review_mode`, `automation`, `workflow`, `docs.density`, `team.size`, `engine.*`, and `automation_always_ask`. An inline `--review [full|lean|solo]` flag overrides `modes.review_mode` for this run. Apply automation rules (`collaborative` prompts at every decision and write; `guided` prompts on major decisions and new files only; `autonomous` logs non-`always_ask` decisions to `production/session-logs/decision-log.md` — except **`adr accept`, which ALWAYS prompts the user regardless of automation mode**).
 
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+
 ## Phases
 
 ### Phase 1: Route Mode

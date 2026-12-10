@@ -23,6 +23,8 @@ Scaffolds a fresh, harness-neutral Agents Game Studio (AGS v4, `schema_version: 
 2. Verify the AGS launcher (`python <repo>/ags_cli.py --help` or `ags --help`). Stop and report `BLOCKED` if unreachable.
 3. Confirm target path, `--engine`, and `--harness` choices before running initialization.
 
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+
 ## Phases
 
 ### Phase 1: Confirm Target & Harness Choices
