@@ -32,8 +32,13 @@
           "Read",
           "Write"
         ],
-        "defaultPrompt": "Initialize or advance a game project with Agents Game Studio."
+        "defaultPrompt": "Initialize or advance a game project with Agents Game Studio.",
+        "brandColor": "#38BDF8",
+        "logo": "./assets/logo.png",
+        "composerIcon": "./assets/logo.png"
       }
     }
-  }
+  },
+  "displayName": "Agents Game Studio",
+  "logo": "assets/logo.png"
 }
