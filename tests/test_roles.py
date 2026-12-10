@@ -174,8 +174,18 @@ class TestResolveSkillRoles(unittest.TestCase):
             full = resolve_skill_roles(root, "ags-vfx", engine="Godot", review_mode="full")
             self.assertEqual([r["name"] for r in full["active_review"]], ["visual-critic"])
             self.assertEqual(full["skipped_review"], [])
-            self.assertIn("visual-critic", full["protocol"])
+            self.assertIn("delegate read-only review (visual-critic)", full["protocol"])
             self.assertIn("Active Persona(s):", full["protocol"])
+
+            # Workspace-write review role (gameplay-coder) is not mislabeled read-only
+            qa = resolve_skill_roles(root, "ags-qa", engine="Godot", review_mode="full")
+            self.assertIn("delegate review (gameplay-coder)", qa["protocol"])
+            self.assertNotIn("read-only review (gameplay-coder)", qa["protocol"])
+
+            # Mixed read-only + workspace-write review roles separate accurately
+            combat = resolve_skill_roles(root, "ags-team", target="combat", engine="Godot", review_mode="full")
+            self.assertIn("delegate read-only review (code-reviewer, visual-critic)", combat["protocol"])
+            self.assertIn("and review (test-engineer)", combat["protocol"])
 
     def test_metadata_is_compact_and_missing_roles_handled_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -283,8 +293,27 @@ class TestPathLensesAndPostToolUseAdvisory(unittest.TestCase):
             shader_matches = suggest_lenses_for_paths(root, ["Assets/Shaders/water.hlsl"], engine="Unity")
             self.assertIn("unity-shader-specialist", [e["name"] for e in shader_matches])
 
-            # Non-domain files return empty
-            self.assertEqual(suggest_lenses_for_paths(root, ["README.md", "production/stories/story-1.md"]), [])
+            # Non-domain, parent-escape, dot-prefixed, and external absolute paths do not false-match
+            self.assertEqual(
+                suggest_lenses_for_paths(
+                    root,
+                    [
+                        "README.md",
+                        "production/stories/story-1.md",
+                        "../other_repo/src/ui/hud.css",
+                        "src/../other_repo/src/ui/hud.css",
+                        ".src/audio/sfx.gd",
+                        ".src/ui/hud.cs",
+                        "/abs/external/src/ui/hud.css",
+                        "C:\\external\\src\\ui\\hud.css",
+                    ],
+                    engine="Unity",
+                ),
+                [],
+            )
+            # Explicit ./ in-repo prefix still resolves cleanly
+            dot_slash = suggest_lenses_for_paths(root, ["././src/audio/sfx.gd"], engine="Unity")
+            self.assertIn("sound-designer", [e["name"] for e in dot_slash])
 
     def test_hook_post_tool_use_emits_once_dedupes_coexists_and_never_blocks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
