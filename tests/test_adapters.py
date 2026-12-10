@@ -948,6 +948,142 @@ class TestAdaptersInit(unittest.TestCase):
             self.assertIn(".claude/settings.json", man_after_fail.get("harness_files", []))
             self.assertIn(".claude/settings.json", man_after_fail.get("harness_file_hashes", {}))
 
+    def test_antigravity_native_subagents_sync_and_doctor(self) -> None:
+        import hashlib
+        import shutil
+        from ags.doctor import run_doctor
+        from ags.init_cmd import run_init, run_sync
+
+        read_only_roles = {
+            "scout",
+            "creative-director",
+            "technical-director",
+            "qa-lead",
+            "code-reviewer",
+            "visual-critic",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "agy_native_agents"
+            run_init(proj, engine="unity", harnesses=["antigravity"], rigor="studio")
+
+            agy_agents_dir = proj / ".agents" / "agents"
+            agent_files = sorted(agy_agents_dir.glob("*.md"))
+            # 13 core + 5 Unity Tier-1 specialists = 18 native subagents (0 lenses)
+            self.assertEqual(len(agent_files), 18)
+            stems = {p.stem for p in agent_files}
+            self.assertTrue(read_only_roles.issubset(stems))
+            self.assertIn("unity-specialist", stems)
+            self.assertNotIn("lighting-artist", stems)
+
+            for apath in agent_files:
+                meta, body = parse_frontmatter(apath.read_text(encoding="utf-8"))
+                self.assertEqual(meta.get("name"), apath.stem)
+                self.assertTrue(isinstance(meta.get("description"), str) and meta["description"].strip())
+                self.assertIs(meta.get("subagent"), True)
+                self.assertIs(meta.get("mainAgent"), False)
+                self.assertNotIn("tools", meta, f"{apath.name} must omit tools: to avoid cross-surface hangs")
+                if apath.stem == "scout":
+                    self.assertEqual(meta.get("model"), "flash")
+                else:
+                    self.assertEqual(meta.get("model"), "inherit")
+                if apath.stem in read_only_roles:
+                    self.assertEqual(meta.get("commandExecutionPolicy"), "off")
+                    self.assertIn("STRICT READ-ONLY", body)
+                else:
+                    self.assertEqual(meta.get("commandExecutionPolicy"), "sandbox")
+
+            rules_text = (proj / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8")
+            self.assertIn(".agents/agents/*.md", rules_text)
+            self.assertIn("Active Persona(s):", rules_text)
+
+            mpath = proj / ".ags" / "manifest.json"
+            mdata = json.loads(mpath.read_text(encoding="utf-8"))
+            self.assertIn(".agents/agents/visual-critic.md", mdata.get("harness_files", []))
+            self.assertIn(".agents/agents/unity-specialist.md", mdata.get("harness_file_hashes", {}))
+
+            doc_ok = run_doctor(proj)
+            self.assertTrue(doc_ok["ok"], doc_ok)
+            self.assertFalse(any("antigravity" in w for w in doc_ok["warnings"]))
+
+            # Customize code-reviewer.md, add custom user agent, and simulate an older stock scout.md
+            cr_path = agy_agents_dir / "code-reviewer.md"
+            cr_custom = cr_path.read_text(encoding="utf-8") + "\n<!-- team-custom-reviewer -->\n"
+            cr_path.write_text(cr_custom, encoding="utf-8")
+
+            custom_bot = agy_agents_dir / "my-studio-helper.md"
+            custom_bot.write_text(
+                '---\nname: my-studio-helper\ndescription: "Custom team helper"\nsubagent: true\nmainAgent: false\nmodel: inherit\ncommandExecutionPolicy: off\n---\n\nCustom.\n',
+                encoding="utf-8",
+            )
+
+            scout_path = agy_agents_dir / "scout.md"
+            scout_old = scout_path.read_text(encoding="utf-8").replace("Studio Scout", "Old Studio Scout")
+            scout_path.write_text(scout_old, encoding="utf-8")
+            mdata["harness_file_hashes"][".agents/agents/scout.md"] = hashlib.sha256(
+                scout_path.read_bytes()
+            ).hexdigest()
+            mpath.write_text(json.dumps(mdata, indent=2), encoding="utf-8")
+
+            # Sync while switching engine unity -> godot
+            res = run_sync(proj, engine="godot", harnesses=["antigravity"])
+            self.assertIn(".agents/agents/code-reviewer.md", res["preserved_local_edits"])
+            self.assertIn("<!-- team-custom-reviewer -->", cr_path.read_text(encoding="utf-8"))
+            self.assertTrue(custom_bot.is_file())
+            self.assertNotIn("Old Studio Scout", scout_path.read_text(encoding="utf-8"))
+            self.assertIn("Studio Scout", scout_path.read_text(encoding="utf-8"))
+            self.assertEqual(list(agy_agents_dir.glob("unity-*.md")), [])
+            self.assertEqual(len(list(agy_agents_dir.glob("godot-*.md"))), 5)
+
+            mdata_after = json.loads(mpath.read_text(encoding="utf-8"))
+            self.assertNotIn(".agents/agents/unity-specialist.md", mdata_after["harness_files"])
+            self.assertIn(".agents/agents/godot-specialist.md", mdata_after["harness_file_hashes"])
+            self.assertNotEqual(
+                mdata_after["harness_file_hashes"][".agents/agents/code-reviewer.md"],
+                hashlib.sha256(cr_path.read_bytes()).hexdigest(),
+            )
+
+            # Legacy manifest (no harness_file_hashes) protects narrowed policy on gameplay-coder.md
+            mdata_after.pop("harness_file_hashes", None)
+            mpath.write_text(json.dumps(mdata_after, indent=2), encoding="utf-8")
+            gc_path = agy_agents_dir / "gameplay-coder.md"
+            gc_path.write_text(
+                gc_path.read_text(encoding="utf-8").replace("commandExecutionPolicy: sandbox", "commandExecutionPolicy: off"),
+                encoding="utf-8",
+            )
+            res_leg = run_sync(proj, engine="godot", harnesses=["antigravity"])
+            self.assertIn(".agents/agents/gameplay-coder.md", res_leg["preserved_local_edits"])
+            self.assertIn("commandExecutionPolicy: off", gc_path.read_text(encoding="utf-8"))
+            mdata_leg = json.loads(mpath.read_text(encoding="utf-8"))
+            self.assertNotIn(".agents/agents/gameplay-coder.md", mdata_leg["harness_file_hashes"])
+
+            # Doctor: missing expected core role warns cleanly without failing ok
+            (agy_agents_dir / "visual-critic.md").unlink()
+            doc_miss = run_doctor(proj)
+            self.assertTrue(doc_miss["ok"], doc_miss)
+            self.assertTrue(any("visual-critic" in w for w in doc_miss["warnings"]), doc_miss["warnings"])
+
+            # Doctor: malformed agent frontmatter fails ok with clear error
+            (agy_agents_dir / "scout.md").write_text(
+                '---\nname: scout\ndescription: "Broken"\nmodel: bogus\ncommandExecutionPolicy: bogus\n---\nBody.\n',
+                encoding="utf-8",
+            )
+            doc_bad = run_doctor(proj)
+            self.assertFalse(doc_bad["ok"])
+            joined_errs = "\n".join(doc_bad["errors"])
+            self.assertIn("antigravity/agents/scout.md", joined_errs)
+            self.assertIn("subagent", joined_errs)
+            self.assertIn("model", joined_errs)
+            self.assertIn("commandExecutionPolicy", joined_errs)
+
+            # Doctor: pre-v4.0.1 project missing .agents/agents/ warns cleanly (non-fatal)
+            shutil.rmtree(agy_agents_dir)
+            doc_pre = run_doctor(proj)
+            self.assertTrue(doc_pre["ok"], doc_pre)
+            self.assertTrue(
+                any(".agents/agents/" in w and "ags sync" in w for w in doc_pre["warnings"]),
+                doc_pre["warnings"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
