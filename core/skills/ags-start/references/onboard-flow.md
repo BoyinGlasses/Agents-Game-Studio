@@ -63,7 +63,7 @@ If `project.yaml` exists, update/add `project.stage` cleanly after `framework:`.
 schema_version: 3
 
 framework:
-  version: 4.0.0
+  version: 4.0.1
   last_upgraded: "<YYYY-MM-DD>"
 
 project:
