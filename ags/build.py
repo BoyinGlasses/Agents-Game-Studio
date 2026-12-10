@@ -18,6 +18,9 @@ _LONG_DESC = (
     "9 engine packs, pure-stdlib media QA & workshop, deterministic simulation lab, MCP server, director gates, and verification hooks."
 )
 _DEFAULT_PROMPT = "Initialize or advance a game project with Agents Game Studio."
+_PLUGIN_LOGO = "assets/logo.png"
+_CODEX_LOGO = "./assets/logo.png"
+_BRAND_COLOR = "#38BDF8"
 
 
 def _expected_root_hooks() -> dict[str, Any]:
@@ -75,11 +78,13 @@ def _updated_root_plugin(existing: dict[str, Any]) -> dict[str, Any]:
     data = dict(existing)
     data.setdefault("$schema", "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json")
     data["name"] = PACKAGE_NAME
+    data["displayName"] = _DISPLAY_NAME
     data["version"] = __version__
     data["description"] = (
         "Agents Game Studio (AGS v4): universal 9-engine, 12-genre creative multi-harness game studio OS, "
         "pure-stdlib media QA & workshop, simulation lab, MCP server, specialist roles, project scaffold, and validation hooks."
     )
+    data["logo"] = _PLUGIN_LOGO
     data.setdefault("author", {"name": "BoyinGlasses"})
     data["repository"] = "https://github.com/BoyinGlasses/Agents-Game-Studio"
     data.setdefault("license", "MIT")
@@ -107,6 +112,9 @@ def _updated_root_plugin(existing: dict[str, Any]) -> dict[str, Any]:
             "category": iface.get("category") or "Productivity",
             "capabilities": iface.get("capabilities") or ["Read", "Write"],
             "defaultPrompt": _DEFAULT_PROMPT,
+            "brandColor": _BRAND_COLOR,
+            "logo": _CODEX_LOGO,
+            "composerIcon": _CODEX_LOGO,
         }
     )
     openai_ext["interface"] = iface
@@ -134,6 +142,9 @@ def _updated_codex_plugin(existing: dict[str, Any]) -> dict[str, Any]:
             "category": iface.get("category") or "Productivity",
             "capabilities": iface.get("capabilities") or ["Read", "Write"],
             "defaultPrompt": _DEFAULT_PROMPT,
+            "brandColor": _BRAND_COLOR,
+            "logo": _CODEX_LOGO,
+            "composerIcon": _CODEX_LOGO,
         }
     )
     data["interface"] = iface
