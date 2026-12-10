@@ -1518,12 +1518,23 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
         "workshop_tools": workshop_tools,
     }
 
+    from ags.roles import resolve_skill_roles
+
+    roles_info = resolve_skill_roles(
+        resolved_root,
+        skill,
+        target=system,
+        engine=cfg["engine"].get("name"),
+        review_mode=cfg["values"].get("review_mode"),
+    )
+
     return {
         "skill": skill,
         "target": target,
         "system": system,
         **cfg,
         "creative": creative_summary,
+        "roles": roles_info,
         "genre_choices": list(GENRE_CHOICES),
         "cert_target_choices": list(CERT_TARGET_CHOICES),
         "reserved_keys": list(RESERVED_KEYS),
