@@ -187,7 +187,7 @@ Default ports are chosen to avoid editor debugger collisions: `godot` `6077` (av
 | Harness | `--harness` | Generated files | Integration details |
 |---|---|---|---|
 | Codex | `codex` | `.codex/config.toml`, `.codex/agents/*.toml`, `.codex/hooks.json` | Native subagents (`<=2.5KB`), `multi_agent = true`, session-deduped path-rule reminders, `[mcp_servers.ags-studio]`. |
-| Antigravity | `antigravity` | `.agents/hooks.json`, `.agents/rules/ags-*.md` | Multi-edit and MCP `apply_edits`/`run_checks` hook matchers plus 22 `trigger: glob` workspace rules. |
+| Antigravity | `antigravity` | `.agents/agents/*.md`, `.agents/hooks.json`, `.agents/rules/ags-*.md` | Native core/engine subagents, multi-edit/MCP hook matchers, advisory `[AGS Persona]` lens hints, and 22 `trigger: glob` workspace rules. |
 | OpenCode | `opencode` | `opencode.json`, `.opencode/agents/*.md`, `.opencode/plugins/ags-hooks.ts` | Per-role tool permissions (`deny` edit/bash on 6 read-only roles incl. `visual-critic`), TypeScript hook plugin, `mcp.ags-studio`. |
 | Claude Code | `claude` | `CLAUDE.md`, `.claude/agents/*.md`, `.claude/rules/ags-*.md`, `.claude/settings.json`, `.mcp.json` | Exit-`2` policy hooks (`Bash\|Edit\|MultiEdit\|Write\|mcp__.*`), 22 `paths:` frontmatter rules, `.mcp.json`. |
 | Universal | `universal` | `AGENTS.md`, `project.yaml`, `.agents/skills/ags-*/`, `.ags/` | Standard `AGENTS.md` + Agent Skills layout for any compliant coding agent. |
@@ -232,9 +232,9 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 | `ags bridge <status\|probe\|install> [--action metrics\|scene_tree\|screenshot]` | Inspect or install an opt-in localhost Editor/PlayMode bridge |
 | `ags mcp [--root <dir>]` | Start the JSON-RPC 2.0 stdio MCP server exposing 8 studio tools |
 | `ags doctor [dir] [--json]` | Check harness configs, hook execution, 11 engine CLIs, creative workshop tools, MCP/bridge, and skills |
-| `ags preflight <skill> [target]` | Emit resolved `schema_version: 3` settings, creative summary, genres, cert targets, and receipt status |
+| `ags preflight <skill> [target]` | Emit resolved `schema_version: 3` settings, deterministic persona `roles` (`primary`/`review`/`engine`/`lenses`), creative summary, genres, cert targets, and receipt status |
 | `ags hook --harness <h> <event>` | Execute lifecycle hooks for `codex`, `antigravity`, `opencode`, or `claude` |
-| `ags build [--check]` | Maintainer command: compile `core/skills/` -> `skills/` and sync `4.0.0` manifests |
+| `ags build [--check]` | Maintainer command: compile `core/skills/` -> `skills/` and sync `4.0.1` manifests |
 
 <details>
 <summary><strong>All 16 deterministic studio checks (<code>ags check &lt;subcommand&gt;</code>)</strong></summary>
@@ -268,7 +268,7 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 | [Parity and expansion ledger](docs/PARITY-LEDGER.md) | 1-to-1 mapping from 75 legacy `ccgs-*` skills and 49 agents plus v3/v4 expansions |
 | [Migration guide](docs/MIGRATION.md) | Upgrading CCGS v1.x, AGS v2.0, and AGS v3.0 repos (`migrate-v1`, `migrate-v2`, `migrate-v3`) |
 | [Eval suite guide](tests/eval/README.md) | Eval catalog (`26` skills, `84` roles) and quality rubric |
-| [Changelog](CHANGELOG.md) | Release history for v4.0.0, v3.0.0, and v2.0.0 |
+| [Changelog](CHANGELOG.md) | Release history for v4.0.1, v4.0.0, v3.0.0, and v2.0.0 |
 
 Run the test suite, build sync check, and diagnostics locally:
 
