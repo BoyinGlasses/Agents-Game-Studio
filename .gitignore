@@ -1,10 +1,42 @@
+# Python & packaging
 __pycache__/
 *.pyc
-.ags/state/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
 build/
 dist/
 release-bundle/
 *.egg-info/
+
+# AGS runtime state
+.ags/state/
+
+# AI agent & workflow leftovers
+.claude/
+.codex/
+.gemini/
+.cursor/
+.windsurf/
+.opencode/
+.aider*
+.worktrees/
+.agents/map.md
+CLAUDE.local.md
+AGENTS.local.md
+docs/superpowers/
+graphify-out/
+
+# OS, IDE & temp files
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
+*.log
+*.tmp
+*.bak
+*.orig
