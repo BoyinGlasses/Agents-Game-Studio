@@ -706,7 +706,6 @@ def _build_protocol(
     review_mode: str | None,
 ) -> str:
     p_names = ", ".join(r["name"] for r in primary)
-    r_names = ", ".join(r["name"] for r in active_review)
     if not primary and missing:
         return (
             "Run 'ags sync' to mount .ags/roles/*.md, then read primary and relevant lenses/engine "
@@ -714,10 +713,19 @@ def _build_protocol(
         )
     p_clause = f"primary ({p_names})" if p_names else "primary"
     emit_clause = f"Active Persona(s): {p_names} [+ lens/engine]" if p_names else "Active Persona(s): <primary> [+ lens/engine]"
+    ro_review = [r["name"] for r in active_review if r.get("sandbox_mode") == "read-only"]
+    rw_review = [r["name"] for r in active_review if r.get("sandbox_mode") != "read-only"]
     if review_mode == "solo" and skipped_review:
         tail = "review roles optional/skipped (review_mode=solo)."
-    elif r_names:
-        tail = f"delegate read-only review ({r_names}) via native subagents."
+    elif ro_review and rw_review:
+        tail = (
+            f"delegate read-only review ({', '.join(ro_review)}) "
+            f"and review ({', '.join(rw_review)}) via native subagents."
+        )
+    elif ro_review:
+        tail = f"delegate read-only review ({', '.join(ro_review)}) via native subagents."
+    elif rw_review:
+        tail = f"delegate review ({', '.join(rw_review)}) via native subagents."
     else:
         tail = "delegate read-only review roles via native subagents when configured."
     return f"Read {p_clause} and relevant lenses/engine .ags/roles/*.md before Phase 1; emit '{emit_clause}'; {tail}"
@@ -798,6 +806,18 @@ def resolve_skill_roles(
     }
 
 
+def _normalize_rel_path(raw: str) -> str | None:
+    """Normalize an in-repo relative path; reject parent-escape or external absolute paths."""
+    p = str(raw or "").strip().replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    if not p or p.startswith("/") or (len(p) >= 2 and p[1] == ":"):
+        return None
+    if ".." in p.split("/"):
+        return None
+    return p.lower()
+
+
 def _match_path_pattern(rel_low: str, pattern: str) -> bool:
     pat = pattern.lower()
     if fnmatch.fnmatchcase(rel_low, pat):
@@ -822,7 +842,7 @@ def suggest_lenses_for_paths(
     seen_roles: set[str] = set()
 
     for raw in rel_paths:
-        rel = str(raw or "").replace("\\", "/").lstrip("./").lower()
+        rel = _normalize_rel_path(raw)
         if not rel:
             continue
         for domain_label, spec in DOMAIN_PATH_LENSES.items():
