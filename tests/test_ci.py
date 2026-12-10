@@ -165,6 +165,29 @@ class TestGitHubWorkflows(unittest.TestCase):
         text = dep_path.read_text(encoding="utf-8")
         self.assertIn("package-ecosystem: github-actions", text)
 
+    def test_plugin_manifests_reference_existing_logo(self) -> None:
+        root_manifest = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8-sig"))
+        codex_manifest = json.loads((ROOT / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8-sig"))
+
+        root_logo = root_manifest.get("logo")
+        openai_iface = root_manifest.get("extensions", {}).get("com.openai", {}).get("interface", {})
+        codex_iface = codex_manifest.get("interface", {})
+
+        refs = [
+            ("plugin.json:logo", root_logo),
+            ("plugin.json:extensions.com.openai.interface.logo", openai_iface.get("logo")),
+            ("plugin.json:extensions.com.openai.interface.composerIcon", openai_iface.get("composerIcon")),
+            (".codex-plugin/plugin.json:interface.logo", codex_iface.get("logo")),
+            (".codex-plugin/plugin.json:interface.composerIcon", codex_iface.get("composerIcon")),
+        ]
+        for label, rel in refs:
+            self.assertIsInstance(rel, str, f"{label} must be a relative asset path")
+            assert isinstance(rel, str)
+            self.assertFalse(rel.startswith(("http://", "https://", "/")), f"{label} must be relative: {rel!r}")
+            resolved = (ROOT / rel).resolve()
+            self.assertTrue(resolved.is_file(), f"{label} points to missing file: {resolved}")
+            self.assertGreater(resolved.stat().st_size, 0, f"{label} points to empty file: {resolved}")
+
 
 if __name__ == "__main__":
     unittest.main()
