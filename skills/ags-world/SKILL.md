@@ -23,6 +23,8 @@ Run once at startup and hold resolved settings (`engine`, `creative.dimension`, 
 python .ags/cli.py preflight ags-world [mode]
 ```
 
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+
 | Mode | Trigger | Reference |
 |---|---|---|
 | `camera-system` | Anti-whip look-ahead, ground-latch Y, exponential damp, occlusion & framing | [references/camera-and-cutscenes.md](references/camera-and-cutscenes.md) |

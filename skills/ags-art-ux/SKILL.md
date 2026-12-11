@@ -25,6 +25,7 @@ python .ags/cli.py preflight ags-art-ux [mode-or-target]
 
 - Resolve `modes.workflow`, `workflow_overrides.art_bible_strict`, `docs.density` (`terse` / `balanced` / `thorough`), `modes.automation`, `modes.review_mode` (`--review [full|lean|solo]` overrides), and `creative.dimension` (`2d` / `2.5d` / `3d`).
 - Read `engine.name`, `performance.*`, `naming.*`, and `platform.*` from `project.yaml` (fall back to legacy `technical-preferences.md` if present).
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
 
 | Mode | Trigger | Reference |
 |---|---|---|

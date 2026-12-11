@@ -23,6 +23,8 @@ Run once at startup and hold resolved settings (`engine`, `creative.dimension`, 
 python .ags/cli.py preflight ags-vfx [mode]
 ```
 
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+
 | Mode | Trigger | Reference |
 |---|---|---|
 | `lookdev-lighting` | Act/biome color script, 2D sRGB vs 3D HDR lighting, tonemapping, bloom, GI | [references/lighting-and-color-script.md](references/lighting-and-color-script.md) |

@@ -24,6 +24,7 @@ from ags.config import (
     session_state_enabled,
 )
 from ags.media import SHADER_EXTS, check_shader_text, compute_media_hash, is_media_hash_path, read_png_dimensions
+from ags.roles import suggest_lenses_for_paths
 from ags.studio_checks import _CREATIVITY_SCAN_EXTS, check_lfs_files, scan_creativity_content
 
 HARNESSES = ("codex", "antigravity", "opencode", "claude")
@@ -1381,6 +1382,57 @@ def _collect_unseen_rule_reminders(root: Path, rel_paths: list[str]) -> list[str
     return []
 
 
+def _collect_unseen_persona_hints(
+    root: Path,
+    rel_paths: list[str],
+    engine: str | None = None,
+) -> list[str]:
+    """Emit advisory-only `[AGS Persona]` lens hints deduped via `.ags/state/session-rules-seen.json`."""
+    if not rel_paths or not (root / ".ags" / "roles").is_dir():
+        return []
+    suggested = suggest_lenses_for_paths(root, rel_paths, engine=engine)
+    if not suggested:
+        return []
+
+    seen_path = root / ".ags" / "state" / "session-rules-seen.json"
+    seen: set[str] = set()
+    if seen_path.is_file():
+        try:
+            loaded = json.loads(seen_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                seen = {str(x) for x in loaded}
+        except (OSError, ValueError):
+            seen = set()
+
+    by_domain: dict[str, list[dict[str, Any]]] = {}
+    for entry in suggested:
+        key = f"persona:{entry['name']}"
+        if key in seen:
+            continue
+        seen.add(key)
+        dom = str(entry.get("domain") or "domain")
+        by_domain.setdefault(dom, []).append(entry)
+
+    if not by_domain:
+        return []
+
+    try:
+        seen_path.parent.mkdir(parents=True, exist_ok=True)
+        seen_path.write_text(json.dumps(sorted(seen)) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+    hints: list[str] = []
+    for dom, entries in by_domain.items():
+        lead = entries[0]["path"]
+        if len(entries) == 1:
+            hints.append(f"[AGS Persona] Editing {dom} -> apply lens {lead}")
+        else:
+            extras = ", ".join(Path(e["path"]).name for e in entries[1:])
+            hints.append(f"[AGS Persona] Editing {dom} -> apply lens {lead} ({extras})")
+    return hints
+
+
 def hook_pre_edit(
     root: Path,
     tool_name: str,
@@ -1496,12 +1548,15 @@ def hook_pre_edit(
 
 
 def hook_post_edit(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
-    """Run engine-aware static checks on edited files and warn on skill modifications."""
+    """Run engine-aware static checks on edited files, warn on skill modifications, and emit deduped lens advisories."""
     warnings: list[str] = []
     errors: list[str] = []
+    edited_rels: list[str] = []
 
-    for raw_path, _ in edits:
+    for raw_path, proposed in edits:
         rel = _rel_path_for_root(root, raw_path)
+        if proposed != _DELETED_FILE_SENTINEL:
+            edited_rels.append(rel)
         fpath = Path(raw_path) if Path(raw_path).is_absolute() else (root / rel)
         ext = Path(rel).suffix.lower()
         if fpath.is_file() and ext in _VALIDATED_EDIT_EXTS:
@@ -1522,9 +1577,19 @@ def hook_post_edit(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
     if errors:
         combined = "\n".join(errors + warnings)
         return HookOutcome(blocked=True, error_feedback=True, message=combined)
+
+    if edited_rels and (root / ".ags" / "roles").is_dir():
+        cfg = resolve_config(root)
+        warnings.extend(
+            _collect_unseen_persona_hints(root, edited_rels, engine=cfg["engine"].get("name"))
+        )
+
     if warnings:
         return HookOutcome(message="\n".join(warnings))
     return HookOutcome()
+
+
+hook_post_tool_use = hook_post_edit
 
 
 def _batch_mutates_tree_hash(root: Path, edits: list[tuple[str, str]]) -> bool:

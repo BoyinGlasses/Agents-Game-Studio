@@ -28,6 +28,7 @@ python .ags/cli.py preflight ags-skill-ops [mode-and-target]
   - `category [name|all]` — category rubric evaluation against `tests/eval/quality-rubric.md`.
   - `audit` *(default if omitted)* — full coverage report across skills and roles.
   - `improve [name]` — test-fix-retest loop on one skill ([references/skill-improve.md](references/skill-improve.md)).
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
 
 ## Phases
 

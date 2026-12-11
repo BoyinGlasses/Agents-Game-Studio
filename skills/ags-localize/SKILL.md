@@ -24,6 +24,8 @@ python .ags/cli.py preflight ags-localize
 
 Inspect `engine.name`, `modes.automation`, `modes.rigor`, `platform.cert_tier`, and `project.stage`. Derive the code root from `engine.name` (`Godot` -> `src/`, `Unity` -> `Assets/`, `Unreal` -> `Source/<Module>/`, or unambiguous single directory among `src/`, `Assets/`, `Source/`). If unresolved, never default to `src/` — emit `NOT ASSESSED — code root unresolved`.
 
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+
 ## Phases
 
 ### Phase 0: Sub-Mode Dispatch

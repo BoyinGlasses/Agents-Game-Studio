@@ -31,6 +31,8 @@ For engine setup, refresh, or upgrade, run coherence verification after writes:
 python .ags/cli.py check coherence
 ```
 
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+
 ## Phases
 
 ### Phase 1: Parse Arguments & Route Mode

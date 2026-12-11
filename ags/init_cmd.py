@@ -31,7 +31,7 @@ _ADAPTERS = {
 
 _HARNESS_PREFIXES = {
     "codex": (".codex/",),
-    "antigravity": (".agents/hooks.json", ".agents/rules/"),
+    "antigravity": (".agents/hooks.json", ".agents/rules/", ".agents/agents/"),
     "opencode": (".opencode/", "opencode.json"),
     "claude": (".claude/", "CLAUDE.md", ".mcp.json"),
 }
@@ -145,7 +145,7 @@ def _is_legacy_stock_harness_file(rel: str, disk_bytes: bytes, staged_bytes: byt
             and set(disk_meta.keys()) <= {"trigger", "globs", "paths"}
         )
 
-    if rel.startswith((".claude/rules/ags-", ".claude/agents/")) and rel.endswith(".md"):
+    if rel.startswith((".claude/rules/ags-", ".claude/agents/", ".agents/agents/")) and rel.endswith(".md"):
         disk_meta, disk_body = parse_frontmatter(disk_norm)
         staged_meta, staged_body = parse_frontmatter(staged_norm)
         return disk_meta == staged_meta and disk_body.strip() == staged_body.strip()

@@ -32,6 +32,7 @@ python .ags/cli.py preflight ags-diagnose [perf|security|both] [args]
 - **`engine.name`, `engine.language`, and code root**: Resolve from `project.yaml` (or preflight legacy technical-preferences fallback). Unresolved engine or code root forces **`NOT ASSESSED`** — never default to `src/` or Godot patterns.
 - **`platform.multiplayer` / `platform.online`**: **Absent does NOT mean `false`.** Ask the user if online/multiplayer scope applies; if unconfirmed, run multiplayer security checks anyway and mark `NOT ASSESSED — multiplayer scope unconfirmed` (preventing `CLEAR TO SHIP`).
 - **`modes.automation`**: `collaborative` | `guided` | `autonomous` per `automation-modes`.
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
 
 ## Phases
 

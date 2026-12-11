@@ -24,6 +24,8 @@ python .ags/cli.py preflight ags-team
 
 Inspect `team.size` (`individual` | `small` | `studio`), `modes.review_mode` (`full` | `lean` | `solo`), `modes.automation` (`collaborative` | `guided` | `autonomous`), `engine.name`, `specialists.*`, and `project.stage`. Treat `null` or `""` values (including `specialists.ui: null`) as unset — never spawn `"null"` as a role. Inline `--review <mode>` overrides `modes.review_mode` for the current run.
 
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+
 ## Phases
 
 ### Phase 0: Sub-Mode Routing & Active-Set Announcement

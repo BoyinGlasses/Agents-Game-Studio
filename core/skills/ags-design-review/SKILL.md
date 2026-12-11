@@ -24,6 +24,7 @@ python .ags/cli.py preflight ags-design-review [mode-or-target]
 ```
 
 - Resolve `modes.workflow` (`workflow_overrides.system_overrides.<stem>` where `<stem>` is the GDD filename stem -> `modes.workflow` -> `modes.rigor`), `workflow_overrides.tuning_knobs`, `modes.automation`, `modes.automation_always_ask` (`schema_changes` / `architecture_decisions`), `modes.review_mode` (`--review [full|lean|solo]` overrides), `engine.name`, and `engine.version`.
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
 
 | Mode | Trigger | Reference |
 |---|---|---|

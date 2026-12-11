@@ -27,6 +27,7 @@ python .ags/cli.py preflight ags-verify [story-path-or-scope]
   - `code-review [files] [story-path]`: strictly read-only Game-Native code review (`code-reviewer` + bounded specialists). Returns verdict to primary agent without routine user menu.
   - `evidence [story-path|sprint|system-name]`: deep test-file and manual-evidence quality review ([references/test-evidence-review.md](references/test-evidence-review.md)).
 - **Overrides**: `--review [full|lean|solo]` overrides `modes.review_mode`. Resolve `workflow` per story via GDD filename stem (`workflow_overrides.system_overrides.<stem>`). Checkpoint #2 acceptance applies in **every** automation mode (`collaborative`, `guided`, `autonomous`).
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
 
 ## Phases
 

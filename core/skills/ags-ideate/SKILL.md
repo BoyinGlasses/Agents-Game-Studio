@@ -25,6 +25,7 @@ python .ags/cli.py preflight ags-ideate [mode-or-target]
 
 - Apply `modes.workflow`, `docs.density` (`terse` / `balanced` / `thorough`), `modes.automation`, `modes.automation_always_ask`, and `modes.review_mode` (`--review [full|lean|solo]` overrides for this run).
 - Read `engine.name`, `engine.language`, and `naming.*` from `project.yaml` (fall back to legacy `technical-preferences.md` if present; treat `[TO BE CONFIGURED]` as unset).
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
 
 | Mode | Trigger | Reference |
 |---|---|---|

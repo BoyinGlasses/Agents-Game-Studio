@@ -37,6 +37,8 @@ def _check_toml_file(path: Path) -> str | None:
 
 
 _VALID_AGY_TRIGGERS = frozenset({"always_on", "glob", "model_decision", "manual"})
+_VALID_AGY_MODELS = frozenset({"inherit", "flash", "pro"})
+_VALID_AGY_EXEC_POLICIES = frozenset({"off", "auto", "eager", "sandbox"})
 
 
 def _check_antigravity_rules(rules_dir: Path) -> list[str]:
@@ -62,11 +64,68 @@ def _check_antigravity_rules(rules_dir: Path) -> list[str]:
     return issues
 
 
+def _check_antigravity_agents(agents_dir: Path, proj_root: Path) -> tuple[list[str], list[str]]:
+    issues: list[str] = []
+    warns: list[str] = []
+    if not agents_dir.is_dir():
+        warns.append(
+            "antigravity: missing .agents/agents/ directory (run 'ags sync' to generate native Antigravity subagents)"
+        )
+        return issues, warns
+    md_files = sorted(agents_dir.glob("*.md"))
+    if not md_files:
+        warns.append(
+            "antigravity: .agents/agents/ has no subagent definitions (run 'ags sync' to generate native Antigravity subagents)"
+        )
+        return issues, warns
+
+    present_stems: set[str] = set()
+    for apath in md_files:
+        present_stems.add(apath.stem)
+        meta, _ = parse_frontmatter(apath.read_text(encoding="utf-8-sig", errors="replace"))
+        name = meta.get("name")
+        desc = meta.get("description")
+        subagent = meta.get("subagent")
+        if not isinstance(name, str) or not name.strip() or not isinstance(desc, str) or not desc.strip():
+            issues.append(f"antigravity/agents/{apath.name}: missing frontmatter name or description")
+        if not isinstance(subagent, bool):
+            issues.append(
+                f"antigravity/agents/{apath.name}: missing or non-boolean frontmatter subagent ({subagent!r})"
+            )
+        model = meta.get("model")
+        if model is not None and (not isinstance(model, str) or model not in _VALID_AGY_MODELS):
+            issues.append(f"antigravity/agents/{apath.name}: invalid model tier ({model!r})")
+        exec_policy = meta.get("commandExecutionPolicy")
+        if exec_policy is not None and (not isinstance(exec_policy, str) or exec_policy not in _VALID_AGY_EXEC_POLICIES):
+            issues.append(f"antigravity/agents/{apath.name}: invalid commandExecutionPolicy ({exec_policy!r})")
+
+    roles_dir = proj_root / ".ags" / "roles"
+    if roles_dir.is_dir():
+        expected_stems: list[str] = []
+        for rpath in sorted(roles_dir.glob("*.md")):
+            rmeta, _ = parse_frontmatter(rpath.read_text(encoding="utf-8-sig", errors="replace"))
+            if rmeta.get("role_kind") == "lens":
+                continue
+            expected_stems.append(rpath.stem)
+        missing = [s for s in expected_stems if s not in present_stems]
+        if missing:
+            preview = ", ".join(missing[:5])
+            suffix = f", +{len(missing) - 5} more" if len(missing) > 5 else ""
+            warns.append(
+                f"antigravity/agents: missing {len(missing)} expected core/engine subagent(s) ({preview}{suffix}); run 'ags sync'"
+            )
+    return issues, warns
+
+
 def _detect_enabled_harnesses(root: Path) -> list[str]:
     found: list[str] = []
     if (root / ".codex").is_dir():
         found.append("codex")
-    if (root / ".agents" / "hooks.json").is_file() or (root / ".agents" / "rules").is_dir():
+    if (
+        (root / ".agents" / "hooks.json").is_file()
+        or (root / ".agents" / "rules").is_dir()
+        or (root / ".agents" / "agents").is_dir()
+    ):
         found.append("antigravity")
     if (root / "opencode.json").is_file() or (root / ".opencode").is_dir():
         found.append("opencode")
@@ -146,6 +205,9 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
             else:
                 harness_issues.append("antigravity: missing .agents/hooks.json")
             harness_issues.extend(_check_antigravity_rules(proj_root / ".agents" / "rules"))
+            agy_agent_errs, agy_agent_warns = _check_antigravity_agents(proj_root / ".agents" / "agents", proj_root)
+            harness_issues.extend(agy_agent_errs)
+            warnings.extend(agy_agent_warns)
         elif h == "opencode":
             oc_json = proj_root / "opencode.json"
             plugin_ts = proj_root / ".opencode" / "plugins" / "ags-hooks.ts"

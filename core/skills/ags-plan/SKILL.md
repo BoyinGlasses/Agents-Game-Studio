@@ -25,6 +25,8 @@ python .ags/cli.py preflight ags-plan [target]
 
 Capture `review_mode`, `automation`, `workflow`, `docs.density`, `story_granularity`, `qa.level`, `engine.*` (including resolved `code_root`), and `system_overrides`. An inline `--review [full|lean|solo]` overrides `modes.review_mode`. Follow `modes.automation` (`collaborative` prompts always; `guided` major choices & new files; `autonomous` logs to `production/session-logs/decision-log.md` except `automation_always_ask` categories).
 
+- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+
 ## Phases
 
 ### Phase 1: Route Mode

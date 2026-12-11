@@ -13,6 +13,12 @@ Multi-harness workspace rules for Codex, Antigravity, OpenCode, Claude Code, and
 2. **In-Scope Execution**: Routine code, test, and evidence edits proceed without per-file permission. Stop and surface `STATUS: BLOCKED_ON_DECISION` only when scope, criteria, governing ADRs, or engine choice change.
 3. **Checkpoint 2 (Acceptance)**: Run `python .ags/cli.py verify` (writes `.ags/state/receipt.json` with `verification_tier: FULL` or `STATIC_ONLY`) and `python .ags/cli.py media check all` (writes `.ags/state/media-receipt.json` for `Visual/Feel`, `UI`, `Asset`, `Audio`, or `Player-facing` stories), present evidence matching story type (with `visual-critic` sign-off where required), and wait for game-maker acceptance before marking `Status: Complete`.
 
+## Persona Activation Protocol
+1. Run `python .ags/cli.py preflight <skill> [target]` and inspect `roles.primary`, `roles.review`, `roles.engine`, and `roles.lenses`.
+2. Read the active `roles.primary` `.ags/roles/<role>.md` file (plus any task-relevant `roles.lenses` / `roles.engine` files) before starting Phase 1 — never role-play from memory.
+3. Emit a single disclosure line `Active Persona(s): <primary> [+ <lens/engine>]` in output.
+4. Delegate read-only review/gate roles (`code-reviewer`, `qa-lead`, `visual-critic`, `scout`, director gates) via native harness subagents (`.agents/agents/`, `.codex/agents/`, `.opencode/agents/`, or Claude Code harness agents).
+
 ## Intent -> Skill -> Primary/Review Roles Routing Table
 
 | Intent | Skill | Primary Role(s) | Review Role(s) |
