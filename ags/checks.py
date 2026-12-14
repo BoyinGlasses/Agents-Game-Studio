@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -2188,6 +2189,7 @@ def verify_project(
 
     receipt: dict[str, Any] = {
         "schema_version": 2,
+        "run_id": str(uuid.uuid4()),
         "tree_hash": tree_hash,
         "tree_hash_after": current_hash,
         "invalidated": invalidated,

@@ -1664,14 +1664,37 @@ def _visible_story_text(text: str) -> str:
     fence = ""
     visible = []
     for line in re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S).splitlines():
+        stripped = line.strip()
         if fence:
-            if line.strip().startswith(fence):
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
                 fence = ""
-        elif line.lstrip().startswith(("```", "~~~")):
-            fence = line.lstrip()[:3]
+        elif opening := re.match(r"`{3,}|~{3,}", stripped):
+            fence = opening[0]
         else:
             visible.append(line)
     return "\n".join(visible)
+
+
+def _approved_handoff(root: Path, rel: str) -> str:
+    """Read the latest Checkpoint #1 handoff for this story, ignoring other cards and notes."""
+    try:
+        text = (root / "production/session-state/active.md").read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return ""
+    text = _visible_story_text(text).replace("**", "")
+    for section in reversed(re.split(r"(?=^##[ \t]+)", text, flags=re.M)):
+        if section.startswith("##") and not re.match(r"##\s+(?:Story )?Approval\b", section, re.I):
+            continue
+        cards = re.split(r"^[ \t]*(?:[-*] +)?Story(?: Path)?[ \t]*:", section, flags=re.I | re.M)
+        for card in reversed(cards[1:]):
+            path, _, fields = card.partition("\n")
+            if _norm_path(path.strip(" \t`[]'\"")).removeprefix("./") != rel:
+                continue
+            fields = re.split(r"^[ \t]*(?:---$|(?:[-*] +)?Pending decision:)", fields, 1, flags=re.I | re.M)[0]
+            handoff = _extract_story_meta(fields)[1]
+            if handoff:
+                return handoff
+    return ""
 
 
 def _extract_evidence_and_notes(text: str) -> str:
@@ -1693,9 +1716,11 @@ _GATE_ROLES = {
     "AU-SOUND-BIBLE": "audio-director", "LP-CODE-REVIEW": "code-reviewer",
 }
 _NEGATIVE_DECISION = re.compile(
-    rf"\b(?:{'|'.join(_GATE_ROLES)}|Verdict|Review|Game[- ]maker (?:Play|Acceptance)|Accepted By Game[- ]Maker)"
-    r"\b[ *`]*[:—-][ *`]*(?:APPROVE[ */|,`]+)?(REJECT(?:ED)?|FAIL(?:ED)?|BLOCKED|CONCERNS|NOT[ _]ASSESSED|"
-    r"CHANGES REQUIRED|PENDING|WAIT(?:ING)?|NO(?! (?:CONCERNS|ISSUES|BLOCKERS))|FALSE|DECLINED|"
+    rf"\b(?:{'|'.join(_GATE_ROLES)}|Verdict|Review(?:er)?(?: Decision)?|"
+    r"Game[- ]maker(?: (?:Play|Acceptance|Decision))?|Accepted By Game[- ]Maker)"
+    r"\b[ \t*`\]]*[:—-][ \t*`\[]*(?:APPROVE[ \t*/|,`\[\]]+)?"
+    r"(REJECT(?:ED)?|FAIL(?:ED)?|BLOCKED|CONCERNS|NOT[ _]ASSESSED|CHANGES REQUIRED|PENDING|WAIT(?:ING)?|"
+    r"NO(?![ \t]+(?:CONCERNS|ISSUES|BLOCKERS|FINDINGS|CHANGES REQUIRED)\b)|FALSE|DECLINED|"
     r"NOT (?:ACCEPTED|APPROVED|CONFIRMED|PLAYED|VERIFIED|YET)|"
     r"REQUEST FIXES)\b", re.I,
 )
@@ -1894,14 +1919,19 @@ def hook_story_gate(
         if proposed_text == _DELETED_FILE_SENTINEL:
             continue
         rel = _rel_path_for_root(root, raw_path)
-        if not _STORY_PATH_RE.search(rel):
+        story_path = _STORY_PATH_RE.search(rel)
+        if not story_path and not re.fullmatch(r"production/epics/[^/]+\.md", rel, re.I):
             continue
 
         disk_path = Path(raw_path) if Path(raw_path).is_absolute() else (root / rel)
         try:
+            approved_handoff = _approved_handoff(root, rel)
+            if not story_path and not approved_handoff:
+                continue
             disk_text = disk_path.read_text(encoding="utf-8-sig")
         except FileNotFoundError:
-            if not pre_write and _STATUS_COMPLETE_RE.search(proposed_text):
+            if not pre_write and (_STATUS_COMPLETE_RE.search(proposed_text)
+                                  or re.search(r"^[ \t`*]*Complete[ \t`*\r]*$", proposed_text, re.I | re.M)):
                 return HookOutcome(blocked=True, error_feedback=True, message=f"BLOCKED by story_gate: missing saved story {rel}")
             disk_text = ""
         except (OSError, UnicodeError) as exc:
@@ -1928,12 +1958,14 @@ def hook_story_gate(
         # 1) Mandatory engineering receipt.json verification (never waivable by WAIVED_VISUAL)
         receipt_path = root / ".ags" / "state" / "receipt.json"
         try:
+            if approved_handoff and approved_handoff != meta[1]:
+                raise ValueError(f"NOT ASSESSED — story approval drift: approved Handoff Class is {approved_handoff}")
             if batch_dirties_hash or (needs_media and batch_dirties_media):
                 raise ValueError("same tool call modifies verified inputs. Write changes first and refresh receipts")
             conflict = _NEGATIVE_DECISION.search(effective_text)
             if conflict:
                 raise ValueError(f"conflicting decision: {conflict[1]}")
-            if needs_play and re.search(r"\bGame[- ]maker Play[ *`]*:[ *`]*N/A\b", effective_text, re.I):
+            if needs_play and re.search(r"\bGame[- ]maker Play[ \t*`\]]*:[ \t*`\[]*N/A\b", effective_text, re.I):
                 raise ValueError("game-maker play cannot be N/A for this story")
             if not receipt_path.is_file():
                 if legacy and _has_rationale(effective_text, "NOT VERIFIED"):

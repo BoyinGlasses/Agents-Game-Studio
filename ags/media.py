@@ -79,14 +79,14 @@ def is_media_hash_path(rel: str) -> bool:
         return True
     if low.startswith(("design/assets/raw/", "production/stories/", "production/epics/", "production/sprints/", "production/session-")):
         return False
-    if low.startswith("production/qa/evidence/"):
-        return low.endswith(".png")
     ext = Path(low).suffix
-    return ext in MEDIA_HASH_EXTS or (ext in (".import", ".meta") and low.startswith(("assets/", "content/")))
+    return ext in MEDIA_HASH_EXTS or (
+        ext in (".import", ".meta") and low.startswith(("assets/", "content/", "production/qa/evidence/"))
+    )
 
 
 def compute_media_hash(root: Path | None = None) -> str:
-    """Compute <25ms deterministic two-speed SHA-256 over style-bible, anchors, evidence PNGs, and media."""
+    """Compute <25ms deterministic two-speed SHA-256 over style-bible, anchors, evidence, and media."""
     proj_root = find_project_root(root)
     entries: list[str] = []
     if proj_root.is_dir():
