@@ -385,6 +385,46 @@ class TestConfigResolution(unittest.TestCase):
             self.assertEqual(pf["bridge"]["port"], 7099)
             self.assertEqual(pf["bridge"]["host"], "127.0.0.1")
 
+    def test_gate_uses_only_active_cartridges_and_deduplicates_required_simulations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            genres = root / ".ags/genres"
+            genres.mkdir(parents=True)
+            (root / "project.yaml").write_text("project:\n  genres: [fps, fighter, shooter]\n", encoding="utf-8")
+            (genres / "shooter.md").write_text(
+                "---\nslug: shooter\nrequired_simulations: [odds, combat-ttk]\n---\n", encoding="utf-8",
+            )
+            (genres / "puzzle-imsim.md").write_text("---\nrequired_simulations: [throughput]\n---\n", encoding="utf-8")
+            summary = preflight("ags-gate", root=root)["simulations"]
+            self.assertEqual(summary["required_simulations"], ["odds", "combat-ttk"])
+            self.assertEqual(summary["missing"], ["odds", "combat-ttk"])
+            self.assertEqual(summary["verdict"], "NOT_ASSESSED")
+
+    def test_gate_cannot_pass_unresolved_cartridges_or_a_lone_legacy_receipt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / ".ags/state"
+            state.mkdir(parents=True)
+            (root / "project.yaml").write_text("genres: [fighting]\n", encoding="utf-8")
+            latest = state / "sim-receipt.json"
+            latest.write_text('{"engine":"combat-ttk","verdict":"PASS","seed":0,"input_hash":"old"}', encoding="utf-8")
+            legacy = preflight("ags-gate", root=root)["sim_receipt"]
+            self.assertEqual(legacy["verdict"], "INVALID")
+            self.assertEqual((legacy["engine"], legacy["seed"], legacy["input_hash"]), ("combat-ttk", 0, "old"))
+            for invalid in ('{"engine":"combat-ttk","verdict":"PASS"}', '[]', '{'):
+                with self.subTest(invalid=invalid):
+                    latest.write_text(invalid, encoding="utf-8")
+                    pf = preflight("ags-gate", root=root)
+                    self.assertEqual(pf["sim_receipt"]["verdict"], "INVALID")
+                    self.assertEqual(pf["simulations"]["unmet"], ["combat-ttk"])
+                    self.assertEqual(pf["simulations"]["verdict"], "NOT_ASSESSED")
+            cartridge = root / ".ags/genres/fighting.md"
+            cartridge.parent.mkdir()
+            cartridge.write_text("---\nrequired_simulations: [unknown]\n---\n", encoding="utf-8")
+            summary = preflight("ags-gate", root=root)["simulations"]
+            self.assertEqual(summary["unresolved_genres"], ["fighting"])
+            self.assertEqual(summary["verdict"], "NOT_ASSESSED")
+
     def test_v4_schema_v3_creative_enums_strict_visual_gate_and_preflight(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

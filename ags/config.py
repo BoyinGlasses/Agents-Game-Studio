@@ -1473,20 +1473,9 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
         except (OSError, ValueError):
             receipt_info = {"exists": True, "verdict": "INVALID", "tree_hash": None}
 
-    sim_receipt_path = resolved_root / ".ags" / "state" / "sim-receipt.json"
-    sim_info: dict[str, Any] = {"exists": False, "verdict": None}
-    if sim_receipt_path.is_file():
-        try:
-            sdata = json.loads(sim_receipt_path.read_text(encoding="utf-8"))
-            sim_info = {
-                "exists": True,
-                "engine": sdata.get("engine"),
-                "seed": sdata.get("seed"),
-                "verdict": sdata.get("verdict"),
-                "input_hash": sdata.get("input_hash"),
-            }
-        except (OSError, ValueError):
-            sim_info = {"exists": True, "verdict": "INVALID"}
+    from ags.sim import simulation_preflight
+
+    sim_info, simulations = simulation_preflight(resolved_root, cfg["genres"])
 
     media_receipt_path = resolved_root / ".ags" / "state" / "media-receipt.json"
     media_receipt_status = "NONE"
@@ -1548,4 +1537,5 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
         },
         "receipt": receipt_info,
         "sim_receipt": sim_info,
+        "simulations": simulations,
     }

@@ -7,13 +7,14 @@ import hashlib
 import json
 import math
 import random
+import re
 import uuid
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ags.config import find_project_root, parse_yaml_with_diagnostics
+from ags.config import find_project_root, parse_frontmatter, parse_yaml_with_diagnostics
 
 SIM_ENGINES: tuple[str, ...] = (
     "economy",
@@ -856,6 +857,118 @@ def _save_sim_receipt(root: Path, receipt: dict[str, Any]) -> None:
     _atomic_write_bytes(state / "sim-receipt.json", data)
 
 
+def _required_simulations(root: Path, genres: list[str]) -> tuple[list[str], list[str]]:
+    required: list[str] = []
+    unresolved: list[str] = []
+    for genre in genres:
+        path = root / ".ags/genres" / f"{genre}.md"
+        try:
+            if not path.exists():
+                from ags.init_cmd import find_core_dir
+
+                path = find_core_dir() / "genres" / path.name
+            meta, _ = parse_frontmatter(path.read_text(encoding="utf-8-sig"))
+            engines = meta.get("required_simulations")
+            if meta.get("slug", genre) != genre or not isinstance(engines, list) or not engines:
+                raise ValueError("Invalid simulation requirements")
+            if any(engine not in SIM_ENGINES for engine in engines):
+                raise ValueError("Unknown simulation engine")
+            for engine in engines:
+                if engine not in required:
+                    required.append(engine)
+        except (OSError, ValueError, RecursionError):
+            unresolved.append(genre)
+    return required, unresolved
+
+
+def _sim_receipt_info(root: Path, engine: str) -> tuple[dict[str, Any], bytes | None]:
+    """Read only the indexed run. Never search past a newer incomplete or failing run."""
+    folder = root / ".ags/state/simulations" / engine
+    latest = folder / "latest.json"
+    if not latest.is_file():
+        return {"exists": False, "engine": engine, "verdict": "MISSING"}, None
+    try:
+        index = json.loads(latest.read_bytes())
+        run_id = index["run_id"]
+        if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+            raise ValueError("Invalid simulation run ID")
+        raw = (folder / run_id / "receipt.json").read_bytes()
+        if hashlib.sha256(raw).hexdigest() != index["sha256"]:
+            raise ValueError("Simulation receipt digest mismatch")
+        run = json.loads(raw)
+        seed, source, params = run["seed"], run["source_spec"], run["params"]
+        if (
+            run["engine"] != engine or run["run_id"] != run_id or type(seed) is not int
+            or not isinstance(source, str) or not source.strip() or not isinstance(params, dict)
+            or not re.fullmatch(r"[0-9a-f]{64}", run["input_hash"])
+            or type(run["sample_input"]) is not bool or not isinstance(run["metrics"], dict) or not run["metrics"]
+            or run["verdict"] not in ("PASS", "CONCERNS", "FAIL", "NOT_ASSESSED")
+        ):
+            raise ValueError("Invalid simulation receipt")
+        fields = ("engine", "run_id", "seed", "input_hash", "source_spec", "sample_input", "verdict")
+        info = {key: run[key] for key in fields}
+        info["exists"] = True
+        try:
+            spec = {} if source == "inline" else load_sim_spec(root / source)
+        except FileNotFoundError:
+            return {**info, "verdict": "STALE"}, raw
+        if source != "inline" and params and _sim_input_hash(engine, seed, spec) != run["source_hash"]:
+            return {**info, "verdict": "STALE"}, raw
+        spec.update(params)
+        if _sim_input_hash(engine, seed, spec) != run["input_hash"]:
+            info["verdict"] = "INVALID" if source == "inline" else "STALE"
+        elif run["sample_input"] or not _has_sim_input(engine, spec, run["metrics"]):
+            info["verdict"] = "NOT_ASSESSED"
+        return info, raw
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return {"exists": True, "engine": engine, "verdict": "INVALID"}, None
+
+
+def simulation_preflight(root: Path, genres: list[str]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Keep the latest-run view separate from coverage of active genre requirements."""
+    required, unresolved = _required_simulations(root, genres)
+    by_engine = {}
+    latest: dict[str, Any] = {"exists": False, "verdict": None}
+    latest_path = root / ".ags/state/sim-receipt.json"
+    if latest_path.is_file():
+        latest = {"exists": True, "verdict": "INVALID"}
+        try:
+            raw = latest_path.read_bytes()
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                latest.update({key: data.get(key) for key in ("engine", "seed", "input_hash")})
+            engine = latest.get("engine")
+            if engine in SIM_ENGINES:
+                info, archived = _sim_receipt_info(root, engine)
+                if raw == archived:
+                    latest = info
+                elif info["verdict"] == "PASS":
+                    # A legacy writer may have replaced the latest run without updating the archive.
+                    info = {**info, "verdict": "INVALID"}
+                if engine in required:
+                    by_engine[engine] = info
+        except (OSError, ValueError, RecursionError):
+            pass
+    for engine in required:
+        if engine not in by_engine:
+            by_engine[engine], _ = _sim_receipt_info(root, engine)
+    verdicts = {eng: by_engine[eng]["verdict"] for eng in required}
+    unmet = [eng for eng, verdict in verdicts.items() if verdict != "PASS"]
+    verdict = "NOT_ASSESSED" if not required or unresolved or unmet else "PASS"
+    if "FAIL" in verdicts.values():
+        verdict = "FAIL"
+    elif "CONCERNS" in verdicts.values():
+        verdict = "CONCERNS"
+    return latest, {
+        "required_simulations": required,
+        "unresolved_genres": unresolved,
+        "by_engine": by_engine,
+        "missing": [eng for eng, status in verdicts.items() if status == "MISSING"],
+        "unmet": unmet,
+        "verdict": verdict,
+    }
+
+
 def run_simulation(
     engine: str,
     spec: dict[str, Any] | None = None,
@@ -874,8 +987,10 @@ def run_simulation(
     proj_root = find_project_root(root)
     source = "inline"
     if source_spec is not None:
-        path = (proj_root / source_spec).absolute()
+        path = proj_root / source_spec
         source = path.relative_to(proj_root).as_posix() if path.is_relative_to(proj_root) else path.as_posix()
+        if source == "inline":
+            source = "./inline"
     clean_spec = {**(spec or {}), **(overrides or {})}
     input_hash = _sim_input_hash(eng, seed, clean_spec)
 
