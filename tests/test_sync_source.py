@@ -10,8 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ags.adapters.common import update_project_yaml
+from ags.adapters.common import assemble_common, update_project_yaml
 from ags.build import _snapshot_tree
+from ags.config import load_yaml
 from ags.init_cmd import find_core_dir, run_init, run_sync
 
 
@@ -19,6 +20,34 @@ CORE = Path(__file__).resolve().parents[1] / "core"
 
 
 class TestSyncSource(unittest.TestCase):
+    def test_direct_sync_persists_explicit_selections(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            path = game / "project.yaml"
+            original = (
+                b"\xef\xbb\xbfengine:\r\n  name: Godot\r\n  version: '4.3' # pinned\r\n"
+                b"genres: [shooter]\r\nmcp: {enabled: true, server: team}\r\n"
+            )
+            path.write_bytes(original)
+            assemble_common(CORE, game, "unity", genres=["fighter"], explicit_mcp=False, sync_only=True)
+            expected = original.replace(b"Godot", b"Unity").replace(b"shooter", b"fighting").replace(b"true", b"false")
+            self.assertEqual(path.read_bytes(), expected)
+            assemble_common(CORE, game, "none", genres=[], sync_only=True)
+            self.assertEqual(path.read_bytes(), expected.replace(b"Unity", b"none").replace(b"[fighting]", b"[]"))
+
+    def test_deferred_sync_only_creates_missing_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            path = game / "project.yaml"
+            assemble_common(CORE, game, "godot", genres=["rhythm"], sync_only=True, defer_config=True)
+            data = load_yaml(path).data
+            self.assertEqual(data["engine"]["name"], "Godot")
+            self.assertEqual(data["genres"], ["rhythm"])
+            before = path.read_bytes()
+            assemble_common(CORE, game, "unity", genres=[], explicit_mcp=True, sync_only=True, defer_config=True)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertTrue((game / ".ags/roles/unity-specialist.md").is_file())
+
     def test_unsupported_yaml_fails_before_sync_writes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp) / "game"
