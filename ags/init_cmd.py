@@ -16,10 +16,14 @@ from ags.adapters import ENGINE_CHOICES, HARNESS_CHOICES
 from ags.adapters.antigravity import apply_antigravity
 from ags.adapters.claude import apply_claude
 from ags.adapters.codex import apply_codex
-from ags.adapters.common import assemble_common, bundle_standalone_cli, load_roles_from_mounted
+from ags.adapters.common import (
+    _read_manifest, assemble_common, bundle_standalone_cli, load_roles_from_mounted,
+    update_project_yaml, validate_core_dir,
+)
 from ags.adapters.opencode import apply_opencode
 from ags.config import GENRE_CHOICES, get_yaml_key, load_yaml, normalize_genre, parse_frontmatter, resolve_genres
 from ags.doctor import _detect_enabled_harnesses
+from ags.roles import CORE_ROLES
 
 _ADAPTERS = {
     "codex": apply_codex,
@@ -396,30 +400,31 @@ def _update_manifest_harness_files(
 def find_core_dir(explicit_core: Path | str | None = None) -> Path:
     """Locate the AGS `core/` template source tree."""
     if explicit_core is not None:
+        if not str(explicit_core).strip():
+            raise ValueError("Pass a non-empty AGS core directory to `--core`.")
         cand = Path(explicit_core).resolve()
-        if cand.is_dir():
-            return cand
-        raise FileNotFoundError(f"core directory not found: {cand}")
+        if not cand.is_dir():
+            raise FileNotFoundError(f"core directory not found: {cand}")
+        return validate_core_dir(cand)
 
-    candidates: list[Path] = []
     if not str(__file__).startswith("<ags-bundle:"):
         mod_file = Path(__file__).resolve()
-        candidates.append(mod_file.parents[1] / "core")
-        candidates.append(mod_file.parent / "_core")
+        for cand in (mod_file.parent / "_core", mod_file.parents[1] / "core"):
+            if cand.exists() or cand.is_symlink():
+                return validate_core_dir(cand)
 
-    candidates.append(Path.cwd().resolve() / "core")
     home = Path.home()
-    candidates.extend(
-        [
-            home / ".gemini" / "config" / "plugins" / "agents-game-studio" / "core",
-            home / ".codex" / "plugins" / "agents-game-studio" / "core",
-            home / ".agents" / "plugins" / "agents-game-studio" / "core",
-        ]
-    )
-
-    for cand in candidates:
-        if cand.is_dir():
-            return cand
+    candidates = [
+        Path.cwd() / "core",
+        home / ".gemini" / "config" / "plugins" / "agents-game-studio" / "core",
+        home / ".codex" / "plugins" / "agents-game-studio" / "core",
+        home / ".agents" / "plugins" / "agents-game-studio" / "core",
+    ]
+    found = {cand.resolve() for cand in candidates if cand.exists() or cand.is_symlink()}
+    if len(found) > 1:
+        raise ValueError("Multiple AGS core candidates found. Pass `--core <path-to-ags/core>`.")
+    if found:
+        return validate_core_dir(found.pop())
 
     raise FileNotFoundError(
         "Unable to locate AGS `core/` directory. Pass `--core <path>` when running outside the AGS repo."
@@ -579,19 +584,11 @@ def run_sync(
     prev_manifest_bytes = prev_manifest_path.read_bytes() if prev_manifest_path.is_file() else None
     project_yaml_path = target_path / "project.yaml"
     prev_project_yaml_bytes = project_yaml_path.read_bytes() if project_yaml_path.is_file() else None
-    prev_manifest_data: dict[str, Any] = {}
-    prev_harness_files: list[str] = []
-    prev_harness_hashes: dict[str, str] = {}
-    if prev_manifest_path.is_file():
-        try:
-            prev_manifest_data = json.loads(prev_manifest_path.read_text(encoding="utf-8-sig"))
-            prev_harness_files = list(prev_manifest_data.get("harness_files") or [])
-            prev_harness_hashes = {
-                str(k): str(v) for k, v in (prev_manifest_data.get("harness_file_hashes") or {}).items()
-            }
-        except ValueError:
-            prev_harness_files = []
-            prev_harness_hashes = {}
+    prev_manifest_data = _read_manifest(target_path)
+    prev_harness_files = list(prev_manifest_data.get("harness_files") or [])
+    prev_harness_hashes = {
+        str(k): str(v) for k, v in (prev_manifest_data.get("harness_file_hashes") or {}).items()
+    }
 
     yaml_mcp = get_yaml_key(local_data, "mcp.enabled") or get_yaml_key(py_data, "mcp.enabled")
     eff_rigor = (get_yaml_key(py_data, "modes.rigor") or "").strip().lower()
@@ -635,24 +632,25 @@ def run_sync(
         )
     else:
         # Offline fallback: verify already-mounted cartridges satisfy engine + genres
-        manifest_path = target_path / ".ags" / "manifest.json"
-        manifest = {}
-        if manifest_path.is_file():
-            try:
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-            except ValueError:
-                manifest = {}
-        mounted_eng = str(manifest.get("engine") or eng)
-        missing_genres = [
-            g for g in selected_genres if not (target_path / ".ags" / "genres" / f"{g}.md").is_file()
-        ]
-        if (engine and eng != mounted_eng) or missing_genres or not (target_path / ".ags" / "roles").is_dir():
+        roles = load_roles_from_mounted(target_path)
+        mounted = {role.name for role in roles if role.body}
+        managed = prev_manifest_data.get("managed_files") or {}
+        expected = {Path(rel).stem for rel in managed if rel.startswith(".ags/roles/")}
+        required = [target_path / ".ags" / "genres" / f"{g}.md" for g in selected_genres]
+        required.extend(target_path / ".ags" / "rules" / Path(rel).name for rel in managed if rel.startswith(".ags/rules/"))
+        if eng != "none":
+            required.append(target_path / "docs" / "engine-reference" / eng / "VERSION.md")
+        if (
+            prev_manifest_data.get("engine") != eng
+            or not CORE_ROLES.union(expected).issubset(mounted)
+            or (eng != "none" and not any(role.category == "engine" for role in roles))
+            or any(not p.is_file() or not p.read_bytes().strip() for p in required)
+        ):
             raise FileNotFoundError(
-                "Offline sync requires unmounted engine/genre cartridges from `core/`. "
-                "Pass `--core <path-to-ags/core>` to mount new packs."
+                "Offline sync requires a matching manifest, engine, roles, rules and genre cartridges. "
+                "Pass `--core <path-to-ags/core>` to mount the required packs."
             )
         bundle_standalone_cli(target_path / ".ags" / "cli.py")
-        roles = load_roles_from_mounted(target_path)
 
     # Stage all adapter outputs off-target first so protected files are never clobbered on write/permission failure.
     staged_files: dict[str, bytes] = {}
@@ -712,14 +710,21 @@ def run_sync(
                     stale_protected.add(old_rel)
 
     pre_tx_restore: list[tuple[Path, bytes | None]] = []
-    if prev_project_yaml_bytes is not None and project_yaml_path.is_file():
-        if project_yaml_path.read_bytes() != prev_project_yaml_bytes:
-            pre_tx_restore.append((project_yaml_path, prev_project_yaml_bytes))
     if prev_manifest_path.is_file() and prev_manifest_path.read_bytes() != prev_manifest_bytes:
         pre_tx_restore.append((prev_manifest_path, prev_manifest_bytes))
 
     applied: list[tuple[Path, bytes | None]] = []
     try:
+        if project_yaml_path.is_file() and (engine is not None or genres is not None or enable_mcp is not None):
+            original = project_yaml_path.read_bytes()
+            updated = update_project_yaml(
+                original.decode("utf-8"), eng if engine is not None else None,
+                selected_genres if genres is not None else None, enable_mcp,
+            ).encode("utf-8")
+            if original != updated:
+                _atomic_write_bytes(project_yaml_path, updated)
+                applied.append((project_yaml_path, prev_project_yaml_bytes))
+
         for rel, payload in to_write:
             dest = target_path / rel
             prev_b = dest.read_bytes() if dest.is_file() else None
