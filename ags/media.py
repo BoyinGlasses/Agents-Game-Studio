@@ -9,6 +9,7 @@ import math
 import os
 import re
 import shutil
+from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
@@ -235,56 +236,81 @@ def check_sprite(
 
 
 def check_value(target: str | Path, root: Path | None = None, style_bible: dict[str, Any] | None = None, force_stdlib: bool = False) -> dict[str, Any]:
-    """Rule-of-Thirds BT.709 grayscale squint test, clear-color void trap, and dark_mood check."""
+    """Check alpha-weighted BT.709 values. A filename can only hint at capture provenance."""
     tpath = Path(target)
+    source = "viewport_filename" if _VIEWPORT_NAME_RE.search(tpath.stem) else "unknown"
+    if re.fullmatch(r"bridge-capture-[0-9]{8}_[0-9]{6}\.png", tpath.name, re.I):
+        source = "bridge_filename"
+    metrics: dict[str, Any] = {"evidence_source": source, "source_verified": False}
+    result = {"kind": "value", "target": tpath.as_posix(), "status": "FAIL", "metrics": metrics}
     if not tpath.is_file():
-        return {"kind": "value", "target": str(target), "status": "FAIL", "metrics": {}, "issues": [f"File not found: {target}"]}
-    dims = read_png_dimensions(tpath)
-    if dims is None:
-        return {"kind": "value", "target": str(tpath), "status": "FAIL", "metrics": {}, "issues": ["Invalid PNG header"]}
-    orig_w, orig_h = dims
-    if orig_w < 320 or orig_h < 180:
-        return {"kind": "value", "target": str(tpath), "status": "FAIL", "metrics": {"width": orig_w, "height": orig_h}, "issues": [f"Viewport {orig_w}x{orig_h} below minimum 320x180"]}
-    sb, _ = (style_bible, True) if style_bible is not None else load_style_bible(root or tpath.parent)
-    stride = max(1, math.isqrt((orig_w * orig_h) // (320 * 180))) if orig_w * orig_h > 640 * 360 else 1
+        return {**result, "issues": [f"File not found: {target}"]}
     try:
-        w, h, rgba, warns = decode_png_rgba(tpath, stride=stride, force_stdlib=force_stdlib)
+        raw = tpath.read_bytes()
+    except OSError as exc:
+        return {**result, "issues": [f"PNG read failed: {exc}"]}
+    metrics["source_sha256"] = hashlib.sha256(raw).hexdigest()
+    dims = read_png_dimensions(raw)
+    if dims is None:
+        return {**result, "issues": ["Invalid PNG header"]}
+    w, h = dims
+    metrics.update(width=w, height=h)
+    if w < 320 or h < 180:
+        return {**result, "issues": [f"Viewport {w}x{h} below minimum 320x180"]}
+    try:
+        w, h, rgba, warns = decode_png_rgba(raw, force_stdlib=force_stdlib)
     except Exception as exc:
-        return {"kind": "value", "target": str(tpath), "status": "FAIL", "metrics": {}, "issues": [f"PNG decode failed: {exc}"]}
+        return {**result, "issues": [f"PNG decode failed: {exc}"]}
+    if any("skips reconstruction" in warn for warn in warns):
+        return {**result, "status": "NOT_ASSESSED", "issues": warns}
 
-    total = w * h
+    coverage = 100.0 * sum(rgba[3::4]) / (255 * w * h)
+    stride = math.isqrt(w * h // (320 * 180)) if w * h > 640 * 360 else 1
+    metrics.update(sample_stride=stride, alpha_coverage_pct=round(coverage, 2))
+    if coverage <= 12.0:  # Apply the 88% void rule to transparent area too.
+        return {**result, "issues": [f"Transparent viewport: alpha coverage {coverage:.2f}% <= 12%"] + warns}
     clipped = crushed = clear_hits = 0
     rgb_counts: dict[int, int] = {}
-    all_lstar: list[float] = []
-    zone_lstar: list[list[float]] = [[] for _ in range(9)]
-    srgb_lut, l_lut = SRGB_TO_LIN, LSTAR_LUT
-    for y in range(h):
+    all_lstar = [0] * len(LSTAR_LUT)
+    zone_lstar = [[0] * len(LSTAR_LUT) for _ in range(9)]
+    for y in range(0, h, stride):
         zy3 = min(2, (y * 3) // h) * 3
         ro = y * w * 4
-        for x in range(w):
+        for x in range(0, w, stride):
             p = ro + x * 4
+            alpha = rgba[p + 3]
+            if not alpha:
+                continue
             r, g, b = rgba[p], rgba[p + 1], rgba[p + 2]
             key = (r << 16) | (g << 8) | b
-            rgb_counts[key] = rgb_counts.get(key, 0) + 1
+            rgb_counts[key] = rgb_counts.get(key, 0) + alpha
             if (abs(r - 77) <= 4 and abs(g - 77) <= 4 and abs(b - 77) <= 4) or (abs(r - 49) <= 4 and abs(g - 77) <= 4 and abs(b - 121) <= 4):
-                clear_hits += 1
+                clear_hits += alpha
             sluma = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            if sluma >= 250.0: clipped += 1
-            if sluma <= 12.0: crushed += 1
-            ylin = 0.2126 * srgb_lut[r] + 0.7152 * srgb_lut[g] + 0.0722 * srgb_lut[b]
-            lstar = l_lut[min(4095, int(ylin * 4095.0 + 0.5))]
-            all_lstar.append(lstar)
-            zone_lstar[zy3 + min(2, (x * 3) // w)].append(lstar)
+            if sluma >= 250.0: clipped += alpha
+            if sluma <= 12.0: crushed += alpha
+            ylin = 0.2126 * SRGB_TO_LIN[r] + 0.7152 * SRGB_TO_LIN[g] + 0.0722 * SRGB_TO_LIN[b]
+            level = min(4095, int(ylin * 4095.0 + 0.5))
+            all_lstar[level] += alpha
+            zone_lstar[zy3 + min(2, (x * 3) // w)][level] += alpha
 
-    dom_pct = 100.0 * max(rgb_counts.values()) / max(1, total)
-    clear_pct = 100.0 * clear_hits / max(1, total)
-    clipped_pct = 100.0 * clipped / max(1, total)
-    crushed_pct = 100.0 * crushed / max(1, total)
-    all_lstar.sort()
-    p50 = all_lstar[len(all_lstar) // 2]
-    p95 = all_lstar[min(len(all_lstar) - 1, int(len(all_lstar) * 0.95))]
-    focal_delta = max(max((abs(sorted(z)[len(z) // 2] - p50) for z in zone_lstar if z), default=0.0), p95 - p50)
+    def percentile(hist: list[int], pct: int) -> float:
+        rank = sum(hist) * pct // 100
+        return next(level for level, weight in zip(LSTAR_LUT, accumulate(hist)) if weight > rank)
 
+    total = sum(all_lstar)
+    if not total:
+        return {**result, "status": "NOT_ASSESSED", "issues": ["No visible pixels in viewport sample"] + warns}
+    dom_pct = 100.0 * max(rgb_counts.values()) / total
+    clear_pct = 100.0 * clear_hits / total
+    clipped_pct = 100.0 * clipped / total
+    crushed_pct = 100.0 * crushed / total
+    p50 = percentile(all_lstar, 50)
+    min_zone = 0.12 * total / 9
+    zone_delta = max((abs(percentile(z, 50) - p50) for z in zone_lstar if sum(z) > min_zone), default=0.0)
+    focal_delta = max(zone_delta, percentile(all_lstar, 95) - p50)
+
+    sb = style_bible if style_bible is not None else load_style_bible(root or tpath.parent)[0]
     max_clip = _sb_num(sb, "lighting.max_clipped_highlight_pct", 5.0)
     dark_mood = str(_sb_val(sb, "lighting.dark_mood", "false")).lower() == "true"
     eff_crush = max(70.0, _sb_num(sb, "lighting.max_crushed_shadow_pct", 35.0)) if dark_mood else _sb_num(sb, "lighting.max_crushed_shadow_pct", 35.0)
@@ -300,15 +326,10 @@ def check_value(target: str | Path, root: Path | None = None, style_bible: dict[
     if crushed_pct > eff_crush:
         warns.append(f"Crushed shadows {crushed_pct:.1f}% > threshold ({eff_crush}%, dark_mood={dark_mood})")
 
-    return {
-        "kind": "value", "target": str(tpath).replace("\\", "/"), "status": "FAIL" if issues else ("WARN" if warns else "PASS"),
-        "metrics": {
-            "width": orig_w, "height": orig_h, "dominant_rgb_pct": round(dom_pct, 2), "clear_color_pct": round(clear_pct, 2),
-            "clipped_highlight_pct": round(clipped_pct, 2), "crushed_shadow_pct": round(crushed_pct, 2),
-            "focal_luma_delta": round(focal_delta, 4), "dark_mood": dark_mood,
-        },
-        "issues": issues + warns,
-    }
+    metrics.update(dominant_rgb_pct=round(dom_pct, 2), clear_color_pct=round(clear_pct, 2),
+                   clipped_highlight_pct=round(clipped_pct, 2), crushed_shadow_pct=round(crushed_pct, 2),
+                   focal_luma_delta=round(focal_delta, 4), dark_mood=dark_mood)
+    return {**result, "status": "FAIL" if issues else ("WARN" if warns else "PASS"), "issues": issues + warns}
 
 
 def check_gltf(target: str | Path, root: Path | None = None, category: str | None = None, style_bible: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -549,11 +570,9 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
                     res = check_value(fp, root=proj_root, style_bible=sb)
                     res["target"] = rel
                     checks.append(res)
-                    dims = read_png_dimensions(fp)
-                    if in_ev and dims:
+                    if in_ev and res["status"] in ("PASS", "WARN"):
                         evidence_pngs.append(rel)
-                        if dims[0] >= 320 and dims[1] >= 180 and res["status"] != "FAIL":
-                            viewport_pngs.append(rel)
+                        viewport_pngs.append(rel)
                 else:
                     try:
                         w, h, halo, semi, dw = count_bright_halo_pixels(fp, skip_emissive=("_emissive" in stem_l))
