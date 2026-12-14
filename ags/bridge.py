@@ -290,6 +290,13 @@ def _positive(value: Any) -> bool:
     return type(value) in (int, float) and 0 < value < math.inf
 
 
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("Non-finite number in bridge response")
+    return value
+
+
 def _label(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
@@ -299,6 +306,8 @@ def _probe_data(reply: Any, engine: str, action: str) -> dict[str, Any]:
     def check(obj: Any) -> None:
         if not isinstance(obj, dict):
             raise ValueError("Expected a bridge response object")
+        if obj.get("placeholder"):
+            raise ValueError("Placeholder bridge response")
         if ("error" in obj or obj.get("isError") or obj.get("ok", True) is not True or obj.get("success", True) is not True
                 or str(obj.get("status", "ok")).lower() not in ("ok", "success", "bridge_online")):
             raise ValueError(f"Bridge error: {obj.get('error') or obj.get('message') or 'request failed'}")
@@ -317,7 +326,7 @@ def _probe_data(reply: Any, engine: str, action: str) -> dict[str, Any]:
                 and isinstance(row.get("components"), dict) for row in data
             ):
                 raise ValueError("Missing Bevy scene entities")
-            return {"source": "runtime"}
+            return {"source": "runtime", **reply}
         check(data)
         provenance = (*_RUN_FIELDS, "source", "runtime", "isPlaying", "editor", "synthetic", "duration_ms")
         if any(k in reply and reply[k] != data.get(k) for k in provenance):
@@ -411,10 +420,10 @@ def bridge_probe(
         params = {"data": {"option": ["bevy_hierarchy::components::parent::Parent"]}, **(params or {})}
     request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
     try:
-        req = urllib.request.Request(f"http://{host}:{port}/", data=json.dumps(request).encode(),
+        req = urllib.request.Request(f"http://{host}:{port}/", data=json.dumps(request, allow_nan=False).encode(),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            reply = json.loads(resp.read())
+            reply = json.loads(resp.read(), parse_float=_finite_float, parse_constant=_finite_float)
         data = _probe_data(reply, eng, action)
     except (urllib.error.HTTPError, HTTPException, ValueError, OverflowError) as exc:
         return failed("BRIDGE_ERROR", str(exc))
@@ -452,10 +461,17 @@ def bridge_probe(
             png = _screenshot(data.get("png_base64"))
             folder = "production/qa/evidence" if identified else ".ags/state"
             image = proj_root / folder / f"bridge-capture-{now:%Y%m%d_%H%M%S_%f}.png"
+            sidecar = image.with_suffix(".json")
+            if image.exists() or sidecar.exists():
+                raise FileExistsError(f"Capture already exists: {image.stem}")
             meta = {k: v for k, v in result.items() if k != "response"}
             meta["sha256"] = hashlib.sha256(png).hexdigest()
-            _atomic_write_bytes(image.with_suffix(".json"), (json.dumps(meta, indent=2) + "\n").encode())
-            _atomic_write_bytes(image, png)
+            _atomic_write_bytes(sidecar, (json.dumps(meta, indent=2, allow_nan=False) + "\n").encode())
+            try:
+                _atomic_write_bytes(image, png)
+            except OSError:
+                sidecar.unlink(missing_ok=True)
+                raise
             result["screenshot_path"] = image.relative_to(proj_root).as_posix()
     except (ValueError, OSError, zlib.error) as exc:
         return failed("BRIDGE_ERROR", str(exc))

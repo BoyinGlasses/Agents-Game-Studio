@@ -7,6 +7,7 @@ import hashlib
 import http.server
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -501,6 +502,10 @@ class TestBridgeEvidence(unittest.TestCase):
             {**sample, "error": {"code": -32603}}, {**sample, "engine": "unity"},
             {**sample, "action": "screenshot"}, {**sample, "fps": True}, {**sample, "fps": "60"},
             {**sample, "fps": float("nan")}, {**sample, "fps": 0}, {**sample, "frame_time_ms": -2},
+            {**sample, "placeholder": True}, {**sample, "duration_ms": float("nan")},
+            {**sample, "draw_calls": float("inf")}, {"fps": 60, "duration_ms": float("-inf")},
+            b'{"fps":60,"metrics":{"cpu_ms":1e999}}',
+            {"jsonrpc": "2.0", "id": 1, "result": {**sample, "placeholder": True}},
             {"jsonrpc": "2.0", "id": 2, "result": sample}, {"jsonrpc": "2.0", "id": 1, "result": {"error": "no game"}},
         ):
             with self.subTest(data=data):
@@ -509,6 +514,7 @@ class TestBridgeEvidence(unittest.TestCase):
                 self.assertFalse(result["ok"], result)
                 self.assertNotIn("perf_receipt", result)
                 self.assertEqual(self.receipt.read_bytes(), b"previous")
+                json.dumps(result, allow_nan=False)
 
     def test_editor_and_unidentified_runtime_fps_never_qualify_for_budgets(self) -> None:
         sample = {**_RUN, "ok": True, "fps": 60, "duration_ms": 2000}
@@ -555,9 +561,30 @@ class TestBridgeEvidence(unittest.TestCase):
         self.assertEqual((self.root / shot["screenshot_path"]).read_bytes(), png)
         self.assertFalse((self.root / "production/qa/evidence").exists())
 
+    def test_failed_capture_preserves_previous_pair_without_orphans(self) -> None:
+        png = encode_png_rgba(1, 1, b"\xff\x00\x00\xff")
+        data = {**_RUN, "png_base64": base64.b64encode(png).decode()}
+        folder = self.root / "production/qa/evidence"
+        folder.mkdir(parents=True)
+        previous = {"bridge-capture-old.png": png, "bridge-capture-old.json": b"{}"}
+        for name, content in previous.items():
+            (folder / name).write_bytes(content)
+        replace = os.replace
+        for failure in (".png", ".json", "placeholder"):
+            def fail_write(src, dest):
+                if dest.suffix == failure:
+                    raise OSError("disk full")
+                replace(src, dest)
+
+            with self.subTest(failure=failure), patch("ags.init_cmd.os.replace", side_effect=fail_write):
+                result = self.probe("godot", "screenshot", {**data, "placeholder": failure == "placeholder"})
+                self.assertFalse(result["ok"], result)
+                self.assertNotIn("screenshot_path", result)
+                self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, previous)
+
     def test_json_rpc_errors_and_conflicting_provenance_override_nested_measurements(self) -> None:
         measurement = {**_RUN, "fps": 60, "duration_ms": 2500}
-        for flags in ({"isError": True}, {"error": {"message": "failed"}}, {"ok": False},
+        for flags in ({"isError": True}, {"error": {"message": "failed"}}, {"ok": False}, {"placeholder": True},
                       {"source": "editor"}, {"runtime": False}, {"synthetic": True}, {"scene": "Different"}):
             with self.subTest(flags=flags):
                 self.receipt.unlink(missing_ok=True)
@@ -565,6 +592,13 @@ class TestBridgeEvidence(unittest.TestCase):
                 probe = self.probe("godot", "metrics", reply)
                 self.assertFalse(probe["ok"], probe)
                 self.assertFalse(self.receipt.exists())
+
+    def test_bevy_respects_explicit_editor_provenance(self) -> None:
+        reply = {"jsonrpc": "2.0", "id": 1, "result": [{"entity": 42, "components": {}}]}
+        for flags in ({"source": "editor"}, {"runtime": False}, {"source": "runtime", "runtime": False}):
+            with self.subTest(flags=flags):
+                result = self.probe("bevy", "scene_tree", {**reply, **flags})
+                self.assertEqual((result["ok"], result["source"], result["runtime"]), (True, "editor", False))
 
     def test_scene_tree_requires_engine_specific_nodes(self) -> None:
         for engine, good, bad in (

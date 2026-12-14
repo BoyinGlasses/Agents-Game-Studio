@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from ags.adapters.common import _read_manifest
 from ags.bridge import bridge_status
 from ags.checks import tomllib, _validate_toml_fallback
 from ags.config import find_project_root, get_nested, get_yaml_key, load_yaml, parse_frontmatter, resolve_config
-from ags.hooks import run_hook_cli
+from ags.hooks import _canonical_event_name, run_hook_cli
 from ags.media_workshop import detect_workshop_tools
 
 
@@ -38,6 +39,35 @@ def _check_toml_file(path: Path) -> str | None:
         return f"{path.name}: invalid TOML ({exc})"
 
 
+def _hook_command(command: Any, harness: str, event: str) -> bool:
+    if not isinstance(command, str) or ".ags/cli.py" not in command.replace("\\", "/"):
+        return False
+    # Direct CLI arguments and the generated Python sys.argv list use different separators.
+    words = re.split(r"""[\s,'"]+""", command)
+    if "--harness" not in words:
+        return False
+    i = words.index("--harness")
+    return ("hook" in words[:i] and words[i + 1:i + 2] == [harness]
+            and any(_canonical_event_name(word) == event for word in words))
+
+
+def _hook_group(group: Any, harness: str, event: str, tool: str) -> bool:
+    if not isinstance(group, dict) or not isinstance(group.get("hooks", []), list):
+        return False
+    matcher = group.get("matcher")
+    if tool and matcher != "*":
+        try:
+            if not isinstance(matcher, str) or not re.fullmatch(matcher, tool):
+                return False
+        except (re.error, OverflowError):
+            return False
+    return any(
+        isinstance(cmd, dict) and cmd.get("type") == "command" and _hook_command(cmd.get("command"), harness, event)
+        and (harness != "codex" or "commandWindows" not in cmd or _hook_command(cmd["commandWindows"], harness, event))
+        for cmd in group.get("hooks", [group])
+    )
+
+
 def _check_hook_registration(root: Path, harness: str) -> str | None:
     events = ["SessionStart", "PreToolUse", "PostToolUse", "Stop"]
     if harness == "opencode":
@@ -47,7 +77,7 @@ def _check_hook_registration(root: Path, harness: str) -> str | None:
         ptxt = plugin.read_text(encoding="utf-8-sig", errors="replace")
         if "export default" not in ptxt or "setup(" not in ptxt:
             return "opencode/ags-hooks.ts: missing OpenCode v2 default { id, setup } export"
-        missing = [event for event in events if f'runAgsHook("{event}"' not in ptxt]
+        missing = [event for event in events if not re.search(rf"""\brunAgsHook\s*\(\s*(['"]){event}\1\s*,""", ptxt)]
     else:
         rel = {"claude": ".claude/settings.json", "codex": ".codex/hooks.json", "antigravity": ".agents/hooks.json"}[harness]
         if not (root / rel).is_file():
@@ -64,11 +94,9 @@ def _check_hook_registration(root: Path, harness: str) -> str | None:
         missing = []
         for event in events:
             groups = get_nested(hooks, event)
-            if not isinstance(groups, list) or not any(
-                isinstance(cmd, dict) and cmd.get("type") == "command" and isinstance(cmd.get("command"), str)
-                and all(part in cmd["command"] for part in (".ags/cli.py", "hook", "--harness", harness, event))
-                for group in groups if isinstance(group, dict) and isinstance(group.get("hooks", []), list)
-                for cmd in group.get("hooks", [group])
+            tools = ("exec_command", "apply_patch") if harness == "codex" and event == "PreToolUse" else ("",)
+            if not isinstance(groups, list) or not all(
+                any(_hook_group(group, harness, event, tool) for group in groups) for tool in tools
             ):
                 missing.append(event)
     if missing:
@@ -76,7 +104,7 @@ def _check_hook_registration(root: Path, harness: str) -> str | None:
     return None
 
 
-def _mcp_command(root: Path, harness: str) -> str | None:
+def _mcp_command(root: Path, harness: str) -> tuple[tuple[str, ...], str] | None:
     """Read the native registration without executing arbitrary config commands."""
     try:
         if harness == "codex":
@@ -102,16 +130,18 @@ def _mcp_command(root: Path, harness: str) -> str | None:
         if entry.get("type") != "local" or not isinstance(command, list) or not command:
             return None
         command, *args = command
-    if isinstance(command, str) and command.strip() and args == [".ags/cli.py", "mcp"]:
-        return command
+    cwd = entry.get("cwd", ".")
+    if (isinstance(command, str) and command.strip() and isinstance(cwd, str) and cwd
+            and args in ([".ags/cli.py", "mcp"], [".ags/cli.py", "mcp", "--root", "."])):
+        return (command, *args), cwd
     return None
 
 
-def _probe_mcp(root: Path, command: str) -> tuple[bool, bool]:
+def _probe_mcp(root: Path, command: tuple[str, ...], cwd: str) -> tuple[bool, bool]:
     """Distinguish a JSON-RPC reply from a usable AGS stdio server."""
     from ags.mcp import MCP_PROTOCOL_VERSION
 
-    if command not in ("python", "python3", "py", sys.executable) or not (root / ".ags/cli.py").is_file():
+    if command[0] not in ("python", "python3", "py", sys.executable) or not (root / ".ags/cli.py").is_file():
         return False, False
     init = {"protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {},
             "clientInfo": {"name": "ags-doctor", "version": __version__}}
@@ -123,7 +153,9 @@ def _probe_mcp(root: Path, command: str) -> tuple[bool, bool]:
     payload = "".join(json.dumps({"jsonrpc": "2.0", **req}) + "\n" for req in requests)
     reachable = False
     try:
-        proc = subprocess.run([command, ".ags/cli.py", "mcp"], cwd=root, input=payload.encode(),
+        if not (root / cwd).samefile(root):
+            return False, False
+        proc = subprocess.run(command, cwd=root, input=payload.encode(),
                               capture_output=True, timeout=10, check=False)
         lines = proc.stdout.splitlines()
         hello = json.loads(lines[0])
@@ -156,7 +188,7 @@ def _mcp_status(root: Path, harnesses: list[str]) -> dict[str, Any]:
     commands = {h: _mcp_command(root, h) for h in harnesses if h != "antigravity"}
     registrations = {h: bool(cmd) for h, cmd in commands.items()}
     registered = bool(commands) and all(registrations.values())
-    probes = [_probe_mcp(root, cmd) for cmd in set(commands.values()) if enabled and cmd]
+    probes = [_probe_mcp(root, *cmd) for cmd in set(commands.values()) if enabled and cmd]
     reachable = bool(probes) and all(reply for reply, _ in probes)
     ready = registered and reachable and all(ok for _, ok in probes)
     return {"mcp_enabled": enabled, "mcp_registrations": registrations, "mcp_registered": registered,

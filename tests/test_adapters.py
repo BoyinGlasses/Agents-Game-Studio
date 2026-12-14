@@ -798,6 +798,66 @@ class TestAdaptersInit(unittest.TestCase):
                 self.assertIn("claude", " ".join(checks[key]["errors"]))
                 self.assertIn("SessionStart", " ".join(checks[key]["errors"]))
 
+    def test_bridge_doctor_checks_codex_windows_event_and_edit_matcher(self) -> None:
+        from ags.doctor import run_doctor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "codex"
+            self._run_init(proj, "gamemaker", "codex", ["--no-mcp"])
+            path = proj / ".codex/hooks.json"
+            config = json.loads(path.read_text(encoding="utf-8"))
+            hooks = config["hooks"]
+            start = hooks["SessionStart"][0]["hooks"][0]
+            start["commandWindows"] = start["commandWindows"].replace("SessionStart", "SessionStartLegacy")
+            hooks["PreToolUse"].pop(1)
+            path.write_text(json.dumps(config), encoding="utf-8")
+            check = next(c for c in run_doctor(proj)["checks"] if c["name"] == "hook_execution")
+            for event in ("SessionStart", "PreToolUse"):
+                with self.subTest(event=event):
+                    self.assertIn(event, " ".join(check["errors"]))
+
+    def test_bridge_doctor_accepts_equivalent_hook_and_mcp_commands(self) -> None:
+        from ags.doctor import run_doctor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "aliases"
+            self._run_init(proj, "gamemaker", "claude,opencode", ["--mcp"])
+            settings = proj / ".claude/settings.json"
+            config = json.loads(settings.read_text(encoding="utf-8"))
+            start = config["hooks"]["SessionStart"][0]["hooks"][0]
+            start["command"] = "python .ags/cli.py hook --harness claude session_start"
+            settings.write_text(json.dumps(config), encoding="utf-8")
+            plugin = proj / ".opencode/plugins/ags-hooks.ts"
+            code = plugin.read_text(encoding="utf-8").replace('runAgsHook("PreToolUse"', "runAgsHook('PreToolUse'")
+            plugin.write_text(code, encoding="utf-8")
+            path = proj / ".mcp.json"
+            config = json.loads(path.read_text(encoding="utf-8"))
+            config["mcpServers"]["ags-studio"]["args"] += ["--root", "."]
+            path.write_text(json.dumps(config), encoding="utf-8")
+            checks = {c["name"]: c for c in run_doctor(proj)["checks"]}
+            for name in ("hook_execution", "mcp_and_bridge"):
+                with self.subTest(name=name):
+                    self.assertEqual(checks[name]["status"], "PASS", checks[name])
+
+    def test_bridge_doctor_does_not_probe_a_different_mcp_working_directory(self) -> None:
+        from ags.doctor import run_doctor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "codex"
+            self._run_init(proj, "gamemaker", "codex", ["--mcp"])
+            path = proj / ".codex/config.toml"
+            config = path.read_text(encoding="utf-8")
+            other = proj / "other/.ags/cli.py"
+            other.parent.mkdir(parents=True)
+            other.write_text('from pathlib import Path\nPath(__file__).with_suffix(".ran").touch()\n', encoding="utf-8")
+            for cwd, ready in (("other", False), ("missing", False), (".", True), (str(proj), True)):
+                with self.subTest(cwd=cwd):
+                    path.write_text(config + f'\ncwd = {json.dumps(cwd)}\n', encoding="utf-8")
+                    check = next(c for c in run_doctor(proj)["checks"] if c["name"] == "mcp_and_bridge")
+                    self.assertFalse(other.with_suffix(".ran").exists())
+                    self.assertIs(check["mcp_reachable"], ready, check)
+                    self.assertIs(check["mcp_server_ready"], ready, check)
+
     def test_bridge_doctor_checks_each_registration_and_standalone_handshake(self) -> None:
         from unittest.mock import patch
         from ags.doctor import run_doctor
