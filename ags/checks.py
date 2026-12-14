@@ -2031,6 +2031,30 @@ def validate_file_content(
     return validate_single_engine_file(norm_rel, clean, root, eng)
 
 
+def _verification_capabilities(checks: list[dict[str, Any]]) -> dict[str, str]:
+    """Report only the evidence each check can provide, regardless of legacy tier labels."""
+    capabilities = dict.fromkeys(("static", "tests", "compilation", "game_run", "playtest"), "NOT VERIFIED")
+    check_types = {
+        "project_commands_test": "tests",
+        "godot_headless_check": "compilation",
+        "unity_dotnet_build": "compilation",
+        "web_tsc_check": "compilation",
+        "bevy_cargo_check": "compilation",
+        "love2d_luac_check": "compilation",
+        "custom_cmake_build": "compilation",
+    }
+    priority = {"NOT VERIFIED": 0, "PASS": 1, "WARN": 2, "FAIL": 3}
+    for check in checks:
+        capability = check_types.get(check["name"], "static")
+        check["capability"] = capability
+        status = "FAIL" if check.get("errors") else check["status"]
+        if status == "PASS" and check.get("files_checked") == 0:
+            continue
+        if priority.get(status, 0) > priority[capabilities[capability]]:
+            capabilities[capability] = status
+    return capabilities
+
+
 def verify_project(
     root: Path | None = None,
     engine_override: str | None = None,
@@ -2039,6 +2063,7 @@ def verify_project(
 ) -> dict[str, Any]:
     """Run universal, engine-aware, and optional test/compiler checks; emit two-tier receipt.json."""
     proj_root = find_project_root(root)
+    tree_hash = compute_tree_hash(proj_root)
     engine = _detect_engine(proj_root, engine_override)
     project_files = _walk_project_files(proj_root)
 
@@ -2053,7 +2078,7 @@ def verify_project(
     ]
 
     py_data = load_yaml(proj_root / "project.yaml").data if (proj_root / "project.yaml").is_file() else {}
-    build_cmd = get_yaml_key(py_data, "commands.build")
+    build_cmd = (get_yaml_key(py_data, "commands.build") or "").strip()
 
     if engine == "godot":
         checks.extend(validate_godot(proj_root, project_files, which_fn=shutil.which, fast=fast))
@@ -2074,7 +2099,10 @@ def verify_project(
     elif engine == "bevy":
         checks.extend(validate_bevy(proj_root, project_files, which_fn=shutil.which, fast=fast))
     elif engine in ("love2d", "defold", "love2d-defold"):
-        checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
+        try:
+            checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
+        except subprocess.TimeoutExpired as exc:
+            checks.append({"name": "love2d_luac_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
     elif engine == "gamemaker":
         checks.extend(validate_gamemaker(proj_root, project_files))
     elif engine == "custom":
@@ -2082,9 +2110,11 @@ def verify_project(
     elif engine in ("roblox", "uefn", "ugc"):
         checks.extend(validate_ugc(proj_root, project_files, engine=engine))
 
+    # Check compiler output before another command can undo an input change.
+    current_hash = compute_tree_hash(proj_root)
     # Execute `commands.test` from project.yaml if configured (unless --fast)
-    test_cmd = get_yaml_key(py_data, "commands.test")
-    if test_cmd and not fast:
+    test_cmd = (get_yaml_key(py_data, "commands.test") or "").strip()
+    if test_cmd and not fast and current_hash == tree_hash:
         try:
             proc = subprocess.run(
                 test_cmd,
@@ -2099,44 +2129,46 @@ def verify_project(
             checks.append(
                 {
                     "name": "project_commands_test",
-                    "tier": "compiler",
+                    "tier": "test",
                     "status": "PASS" if proc.returncode == 0 else "FAIL",
                     "errors": t_errs,
                 }
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "project_commands_test", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+            checks.append({"name": "project_commands_test", "tier": "test", "status": "FAIL", "errors": [str(exc)]})
+        current_hash = compute_tree_hash(proj_root)
 
-    all_errors: list[str] = []
-    all_warnings: list[str] = []
-    full_tier_ran = False
-    for chk in checks:
-        all_errors.extend(chk.get("errors", []))
-        all_warnings.extend(chk.get("warnings", []))
-        if chk.get("tier") == "compiler" and chk.get("status") == "PASS":
-            full_tier_ran = True
+    capabilities = _verification_capabilities(checks)
+    all_errors = [error for check in checks for error in check.get("errors", [])]
+    all_warnings = [warning for check in checks for warning in check.get("warnings", [])]
+    invalidated = current_hash != tree_hash
+    if invalidated:
+        all_errors.append("Project inputs changed during verification. Receipt invalidated. Run verify again on stable inputs.")
 
-    verdict = "FAIL" if all_errors else "PASS"
+    verdict = "FAIL" if all_errors or "FAIL" in capabilities.values() else "PASS"
+    full_tier_ran = capabilities["tests"] == "PASS" or capabilities["compilation"] == "PASS"
     verification_tier = "FULL" if (verdict == "PASS" and full_tier_ran) else "STATIC_ONLY"
-    tree_hash = compute_tree_hash(proj_root)
     timestamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     receipt: dict[str, Any] = {
         "schema_version": 2,
         "tree_hash": tree_hash,
+        "tree_hash_after": current_hash,
+        "invalidated": invalidated,
         "timestamp": timestamp,
         "engine": engine,
         "verdict": verdict,
         "verification_tier": verification_tier,
+        "capabilities": capabilities,
         "checks": checks,
         "errors": all_errors,
         "warnings": all_warnings,
     }
 
     if write_receipt:
-        state_dir = proj_root / ".ags" / "state"
-        state_dir.mkdir(parents=True, exist_ok=True)
-        receipt_path = state_dir / "receipt.json"
-        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        from ags.init_cmd import _atomic_write_bytes
+
+        receipt_path = proj_root / ".ags" / "state" / "receipt.json"
+        _atomic_write_bytes(receipt_path, (json.dumps(receipt, indent=2) + "\n").encode("utf-8"))
 
     return receipt
