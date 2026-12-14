@@ -22,7 +22,7 @@ from ags.adapters import ENGINE_PACK_MAP
 from ags.build import _snapshot_tree
 from ags.config import (
     _preprocess_lines, _split_key_value, _split_top_level, _strip_inline_comment,
-    _unquote, get_nested, load_yaml, normalize_genre, parse_frontmatter, parse_yaml,
+    _unquote, get_nested, load_yaml, normalize_genre, parse_frontmatter, parse_yaml, parse_yaml_with_diagnostics,
 )
 from ags.roles import CORE_ROLES
 
@@ -430,8 +430,14 @@ def validate_core_dir(core_dir: Path) -> Path:
         if (core_dir / "project.yaml").exists():
             required.add("project.yaml")
         for rel in sorted(required):
-            if not files.get(rel, b"").decode("utf-8-sig").strip():
+            text = files.get(rel, b"").decode("utf-8-sig")
+            if not text.strip():
                 raise ValueError(f"{hint}. Missing or empty {rel}")
+            if rel in ("project.yaml", "templates/project.yaml"):
+                template = parse_yaml_with_diagnostics(text)
+                if template.errors or not template.data:
+                    reason = template.errors[0] if template.errors else "expected a project mapping"
+                    raise ValueError(f"{hint}. Invalid {rel}: {reason}")
     except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"{hint}. {exc}") from exc
     return core_dir

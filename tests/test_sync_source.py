@@ -17,6 +17,23 @@ CORE = Path(__file__).resolve().parents[1] / "core"
 
 
 class TestSyncSource(unittest.TestCase):
+    def test_force_init_rejects_malformed_project_templates_before_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = shutil.copytree(CORE, Path(tmp) / "core")
+            game = Path(tmp) / "game"
+            run_init(game, engine="godot")
+            (game / "AGENTS.md").write_bytes(b"local rules\n")
+            before = _snapshot_tree(game)
+            for rel in ("project.yaml", "templates/project.yaml"):
+                path = source / rel
+                for malformed in ("schema_version: 3\nmalformed yaml line\n", "framework: [broken\n", "- item\n"):
+                    with self.subTest(rel=rel, malformed=malformed):
+                        path.write_text(malformed, encoding="utf-8")
+                        with self.assertRaisesRegex(ValueError, "project.yaml"):
+                            run_init(game, core_dir=source, force=True)
+                        self.assertEqual(_snapshot_tree(game), before)
+                path.unlink()
+
     def test_incomplete_core_cannot_prune_mounted_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = shutil.copytree(CORE, Path(tmp) / "core")
