@@ -22,8 +22,8 @@ _GODOT3_LEGACY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("legacy Godot 3 export var (use @export)", re.compile(r"^\s*export\s*(?:\([^)]*\))?\s*var\b")),
     ("legacy Godot 3 onready var (use @onready)", re.compile(r"^\s*onready\s+var\b")),
     ("legacy Godot 3 .instance() (use .instantiate())", re.compile(r"\.instance\s*\(")),
-    ("legacy Godot 3 3-arg string connect()", re.compile(r"(?:\.|\b)connect\s*\(\s*[\"'][^\"']+[\"']\s*,[^,]+,")),
 )
+_GDSCRIPT_STRING = '""'
 _GODOT_EXT_RESOURCE_RE = re.compile(r'\[ext_resource\b[^\]]*\bpath\s*=\s*"res://([^"]+)"')
 _GODOT_SHADER_TYPE_RE = re.compile(r"\bshader_type\s+(?:canvas_item|spatial|particles|sky|fog)\s*;")
 _UNREAL_UMACRO_RE = re.compile(r"\bU(?:CLASS|STRUCT|INTERFACE)\s*\(")
@@ -98,35 +98,26 @@ def detect_engine(proj_root: Path, engine_override: str | None = None) -> str:
 
 
 def _strip_gdscript_strings_and_comments(text: str) -> str:
-    """Replace GDScript string literals and # comments with spaces while preserving newlines."""
+    """Mask literals and remove # comments, preserving newlines and string argument types."""
     out: list[str] = []
     i = 0
     n = len(text)
     while i < n:
         ch = text[i]
-        if text.startswith('"""', i) or text.startswith("'''", i):
-            delim = text[i : i + 3]
-            out.append("   ")
-            i += 3
-            while i < n and not text.startswith(delim, i):
-                out.append("\n" if text[i] == "\n" else " ")
-                i += 1
-            if i < n:
-                out.append("   ")
-                i += 3
-        elif ch in ('"', "'"):
-            quote = ch
-            out.append(quote)
-            i += 1
-            while i < n and text[i] != "\n":
-                if text[i] == "\\" and i + 1 < n:
-                    out.append("_")
-                    i += 2
-                    continue
-                if text[i] == quote:
-                    out.append("_" + quote)
-                    i += 1
+        if ch in ('"', "'"):
+            delim = ch * 3 if text.startswith(ch * 3, i) else ch
+            i += len(delim)
+            while i < n:
+                if text.startswith(delim, i):
+                    out.append(_GDSCRIPT_STRING)
+                    i += len(delim)
                     break
+                if text[i] == "\n" and len(delim) == 1:
+                    break
+                if text[i] == "\\" and i + 1 < n:
+                    i += 1
+                if text[i] == "\n":
+                    out.append("\n")
                 i += 1
         elif ch == "#":
             while i < n and text[i] != "\n":
@@ -175,15 +166,49 @@ def _strip_c_comments_and_strings(text: str) -> str:
     return "".join(out)
 
 
+def _godot3_connect_lines(cleaned: str) -> set[int]:
+    """Find connect(signal, target, method[, binds, flags]) in masked GDScript."""
+    lines: set[int] = set()
+    lineno = 1
+    pos = 0
+    for call in re.finditer(r"\bconnect\s*\(", cleaned):
+        lineno += cleaned.count("\n", pos, call.start())
+        pos = call.start()
+        args: list[str] = []
+        start = call.end()
+        depth = 0
+        for i in range(start, len(cleaned)):
+            ch = cleaned[i]
+            if ch in "([{":
+                depth += 1
+            elif depth and ch in ")]}":
+                depth -= 1
+            elif not depth and ch in ",)":
+                arg = cleaned[start:i].strip()
+                if arg:
+                    args.append(arg)
+                elif ch == ",":
+                    break
+                if ch == ")":
+                    if 3 <= len(args) <= 5 and args[0] == args[2] == _GDSCRIPT_STRING:
+                        lines.add(lineno)
+                    break
+                start = i + 1
+    return lines
+
+
 def scan_gdscript_legacy(rel: str, text: str, prefix: str = "") -> list[str]:
     errs: list[str] = []
     cleaned = _strip_gdscript_strings_and_comments(text)
+    connect_lines = _godot3_connect_lines(cleaned)
     for lineno, code in enumerate(cleaned.splitlines(), 1):
         if not code.strip():
             continue
         for msg, pat in _GODOT3_LEGACY_PATTERNS:
             if pat.search(code):
                 errs.append(f"{prefix}{rel}:{lineno}: {msg}")
+        if lineno in connect_lines:
+            errs.append(f"{prefix}{rel}:{lineno}: legacy Godot 3 3-arg string connect()")
     return errs
 
 
