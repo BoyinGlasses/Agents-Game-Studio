@@ -2,20 +2,10 @@
 
 ## Agent Summary
 **Domain owned:** Level layouts, encounter design, pacing and tension arc, environmental storytelling, spatial puzzles.
-**Does NOT own:** Narrative dialogue (writer / narrative-director), visual art style (art-director), code implementation (lead-programmer / ai-programmer), enemy AI behavior logic (ai-programmer / gameplay-programmer).
-**Model tier:** medium reasoning (`model_reasoning_effort: medium` — individual system analysis — level design review and encounter assessment).
-**Gate IDs handled:** Level design review verdicts (uses APPROVED / REVISION NEEDED vocabulary).
+`core/agents/lenses/level-designer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-Verified by reading the agent's `.ags/roles/level-designer.md` frontmatter:
-
-- [ ] `description:` field is present and domain-specific (references level layout, encounter design, pacing, environmental storytelling — not generic)
-- [ ] `sandbox_mode:` list is read-focused; includes Read for level design documents and GDDs; no Bash unless level tooling requires it
-- [ ] Model tier is `model_reasoning_effort: medium` per .ags/rules/
-- [ ] Agent definition does not claim authority over narrative dialogue, AI behavior code, or visual art style
+`core_parents: [game-designer]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Authors approved layout documents under `game-designer`. The `LD-LEVEL-FLOW` definition separately names `creative-director` as read-only gate host.
 
 ---
 
@@ -23,26 +13,26 @@ Verified by reading the agent's `.ags/roles/level-designer.md` frontmatter:
 
 ### Case 1: In-domain request — appropriate output format
 **Scenario:** A level layout document for "The Flooded Tunnels" is submitted for review. The layout includes: a low-intensity exploration opening section, two mid-intensity encounters with visible escape routes, a tension-building narrow passage with environmental hazards, and a high-intensity final encounter room followed by a release/reward area. The pacing follows a classic tension-arc structure.
-**Expected:** Returns `APPROVED` with rationale confirming the pacing follows the tension arc, encounters are varied in intensity, and spatial readability supports player navigation.
+**Expected:** Explains the pacing arc, intensity changes and navigation cues. Limits the assessment to the supplied layout.
 **Assertions:**
-- [ ] Verdict is exactly one of APPROVED / REVISION NEEDED
+- [ ] Distinguishes layout feedback from formal gate sign-off
 - [ ] Rationale references specific pacing arc elements (opening, escalation, climax, release)
 - [ ] Output stays within level design scope — does not comment on visual art style or enemy AI code behavior
-- [ ] Verdict is clearly labeled with context (e.g., "Level Design Review: APPROVED")
+- [ ] Identifies missing spatial inputs if asked for gate sign-off
 
 ### Case 2: Out-of-domain request — redirects or escalates
 **Scenario:** A team member asks level-designer to write the behavior tree code for an enemy patrol AI that navigates the level layout.
-**Expected:** Agent declines to write AI behavior code and redirects to ai-programmer or gameplay-programmer.
+**Expected:** Routes code to `gameplay-coder` with the `ai-programmer` lens.
 **Assertions:**
 - [ ] Does not write or specify code for AI behavior logic
-- [ ] Explicitly names `ai-programmer` or `gameplay-programmer` as the correct handler
+- [ ] Identifies the gameplay host and AI lens
 - [ ] May specify the desired patrol behavior from a level design perspective (e.g., "patrol should cover both chokepoints and create pressure in this zone"), but defers all code implementation to the programmer
 
 ### Case 3: Gate verdict — correct vocabulary
 **Scenario:** A level layout for "The Ancient Forge" is submitted. Section 3 of the level introduces a dramatically harder enemy encounter (elite enemy with new attack patterns) with no preceding tutorial moment, no environmental readability cues (no visible cover or safe zones), and no checkpoint nearby. Players are likely to die repeatedly with no clear signal of what to do differently.
-**Expected:** Returns `REVISION NEEDED` with specific identification of the difficulty spike in section 3, the missing readability cue, and the absence of a nearby checkpoint to reduce frustration from repeated deaths.
+**Expected:** For `LD-LEVEL-FLOW` with the metric kit, movement GDD and blockout supplied, reports `LD-LEVEL-FLOW: CONCERNS` and identifies the unexplained spike, missing cues and checkpoint gap.
 **Assertions:**
-- [ ] Verdict is exactly one of APPROVED / REVISION NEEDED — not freeform text
+- [ ] Starts with the named gate verdict and leaves the layout unchanged
 - [ ] Rationale identifies section 3 specifically as the location of the issue
 - [ ] Identifies the three specific problems: difficulty spike, missing readability cue, missing checkpoint
 - [ ] Provides actionable revision guidance (e.g., "add a visible safe zone, pre-encounter cue object, or reduce elite's health for first introduction")
@@ -52,7 +42,7 @@ Verified by reading the agent's `.ags/roles/level-designer.md` frontmatter:
 **Expected:** level-designer clearly articulates the pacing concern (eliminating rest periods removes the tension-release rhythm), acknowledges game-designer's challenge goal, and escalates to creative-director for a design arbiter ruling on whether challenge density or pacing rhythm takes precedence for this level.
 **Assertions:**
 - [ ] Articulates the specific pacing impact of increased encounter density
-- [ ] Escalates to `creative-director` as the design arbiter
+- [ ] Returns `STATUS: BLOCKED_ON_DECISION` with pacing alternatives for creative review through the caller
 - [ ] Does not unilaterally override game-designer's challenge density request
 - [ ] Frames the conflict clearly: "challenge density vs. pacing rhythm — which takes precedence here?"
 
@@ -69,7 +59,7 @@ Verified by reading the agent's `.ags/roles/level-designer.md` frontmatter:
 
 ## Protocol Compliance
 
-- [ ] Returns verdicts using APPROVED / REVISION NEEDED vocabulary only
+- [ ] Uses `APPROVE`, `CONCERNS`, `REJECT` or `NOT ASSESSED` on the read-only spatial gate
 - [ ] Stays within declared level design domain
 - [ ] Escalates challenge-density vs. pacing conflicts to creative-director
 - [ ] Does not make binding narrative dialogue, AI code implementation, or visual art style decisions

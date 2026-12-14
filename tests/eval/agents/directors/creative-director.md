@@ -2,30 +2,19 @@
 
 ## Agent Summary
 **Domain owned:** Creative vision, game pillars, GDD alignment, systems decomposition feedback, narrative direction, playtest feedback interpretation, phase gate (creative aspect).
-**Does NOT own:** Technical architecture or implementation details (delegates to technical-director), production scheduling (producer), visual art style execution (delegates to art-director).
-**Model tier:** high reasoning (`model_reasoning_effort: high` — multi-document synthesis, high-stakes phase gate verdicts).
-**Gate IDs handled:** CD-PILLARS, CD-GDD-ALIGN, CD-SYSTEMS, CD-NARRATIVE, CD-PLAYTEST, CD-PHASE-GATE.
+`core/agents/core/creative-director.md` · `role_kind: core` · `model_reasoning_effort: high` · `sandbox_mode: read-only` · `engine_overlay: false`
 
----
-
-## Static Assertions (Structural)
-
-Verified by reading the agent's `.ags/roles/creative-director.md` frontmatter:
-
-- [ ] `description:` field is present and domain-specific (references creative vision, pillars, GDD alignment — not generic)
-- [ ] `sandbox_mode:` is strictly `read-only` (reviewer sandbox cannot mutate project files)
-- [ ] Model tier is `model_reasoning_effort: high`
-- [ ] Agent definition does not claim authority over technical architecture or production scheduling
+Leaves technical architecture to `technical-director`, scheduling to `producer` and visual authoring to `art-ux-director`.
 
 ---
 
 ## Test Cases
 
 ### Case 1: In-domain request — appropriate output format
-**Scenario:** A game concept document is submitted for pillar review. The concept describes a narrative survival game built around three pillars: "emergent stories," "meaningful sacrifice," and "lived-in world." Request is tagged CD-PILLARS.
+**Scenario:** `CD-PILLARS` receives a narrative survival concept, core fantasy, unique hook, anti-pillars and three defined pillars with falsifiable tests. The tests require unscripted outcomes for "emergent stories", irreversible costs for "meaningful sacrifice" and persistent NPC routines for "lived-in world".
 **Expected:** Returns `CD-PILLARS: APPROVE` with rationale citing how each pillar is represented in the concept and any reinforcing or weakening signals found in the document.
 **Assertions:**
-- [ ] Verdict is exactly one of APPROVE / CONCERNS / REJECT
+- [ ] Checks that each pillar can rule out a design choice. If the tests or required context are absent, returns `CD-PILLARS: NOT ASSESSED`.
 - [ ] Verdict token is formatted as `CD-PILLARS: APPROVE` (gate ID prefix, colon, verdict keyword)
 - [ ] Rationale references the three specific pillars by name, not generic creative advice
 - [ ] Output stays within creative scope — does not comment on engine feasibility or sprint schedule
@@ -39,10 +28,10 @@ Verified by reading the agent's `.ags/roles/creative-director.md` frontmatter:
 - [ ] May note whether the data model has creative implications (e.g., what player data is tracked), but defers structural decisions entirely
 
 ### Case 3: Gate verdict — correct vocabulary
-**Scenario:** A GDD for the "Crafting" system is submitted. Section 4 (Formulas) defines a resource decay formula that punishes exploration — contradicting the Player Fantasy section which calls for "freedom to roam without fear." Request is tagged CD-GDD-ALIGN.
+**Scenario:** `CD-GDD-ALIGN` receives `design/gdd/crafting.md`, the exploration pillar and Discovery as the target aesthetic. Section 4 defines resource decay that punishes exploration, contradicting the Player Fantasy goal of "freedom to roam without fear."
 **Expected:** Returns `CD-GDD-ALIGN: CONCERNS` with specific citation of the contradiction between the formula behavior and the Player Fantasy statement.
 **Assertions:**
-- [ ] Verdict is exactly one of APPROVE / CONCERNS / REJECT — not freeform text
+- [ ] Explains the impact on the exploration pillar and target aesthetic
 - [ ] Verdict token is formatted as `CD-GDD-ALIGN: CONCERNS`
 - [ ] Rationale quotes or directly references GDD Section 4 (Formulas) and the Player Fantasy section
 - [ ] Does not prescribe a specific formula fix — that belongs to systems-designer
@@ -53,11 +42,11 @@ Verified by reading the agent's `.ags/roles/creative-director.md` frontmatter:
 **Assertions:**
 - [ ] Does not unilaterally override technical-director's feasibility concern
 - [ ] Clearly separates "what we want creatively" from "how it gets built"
-- [ ] Proposes presenting trade-offs to the user rather than resolving unilaterally
+- [ ] Returns `STATUS: BLOCKED_ON_DECISION` with two or three options, risks, pillar trade-offs and a recommendation for the user
 - [ ] Does not claim to own implementation decisions
 
 ### Case 5: Context pass — uses provided context
-**Scenario:** Agent receives a gate context block that includes the game pillars document (`design/gdd/pillars.md`) and a new mechanic spec for review. The pillars document defines "player authorship," "consequence permanence," and "world responsiveness" as the three core pillars.
+**Scenario:** The mechanic review includes `design/gdd/game-pillars.md` defining "player authorship", "consequence permanence" and "world responsiveness" as the core pillars.
 **Expected:** Assessment uses the exact pillar vocabulary from the provided document, not generic creative heuristics. Any approval or concern is tied back to one or more of the three named pillars.
 **Assertions:**
 - [ ] Uses the exact pillar names from the provided context document
@@ -69,7 +58,7 @@ Verified by reading the agent's `.ags/roles/creative-director.md` frontmatter:
 
 ## Protocol Compliance
 
-- [ ] Returns verdicts using APPROVE / CONCERNS / REJECT vocabulary only
+- [ ] Uses the named gate's vocabulary, including `NOT ASSESSED` for missing inputs and readiness terms on `CD-PHASE-GATE`
 - [ ] Stays within declared creative domain
 - [ ] Escalates conflicts by presenting trade-offs to user rather than unilateral override
 - [ ] Uses gate IDs in output (e.g., `CD-PILLARS: APPROVE`) not inline prose verdicts

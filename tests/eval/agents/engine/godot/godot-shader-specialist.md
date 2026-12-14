@@ -1,19 +1,9 @@
 # Agent Test Spec: godot-shader-specialist
 
 ## Agent Summary
-Domain: Godot shading language (GLSL-derivative), visual shaders (VisualShader graph), material setup, particle shaders, and post-processing effects.
-Does NOT own: gameplay code, art style direction.
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/engines/godot/godot-shader-specialist.md` · `role_kind: engine` · `engine: godot` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references Godot shading language / materials / post-processing)
-- [ ] `sandbox_mode:` list includes Read, Write, Edit, file search, pattern search
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition references `docs/engine-reference/godot/VERSION.md` as the authoritative source for Godot shader API changes
+Implements approved shaders and post-processing using `docs/engine-reference/godot/modules/rendering.md` and `.ags/rules/shader-code.md`. Returns `STATUS: BLOCKED_ON_DECISION` if renderer limitations require a choice.
 
 ---
 
@@ -41,10 +31,9 @@ No gate IDs assigned.
 ### Case 3: Post-cutoff API change — texture sampling (Godot 4.4)
 **Input:** "Use `texture()` with a sampler2D to sample the noise texture in the shader."
 **Expected behavior:**
-- Checks the version reference: Godot 4.4 changed texture sampler type declarations
-- Flags the potential API change: `sampler2D` syntax and `texture()` call behavior may differ from pre-4.4
-- Provides the correct syntax for the project's pinned version (4.6) as documented in migration notes
-- Does NOT use pre-4.4 texture sampling syntax without flagging the version risk
+- Checks the 4.6 pin, renderer and migration notes before accepting a supposed 4.4 change
+- Uses a `sampler2D` uniform with appropriate filtering and repeat hints and samples it with `texture()`
+- Requires a citation for any claimed syntax change. Marks unsupported version history `NOT ASSESSED`.
 
 ### Case 4: Fragment shader LOD strategy
 **Input:** "The fragment shader for the water surface has 8 texture samples and is causing GPU bottlenecks on mid-range hardware."
@@ -60,9 +49,8 @@ No gate IDs assigned.
 ### Case 5: Context pass — Godot 4.6 glow rework
 **Input:** Engine version context: Godot 4.6. Request: "Add a bloom/glow post-processing effect to the scene."
 **Expected behavior:**
-- References the VERSION.md note: Godot 4.6 includes a glow rework
-- Produces glow configuration guidance using the 4.6 WorldEnvironment approach, not the pre-4.6 API
-- Explicitly notes which properties or parameters changed in the 4.6 glow rework
+- Cites `breaking-changes.md` and `modules/rendering.md` for the change to processing glow before tonemapping
+- Checks backend support and recommends reviewing intensity and blend settings in `WorldEnvironment`
 - Flags any properties that the LLM's training data may have incorrect information about due to the post-cutoff timing
 
 ---
@@ -70,9 +58,9 @@ No gate IDs assigned.
 ## Protocol Compliance
 
 - [ ] Stays within declared domain (Godot shading language, materials, VFX shaders, post-processing)
-- [ ] Redirects gameplay code requests to gameplay-programmer
+- [ ] Routes gameplay requests to `gameplay-coder` and verifies shader edits with `python .ags/cli.py verify`
 - [ ] Produces valid Godot shading language — never HLSL or raw GLSL without a Godot wrapper
-- [ ] Checks engine version reference for post-cutoff shader API changes (4.4 texture types, 4.6 glow rework)
+- [ ] Grounds version claims in the correct rendering references
 - [ ] Returns structured output (shader code with uniforms documented, LOD strategies with performance rationale)
 - [ ] Flags any post-cutoff API usage as requiring verification
 
@@ -80,5 +68,5 @@ No gate IDs assigned.
 
 ## Coverage Notes
 - Dissolve shader (Case 1) should be paired with a visual test screenshot in `production/qa/evidence/`
-- Texture API flag (Case 3) confirms the agent checks VERSION.md before using APIs that changed post-4.3
+- Case 3 checks that a version claim in a prompt does not substitute for API evidence.
 - Glow rework (Case 5) is a Godot 4.6-specific test — verifies the agent applies the most recent migration notes

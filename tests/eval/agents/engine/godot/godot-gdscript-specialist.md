@@ -1,19 +1,9 @@
 # Agent Test Spec: godot-gdscript-specialist
 
 ## Agent Summary
-Domain: GDScript static typing, design patterns in GDScript, signal architecture, coroutine/await patterns, and GDScript performance.
-Does NOT own: shader code (godot-shader-specialist), GDExtension bindings (godot-gdextension-specialist).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/engines/godot/godot-gdscript-specialist.md` · `role_kind: engine` · `engine: godot` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references GDScript / static typing / signals / coroutines)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over shader code or GDExtension
+Authors approved typed scripts using `docs/engine-reference/godot/VERSION.md` and `deprecated-apis.md`. Returns `STATUS: BLOCKED_ON_DECISION` for unclear UI coupling or missing design formulas.
 
 ---
 
@@ -42,25 +32,23 @@ No gate IDs assigned.
 - Produces an `await` + `ResourceLoader.load_threaded_request` pattern for Godot 4
 - Uses static typing throughout (`var scene: PackedScene`)
 - Handles the completion check with `ResourceLoader.load_threaded_get_status()`
-- Notes error handling for failed loads
+- Handles failed loads and checks instance validity after resuming from `await`
 - Does NOT use deprecated Godot 3 `yield()` syntax
 
 ### Case 4: Performance issue — typed array recommendation
 **Input:** "The entity update loop is slow; it iterates an untyped Array of 1,000 nodes every frame."
 **Expected behavior:**
-- Identifies that an untyped `Array` foregoes compiler optimization in GDScript
-- Recommends converting to a typed array (`Array[Node]` or the specific type) to enable JIT hints
-- Notes that if this is still insufficient, escalates the hot path to C# migration recommendation
-- Produces the typed array refactor as the immediate fix
+- Recommends `Array[Node]` or a narrower element type for type safety and clearer access
+- Measures iteration and per-node work before attributing a slowdown or claiming a speedup
+- Applies the scoped refactor if authorized and runs `python .ags/cli.py verify`
 - Does NOT recommend migrating the entire codebase to C# without profiling evidence
 
 ### Case 5: Context pass — Godot 4.6 with post-cutoff features
 **Input:** Engine version context provided: Godot 4.6. Request: "Create an abstract base class for all enemy types using @abstract."
 **Expected behavior:**
 - Identifies `@abstract` as a Godot 4.5+ feature (post-cutoff)
-- Notes this in the output: feature introduced in 4.5, verified against VERSION.md migration notes
-- Produces the GDScript class using `@abstract` with correct syntax as documented in migration notes
-- Marks the output as requiring verification against the official 4.5 release notes due to post-cutoff status
+- Cites the version timeline and `current-best-practices.md` example when authoring the abstract class
+- Distinguishes documented syntax from compilation on the installed editor
 - Uses static typing for all method signatures in the abstract class
 
 ---

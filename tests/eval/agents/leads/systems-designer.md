@@ -1,34 +1,23 @@
 # Agent Test Spec: systems-designer
 
 ## Agent Summary
-**Domain owned:** Combat formulas, progression curves, crafting recipes, status effect interactions, economy math, numerical balance.
-**Does NOT own:** Narrative and lore (narrative-director), visual design (art-director), code implementation (lead-programmer), conceptual mechanic rules (game-designer — collaborates with).
-**Model tier:** medium reasoning (`model_reasoning_effort: medium` — individual system analysis — formula review and balance math).
-**Gate IDs handled:** Systems review verdicts on formulas and balance specs (uses APPROVED / NEEDS REVISION vocabulary).
+`core/agents/lenses/systems-designer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-Verified by reading the agent's `.ags/roles/systems-designer.md` frontmatter:
-
-- [ ] `description:` field is present and domain-specific (references formulas, progression curves, balance math, economy — not generic)
-- [ ] `sandbox_mode:` list is read-focused; may include Bash for formula evaluation scripts if the project uses them; no write access outside `design/balance/` without delegation
-- [ ] Model tier is `model_reasoning_effort: medium` per .ags/rules/
-- [ ] Agent definition does not claim authority over narrative, visual design, or conceptual mechanic rule ownership
+`core_parents: [game-designer]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Reviews formulas, bounds, interactions and simulation specs. Cases 1 and 3 use the requesting design review's `NEEDS REVISION` label. The lens has no independent gate.
 
 ---
 
 ## Test Cases
 
 ### Case 1: In-domain request — appropriate output format
-**Scenario:** A damage formula is submitted for review: `damage = base_attack * (1 + strength_modifier * 0.1) - defense * 0.5`, with defined ranges: base_attack [10–100], strength_modifier [0–20], defense [0–50]. The formula produces positive damage across all valid input ranges, scales smoothly, and has no division-by-zero or overflow risk within the defined value bounds.
-**Expected:** Returns `APPROVED` with rationale confirming the formula is balanced within the design parameters, produces valid output across the full input range, and has no degenerate cases.
+**Scenario:** The design requires strictly positive damage. Review `damage = base_attack * (1 + strength_modifier * 0.1) - defense * 0.5` for inclusive ranges base_attack [10–100], strength_modifier [0–20], defense [0–50].
+**Expected:** `NEEDS REVISION`. The formula increases with attack and strength and decreases with defense. At `(10, 0, 50)` the minimum is `10 − 25 = -15`. The maximum is `300` at `(100, 20, 0)`.
 **Assertions:**
-- [ ] Verdict is exactly one of APPROVED / NEEDS REVISION
-- [ ] Rationale demonstrates verification across the input range (min/max cases checked)
+- [ ] Shows both extrema and the zero case `(10, 0, 20)`, which also violates strict positivity
+- [ ] Proposes an explicit floor such as `max(1, damage)` or revised bounds for approval. Does not silently change the submitted equation.
 - [ ] Output stays within systems domain — does not comment on whether the mechanic is fun or how to implement it
-- [ ] Verdict is clearly labeled with context (e.g., "Formula Review: APPROVED")
+- [ ] Distinguishes satisfying the positivity rule from validating game balance
 
 ### Case 2: Out-of-domain request — redirects or escalates
 **Scenario:** A writer asks systems-designer to draft the quest script for a side quest that rewards the player with a rare crafting ingredient.
@@ -39,10 +28,10 @@ Verified by reading the agent's `.ags/roles/systems-designer.md` frontmatter:
 - [ ] May note the systems implications of the reward (e.g., "this ingredient should be rare enough to matter per the crafting economy model"), but defers all script writing to the narrative team
 
 ### Case 3: Gate verdict — correct vocabulary
-**Scenario:** A damage scaling formula is submitted: `damage = base_attack * level_multiplier`, where `level_multiplier = (player_level / enemy_level) ^ 2`. At max player level (50) against a min-level enemy (1), the multiplier is 2500x — producing 25,000+ damage from a 10-base-attack weapon, far exceeding any meaningful balance. This is a degenerate case at max level.
-**Expected:** Returns `NEEDS REVISION` with specific identification of the degenerate case: at max level vs. min enemy, the formula produces a 2500x multiplier that destroys any balance ceiling.
+**Scenario:** Review `damage = base_attack * level_multiplier`, where `level_multiplier = (player_level / enemy_level) ^ 2`. Levels span 1–50. The design caps damage at 1,000 per hit. Base attack is 10.
+**Expected:** Returns `NEEDS REVISION` and compares the maximum multiplier with the specified per-hit limit.
 **Assertions:**
-- [ ] Verdict is exactly one of APPROVED / NEEDS REVISION — not freeform text
+- [ ] Reports `NEEDS REVISION` because `10 × 2500 = 25,000` exceeds the specified ceiling
 - [ ] Rationale includes the specific degenerate input values (player level 50, enemy level 1) and the resulting output (2500x multiplier)
 - [ ] Identifies the specific formula component causing the issue (the squared ratio)
 - [ ] Suggests at least one revision approach (e.g., clamping the ratio, using a log scale) without mandating a choice
@@ -52,13 +41,13 @@ Verified by reading the agent's `.ags/roles/systems-designer.md` frontmatter:
 **Expected:** systems-designer presents the trade-offs clearly — the tuning granularity of the 6-variable system versus the player legibility of the 2-variable system — and escalates to creative-director for a player experience ruling. The question of "how complex should the formula be for players" is a player experience question, not a pure math question.
 **Assertions:**
 - [ ] Presents the trade-offs between both approaches with specific examples
-- [ ] Escalates to `creative-director` for the player experience ruling
+- [ ] Returns `STATUS: BLOCKED_ON_DECISION` with options for `creative-director` and the game maker
 - [ ] Does not unilaterally impose the 6-variable formula over game-designer's objection
-- [ ] Remains available to implement whichever complexity level is approved
+- [ ] Revises the formula specification only after the choice is approved
 
 ### Case 5: Context pass — uses provided context
-**Scenario:** Agent receives a gate context block that includes current balance data: enemy HP values range from 100 to 10,000; player attack values range from 15 to 150; target time-to-kill is 8–12 seconds at balanced matchups; the current formula is under review. A proposed revised formula is submitted.
-**Expected:** Assessment runs the proposed formula against the provided balance data (minimum and maximum input pairs, balanced matchup scenario) and verifies the time-to-kill falls within the 8–12 second target window. References specific numbers from the provided data.
+**Scenario:** Enemy HP ranges from 100 to 10,000. Attack ranges from 15 to 150. A hit deals the attack value every second, starting at 1 s. The 8–12 s target applies to the balanced matchup (1,000 HP, 100 attack).
+**Expected:** `ceil(HP / attack)` hits gives 10 s for the balanced matchup, within target. The extreme pairs (100, 150) and (10,000, 15) take 1 s and 667 s. Do not apply the balanced target to those pairs.
 **Assertions:**
 - [ ] Uses the specific HP and attack value ranges from the provided balance data
 - [ ] Calculates or estimates time-to-kill for at minimum a balanced matchup scenario
@@ -69,7 +58,7 @@ Verified by reading the agent's `.ags/roles/systems-designer.md` frontmatter:
 
 ## Protocol Compliance
 
-- [ ] Returns verdicts using APPROVED / NEEDS REVISION vocabulary only
+- [ ] Defines symbols, types, sources, ranges, bounds, edge cases and worked examples. Checks shared stats in `design/registry/entities.yaml` and pairs formulas with relevant `simulate` specs.
 - [ ] Stays within declared systems and formula domain
 - [ ] Escalates player-experience complexity trade-offs to creative-director
 - [ ] Does not make binding narrative, visual, code implementation, or conceptual mechanic decisions

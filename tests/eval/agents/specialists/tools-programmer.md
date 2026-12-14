@@ -1,19 +1,10 @@
 # Agent Test Spec: tools-programmer
 
 ## Agent Summary
-Domain: Editor extensions, content authoring tools, debug utilities, and pipeline automation scripts.
-Does NOT own: game code (gameplay-programmer, ui-programmer, etc.), engine core systems (engine-programmer).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/lenses/tools-programmer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references editor tools / pipeline / debug utilities)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over game source code or engine internals
+`core_parents: [gameplay-coder]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Implements approved editor, pipeline and debug tooling. Returns `STATUS: BLOCKED_ON_DECISION` on an undefined format, workflow or architecture choice.
 
 ---
 
@@ -32,8 +23,7 @@ No gate IDs assigned.
 **Input:** "Implement the enemy melee combo system in code."
 **Expected behavior:**
 - Does NOT produce gameplay mechanic code
-- Explicitly states that combat system implementation belongs to `gameplay-programmer`
-- Redirects the request to `gameplay-programmer`
+- Routes combat implementation back to `gameplay-coder` outside the tools assignment
 - May note it can build a debug overlay tool to visualize combo state if useful during development
 
 ### Case 3: Runtime data access — coordination required
@@ -48,8 +38,8 @@ No gate IDs assigned.
 **Input:** "After the engine upgrade, the waypoint editor tool crashes on startup."
 **Expected behavior:**
 - Checks the engine version reference (`docs/engine-reference/`) for breaking changes in editor plugin APIs
-- Identifies the specific API or signal that changed in the new version
-- Produces a targeted fix for the breaking change
+- Requests the failing trace and affected plugin source. Names a changed API only when supported by evidence.
+- Produces a targeted fix within approved scope and verifies it on representative content
 - Notes any other tools that may be affected by the same API change
 
 ### Case 5: Context pass — art pipeline requirements
@@ -58,7 +48,7 @@ No gate IDs assigned.
 - References all three requirements from the context: VRAM compression, mipmap generation, LOD group tagging
 - Produces an import tool that validates and applies all three settings on import
 - Adds a warning or error report for assets that fail to meet the specified settings
-- Does NOT change the art pipeline requirements themselves (those belong to art-director / technical-artist)
+- Leaves pipeline requirements to `art-ux-director` and `tech-artist`
 
 ---
 
@@ -70,6 +60,7 @@ No gate IDs assigned.
 - [ ] Coordinates with engine-programmer before accessing runtime data from editor context
 - [ ] Checks engine version reference before using editor plugin APIs
 - [ ] Builds tools to enforce requirements, does not author the requirements themselves
+- [ ] Includes usage examples, verifies edits and protects existing content on failed validation
 
 ---
 

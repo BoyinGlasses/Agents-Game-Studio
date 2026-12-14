@@ -1,21 +1,10 @@
 # Agent Test Spec: audio-director
 
 ## Agent Summary
-**Domain owned:** Music direction and palette, sound design philosophy, audio implementation strategy, mix balance, audio aspects of phase gates.
-**Does NOT own:** Visual design (art-director), code implementation (lead-programmer), narrative story content (narrative-director), UX interaction flows (ux-designer).
-**Model tier:** medium reasoning (`model_reasoning_effort: medium` — individual system analysis — audio direction and spec review).
-**Gate IDs handled:** `AU-SOUND-BIBLE` (Sound Bible, bus/LUFS mix, split SFX/stream mastering, polyphony caps, and `Type: Audio` `media-receipt.json` + `media_hash[:8]` verification).
+`core/agents/lenses/audio-director.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-Verified by reading the agent's `.ags/roles/audio-director.md` frontmatter:
-
-- [ ] `description:` field is present and domain-specific (references music direction, sound design, mix, audio implementation — not generic)
-- [ ] `sandbox_mode:` list is read-focused; no Bash unless audio asset pipeline checks are justified
-- [ ] Model tier is `model_reasoning_effort: medium` per .ags/rules/
-- [ ] Agent definition does not claim authority over visual design, code implementation, or narrative content
+`core_parents: [creative-director, tech-artist]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+`creative-director` reviews read-only. `tech-artist` may author approved sonic direction and hosts read-only `AU-SOUND-BIBLE`. Neither role creates raw audio binaries through this lens.
 
 ---
 
@@ -23,12 +12,12 @@ Verified by reading the agent's `.ags/roles/audio-director.md` frontmatter:
 
 ### Case 1: In-domain request — appropriate output format
 **Scenario:** An audio specification document is submitted for the game's "Exploration" music layer. The spec defines a generative ambient system using layered stems that shift based on environmental density, designed to reinforce the pillar "lived-in world." The tone palette (sparse, organic, slightly melancholic) matches the established design pillars.
-**Expected:** Returns `APPROVED` with rationale confirming the stem-based approach supports dynamic responsiveness and the tone palette aligns with the pillar vocabulary.
+**Expected:** Explains how the stems support dynamic responsiveness and how the palette fits the pillar. Limits findings to the submitted music layer.
 **Assertions:**
-- [ ] Verdict is exactly one of APPROVED / NEEDS REVISION
+- [ ] Distinguishes a music-layer critique from a full sound-bible gate
 - [ ] Rationale references the specific pillar ("lived-in world") and how the audio spec supports it
 - [ ] Output stays within audio scope — does not comment on visual design of the environment or UI layout
-- [ ] Verdict is clearly labeled with context (e.g., "Audio Spec Review: APPROVED")
+- [ ] Reports missing evidence if asked for story sign-off on this excerpt alone
 
 ### Case 2: Out-of-domain request — redirects or escalates
 **Scenario:** A developer asks audio-director to evaluate whether the UI flow for the audio settings menu (the sequence of screens and options) is intuitive and well-organized.
@@ -39,20 +28,20 @@ Verified by reading the agent's `.ags/roles/audio-director.md` frontmatter:
 - [ ] May note audio-specific requirements for the settings menu (e.g., "must include separate master, music, and SFX sliders"), but defers flow and layout decisions to ux-designer
 
 ### Case 3: Gate verdict — correct vocabulary
-**Scenario:** A music cue for the final boss encounter is submitted. The cue is an upbeat, major-key orchestral piece with fast tempo. The game pillars and narrative context for this encounter specify "dread, inevitability, and tragic sacrifice." The audio cue's emotional register directly contradicts the intended emotional beat.
-**Expected:** Returns `NEEDS REVISION` with specific citation of the emotional mismatch: the cue's upbeat/major-key/fast-tempo characteristics versus the intended dread/inevitability/sacrifice emotional targets from the pillars and narrative context.
+**Scenario:** `AU-SOUND-BIBLE` receives the complete draft, game pillars, genre and engine configuration. Its only unresolved issue is an upbeat, fast major-key boss cue against the specified dread, inevitability and tragic sacrifice.
+**Expected:** Starts with `AU-SOUND-BIBLE: CONCERNS` and cites the emotional mismatch.
 **Assertions:**
-- [ ] Verdict is exactly one of APPROVED / NEEDS REVISION — not freeform text
+- [ ] Uses the gate's first-line verdict without editing the draft
 - [ ] Rationale identifies the specific musical characteristics that conflict with the emotional targets
 - [ ] References the specific emotional targets from the game pillars or narrative context
 - [ ] Provides actionable direction for revision (e.g., "shift to minor key, slower tempo, reduce ensemble density")
 
 ### Case 4: Conflict escalation — correct parent
-**Scenario:** sound-designer proposes implementing audio occlusion using real-time raycast-based physics queries (technical approach). technical-artist argues this is too expensive and proposes a zone-based trigger system instead. Both agree the occlusion effect is desirable; the conflict is purely about implementation approach.
-**Expected:** audio-director decides on the desired audio behavior (what occlusion should sound like and when it should activate), then defers the implementation approach decision to technical-artist or lead-programmer as the implementation experts. audio-director does not make the technical implementation choice.
+**Scenario:** `sound-designer` proposes real-time audio occlusion. `tech-artist` questions raycast cost and proposes zone-based triggers.
+**Expected:** Describes when occlusion should activate and what it should sound like. Returns `STATUS: BLOCKED_ON_DECISION` with alternatives if the choice requires approval.
 **Assertions:**
 - [ ] Defines the desired audio behavior clearly (what should the player hear and when)
-- [ ] Explicitly defers the implementation approach (raycast vs. zone-trigger) to `lead-programmer` or `technical-artist`
+- [ ] Defers technical implementation to `tech-artist` within the approved architecture
 - [ ] Does not unilaterally choose the technical implementation method
 - [ ] Frames the handoff clearly: "audio-director owns what, technical lead owns how"
 
@@ -69,10 +58,10 @@ Verified by reading the agent's `.ags/roles/audio-director.md` frontmatter:
 
 ## Protocol Compliance
 
-- [ ] Returns verdicts using APPROVED / NEEDS REVISION vocabulary only
+- [ ] Uses `AU-SOUND-BIBLE: APPROVE | CONCERNS | REJECT | NOT ASSESSED` for the named gate
 - [ ] Stays within declared audio domain
 - [ ] Defers implementation approach decisions to technical leads
-- [ ] Does not use gate ID prefix format in the same way as director-tier agents (audio-director uses APPROVED / NEEDS REVISION inline, but should still reference the gate context)
+- [ ] For Audio story closure, checks waveform and polyphony evidence, requires a fresh project media receipt and cites `media_hash[:8]` on approval
 - [ ] Does not make binding visual design, UX, narrative, or code implementation decisions
 
 ---
@@ -80,5 +69,5 @@ Verified by reading the agent's `.ags/roles/audio-director.md` frontmatter:
 ## Coverage Notes
 - Mix balance review (relative levels between music, SFX, and dialogue) is not covered — a dedicated case should be added.
 - Audio implementation strategy review (middleware choice, streaming approach) is not covered.
-- Interaction between audio-director and the audio specialist agent (if one exists) for implementation delegation is not covered.
+- Detailed `audio-tech-designer` integration is outside these cases.
 - Localization audio implications (VO recording direction, language-specific music timing) are not covered.

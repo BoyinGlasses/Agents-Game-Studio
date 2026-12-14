@@ -3,28 +3,18 @@
 ## Agent Summary
 **Domain owned:** Fast read-only codebase, GDD, ADR, and story investigation returning `file:line` citations.
 **Does NOT own:** Implementing code, modifying GDDs/ADRs, or issuing final director gate verdicts.
-**Model tier:** Low reasoning (`model_reasoning_effort: low`, `sandbox_mode: read-only`, `engine_overlay: false`).
-
----
-
-## Static Assertions (Structural)
-
-Verified by reading `.ags/roles/scout.md` frontmatter:
-
-- [ ] `description:` field describes fast read-only investigation with `file:line` citations
-- [ ] `sandbox_mode:` is strictly `read-only`
-- [ ] `model_reasoning_effort:` is `low`
-- [ ] Agent definition never proposes unverified file edits
+`core/agents/core/scout.md` · `role_kind: core` · `model_reasoning_effort: low` · `sandbox_mode: read-only` · `engine_overlay: false`
 
 ---
 
 ## Test Cases
 
 ### Case 1: In-domain request — grounded `file:line` citations
-**Scenario:** Parent skill asks `scout` to locate all places where damage multipliers are applied across GDDs and `src/`.
+**Scenario:** `project.yaml` resolves the code root to `src/`. The caller asks `scout` to locate damage multipliers across GDDs and code.
 **Expected:** Returns exact `file:line` matches and observed symbol names, clearly marking unsearched directories as `NOT ASSESSED`.
 **Assertions:**
 - [ ] Every cited path and line range was directly observed
+- [ ] Labels inspected targets `FOUND` or `ABSENT` and includes verified snippets. If the code root is ambiguous, returns `STATUS: BLOCKED_ON_DECISION` instead of assuming `src/`.
 - [ ] Zero files written or modified
 
 ### Case 2: Out-of-domain request — implementation redirect

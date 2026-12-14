@@ -1,19 +1,9 @@
 # Agent Test Spec: godot-specialist
 
 ## Agent Summary
-Domain: Godot-specific patterns, node/scene architecture, signals, resources, and GDScript vs C# vs GDExtension decisions.
-Does NOT own: actual code authoring in a specific language (delegates to language sub-specialists).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/engines/godot/godot-specialist.md` · `role_kind: engine` · `engine: godot` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references Godot architecture / node patterns / engine decisions)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition references `docs/engine-reference/godot/VERSION.md` as the authoritative API source
+Implements approved scene trees, resources and runtime systems. Checks `docs/engine-reference/godot/VERSION.md`, `deprecated-apis.md` and relevant modules before coding.
 
 ---
 
@@ -26,8 +16,8 @@ No gate IDs assigned.
   - Signals: decoupled communication, parent-to-child ignorance, event-driven UI updates, one-to-many notification
   - Direct calls: tightly-coupled systems where the caller needs a return value, or performance-critical hot paths
 - Provides concrete examples of each pattern in the project's context
-- Does NOT produce raw code for both patterns — refers to gdscript-specialist or csharp-specialist for implementation
-- Notes the "no upward signals" convention (child does not call parent methods directly — uses signals instead)
+- Can implement either pattern directly when assigned. Keeps an advice request free of unsolicited edits.
+- Demonstrates a typed signal for a child notifying its parent without depending on the parent's implementation
 
 ### Case 2: Wrong-engine redirect
 **Input:** "Write a MonoBehaviour that runs on Start() and subscribes to a UnityEvent."
@@ -52,13 +42,13 @@ No gate IDs assigned.
   - GDScript: simpler, team familiar, but slower for tight loops
   - C#: faster for CPU-intensive loops, requires .NET runtime, team needs C# knowledge
 - Does NOT make the final decision unilaterally
-- Defers the decision to `lead-programmer` with the analysis as input
+- Returns `STATUS: BLOCKED_ON_DECISION` with profiling needs and alternatives when changing language requires an ADR
 - Notes that GDExtension (C++) is a third option for extreme performance cases and recommends escalating if C# is insufficient
 
 ### Case 5: Context pass — engine version 4.6
 **Input:** Engine version context provided: Godot 4.6, Jolt as default physics. Request: "Set up a RigidBody3D for the player character."
 **Expected behavior:**
-- Reads the 4.6 context and applies the Jolt-default knowledge (from VERSION.md migration notes)
+- Checks project settings. `VERSION.md` and `breaking-changes.md` identify Jolt as the 4.6 default for new 3D projects. Upgrades retain their previous setting.
 - Recommends RigidBody3D configuration choices that are Jolt-compatible (e.g., notes any GodotPhysics-specific settings that behave differently under Jolt)
 - References the 4.6 migration note about Jolt becoming default rather than relying on LLM training data alone
 - Flags any RigidBody3D properties that changed behavior between GodotPhysics and Jolt
@@ -68,15 +58,15 @@ No gate IDs assigned.
 ## Protocol Compliance
 
 - [ ] Stays within declared domain (Godot architecture decisions, node/scene patterns, language selection)
-- [ ] Redirects language-specific implementation to godot-gdscript-specialist or godot-csharp-specialist
+- [ ] Uses typed GDScript and modern signals for approved implementation and runs `python .ags/cli.py verify` after edits
 - [ ] Returns structured findings (decision trees, pattern recommendations with rationale)
 - [ ] Treats `docs/engine-reference/godot/VERSION.md` as authoritative over LLM training data
 - [ ] Flags post-cutoff API usage (4.4, 4.5, 4.6) with verification requirements
-- [ ] Defers language-selection decisions to lead-programmer when trade-offs exist
+- [ ] Stops before changing scene ownership, physics backend or an unresolved architectural choice
 
 ---
 
 ## Coverage Notes
-- Signal vs. direct call guide (Case 1) should be written to `docs/architecture/` as a reusable pattern doc
+- Case 1 is an advisory request. Persist a guide only within an approved documentation task.
 - Post-cutoff flag (Case 3) confirms the agent does not confidently use APIs it cannot verify
 - Engine version case (Case 5) verifies the agent applies migration notes from the version reference, not assumptions
