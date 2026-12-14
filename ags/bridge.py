@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import base64
 import datetime as _dt
+import hashlib
 import json
+import math
 import socket
 import urllib.error
 import urllib.request
+import zlib
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
 from ags import __version__
+from ags._media_codecs import read_png_dimensions
 from ags.config import find_project_root, resolve_config
 
 DEFAULT_BRIDGE_PORTS: dict[str, int] = {
@@ -25,6 +30,14 @@ DEFAULT_BRIDGE_PORTS: dict[str, int] = {
 HEADLESS_ONLY_ENGINES: frozenset[str] = frozenset(
     {"love2d", "defold", "love2d-defold", "gamemaker", "custom", "roblox", "uefn", "ugc"}
 )
+
+# Chromium /json/version and Unreal /remote/info only describe the endpoint.
+_PROBE_ACTIONS = {
+    "godot": ("metrics", "scene_tree", "screenshot"),
+    "unity": ("metrics", "scene_tree"),
+    "bevy": ("scene_tree",),
+}
+_RUN_FIELDS = ("run_id", "scene", "build", "device")
 
 _GODOT_PLUGIN_CFG = f"""\
 [plugin]
@@ -71,9 +84,11 @@ func _process(_delta: float) -> void:
 \t\tvar parsed: Variant = JSON.parse_string(parts[1])
 \t\tif typeof(parsed) == TYPE_DICTIONARY and parsed.has("method"):
 \t\t\taction = str(parsed["method"])
-\tvar body_dict: Dictionary = {"ok": true, "engine": "godot"}
+\tvar body_dict: Dictionary = {"ok": true, "engine": "godot", "source": "editor", "runtime": false}
+\tvar root_node := EditorInterface.get_edited_scene_root()
+\tif root_node != null:
+\t\tbody_dict["scene"] = root_node.scene_file_path
 \tif action == "scene_tree":
-\t\tvar root_node := EditorInterface.get_edited_scene_root()
 \t\tif root_node != null:
 \t\t\tvar kids: Array[String] = []
 \t\t\tfor ch in root_node.get_children():
@@ -89,10 +104,12 @@ func _process(_delta: float) -> void:
 \t\t\tvar img := vp.get_texture().get_image()
 \t\t\tif img != null:
 \t\t\t\tbody_dict["png_base64"] = Marshalls.raw_to_base64(img.save_png_to_buffer())
-\telse:
+\telif action == "metrics":
 \t\tvar fps := Engine.get_frames_per_second()
 \t\tbody_dict["fps"] = fps
 \t\tbody_dict["frame_time_ms"] = 1000.0 / maxf(1.0, fps)
+\telse:
+\t\tbody_dict["ok"] = false
 \tvar payload := JSON.stringify(body_dict)
 \tvar body_buf := payload.to_utf8_buffer()
 \tvar hdr := ("HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nConnection: close\\r\\nContent-Length: %d\\r\\n\\r\\n" % body_buf.size()).to_utf8_buffer()
@@ -119,7 +136,7 @@ namespace AgsBridge
         private static volatile bool _isPlaying;
         private static volatile string _sceneName = "";
         private static volatile string _rootNodesJson = "[]";
-        private static volatile float _fps = 60f;
+        private static volatile float _fps;
 
         static AgsBridgeServer()
         {
@@ -132,8 +149,7 @@ namespace AgsBridge
         private static void OnMainThreadUpdate()
         {
             _isPlaying = EditorApplication.isPlaying;
-            if (Time.unscaledDeltaTime > 0.0001f)
-                _fps = 1f / Time.unscaledDeltaTime;
+            _fps = Time.unscaledDeltaTime > 0.0001f ? 1f / Time.unscaledDeltaTime : 0f;
             var scene = SceneManager.GetActiveScene();
             _sceneName = scene.name ?? "";
             if (scene.IsValid() && scene.isLoaded)
@@ -177,15 +193,17 @@ namespace AgsBridge
                         reqBody = sr.ReadToEnd();
                 }
                 string json;
+                string state = "{\\"ok\\":true,\\"engine\\":\\"unity\\",\\"source\\":\\"editor\\",\\"isPlaying\\":" + (_isPlaying ? "true" : "false") + ",\\"scene\\":\\"" + _sceneName.Replace("\\"", "\\\\\\"") + "\\",";
                 if (reqBody.Contains("\\"scene_tree\\""))
                 {
-                    json = "{\\"ok\\":true,\\"engine\\":\\"unity\\",\\"scene\\":\\"" + _sceneName.Replace("\\"", "\\\\\\"") + "\\",\\"roots\\":" + _rootNodesJson + "}";
+                    json = state + "\\"roots\\":" + _rootNodesJson + "}";
                 }
-                else
+                else if (reqBody.Contains("\\"metrics\\""))
                 {
                     string fpsStr = _fps.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-                    json = "{\\"ok\\":true,\\"engine\\":\\"unity\\",\\"isPlaying\\":" + (_isPlaying ? "true" : "false") + ",\\"fps\\":" + fpsStr + "}";
+                    json = state + "\\"fps\\":" + fpsStr + "}";
                 }
+                else json = "{\\"ok\\":false}";
                 byte[] buf = Encoding.UTF8.GetBytes(json);
                 ctx.Response.ContentType = "application/json";
                 ctx.Response.ContentLength64 = buf.Length;
@@ -231,29 +249,17 @@ def resolve_bridge_endpoint(root: Path | None = None, engine_override: str | Non
     host = str((cfg.get("bridge") or {}).get("host") or "127.0.0.1")
     explicit_port = (cfg.get("bridge") or {}).get("port")
 
+    port = explicit_port or DEFAULT_BRIDGE_PORTS.get(eng)
+    mode = "BRIDGE_SUPPORTED" if port else "BRIDGE_UNCONFIGURED"
     if eng in HEADLESS_ONLY_ENGINES:
-        return {
-            "project_root": str(proj_root).replace("\\", "/"),
-            "engine": eng,
-            "mode": "BRIDGE_HEADLESS_ONLY",
-            "host": host,
-            "port": explicit_port,
-        }
-    if eng not in DEFAULT_BRIDGE_PORTS and not explicit_port:
-        return {
-            "project_root": str(proj_root).replace("\\", "/"),
-            "engine": eng,
-            "mode": "BRIDGE_UNCONFIGURED",
-            "host": host,
-            "port": None,
-        }
-    port = int(explicit_port) if explicit_port else DEFAULT_BRIDGE_PORTS[eng]
+        mode = "BRIDGE_HEADLESS_ONLY"
     return {
         "project_root": str(proj_root).replace("\\", "/"),
         "engine": eng,
-        "mode": "BRIDGE_SUPPORTED",
+        "mode": mode,
         "host": host,
         "port": port,
+        "supported_actions": ["status", *_PROBE_ACTIONS.get(eng, ())],
     }
 
 
@@ -261,7 +267,7 @@ def _tcp_reachable(host: str, port: int, timeout: float = 0.6) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
-    except OSError:
+    except (OSError, OverflowError):
         return False
 
 
@@ -280,6 +286,102 @@ def bridge_status(root: Path | None = None, engine_override: str | None = None, 
     }
 
 
+def _positive(value: Any) -> bool:
+    return type(value) in (int, float) and 0 < value < math.inf
+
+
+def _label(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _probe_data(reply: Any, engine: str, action: str) -> dict[str, Any]:
+    """Accept the editor plugins' direct replies or a matching JSON-RPC result."""
+    def check(obj: Any) -> None:
+        if not isinstance(obj, dict):
+            raise ValueError("Expected a bridge response object")
+        if ("error" in obj or obj.get("isError") or obj.get("ok", True) is not True or obj.get("success", True) is not True
+                or str(obj.get("status", "ok")).lower() not in ("ok", "success", "bridge_online")):
+            raise ValueError(f"Bridge error: {obj.get('error') or obj.get('message') or 'request failed'}")
+        if obj.get("engine", engine) != engine or obj.get("action", action) != action:
+            raise ValueError("Bridge response engine/action mismatch")
+
+    check(reply)
+    data = reply
+    if "jsonrpc" in reply or "result" in reply or engine == "bevy":
+        if reply.get("jsonrpc") != "2.0" or type(reply.get("id")) is not int or reply["id"] != 1:
+            raise ValueError("Mismatched bridge JSON-RPC response")
+        data = reply.get("result")
+        if engine == "bevy":
+            if not isinstance(data, list) or not data or not all(
+                isinstance(row, dict) and type(row.get("entity")) is int and row["entity"] >= 0
+                and isinstance(row.get("components"), dict) for row in data
+            ):
+                raise ValueError("Missing Bevy scene entities")
+            return {"source": "runtime"}
+        check(data)
+        provenance = (*_RUN_FIELDS, "source", "runtime", "isPlaying", "editor", "synthetic", "duration_ms")
+        if any(k in reply and reply[k] != data.get(k) for k in provenance):
+            raise ValueError("Conflicting bridge response provenance")
+
+    if action == "scene_tree":
+        name, nodes = ("root", "children") if engine == "godot" else ("scene", "roots")
+        if not _label(data.get(name)) or not isinstance(data.get(nodes), list) or not all(map(_label, data[nodes])):
+            raise ValueError(f"Expected {engine} {name} and {nodes}")
+    elif action == "metrics":
+        timings = [data[k] for k in ("fps", "frame_time_ms") if k in data]
+        if not timings or not all(map(_positive, timings)):
+            raise ValueError("Expected positive finite fps or frame_time_ms")
+    return data
+
+
+def _screenshot(encoded: Any) -> bytes:
+    if not _label(encoded):
+        raise ValueError("Missing screenshot png_base64")
+    raw = base64.b64decode(encoded, validate=True)
+    dims = read_png_dimensions(raw)
+    if not dims or len(raw) < 33 or raw[8:12] != b"\0\0\0\r":
+        raise ValueError("Invalid screenshot PNG")
+    # The media decoder tolerates damaged chunks for analysis. Captures must be intact.
+    depth, color = raw[24:26]
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color)
+    if not channels or depth not in (1, 2, 4, 8, 16) or raw[26:29] != bytes(3):
+        raise ValueError("Unsupported screenshot PNG format")
+    if (depth < 8 and color not in (0, 3)) or (color == 3 and depth == 16):
+        raise ValueError("Invalid screenshot PNG depth")
+    row = 1 + (dims[0] * channels * depth + 7) // 8
+    expected = row * dims[1]
+    if expected > 256 * 1024 * 1024:
+        raise ValueError("Screenshot exceeds 256 MiB decoded")
+    pixels = bytearray()
+    palette = False
+    pos = 8
+    while pos + 12 <= len(raw):
+        size = int.from_bytes(raw[pos:pos + 4], "big")
+        end = pos + 8 + size
+        kind = raw[pos + 4:pos + 8]
+        if end + 4 > len(raw) or zlib.crc32(raw[pos + 4:end]) != int.from_bytes(raw[end:end + 4], "big"):
+            raise ValueError("Corrupt screenshot PNG chunk")
+        if kind == b"IHDR" and pos != 8:
+            raise ValueError("Duplicate screenshot PNG header")
+        if kind == b"IDAT":
+            pixels.extend(raw[pos + 8:end])
+        if kind == b"PLTE":
+            palette = 0 < size <= 768 and size % 3 == 0
+        pos = end + 4
+        if kind == b"IEND":
+            if size or pos != len(raw):
+                raise ValueError("Invalid screenshot PNG end")
+            break
+    else:
+        raise ValueError("Incomplete screenshot PNG")
+    decoder = zlib.decompressobj()
+    scan = decoder.decompress(pixels, expected + 1)
+    if (not decoder.eof or decoder.unused_data or len(scan) != expected or max(scan[::row]) > 4
+            or (color == 3 and not palette)):
+        raise ValueError("Invalid screenshot PNG pixels")
+    return raw
+
+
 def bridge_probe(
     action: str = "metrics",
     params: dict[str, Any] | None = None,
@@ -290,104 +392,73 @@ def bridge_probe(
     """Query a running engine bridge via HTTP/JSON-RPC and persist perf/screenshot artifacts."""
     proj_root = find_project_root(root)
     ep = resolve_bridge_endpoint(root=proj_root, engine_override=engine_override)
-    if ep["mode"] in ("BRIDGE_HEADLESS_ONLY", "BRIDGE_UNCONFIGURED") or not ep["port"]:
-        return {
-            "ok": False,
-            "status": ep["mode"],
-            "engine": ep["engine"],
-            "host": ep["host"],
-            "port": ep["port"],
-            "action": action,
-            "message": (
-                f"Engine '{ep['engine']}' uses CLI headless verification only (no live socket bridge)."
-                if ep["mode"] == "BRIDGE_HEADLESS_ONLY"
-                else "Bridge endpoint unconfigured — set `engine.name` or `bridge.port` in project.yaml."
-            ),
-        }
+    host, port, eng = ep["host"], ep["port"], ep["engine"]
+    result = {**ep, "action": action, "source": "unknown", "runtime": False, "budget_eligible": False}
 
-    host, port, eng = ep["host"], int(ep["port"]), ep["engine"]
-    req_payload: dict[str, Any]
-    path = "/"
-    method = "POST"
+    def failed(status: str, message: str) -> dict[str, Any]:
+        return {**result, "ok": False, "budget_eligible": False, "status": status, "message": message}
 
+    if ep["mode"] == "BRIDGE_HEADLESS_ONLY":
+        return failed(ep["mode"], f"Engine '{eng}' uses CLI headless verification only (no live socket bridge).")
+    if not port:
+        return failed(ep["mode"], "Bridge endpoint unconfigured — set `engine.name` or `bridge.port` in project.yaml.")
+    if action not in _PROBE_ACTIONS.get(eng, ()):
+        return failed("BRIDGE_UNSUPPORTED_ACTION", f"{eng} bridge does not support {action}")
+
+    method = action
     if eng == "bevy":
-        bevy_method = "bevy/list" if action == "scene_tree" else "bevy/query"
-        req_payload = {"jsonrpc": "2.0", "id": 1, "method": bevy_method, "params": params or {}}
-    elif eng == "unreal":
-        path = "/remote/info"
-        method = "GET"
-        req_payload = {}
-    elif eng == "web":
-        path = "/json/version"
-        method = "GET"
-        req_payload = {}
-    else:
-        req_payload = {"jsonrpc": "2.0", "id": 1, "method": action, "params": params or {}}
-
-    url = f"http://{host}:{port}{path}"
+        method = "bevy/query"
+        params = {"data": {"option": ["bevy_hierarchy::components::parent::Parent"]}, **(params or {})}
+    request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
     try:
-        if method == "GET":
-            req = urllib.request.Request(url, method="GET")
-        else:
-            body_bytes = json.dumps(req_payload).encode("utf-8")
-            req = urllib.request.Request(
-                url,
-                data=body_bytes,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
+        req = urllib.request.Request(f"http://{host}:{port}/", data=json.dumps(request).encode(),
+                                     headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw_text = resp.read().decode("utf-8", errors="replace")
-            try:
-                data = json.loads(raw_text)
-            except ValueError:
-                data = {"raw": raw_text}
-    except urllib.error.HTTPError as exc:
-        return {
-            "ok": False,
-            "status": "BRIDGE_ERROR",
-            "engine": eng,
-            "host": host,
-            "port": port,
-            "action": action,
-            "message": str(exc),
-        }
-    except (urllib.error.URLError, OSError, TimeoutError):
-        return {
-            "ok": False,
-            "status": "BRIDGE_OFFLINE",
-            "engine": eng,
-            "host": host,
-            "port": port,
-            "action": action,
-            "message": f"Bridge offline at {host}:{port} — start Editor/PlayMode or run `ags bridge install`.",
-        }
+            reply = json.loads(resp.read())
+        data = _probe_data(reply, eng, action)
+    except (urllib.error.HTTPError, HTTPException, ValueError, OverflowError) as exc:
+        return failed("BRIDGE_ERROR", str(exc))
+    except OSError:
+        return failed("BRIDGE_OFFLINE", f"Bridge offline at {host}:{port} — start Editor/PlayMode or run `ags bridge install`.")
 
-    result: dict[str, Any] = {
-        "ok": True,
-        "status": "BRIDGE_ONLINE",
-        "engine": eng,
-        "host": host,
-        "port": port,
-        "action": action,
-        "response": data,
-        "timestamp": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
+    # The stock plugins read the editor, even when Unity reports Play Mode.
+    source = data.get("source", "editor")
+    if data.get("editor") or data.get("isPlaying", True) is not True or data.get("runtime", True) is not True:
+        source = "editor"
+    runtime = source == "runtime"
+    identified = (
+        runtime and data.get("engine") == eng and not data.get("synthetic")
+        and all(_label(data.get(k)) and data[k].strip().lower() not in ("unknown", "n/a", "none", "unset")
+                for k in _RUN_FIELDS)
+    )
+    now = _dt.datetime.now(_dt.timezone.utc)
+    result.update(ok=True, status="BRIDGE_ONLINE", timestamp=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  source=source if _label(source) else "unknown", runtime=runtime, response=reply)
+    result.update({k: data[k] for k in _RUN_FIELDS if _label(data.get(k))})
 
-    if action == "metrics" and ((proj_root / "project.yaml").is_file() or (proj_root / ".ags").is_dir()):
-        perf_path = proj_root / ".ags" / "state" / "perf-receipt.json"
-        perf_path.parent.mkdir(parents=True, exist_ok=True)
-        perf_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-        result["perf_receipt"] = ".ags/state/perf-receipt.json"
+    from ags.init_cmd import _atomic_write_bytes
 
-    if action == "screenshot" and isinstance(data, dict) and isinstance(data.get("png_base64"), str):
-        ev_dir = proj_root / "production" / "qa" / "evidence"
-        ev_dir.mkdir(parents=True, exist_ok=True)
-        stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d_%H%M%S")
-        img_path = ev_dir / f"bridge-capture-{stamp}.png"
-        img_path.write_bytes(base64.b64decode(data["png_base64"]))
-        result["screenshot_path"] = str(img_path.relative_to(proj_root)).replace("\\", "/")
-
+    try:
+        if action == "metrics":
+            if not identified or not _positive(data.get("duration_ms")):
+                result["message"] = "Diagnostic only. Budgets require runtime engine, run_id, scene, build, device and positive duration_ms."
+                return result
+            result.update(budget_eligible=True, duration_ms=data["duration_ms"])
+            if (proj_root / "project.yaml").is_file() or (proj_root / ".ags").is_dir():
+                path = ".ags/state/perf-receipt.json"
+                _atomic_write_bytes(proj_root / path, (json.dumps(result, indent=2, allow_nan=False) + "\n").encode())
+                result["perf_receipt"] = path
+        elif action == "screenshot":
+            png = _screenshot(data.get("png_base64"))
+            folder = "production/qa/evidence" if identified else ".ags/state"
+            image = proj_root / folder / f"bridge-capture-{now:%Y%m%d_%H%M%S_%f}.png"
+            meta = {k: v for k, v in result.items() if k != "response"}
+            meta["sha256"] = hashlib.sha256(png).hexdigest()
+            _atomic_write_bytes(image.with_suffix(".json"), (json.dumps(meta, indent=2) + "\n").encode())
+            _atomic_write_bytes(image, png)
+            result["screenshot_path"] = image.relative_to(proj_root).as_posix()
+    except (ValueError, OSError, zlib.error) as exc:
+        return failed("BRIDGE_ERROR", str(exc))
     return result
 
 

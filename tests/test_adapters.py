@@ -764,6 +764,87 @@ class TestAdaptersInit(unittest.TestCase):
             )
             self.assertFalse((studio_proj / ".mcp.json").exists())
 
+    def test_bridge_doctor_no_mcp_and_preserved_claude_settings_without_hooks(self) -> None:
+        from ags.doctor import format_doctor_report, run_doctor
+        from ags.init_cmd import run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "claude"
+            self._run_init(proj, "gamemaker", "claude", ["--no-mcp"])
+            doc = run_doctor(proj)
+            self.assertTrue(doc["ok"], doc)
+            checks = {c["name"]: c for c in doc["checks"]}
+            mcp = checks["mcp_and_bridge"]
+            self.assertNotEqual(mcp["status"], "PASS")
+            for key in ("mcp_enabled", "mcp_registered", "mcp_reachable", "mcp_server_ready"):
+                self.assertIs(mcp[key], False)
+            for field in ("enabled", "registered", "reachable", "ready"):
+                self.assertIn(f"{field}=False", format_doctor_report(doc))
+            self.assertEqual(mcp["bridge_status"], "BRIDGE_HEADLESS_ONLY")
+
+            settings = proj / ".claude/settings.json"
+            good = json.loads(settings.read_text(encoding="utf-8"))
+            good["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = "echo unrelated"
+            settings.write_text(json.dumps(good), encoding="utf-8")
+            doc = run_doctor(proj)
+            self.assertIn("PreToolUse", " ".join(doc["errors"]))
+            settings.write_text('{"permissions":{"allow":[]}}', encoding="utf-8")
+            run_sync(proj)
+            doc = run_doctor(proj)
+            self.assertFalse(doc["ok"], doc)
+            checks = {c["name"]: c for c in doc["checks"]}
+            for key in ("enabled_harnesses", "hook_execution"):
+                self.assertEqual(checks[key]["status"], "FAIL")
+                self.assertIn("claude", " ".join(checks[key]["errors"]))
+                self.assertIn("SessionStart", " ".join(checks[key]["errors"]))
+
+    def test_bridge_doctor_checks_each_registration_and_standalone_handshake(self) -> None:
+        from unittest.mock import patch
+        from ags.doctor import run_doctor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "native"
+            self._run_init(proj, "gamemaker", "codex,opencode,claude,antigravity", ["--mcp"])
+            proc = subprocess.run([sys.executable, "-B", ".ags/cli.py", "doctor", "--json"],
+                                  cwd=proj, capture_output=True, timeout=30, check=True)
+            mcp = next(c for c in json.loads(proc.stdout)["checks"] if c["name"] == "mcp_and_bridge")
+            self.assertEqual(mcp.get("mcp_registrations"), {"codex": True, "opencode": True, "claude": True})
+            for key in ("mcp_enabled", "mcp_registered", "mcp_reachable", "mcp_server_ready"):
+                self.assertIs(mcp[key], True, mcp)
+
+            def diagnose() -> dict:
+                return next(c for c in run_doctor(proj)["checks"] if c["name"] == "mcp_and_bridge")
+
+            with patch("ags.doctor.tomllib", None):  # Python 3.10 fallback
+                self.assertTrue(diagnose()["mcp_registrations"]["codex"])
+            path = proj / "opencode.json"
+            original = path.read_text(encoding="utf-8")
+            cfg = json.loads(original)
+            cfg["mcp"]["ags-studio"]["enabled"] = False
+            path.write_text(json.dumps(cfg), encoding="utf-8")
+            partial = diagnose()
+            self.assertTrue(partial["mcp_enabled"])
+            self.assertFalse(partial["mcp_registrations"]["opencode"])
+            self.assertFalse(partial["mcp_registered"])
+            self.assertFalse(partial["mcp_server_ready"])
+            path.write_text(original, encoding="utf-8")
+
+            cli = proj / ".ags/cli.py"
+            cli.write_text('print(\'{"jsonrpc":"2.0","id":1,"error":{"code":-32601}}\')\n', encoding="utf-8")
+            checks = {c["name"]: c for c in run_doctor(proj)["checks"]}
+            broken = checks["mcp_and_bridge"]
+            self.assertTrue(broken["mcp_registered"])
+            self.assertTrue(broken["mcp_reachable"])
+            self.assertFalse(broken["mcp_server_ready"])
+            self.assertEqual(checks["hook_execution"]["status"], "FAIL")
+            cli.unlink()
+            checks = {c["name"]: c for c in run_doctor(proj)["checks"]}
+            self.assertEqual(checks["hook_execution"]["tested"], [])
+            missing = checks["mcp_and_bridge"]
+            self.assertTrue(missing["mcp_registered"])
+            self.assertFalse(missing["mcp_reachable"])
+            self.assertFalse(missing["mcp_server_ready"])
+
     def test_antigravity_glob_formatting_and_doctor_rejects_invalid_rule_frontmatter(self) -> None:
         from ags.adapters.antigravity import _format_agy_globs
         from ags.doctor import run_doctor
