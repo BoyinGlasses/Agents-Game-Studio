@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1881,6 +1882,13 @@ def compute_tree_hash(root: Path | None = None) -> str:
             data = fpath.read_bytes()
         except OSError:
             continue
+        # JUnit and NUnit rewrite timings on every run. Keep other project files in the hash.
+        if rel.startswith("test-results/") and rel.endswith(".xml"):
+            try:
+                if ET.fromstring(data).tag in {"testsuite", "testsuites", "test-run", "test-results"}:
+                    continue
+            except (ET.ParseError, LookupError, ValueError):
+                pass
         hasher.update(rel.encode("utf-8"))
         hasher.update(b"\0")
         hasher.update(str(len(data)).encode("ascii"))
