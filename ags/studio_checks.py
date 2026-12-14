@@ -15,6 +15,7 @@ from ags.config import (
     _split_key_value,
     _split_top_level,
     _strip_inline_comment,
+    _unquote,
     find_project_root,
     get_yaml_key,
     load_yaml,
@@ -383,7 +384,13 @@ def run_check_compliance(root: Path | None = None) -> tuple[int, str]:
 
 def _migrate_yaml(text: str, target: int, version: str) -> str:
     """Edit only migration-owned fields, retaining comments, quoting and line endings."""
-    diag = parse_yaml_with_diagnostics(text)
+    fields, tabs = _preprocess_lines(text)
+    flow = ""
+    if fields and not tabs and fields[0][2].startswith("{"):
+        if len(fields) != 1:
+            raise ValueError("expected a single-line root flow mapping")
+        flow = _strip_inline_comment(fields[0][2])
+    diag = parse_yaml_with_diagnostics(flow or text)
     if diag.errors:
         raise ValueError(diag.errors[0])
     data = diag.data
@@ -395,7 +402,26 @@ def _migrate_yaml(text: str, target: int, version: str) -> str:
 
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines(keepends=True)
-    fields, _ = _preprocess_lines(text)
+    if flow:
+        # Expand only the outer map so block additions belong to the same YAML document.
+        number, indent, _ = fields[0]
+        entries = _split_top_level(flow[1:-1])
+        for index, entry in enumerate(entries):
+            if _split_key_value(entry) is None:
+                # Compact JSON-style pairs need a space after the colon in block YAML.
+                key, sep, value = entry.partition(":")
+                if not sep:
+                    raise ValueError("expected a key and value in the root flow mapping")
+                entries[index] = f"{key}: {value}"
+        block = (newline + " " * indent).join(entries)
+        lines[number - 1] = lines[number - 1].replace(flow, block, 1)
+        text = "".join(lines)
+        expanded = parse_yaml_with_diagnostics(text)
+        if expanded.errors or expanded.data != data:
+            raise ValueError("cannot safely expand the root flow mapping")
+        fields, _ = _preprocess_lines(text)
+        lines = text.splitlines(keepends=True)
+
     old_version = get_yaml_key(data, "framework.version")
     ct = get_yaml_key(data, "platform.cert_tier")
     add_targets = (
@@ -415,7 +441,7 @@ def _migrate_yaml(text: str, target: int, version: str) -> str:
     child_indent = None
     for i, (number, indent, body) in enumerate(fields):
         key, raw = _split_key_value(body) or ("", "")
-        key = key.strip("'\"")
+        key, _ = _unquote(key)
         line = lines[number - 1]
         if indent == root_indent:
             section = key
