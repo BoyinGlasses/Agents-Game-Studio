@@ -3,6 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Engine Version** | Unity 6.3 LTS |
+| **Engine Version (unity)** | 6.3 |
 | **Installed at pin time** | NOT DETERMINED — `ags-settings` §3 probes the installed editor and records the result here. |
 | **Release Date** | December 4, 2025 |
 | **Project Pinned** | 2026-02-13 |
