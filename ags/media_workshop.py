@@ -395,6 +395,7 @@ def build_clean_3d_bpy_script(
         "            m = obj.modifiers.new('AGS_LOD', 'DECIMATE'); m.ratio = ratio; m.delimit = {'UV', 'MATERIAL', 'SEAM'}\n"
         "            bpy.ops.object.modifier_apply(modifier=m.name)\n"
         "        _export_glb(f'{stem}{tag}{ext}')\n"
+        "elif MAKE_LODS: open(OUT_PATH + '.armature', 'x').close()\n"
     )
 
 
@@ -416,7 +417,7 @@ def clean_3d(
     a3 = sb.get("assets_3d") if isinstance(sb.get("assets_3d"), dict) else {}
     max_tris = int(a3.get("env_chunk_max_tris" if category == "env" else f"{category}_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}.get(category, 3000)))
     try:
-        with staged_3d_export(src, dst, tt_path, proj_root / "design" / "assets" / "raw") as (backup, model, image):
+        with staged_3d_export(src, dst, tt_path, proj_root / "design" / "assets" / "raw", make_lods) as (backup, model, image):
             script = build_clean_3d_bpy_script(
                 src, model, image, max_tris=max_tris, pivot_rule=str(a3.get("pivot_rule", "bottom_center")), make_lods=make_lods,
             )
