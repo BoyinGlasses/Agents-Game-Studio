@@ -1,8 +1,11 @@
 """Regression tests for session state rotation."""
 
+import os
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
+from unittest import mock
 
 from ags.checks import rotate_session_state
 
@@ -13,7 +16,7 @@ class TestStateRotation(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.active = self.root / "production/session-state/active.md"
         self.active.parent.mkdir(parents=True)
         self.logs = self.root / "production/session-logs"
@@ -52,3 +55,36 @@ class TestStateRotation(unittest.TestCase):
         self.assertTrue(self.active.read_bytes().startswith(self.checkpoint + card + pending))
         archive, = self.logs.glob("session-state-*.md")
         self.assertTrue(archive.read_bytes().endswith(before + after))
+
+    def test_failed_active_replacement_restores_archive_before_retry(self) -> None:
+        approval = b"Approval extract: S-12\nPending decision: None\n"
+        notes = b"History line\n" * 8
+        original = self.checkpoint + approval + notes
+        archive = self.logs / f"session-state-{date.today()}.md"
+        replace = os.replace
+
+        def fail_active(src: Path, dest: Path) -> None:
+            if dest == self.active:
+                raise PermissionError("active.md locked")
+            replace(src, dest)
+
+        for prior in (None, b"", b"\xef\xbb\xbfEarlier session\r\n" + notes):
+            with self.subTest(prior=prior):
+                self.active.write_bytes(original)
+                if prior is not None:
+                    self.logs.mkdir(exist_ok=True)
+                    archive.write_bytes(prior)
+                with mock.patch("os.replace", side_effect=fail_active):
+                    failed = rotate_session_state(root=self.root)
+                self.assertEqual(failed.returncode, 1)
+                self.assertIn("active.md locked", failed.stderr)
+                self.assertEqual(self.active.read_bytes(), original)
+                self.assertEqual(archive.read_bytes() if archive.exists() else None, prior)
+
+                retry = rotate_session_state(root=self.root)
+                self.assertEqual(retry.returncode, 0, retry.stderr)
+                self.assertTrue(self.active.read_bytes().startswith(self.checkpoint + approval))
+                self.assertNotIn(notes, self.active.read_bytes())
+                history = archive.read_bytes()
+                self.assertTrue(history.startswith(prior or b""))
+                self.assertEqual(history[len(prior or b""):].count(notes), 1)

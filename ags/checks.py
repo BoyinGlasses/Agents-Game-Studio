@@ -1251,14 +1251,26 @@ def rotate_session_state(dry_run: bool = False, root: Path | None = None) -> Che
     kept = "".join(lines[:split_idx] + approvals)
     footer = f"\n---\n\n## Notes\n_Narrative through {stamp} rotated to `{archive_rel}`._\n"
     new_active = kept + footer.replace("\n", newline)
+    archive_size = None
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
+        archive_existed = archive_path.exists()
         with archive_path.open("a", encoding="utf-8", newline="") as fh:
+            archive_size = os.fstat(fh.fileno()).st_size
             fh.write(archive_header.replace("\n", newline))
             fh.writelines(notes)
         _atomic_write_bytes(state_path, new_active.encode("utf-8"))
     except OSError as exc:
-        return CheckResult(1, "", f"rotate-session-state: FAILED — {exc}\n")
+        message = f"rotate-session-state: FAILED — {exc}"
+        if archive_size is not None:
+            try:
+                if archive_existed or archive_size:
+                    os.truncate(archive_path, archive_size)
+                else:
+                    archive_path.unlink(missing_ok=True)
+            except OSError as rollback_exc:
+                message += f" (archive rollback failed: {rollback_exc})"
+        return CheckResult(1, "", message + "\n")
 
     new_total = len(new_active.splitlines())
     out = f"rotated {narrative_count} lines -> {archive_rel}\nproduction/session-state/active.md is now {new_total} lines\n"
