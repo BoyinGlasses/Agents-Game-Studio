@@ -6,7 +6,7 @@ Validates that a story file contains everything needed for implementation withou
 
 Evaluate in strict order (first matching rule wins): **BLOCKED** > **NEEDS WORK** > **NOT ASSESSED** > **READY**.
 
-- **BLOCKED**: Real, listable obstacle preventing work (missing or `Draft` dependency story, missing or `Proposed` governing ADR per tier, or unowned `UNRESOLVED` design question marker).
+- **BLOCKED**: Real, listable obstacle preventing work (unresolved prerequisite story, missing or `Proposed` governing ADR, or unowned `UNRESOLVED` design question marker).
 - **NEEDS WORK**: Story can be fixed by the author before assignment (failing testable criteria, invalid `Handoff Class:` or vague `Verification Method:`, stale `Manifest Version:`, missing referenced asset, or below-minimum criterion count).
 - **NOT ASSESSED**: Story could not be evaluated at all — empty scope (`NOT ASSESSED — no stories in scope`), unreadable/unparseable story file, or unreadable ADR `## Status`. Distinct from `BLOCKED`; `READY` is unreachable without evaluation.
 - **READY**: All applicable checklist items pass, are explicitly N/A with reason, or are advisory-only (`testing.strict.<type>: false`).
@@ -38,17 +38,17 @@ Resolve `workflow` **per story** using the GDD filename stem of its `GDD:` path 
 
 ## 4. Story Readiness Checklist
 
-Apply workflow tier adjustment (`full` baseline; `standard` keeps Design Completeness + Scope Clarity blocking, only missing/`Proposed` critical Foundation ADRs block in Architecture Completeness, non-critical ADR/TR/manifest become advisory; `minimal` runs Design Completeness + Scope Clarity + Handoff/Type checks only and marks Architecture Completeness N/A).
+Use this checklist for `ags-plan stories`, `ags-architect adr accept` and new stories in `ags-dev implement`. Apply the type minimums and check every explicit dependency at every tier. At `standard`, Foundation ADRs are required and TR/manifest checks are advisory. At `minimal`, use the brief and mark architecture checks N/A except for explicitly referenced ADRs.
 
 ### Design Completeness
-- [ ] **GDD requirement referenced**: Story cites a `design/gdd/` path and quotes/links a specific requirement or rule (filename alone fails).
+- [ ] **Requirement referenced** — Cite a specific requirement or rule under `design/gdd/`, or the MVP feature in `design/game-brief.md` at `minimal`. A filename alone fails.
 - [ ] **Requirement is self-contained**: Acceptance criteria specify DONE without needing to open the GDD.
 - [ ] **Acceptance criteria are testable**: Specific observable conditions (not "implement X" or "works correctly").
 - [ ] **No judgment-call criteria** *(auto-pass for `Type: Visual/Feel`)*: Logic/Integration/UI/Config criteria must use measurable benchmarks; for `Visual/Feel`, verify each subjective criterion pairs with an explicit evidence doc path (`production/qa/evidence/[slug]-evidence.md`).
 
 ### Architecture Completeness *(tier-adjusted)*
 - [ ] **ADR referenced or N/A stated**: References >=1 ADR or states `"No ADR applies"` with reason.
-- [ ] **ADR is Accepted**: Cached `## Status` must be `Accepted`. `Proposed` or missing ADR file -> **BLOCKED**; unreadable status -> **NOT ASSESSED**.
+- [ ] **All governing ADRs accepted** — Check `## Status` for every referenced ADR, including secondary dependencies. A missing file or a status other than `Accepted` gives **BLOCKED**. An unreadable status gives **NOT ASSESSED**. List each outstanding ADR by ID.
 - [ ] **TR-ID is valid and active**: Registered and `status: active` (`deprecated`/`superseded` or unregistered -> NEEDS WORK; auto-pass if no TR-ID or no registry).
 - [ ] **Manifest version is current**: Matches header `Manifest Version:` date (`control-manifest.md` absent -> auto-pass).
 - [ ] **Engine notes present**: Post-cutoff engine APIs have notes/verification requirements (or `"N/A — no engine API involved"`).
@@ -61,13 +61,13 @@ Apply workflow tier adjustment (`full` baseline; `standard` keeps Design Complet
 
 ### Open Questions & Dependencies
 - [ ] **No unresolved design markers**: No `UNRESOLVED`, `TBD`, `TODO`, or `?` in criteria, notes, or rules (unowned critical question -> **BLOCKED**).
-- [ ] **Dependency stories not DRAFT**: Any listed dependency that is missing or `Status: Draft` -> **BLOCKED**.
+- [ ] **Prerequisite stories resolved** — Verify each required story's current status in its file. Missing, `Draft`, `Blocked` or otherwise unfinished prerequisites give **BLOCKED** until `Complete`/`Done`.
 
 ### Asset References Check
 - [ ] **Referenced assets exist**: Extract paths containing `assets/` or `.png`, `.jpg`, `.svg`, `.wav`, `.ogg`, `.mp3`, `.glb`, `.gltf`, `.tres`, `.tscn`, `.res` and verify existence (normalize separators across Windows/POSIX). Missing -> **NEEDS WORK**; none referenced -> note skip and auto-pass.
 
 ### Definition of Done
-- [ ] **Minimum testable acceptance criteria**: `Logic`/`Integration` >= 3; `Visual/Feel`/`UI`/`Asset`/`Audio` >= 2; `Config/Data` >= 1.
+- [ ] **Minimum testable acceptance criteria** — `Logic`/`Integration` >= 3, `Visual/Feel`/`UI`/`Asset`/`Audio` >= 2, `Config/Data` >= 1. Count distinct, independently verifiable conditions for the declared type, including for one `fine` objective. A shortfall gives **NEEDS WORK** even when test evidence is advisory or waived.
 - [ ] **Performance budget noted**: Budget or `"no performance impact expected — [reason]"` if touching gameplay loop/rendering/physics.
 - [ ] **Story Type declared**: `Type: [Logic|Integration|Visual/Feel|UI|Asset|Audio|Config/Data]`.
 - [ ] **Style lock check (`Visual/Feel`/`UI`/`Asset`/`Audio`)**: Confirm `design/art/style-bible.yaml` (and Master Anchors for `Asset`) exist when `creative.strict_visual_gate` is active, or flag gap.
