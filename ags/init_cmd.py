@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ags.adapters import ENGINE_CHOICES, HARNESS_CHOICES
+from ags.adapters import ENGINE_CHOICES, ENGINE_PACK_MAP, HARNESS_CHOICES
 from ags.adapters.antigravity import apply_antigravity
 from ags.adapters.claude import apply_claude
 from ags.adapters.codex import apply_codex
@@ -656,9 +656,16 @@ def run_sync(
 
     if core_path is None:
         # Offline fallback: verify already-mounted cartridges satisfy engine + genres
-        roles = load_roles_from_mounted(target_path)
-        mounted = {role.name for role in roles if role.body}
+        mounted_roles = load_roles_from_mounted(target_path)
+        mounted = {role.name for role in mounted_roles if role.body}
         expected = {Path(rel).stem for rel in prev_managed if rel.startswith(".ags/roles/")}
+        # Preserved edits from old packs stay in the manifest but must not reactivate their agents.
+        pack = ENGINE_PACK_MAP[eng]
+        roles = [
+            role for role in mounted_roles
+            if role.category != "engine"
+            or (eng != "none" and ENGINE_PACK_MAP.get(str(role.meta.get("engine", "")).lower()) == pack)
+        ]
         required = [target_path / ".ags" / "genres" / f"{g}.md" for g in selected_genres]
         required.extend(target_path / ".ags" / "rules" / Path(rel).name for rel in prev_managed if rel.startswith(".ags/rules/"))
         if eng != "none":
@@ -666,7 +673,7 @@ def run_sync(
         if (
             prev_manifest_data.get("engine") != eng
             or not CORE_ROLES.union(expected).issubset(mounted)
-            or (eng != "none" and not any(role.category == "engine" for role in roles))
+            or (eng != "none" and not any(role.category == "engine" and role.body for role in roles))
             or any(not p.is_file() or not p.read_bytes().strip() for p in required)
         ):
             raise FileNotFoundError(

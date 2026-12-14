@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -101,3 +104,48 @@ class TestSyncRollback(unittest.TestCase):
                 with _fail_replace(root / ".codex/config.toml"), self.assertRaisesRegex(PermissionError, "failed to replace"):
                     run_sync(root, enable_mcp=True)
             self.assert_unchanged(root, before)
+
+
+class TestOfflineEngineSelection(unittest.TestCase):
+    def test_bundled_sync_keeps_edited_old_mount_but_only_emits_selected_pack(self) -> None:
+        for engine in ("none", "unity", "roblox", "defold"):
+            with self.subTest(engine=engine), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                run_init(root, engine="godot", harnesses="all")
+                old_mount = root / ".ags/roles/godot-specialist.md"
+                edited = old_mount.read_bytes() + b"\r\nTeam notes\r\n"
+                old_mount.write_bytes(edited)
+                switched = run_sync(root, engine=engine)
+                self.assertIn(".ags/roles/godot-specialist.md", switched["preserved_local_edits"])
+                adapters = (".codex/agents", ".claude/agents", ".opencode/agents", ".agents/agents")
+                expected = {d: {p.name for p in (root / d).iterdir()} for d in adapters}
+                self.assertNotIn("godot-specialist.toml", expected[".codex/agents"])
+
+                env = dict(os.environ, HOME=tmp, USERPROFILE=tmp)
+                env.pop("PYTHONPATH", None)
+                result = subprocess.run(
+                    [sys.executable, "-B", ".ags/cli.py", "sync", "."], cwd=root, env=env,
+                    capture_output=True, text=True, encoding="utf-8", timeout=60,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                offline = json.loads(result.stdout)
+                self.assertEqual(offline["mode"], "offline")
+                self.assertEqual(offline["engine"], engine)
+                self.assertEqual(old_mount.read_bytes(), edited)
+                self.assertEqual(offline["roles_count"], switched["roles_count"])
+                for directory, names in expected.items():
+                    self.assertSetEqual({p.name for p in (root / directory).iterdir()}, names)
+                self.assertNotIn(b"godot-specialist", (root / ".codex/config.toml").read_bytes())
+                self.assertNotIn("godot-specialist", json.loads((root / "opencode.json").read_bytes())["agent"])
+
+    def test_stale_engine_roles_cannot_satisfy_offline_pack_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_init(root, engine="godot", harnesses="codex")
+            for role in (root / ".ags/roles").glob("godot-*.md"):
+                role.write_bytes(role.read_bytes().replace(b"engine: godot", b"engine: unity"))
+            before = _snapshot(root)
+            with patch.object(init_cmd, "find_core_dir", side_effect=FileNotFoundError):
+                with self.assertRaisesRegex(FileNotFoundError, "--core"):
+                    run_sync(root)
+            self.assertEqual(_snapshot(root), before)
