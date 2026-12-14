@@ -171,7 +171,9 @@ def _godot3_connect_lines(cleaned: str) -> set[int]:
     lines: set[int] = set()
     lineno = 1
     pos = 0
-    for call in re.finditer(r"\bconnect\s*\(", cleaned):
+    for call in re.finditer(r"\b(?:(?P<declaration>func|signal)\s+)?connect\s*\(", cleaned):
+        if call["declaration"]:
+            continue
         lineno += cleaned.count("\n", pos, call.start())
         pos = call.start()
         args: list[str] = []
@@ -190,7 +192,10 @@ def _godot3_connect_lines(cleaned: str) -> set[int]:
                 elif ch == ",":
                     break
                 if ch == ")":
-                    if 3 <= len(args) <= 5 and args[0] == args[2] == _GDSCRIPT_STRING:
+                    # Godot 4 accepts at most three arguments, with flags in the third slot.
+                    if len(args) in (4, 5) or (
+                        len(args) == 3 and args[0] == args[2] == _GDSCRIPT_STRING
+                    ):
                         lines.add(lineno)
                     break
                 start = i + 1

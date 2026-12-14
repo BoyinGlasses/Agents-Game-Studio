@@ -12,6 +12,8 @@ class TestGodotSignals(unittest.TestCase):
         for code in (
             'connect("pressed", Callable(self, "_on_pressed"))',
             'button.connect("pressed", _on_pressed, CONNECT_ONE_SHOT)',
+            'node.connect(signal_name, Callable(self, METHOD).bind(get_id(a, b), id), flags,)',
+            'log(connect("hit", on_hit, flags), [id])',
             'button.connect("pressed", _on_pressed.bind(1, 2), Object.CONNECT_ONE_SHOT)',
             r'''node.connect('hit', Callable(get_node("UI, #1"), "on_hit").bind({"key": [1, "a\", )"]}), CONNECT_ONE_SHOT)''',
             'node.connect("hit", Callable(self, "on_hit").bind(\n'
@@ -37,13 +39,29 @@ class TestGodotSignals(unittest.TestCase):
             "GODOT: menu.gd:3: legacy Godot 3 3-arg string connect()",
         ])
 
+    def test_legacy_binds_with_nonliteral_signal_or_method(self) -> None:
+        for code in (
+            'connect("hit", self, METHOD, [id])',
+            'node.connect(signal_name, self, "_on_hit", binds)',
+            'log(node.connect(signal_name, find_child("UI", true), METHOD, [Vector2(1, 2), id], flags), id)',
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(scan_gdscript_legacy("menu.gd", code), [
+                    "menu.gd:1: legacy Godot 3 3-arg string connect()",
+                ])
+
     def test_method_must_be_a_third_argument_of_connect(self) -> None:
         for code in (
             'log(connect("hit", on_hit), "message")',
             'connect("hit", on_hit, 4)',
+            'connect("hit", self, METHOD)',
             'connect("hit", on_hit,)',
             'connect("hit", self, "on_hit"',
+            'connect("hit", self, METHOD, [id], flags, extra)',
             'reconnect("hit", self, "on_hit")',
+            'reconnect("hit", self, METHOD, [id])',
+            'func connect(a, b, c, d): pass',
+            'signal connect(a, b, c, d)',
         ):
             with self.subTest(code=code):
                 self.assertEqual(scan_gdscript_legacy("menu.gd", code), [])
