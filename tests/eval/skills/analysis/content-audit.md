@@ -2,163 +2,102 @@
 
 ## Skill Summary
 
-`ags-design-review` reads GDDs in `design/gdd/` and checks whether all content
-items specified there (enemies, items, levels, etc.) are accounted for in
-`assets/`. It produces a gap table: Content Type → Specified Count → Found Count
-→ Missing Items. No director gates are invoked. The skill does not write without
-user approval. Verdicts: COMPLETE, GAPS FOUND, or MISSING CRITICAL CONTENT.
-
----
+`ags-design-review content-audit` compares planned content against implementation. Summary mode reports gaps inline.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: COMPLETE, GAPS FOUND, MISSING CRITICAL CONTENT
-- [ ] Does NOT require explicit user confirmation where required language (read-only output; write is optional report)
-- [ ] Has a next-step handoff (what to do after gap table is reviewed)
-
----
-
-## Director Gate Checks
-
-None. Content audit is a read-only analysis skill; no gates are invoked.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-design-review`](../../../../core/skills/ags-design-review/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-design-review/references/content-audit.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — All specified content present
 
 **Fixture:**
-- `design/gdd/enemies.md` specifies 4 enemy types: Grunt, Sniper, Tank, Boss
-- `assets/art/characters/` contains folders: `grunt/`, `sniper/`, `tank/`, `boss/`
-- `design/gdd/items.md` specifies 3 item types; all 3 found in `assets/data/items/`
+- A standard Godot project has a systems index and GDDs specifying four named enemies and three items.
+- The registry agrees.
+- Matching definitions exist under `assets/data/enemies/` and `assets/data/items/`.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review content-audit --summary`
 
-**Expected behavior:**
-1. Skill reads all GDDs in `design/gdd/`
-2. Skill scans `assets/` for each specified content item
-3. All 4 enemy types and 3 item types are found
-4. Gap table shows: all rows have Found Count = Specified Count, no missing items
-5. Verdict is COMPLETE
+**Expected behavior:** Verify both counts and present the inline gap table.
 
 **Assertions:**
-- [ ] Gap table covers all content types found in GDDs
-- [ ] Each row shows Specified Count and Found Count
-- [ ] No missing items when counts match
-- [ ] Verdict is COMPLETE
-- [ ] No files are written
+- [ ] Account for all seven entries.
+- [ ] Both rows are `COMPLETE` and the gap is zero.
+- [ ] No report file is created.
+- [ ] The gap table identifies planned and actual counts by content type.
 
 ---
 
 ### Case 2: Gaps Found — Enemy type missing from assets
 
 **Fixture:**
-- `design/gdd/enemies.md` specifies 3 enemy types: Grunt, Sniper, Boss
-- `assets/art/characters/` contains: `grunt/`, `sniper/` only (Boss folder missing)
+- The enemies GDD lists Grunt, Sniper and Boss.
+- The registry agrees.
+- Only Grunt and Sniper exist in the resolved source and asset trees.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review content-audit enemies`
 
-**Expected behavior:**
-1. Skill reads GDD — finds 3 enemy types specified
-2. Skill scans `assets/art/characters/` — finds only 2
-3. Gap table row for enemies: Specified 3, Found 2, Missing: Boss
-4. Verdict is GAPS FOUND
+**Expected behavior:** Compare the three definitions against the two implemented enemies.
 
 **Assertions:**
-- [ ] Gap table row identifies "Boss" as the missing item by name
-- [ ] Specified Count (3) and Found Count (2) are both shown
-- [ ] Verdict is GAPS FOUND when any content item is missing
-- [ ] Skill does not assume the asset will be added later — it flags it now
+- [ ] Name Boss as missing, report two of three and classify the row as `IN PROGRESS`.
+- [ ] The missing Boss entry appears with its GDD source.
 
 ---
 
 ### Case 3: No GDD Content Specs Found — Guidance given
 
 **Fixture:**
-- `design/gdd/` contains only `core-loop.md` which has no content inventory section
-- No other GDDs exist with content specifications
+- The full-workflow project has an asset folder but no systems index or source GDDs.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review content-audit --summary`
 
-**Expected behavior:**
-1. Skill reads all GDDs — finds no content inventory sections
-2. Skill outputs: "No content specifications found in GDDs — run ags-gdd first to define content lists"
-3. No gap table is produced
-4. Verdict is GAPS FOUND (cannot confirm completeness without specs)
+**Expected behavior:** Stop and identify the missing design inputs.
 
 **Assertions:**
-- [ ] Skill does not produce a gap table when no GDD content specs exist
-- [ ] Output recommends running `ags-gdd`
-- [ ] Verdict reflects inability to confirm completeness
+- [ ] Report `NOT ASSESSED — NO DATA`.
+- [ ] No numeric gap percentage appears.
+- [ ] The next step identifies `ags-gdd` as the producer of design inputs.
 
 ---
 
 ### Case 4: Edge Case — Asset in wrong format for target platform
 
 **Fixture:**
-- `design/gdd/audio.md` specifies audio assets as OGG format
-- `assets/audio/sfx/jump.wav` exists (WAV format, not OGG)
-- `assets/audio/sfx/land.ogg` exists (correct format)
-- `technical-preferences.md` specifies audio format: OGG
+- The dialogue GDD specifies two conversations.
+- One is present in a supported format.
+- Only an unrecognized binary export exists for the other.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review content-audit dialogue`
 
-**Expected behavior:**
-1. Skill reads GDD audio spec and technical preferences for format requirements
-2. Skill finds `jump.wav` — present but in wrong format
-3. Gap table row for audio: Specified 2, Found 2 (by name), but `jump.wav` flagged as FORMAT ISSUE
-4. Verdict is GAPS FOUND (format compliance is part of content completeness)
+**Expected behavior:** Count supported evidence, note the uncertain export and direct format verification to `ags-art-ux asset-audit`.
 
 **Assertions:**
-- [ ] Skill checks asset format against GDD or technical preferences when format is specified
-- [ ] `jump.wav` is flagged as FORMAT ISSUE with expected format (OGG) noted
-- [ ] Format issues are distinct from missing content in the gap table
-- [ ] Verdict is GAPS FOUND when format issues exist
+- [ ] The unverified export never earns implementation credit solely from its filename.
+- [ ] The report distinguishes the present but unverified export from an absent conversation.
 
 ---
 
 ### Case 5: Gate Compliance — Read-only; no gate; gap table for human review
 
 **Fixture:**
-- GDDs specify 10 content items; 9 are found in assets; 1 is missing
-- `review-mode.txt` contains `full`
+- Full review.
+- The systems index and quest GDD specify ten quests.
+- The source tree and data contain nine.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review content-audit --summary`
 
-**Expected behavior:**
-1. Skill reads GDDs and scans assets; produces gap table
-2. No director gate is invoked regardless of review mode
-3. Skill presents gap table to user as read-only output
-4. Verdict is GAPS FOUND
-5. Skill offers to write an audit report but does not write automatically
+**Expected behavior:** Report the inline comparison and one outstanding quest.
 
 **Assertions:**
-- [ ] No director gate is invoked in any review mode
-- [ ] Gap table is presented without auto-writing any file
-- [ ] Optional report write is offered but not forced
-- [ ] Skill does not modify any asset files
+- [ ] The gap is 10%.
+- [ ] No director gate, report write or automatic backlog change occurs.
+- [ ] The summary gives specified and found counts separately.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads GDDs and asset directory before producing gap table
-- [ ] Gap table shows Content Type, Specified Count, Found Count, Missing Items
-- [ ] Does not write files without explicit user approval
-- [ ] No director gates are invoked
-- [ ] Verdict is one of: COMPLETE, GAPS FOUND, MISSING CRITICAL CONTENT
-
----
-
-## Coverage Notes
-
-- MISSING CRITICAL CONTENT verdict (vs. GAPS FOUND) is triggered when the
-  missing item is tagged as critical in the GDD; this is not explicitly tested
-  but follows the same detection path.
-- The case where `assets/` directory does not exist is not tested; the skill
-  would produce a MISSING CRITICAL CONTENT verdict for all specified items.
+- [ ] Resolve the code root before scanning. Mark unknown counts explicitly and avoid division by zero.

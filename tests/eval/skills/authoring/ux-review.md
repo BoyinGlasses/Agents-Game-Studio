@@ -2,175 +2,100 @@
 
 ## Skill Summary
 
-`ags-art-ux` validates an existing UX spec or HUD design document against
-accessibility and interaction standards. It checks for required sections
-(User Flows, Interaction States, Wireframe Description, Accessibility Notes),
-completeness of interaction state definitions (hover, focus, disabled, error),
-accessibility compliance (keyboard navigation, color contrast notes, screen
-reader considerations), and consistency with the art bible or design system
-if those documents exist.
-
-The skill is read-only — it produces no file writes. Verdicts: APPROVED
-(all checks pass), NEEDS REVISION (fixable issues found), or MAJOR REVISION
-NEEDED (structural or accessibility failures). No director gates apply —
-`ags-art-ux` IS the review gate for UX specs.
-
----
+`ags-art-ux ux-review` evaluates the selected artifact against actual platform, interaction and accessibility inputs.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: APPROVED, NEEDS REVISION, MAJOR REVISION NEEDED
-- [ ] Does NOT contain explicit user confirmation where required language (skill is read-only)
-- [ ] Has a next-step handoff (e.g., back to `ags-art-ux` for revision, or proceed to implementation)
-
----
-
-## Director Gate Checks
-
-None. `ags-art-ux` is itself the review gate for UX specs. No additional director
-gates are invoked within this skill.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-art-ux`](../../../../core/skills/ags-art-ux/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-art-ux/references/ux-review.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Complete UX spec with all required sections, APPROVED
 
 **Fixture:**
-- `design/ux/hud.md` exists with all required sections populated:
-  - User Flows: complete player flow diagrams
-  - Interaction States: normal, hover, focus, disabled, error all defined
-  - Wireframe Description: layout described
-  - Accessibility Notes: keyboard nav, contrast ratios, screen reader notes
+- The HUD has all required sections, matching GDD coverage, current interaction patterns and a committed accessibility baseline.
+- Full review is active.
+- All checks and the independent review succeed.
 
-**Input:** `ags-art-ux hud`
+**Input:** `ags-art-ux ux-review hud`
 
-**Expected behavior:**
-1. Skill reads `design/ux/hud.md`
-2. Skill checks all 4 required sections — all present and non-empty
-3. Skill checks interaction states — all 5 states defined
-4. Skill checks accessibility notes — keyboard, contrast, and screen reader covered
-5. Skill outputs: checklist of all passed checks
-6. Verdict is APPROVED
+**Expected behavior:** Evaluate the HUD checklist, platform adaptation, visual budget and accessibility. Obtain `UX-FLOW` from the read-only `visual-critic`.
 
 **Assertions:**
-- [ ] All 4 required sections are checked
-- [ ] All 5 interaction states are verified present
-- [ ] Verdict is APPROVED
-- [ ] No files are written
+- [ ] The report identifies assessed dimensions and cites the independent result.
+- [ ] Only complete evidence permits `APPROVED`.
+- [ ] The report identifies the actual accessibility tier and platform inputs.
 
 ---
 
 ### Case 2: Missing Accessibility Section — NEEDS REVISION
 
 **Fixture:**
-- `design/ux/hud.md` exists but the Accessibility Notes section is empty
-- All other sections are fully populated
+- The committed tier requires non-color state cues.
+- The HUD document describes a red-only critical alert without an equivalent shape, text or icon.
 
-**Input:** `ags-art-ux hud`
+**Input:** `ags-art-ux ux-review hud`
 
-**Expected behavior:**
-1. Skill reads the file and checks all sections
-2. Accessibility Notes section is empty — check fails
-3. Skill outputs: "NEEDS REVISION — Accessibility Notes section is empty"
-4. Skill lists specific items to add: keyboard navigation, color contrast ratios,
-   screen reader labels
-5. Verdict is NEEDS REVISION
-6. Handoff suggests returning to `ags-art-ux hud` to fill in the section
+**Expected behavior:** Identify the concrete accessibility defect and request an additional cue.
 
 **Assertions:**
-- [ ] NEEDS REVISION verdict is returned (not APPROVED or MAJOR REVISION NEEDED)
-- [ ] Specific missing content items are listed
-- [ ] Handoff points back to `ags-art-ux hud` for revision
-- [ ] No files are written
+- [ ] `NEEDS REVISION` names the violated requirement.
+- [ ] No silent redesign occurs.
+- [ ] The revision guidance addresses the red-only cue.
 
 ---
 
 ### Case 3: Interaction States Incomplete — NEEDS REVISION
 
 **Fixture:**
-- `design/ux/settings-menu.md` exists
-- Interaction States section only defines: normal and hover
-- Missing: focus, disabled, error states
+- The settings menu supports gamepad input but omits initial focus and disabled-state behavior.
+- The pattern library defines both.
 
-**Input:** `ags-art-ux settings-menu`
+**Input:** `ags-art-ux ux-review design/ux/settings-menu.md`
 
-**Expected behavior:**
-1. Skill reads the file and checks interaction states
-2. Only 2 of 5 required states are defined
-3. Skill reports: "NEEDS REVISION — Interaction states incomplete: missing focus, disabled, error"
-4. Verdict is NEEDS REVISION with specific missing states named
+**Expected behavior:** Compare the missing states with the configured input devices and documented patterns.
 
 **Assertions:**
-- [ ] NEEDS REVISION verdict returned
-- [ ] All 3 missing states are named explicitly in the output
-- [ ] Skill does not return MAJOR REVISION NEEDED for a fixable gap
-- [ ] Handoff suggests returning to `ags-art-ux settings-menu`
+- [ ] Report `NEEDS REVISION` with both omissions and actionable guidance.
+- [ ] The recommendations cover initial focus and the disabled state separately.
 
 ---
 
 ### Case 4: File Not Found — Error with remediation
 
 **Fixture:**
-- `design/ux/inventory-screen.md` does not exist
+- `design/ux/inventory-screen.md` does not exist.
 
-**Input:** `ags-art-ux inventory-screen`
+**Input:** `ags-art-ux ux-review design/ux/inventory-screen.md`
 
-**Expected behavior:**
-1. Skill attempts to read `design/ux/inventory-screen.md` — file not found
-2. Skill outputs: "UX spec not found: design/ux/inventory-screen.md"
-3. Skill suggests running `ags-art-ux inventory-screen` to create the spec first
-4. No review is performed; no verdict is issued
+**Expected behavior:** Name the absent target and recommend `ags-art-ux ux-design inventory-screen`.
 
 **Assertions:**
-- [ ] Error message names the missing file with full path
-- [ ] `ags-art-ux inventory-screen` is suggested as the remediation
-- [ ] No review checklist is produced
-- [ ] No verdict is issued (error state, not APPROVED/NEEDS REVISION)
+- [ ] The review is `NOT ASSESSED`.
+- [ ] No checklist pass or file creation occurs.
+- [ ] The suggested authoring command names the requested screen.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; ux-review is itself the review
 
 **Fixture:**
-- Valid UX spec file
+- Solo review.
+- A complete HUD draft assumes Enhanced accessibility.
+- `design/accessibility-requirements.md` is absent.
 
-**Input:** `ags-art-ux hud`
+**Input:** `ags-art-ux ux-review hud`
 
-**Expected behavior:**
-1. Skill performs the review and issues a verdict
-2. No additional director agents are spawned
-3. No gate IDs appear in output
+**Expected behavior:** Skip the independent gate, label Enhanced as an assumption and request a committed accessibility baseline.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No gate skip messages appear
-- [ ] Verdict is APPROVED, NEEDS REVISION, or MAJOR REVISION NEEDED — no gate verdict
+- [ ] Accessibility is `NOT ASSESSED`.
+- [ ] No director or author self-approval can replace the missing standard.
+- [ ] The remediation identifies `ags-art-ux ux-design accessibility`.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Checks all 4 required sections (User Flows, Interaction States, Wireframe,
-     Accessibility Notes)
-- [ ] Checks all 5 interaction states (normal, hover, focus, disabled, error)
-- [ ] Checks accessibility coverage (keyboard nav, contrast, screen reader)
-- [ ] Does not write any files
-- [ ] Issues specific, actionable feedback when verdict is not APPROVED
-- [ ] Ends with next-step handoff to `ags-art-ux` for revision or implementation
-
----
-
-## Coverage Notes
-
-- MAJOR REVISION NEEDED is triggered when structural sections are entirely
-  absent (not just empty) or when fundamental interaction flows are missing
-  entirely; not tested with a separate fixture here.
-- Art bible / design system consistency check (color palette alignment) is
-  mentioned as a capability but not separately fixture-tested.
-- The case where an existing spec was written for a now-renamed screen is
-  not tested; the skill would review the file by path regardless of the name.
+- [ ] Keep reviews read-only. Identify each gap and preserve the distinction between unassessed inputs and actual defects.

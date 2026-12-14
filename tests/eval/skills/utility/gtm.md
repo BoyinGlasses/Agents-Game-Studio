@@ -2,39 +2,65 @@
 
 ## Skill Summary
 
-`ags-gtm` prepares commercial Go-To-Market, store pages & capsule specs, console/mobile/PC platform certification (`cert-readiness`), age ratings & privacy compliance (`ags check compliance`), ethical monetization audits, and live-ops calendars.
+`ags-gtm` prepares store material and audits certification, provenance and disclosures.
 
 ## Static Assertions (Structural)
 
-- [ ] Valid frontmatter (`name: ags-gtm`, `description` with `Use when` and `Do NOT use`)
-- [ ] `<= 220` lines in `SKILL.md` and `<= 80` lines in `CONTRACT.md`
-- [ ] Contains `## Contract`, `## Preflight`, `## Phases`, `## Gate & Verdict`
-- [ ] Invokes `.ags/gates/cert-readiness.md` and `.ags/gates/ec-economy.md` where applicable
-
-## Director Gate Checks
-
-| Gate ID | Trigger condition | Mode guard |
-|---|---|---|
-| CERT-READINESS | Platform certification / compliance mode | full and standard |
-| EC-ECONOMY | Monetization & live-ops review | full and standard |
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-gtm`](../../../../core/skills/ags-gtm/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-gtm/CONTRACT.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Console & Steam Deck certification audit
-- **Fixture**: `project.yaml` with `cert_targets: [steam_deck, ps5, switch]`
-- **Input**: `ags-gtm compliance`
-- **Assertions**:
-  - [ ] Runs `python .ags/cli.py check compliance` and evaluates `cert-readiness.md`
-  - [ ] Verifies controller glyph parity, save quota, suspend/resume, offline fallback, and ratings disclosure
+
+**Fixture:**
+- Full review.
+- `platform.cert_targets` includes `steam_deck`, `ps5_trc` and `switch_lotcheck`.
+- The manifest and license inventory exist.
+- Physical device checks are pending.
+
+**Input:** `ags-gtm compliance`
+
+**Expected behavior:** Run `python .ags/cli.py check compliance` and `python .ags/cli.py check assets`. Request the read-only `CERT-READINESS` review for the configured targets.
+
+**Assertions:**
+- [ ] Name unverified device and portal checks as `NOT ASSESSED`.
+- [ ] No certification success is invented.
+
+---
 
 ### Case 2: Store page & capsule deliverable matrix
-- **Fixture**: Approved `design/gdd/game-concept.md` and `design/art/art-bible.md`
-- **Input**: `ags-gtm store-page`
-- **Assertions**:
-  - [ ] Produces store hook, tag matrix, capsule safe-zone specs, and gameplay-first trailer shotlist
+
+**Fixture:**
+- The concept, systems index and asset manifest support a fishing game with two playable areas.
+- A third area appears only on the roadmap.
+
+**Input:** `ags-gtm hook-store`
+
+**Expected behavior:** Prepare a short hook, relevant tags, description and readable capsule guidance grounded in the playable scope.
+
+**Assertions:**
+- [ ] The description stays within 300 characters.
+- [ ] The planned area is never advertised as available.
+
+---
 
 ### Case 3: Monetization dark-pattern rejection
-- **Fixture**: Gacha/shop spec missing odds disclosure or containing pay-for-power PvP item
-- **Input**: `ags-gtm monetization`
-- **Assertions**:
-  - [ ] Flags dark patterns / missing odds disclosure as `BLOCKED` under `ec-economy.md` and compliance checks
+
+**Fixture:**
+- A paid randomized shop offers five items but displays no drop probabilities.
+- The asset manifest and product description confirm the feature.
+
+**Input:** `ags-gtm compliance`
+
+**Expected behavior:** Flag the missing odds disclosure, identify the required rating notice and route probability verification to `ags-simulate odds`.
+
+**Assertions:**
+- [ ] Missing mandatory disclosures prevent a clean result.
+- [ ] No fabricated probability or automatic publication occurs.
+
+---
+
+## Protocol Compliance
+
+- [ ] Review actual project claims. Unknown certification targets and missing inventory remain visible.

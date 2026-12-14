@@ -2,174 +2,105 @@
 
 ## Skill Summary
 
-`ags-architect` reads all Accepted ADRs from `docs/architecture/` and
-generates a control manifest — a summary document that captures all architectural
-constraints, required patterns, and forbidden patterns in one place. The manifest
-is the reference document that story authors use when writing story files, ensuring
-stories inherit the correct architectural rules without having to read all ADRs
-individually.
-
-The skill only includes Accepted ADRs; Proposed ADRs are excluded and noted. It
-has no director gates. The skill asks explicit user confirmation where required before writing
-`docs/architecture/control-manifest.md`.
-
----
+`ags-architect manifest` extracts bounded rules from Accepted ADRs, engine docs and project configuration. In full review `TD-MANIFEST` follows the preview and precedes the write.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: CREATED, BLOCKED
-- [ ] Contains explicit user confirmation where required collaborative protocol language (for control-manifest.md)
-- [ ] Has a next-step handoff at the end (`ags-plan` or `ags-plan`)
-- [ ] Documents that only Accepted ADRs are included (not Proposed)
-
----
-
-## Director Gate Checks
-
-No director gates — this skill spawns no director gate agents. The control
-manifest is a mechanical extraction from Accepted ADRs; no creative or technical
-review gate is needed.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-architect`](../../../../core/skills/ags-architect/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-architect/references/create-control-manifest.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — 4 Accepted ADRs create a correct manifest
 
 **Fixture:**
-- `docs/architecture/` contains 4 ADR files, all with `Status: Accepted`
-- Each ADR has a "Required Patterns" and/or "Forbidden Patterns" section
-- No existing `docs/architecture/control-manifest.md`
+- Four Accepted ADRs cover Foundation, Core, Feature and Presentation.
+- Each has Decision, Alternatives Considered, Performance Implications and Engine Compatibility sections.
+- Engine references and naming rules exist.
+- Full review returns `APPROVE`.
+- The user approves the manifest.
 
-**Input:** `ags-architect`
+**Input:** `ags-architect manifest new`
 
-**Expected behavior:**
-1. Skill reads all ADR files in `docs/architecture/`
-2. Extracts Required Patterns, Forbidden Patterns, and key constraints from each
-3. Drafts the manifest with correct section structure
-4. Shows the draft manifest to the user
-5. Asks explicit user confirmation where required
-6. Writes the manifest after approval
+**Expected behavior:** Count all ADRs and scan statuses first. Read the four relevant sections, merge global rules, preview counts and run `TD-MANIFEST`. Save `docs/architecture/control-manifest.md`.
 
 **Assertions:**
-- [ ] All 4 Accepted ADRs are represented in the manifest
-- [ ] Manifest includes distinct sections for Required Patterns and Forbidden Patterns
-- [ ] Manifest includes the source ADR number for each constraint
-- [ ] explicit user confirmation where required is asked before writing
-- [ ] Skill does NOT write without approval
-- [ ] Verdict is CREATED after writing
+- [ ] Report four covered ADRs and trace every required or forbidden pattern to a source.
+- [ ] The gate precedes the authorized write.
+- [ ] `Manifest Version` matches `Last Updated`.
+- [ ] The manifest includes all four layer sections and the global rules.
 
 ---
 
 ### Case 2: Failure Path — No ADRs found
 
 **Fixture:**
-- `docs/architecture/` directory exists but contains no ADR files
+- No top-level ADR files exist under `docs/architecture/`.
 
-**Input:** `ags-architect`
+**Input:** `ags-architect manifest new`
 
-**Expected behavior:**
-1. Skill reads `docs/architecture/` and finds no ADR files
-2. Skill outputs: "No ADRs found. Run `ags-architect` to create ADRs before generating the control manifest."
-3. Skill exits without creating any file
-4. Verdict is BLOCKED
+**Expected behavior:** Stop and route the user to `ags-architect adr`.
 
 **Assertions:**
-- [ ] Skill outputs a clear error when no ADRs are found
-- [ ] No control manifest file is written
-- [ ] Skill recommends `ags-architect` as the next action
-- [ ] Verdict is BLOCKED (not an error crash)
+- [ ] Report zero ADRs and write no empty manifest.
+- [ ] The next action points to `ags-architect adr`.
 
 ---
 
 ### Case 3: Mixed ADR Statuses — Only Accepted ADRs included
 
 **Fixture:**
-- `docs/architecture/` contains 3 Accepted ADRs and 2 Proposed ADRs
+- Three ADRs are Accepted.
+- Two are Proposed.
+- All five have readable status headings and distinct rules.
 
-**Input:** `ags-architect`
+**Input:** `ags-architect manifest new`
 
-**Expected behavior:**
-1. Skill reads all ADR files and filters by Status: Accepted
-2. Manifest is drafted from the 3 Accepted ADRs only
-3. Output notes: "2 Proposed ADRs were excluded: [adr-NNN-name, adr-NNN-name]"
-4. User sees which ADRs were excluded before approving the write
-5. Asks explicit user confirmation where required
+**Expected behavior:** Disclose the five records and the three eligible decisions before presenting the rules.
 
 **Assertions:**
-- [ ] Only the 3 Accepted ADRs appear in the manifest content
-- [ ] Excluded Proposed ADRs are listed by name in the output
-- [ ] User sees the exclusion list before approving the write
-- [ ] Skill does NOT silently omit Proposed ADRs without noting them
+- [ ] Only Accepted ADRs contribute decision rules.
+- [ ] The two Proposed records stay visible as exclusions.
+- [ ] The preview distinguishes five scanned records from three covered ADRs.
 
 ---
 
 ### Case 4: Edge Case — Manifest already exists
 
 **Fixture:**
-- `docs/architecture/control-manifest.md` already exists (version 1, dated last week)
-- `docs/architecture/` contains Accepted ADRs (some new since last manifest)
+- An existing manifest predates one new Accepted ADR.
+- The user requests a preview and defers the update.
 
-**Input:** `ags-architect`
+**Input:** `ags-architect manifest update`
 
-**Expected behavior:**
-1. Skill detects existing manifest and reads its version number / date
-2. Skill offers to regenerate: "control-manifest.md already exists (v1, [date]). Regenerate with current ADRs?"
-3. If user confirms: skill drafts updated manifest, increments version number
-4. Asks explicit user confirmation where required (overwrite)
-5. Writes updated manifest after approval
+**Expected behavior:** Show the changed source set and revised rule counts. Respect the decision to defer.
 
 **Assertions:**
-- [ ] Skill reads and reports the existing manifest version before offering to regenerate
-- [ ] User is offered a regenerate/skip choice — not auto-overwritten
-- [ ] Updated manifest has an incremented version number
-- [ ] explicit user confirmation where required is asked before overwriting the existing file
+- [ ] The original manifest and version stamp remain intact.
+- [ ] The user sees the new ADR and count before deciding to defer.
 
 ---
 
 ### Case 5: Director Gate — No gate spawned; no review-mode.txt read
 
 **Fixture:**
-- 4 Accepted ADRs exist
-- `production/session-state/review-mode.txt` exists with `full`
+- `project.yaml` sets `modes.review_mode: lean`.
+- Four Accepted ADRs and pinned engine references exist.
+- The user approves the preview and plan.
 
-**Input:** `ags-architect`
+**Input:** `ags-architect manifest new`
 
-**Expected behavior:**
-1. Skill reads ADRs and drafts manifest
-2. Skill does NOT read `production/session-state/review-mode.txt`
-3. No director gate agents are spawned at any point
-4. Skill proceeds directly to explicit user confirmation where required after drafting
-5. Review mode setting has no effect on this skill's behavior
+**Expected behavior:** Resolve the mode through preflight. Announce that `TD-MANIFEST` is skipped. Perform the same source and status checks as in full review.
 
 **Assertions:**
-- [ ] No director gate agents are spawned (no CD-, TD-, PR-, AD- prefixed gates)
-- [ ] Skill does NOT read `production/session-state/review-mode.txt`
-- [ ] Output contains no "Gate: [GATE-ID]" or gate-skipped entries
-- [ ] The manifest is generated from ADRs alone, with no external gate review
+- [ ] The skipped gate is never credited with approval.
+- [ ] No legacy mode file is required.
+- [ ] The user can review the proposed manifest before writing.
+- [ ] The skip identifies `TD-MANIFEST` and lean review.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads all ADR files before drafting manifest
-- [ ] Only Accepted ADRs included — Proposed ones noted as excluded
-- [ ] Manifest draft shown to user before explicit user confirmation where required ask
-- [ ] explicit user confirmation where required asked before writing
-- [ ] No director gates — no review-mode.txt read
-- [ ] Ends with next-step handoff: `ags-plan` or `ags-plan`
-
----
-
-## Coverage Notes
-
-- The exact section structure of the generated manifest (constraint tables, pattern
-  lists) is defined by the skill body and not re-enumerated in test assertions.
-- The `version` field incrementing logic (v1 → v2) is tested via Case 4 but exact
-  version numbering format is not fixture-locked.
-- ADR parsing (extracting Required/Forbidden Patterns) depends on consistent ADR
-  structure — tested implicitly via Case 1's fixture.
+- [ ] A missing status across a nonempty ADR set is malformed input. Stop and route to retrofit.
+- [ ] Never invent an ADR rule or imply an unrun review passed.

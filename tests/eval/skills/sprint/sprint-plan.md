@@ -2,176 +2,108 @@
 
 ## Skill Summary
 
-`ags-plan` reads the current milestone file and backlog stories, then
-generates a new numbered sprint with stories prioritized by implementation layer
-and priority score. In full mode the PR-SPRINT director gate runs after the
-sprint draft is compiled (producer reviews the plan). In lean and solo modes
-the gate is skipped. The skill asks explicit user confirmation where required
-before persisting. Verdicts: COMPLETE (sprint generated and written) or
-BLOCKED (cannot proceed due to missing data or gate failure).
-
----
+`ags-plan sprint` prepares the dated sprint plan and matching status file from the actual story backlog.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: COMPLETE, BLOCKED
-- [ ] Contains explicit user confirmation where required language (skill writes sprint file)
-- [ ] Has a next-step handoff (what to do after sprint is written)
-
----
-
-## Director Gate Checks
-
-| Gate ID   | Trigger condition        | Mode guard         |
-|-----------|--------------------------|--------------------|
-| PR-SPRINT | After sprint draft built | full only (not lean/solo) |
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-plan`](../../../../core/skills/ags-plan/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-plan/references/sprint-plan.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Backlog with stories generates sprint
 
 **Fixture:**
-- `production/milestones/milestone-02.md` exists with capacity `10 story points`
-- Backlog contains 5 unstarted stories across 2 epics, mixed priorities
-- `production/session-state/review-mode.txt` contains `full`
-- Next sprint number is `003` (sprints 001 and 002 already exist)
+- Full review.
+- Five Ready stories total eight days of work against ten days of capacity.
+- No carryover exists.
+- The QA plan is present.
+- The producer finds the sprint realistic and the user approves the combined changes.
 
-**Input:** `ags-plan`
+**Input:** `ags-plan sprint new`
 
-**Expected behavior:**
-1. Skill reads current milestone to obtain capacity and goals
-2. Skill reads all unstarted stories from backlog; sorts by layer + priority
-3. Skill drafts sprint-003 with stories fitting within capacity
-4. Skill presents draft to user before invoking gate
-5. Skill invokes PR-SPRINT gate (full mode); producer approves
-6. Skill asks explicit user confirmation where required
-7. User approves; file is written
+**Expected behavior:** Read the backlog and prior velocity. Preserve the 20% buffer. Review capacity with `PR-SPRINT` and confirm the plan and status file together.
 
 **Assertions:**
-- [ ] Stories are sorted by implementation layer before priority
-- [ ] Sprint draft is shown before any write or gate invocation
-- [ ] PR-SPRINT gate is invoked in full mode after draft is ready
-- [ ] Skill asks explicit user confirmation where required before writing the sprint file
-- [ ] Written file path matches `production/sprints/sprint-003.md`
-- [ ] Verdict is COMPLETE after successful write
+- [ ] The sprint fits eight usable days.
+- [ ] Dates, goal and story paths agree in `production/sprints/` and `production/sprint-status.yaml`.
+- [ ] The handoff identifies the QA plan and first readiness check.
+- [ ] No separate file prompts follow.
+- [ ] The producer sees the proposed story set, estimates, dependencies and available capacity before any write.
 
 ---
 
 ### Case 2: Blocked Path — Backlog is empty
 
 **Fixture:**
-- `production/milestones/milestone-02.md` exists
-- No unstarted stories exist in any epic backlog
+- Full workflow.
+- `production/epics/` exists but contains no story files.
 
-**Input:** `ags-plan`
+**Input:** `ags-plan sprint new`
 
-**Expected behavior:**
-1. Skill reads backlog — finds no unstarted stories
-2. Skill outputs "No unstarted stories in backlog"
-3. Skill suggests running `ags-plan` to populate the backlog
-4. No gate is invoked; no file is written
+**Expected behavior:** Stop at the backlog guard. Request `ags-plan epics` if needed, then `ags-plan stories`.
 
 **Assertions:**
-- [ ] Verdict is BLOCKED
-- [ ] Output contains "No unstarted stories" or equivalent message
-- [ ] Output recommends `ags-plan`
-- [ ] PR-SPRINT gate is NOT invoked
-- [ ] No write tool is called
+- [ ] Return `BLOCKED` without inventing tasks or creating either sprint artifact.
+- [ ] The user sees the empty backlog and the story-creation route before any producer review.
 
 ---
 
 ### Case 3: Gate returns CONCERNS — Sprint overloaded, revised before write
 
 **Fixture:**
-- Backlog has 8 stories totalling 16 points; milestone capacity is 10 points
-- `review-mode.txt` contains `full`
+- Full review.
+- The draft exceeds usable capacity by two days.
+- `PR-SPRINT` returns `CONCERNS`.
+- The user defers one two-day Should Have story.
 
-**Input:** `ags-plan`
+**Input:** `ags-plan sprint new`
 
-**Expected behavior:**
-1. Skill drafts sprint with all 8 stories (over capacity)
-2. PR-SPRINT gate runs; producer returns CONCERNS: sprint is overloaded
-3. Skill presents concern to user and asks which stories to defer
-4. User selects 3 stories to defer; sprint is revised to 5 stories / 10 points
-5. Skill asks explicit user confirmation where required with revised sprint; writes on approval
+**Expected behavior:** Show the concern, update the scope and re-present the revised sprint before confirmation.
 
 **Assertions:**
-- [ ] CONCERNS from PR-SPRINT gate surfaces to user before any write
-- [ ] Skill allows sprint to be revised after gate feedback
-- [ ] Revised sprint (not original) is written to file
-- [ ] Verdict is COMPLETE after revision and write
+- [ ] Both output artifacts reflect the deferral.
+- [ ] No original overloaded plan is silently saved.
+- [ ] The user sees the two-day overrun before choosing which work to defer.
 
 ---
 
 ### Case 4: Lean Mode — PR-SPRINT gate skipped
 
 **Fixture:**
-- Backlog has 4 stories; milestone capacity is 8 points
-- `review-mode.txt` contains `lean`
+- Lean review.
+- Two Ready stories fit capacity.
+- No QA plan exists.
+- The user requests QA planning before implementation.
 
-**Input:** `ags-plan`
+**Input:** `ags-plan sprint new`
 
-**Expected behavior:**
-1. Skill reads review mode — determines `lean`
-2. Skill drafts sprint and presents it to user
-3. PR-SPRINT gate is skipped; output notes "[PR-SPRINT] skipped — Lean mode"
-4. Skill asks user for direct approval of the sprint
-5. User approves; sprint file is written
+**Expected behavior:** Announce the producer gate skip and raise the missing QA plan explicitly.
 
 **Assertions:**
-- [ ] PR-SPRINT gate is NOT invoked in lean mode
-- [ ] Skip is explicitly noted in output
-- [ ] User approval is still required before write (gate skip ≠ approval skip)
-- [ ] Verdict is COMPLETE after write
+- [ ] The lean skip does not waive QA planning.
+- [ ] Offer `ags-qa qa-plan sprint`.
+- [ ] The QA decision remains visible even though `PR-SPRINT` did not run.
 
 ---
 
 ### Case 5: Edge Case — Previous sprint still has open stories
 
 **Fixture:**
-- `production/sprints/sprint-002.md` exists with 2 stories still `Status: In Progress`
-- Backlog has 5 new unstarted stories
-- `review-mode.txt` contains `full`
+- The current plan and status file include two In Progress stories and one completed story.
+- The user adds a new Ready task.
 
-**Input:** `ags-plan`
+**Input:** `ags-plan sprint update`
 
-**Expected behavior:**
-1. Skill reads sprint-002 and detects 2 open (in-progress) stories
-2. Skill flags: "Sprint 002 has 2 open stories — confirm carry-over before planning sprint 003"
-3. Skill presents user with choice: carry stories over, defer them, or cancel
-4. User confirms carry-over; carried stories are prepended to new sprint with `[CARRY]` tag
-5. Sprint draft is built; PR-SPRINT gate runs; sprint is written on approval
+**Expected behavior:** Account for carryover and available capacity. Preserve active and finished statuses during the update.
 
 **Assertions:**
-- [ ] Skill checks the most recent sprint file for open stories
-- [ ] User is asked to confirm carry-over before sprint planning continues
-- [ ] Carried stories appear in the new sprint draft with a distinguishing label
-- [ ] Skill does not silently ignore open stories from the previous sprint
+- [ ] Both active stories stay In Progress and the completed item stays done.
+- [ ] The new task appears once.
+- [ ] The updated plan identifies carryover separately from new tasks.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Shows draft sprint before invoking PR-SPRINT gate or asking to write
-- [ ] Always asks explicit user confirmation where required before writing sprint file
-- [ ] PR-SPRINT gate only runs in full mode
-- [ ] Skip message appears in lean and solo mode output
-- [ ] Verdict is clearly stated at the end of the skill output
-
----
-
-## Coverage Notes
-
-- The case where no milestone file exists is not explicitly tested; behavior
-  follows the BLOCKED pattern with a suggestion to run `ags-gate` for
-  milestone progression.
-- Solo mode behavior is equivalent to lean (gate skipped, user approval
-  required) and is not separately tested.
-- Parallel story selection algorithms are not tested here; those are unit
-  concerns for the sprint-plan subagent.
+- [ ] Use real story paths. Review scope before the combined write. Preserve unresolved blockers.

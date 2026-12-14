@@ -2,174 +2,110 @@
 
 ## Skill Summary
 
-`ags-design-review` handles GDD revision cascades. When a GDD is updated,
-the skill traces all downstream artifacts that reference it: ADRs, TR-registry
-entries, stories, and epics. It produces a structured impact report showing what
-needs to change and why. The skill does NOT automatically apply changes — it
-proposes edits for each affected artifact and asks explicit user confirmation where required per artifact
-before making any modification.
-
-The skill is read-only during analysis and write-gated per artifact during the
-update phase. It has no director gates — the analysis itself is mechanical
-tracing, not a creative review.
-
----
+`ags-design-review propagate` traces changed GDD rules to ADRs and downstream GDDs. The game maker decides the disposition of each affected ADR.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: COMPLETE, BLOCKED, NO IMPACT
-- [ ] Contains explicit user confirmation where required collaborative protocol language (per-artifact approval)
-- [ ] Has a next-step handoff at the end
-- [ ] Documents that changes are proposed, not applied automatically
-
----
-
-## Director Gate Checks
-
-No director gates — this skill spawns no director gate agents during analysis.
-The impact report is a mechanical tracing operation; no creative or technical
-director review is required at the analysis stage.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-design-review`](../../../../core/skills/ags-design-review/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-design-review/references/propagate-design-change.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — GDD revision affects 2 stories and 1 epic
 
 **Fixture:**
-- `design/gdd/[system].md` exists and has been recently revised (git diff shows changes)
-- `production/epics/[layer]/EPIC-[system].md` references this GDD
-- 2 story files reference TR-IDs from this GDD
-- The changed GDD section affects the acceptance criteria of both stories
+- A git diff raises `design/gdd/inventory.md` capacity from 8 to 12.
+- An epic and two stories rely on that rule.
+- ADR-0003 assumes an eight-slot array.
+- The entity registry points to the HUD GDD.
+- Full review approves the impact assessment.
+- The user chooses to keep ADR-0003 pending further discussion.
 
-**Input:** `ags-design-review design/gdd/[system].md`
+**Input:** `ags-design-review propagate design/gdd/inventory.md`
 
-**Expected behavior:**
-1. Skill reads the revised GDD and identifies what changed (git diff or content comparison)
-2. Skill scans ADRs, TR-registry, epics, and stories for references to this GDD
-3. Skill produces an impact report: 1 epic affected, 2 stories affected
-4. Skill shows the proposed change for each artifact
-5. For each artifact: asks "May I update [filepath]?" separately
-6. Applies changes only after per-artifact approval
+**Expected behavior:** Read changed hunks. Combine traceability-table and prose matches, compare both capacity values and list downstream GDDs. Present the impact before `TD-CHANGE-IMPACT` and request the ADR disposition.
 
 **Assertions:**
-- [ ] Impact report identifies all 3 affected artifacts (1 epic + 2 stories)
-- [ ] Each affected artifact's proposed change is shown before asking to write
-- [ ] explicit user confirmation where required is asked per artifact (not once for all artifacts)
-- [ ] Skill does NOT apply any changes without per-artifact approval
-- [ ] Verdict is COMPLETE after all approved changes are applied
+- [ ] The report names ADR-0003 and HUD.
+- [ ] It never silently rewrites the decision, epic or stories.
+- [ ] The decision is about the design conflict.
+- [ ] Routine file prompts do not substitute for that decision.
+- [ ] The report identifies the affected epic and both dependent stories as implementation context.
 
 ---
 
 ### Case 2: No Impact — Changed GDD has no downstream references
 
 **Fixture:**
-- `design/gdd/[system].md` exists and has been revised
-- No ADRs, stories, or epics reference this GDD's TR-IDs or GDD path
+- The fishing GDD has a real change.
+- Three ADRs all have traceability tables.
+- Neither tables nor prose mention fishing.
+- The registry shows no downstream references.
 
-**Input:** `ags-design-review design/gdd/[system].md`
+**Input:** `ags-design-review propagate design/gdd/fishing.md`
 
-**Expected behavior:**
-1. Skill reads the revised GDD
-2. Skill scans all ADRs, stories, and epics for references
-3. No references found
-4. Skill outputs: "No downstream impact found for [system].md — no artifacts reference this GDD."
-5. No write operations are performed
+**Expected behavior:** Report the three examined records and zero references after both scans.
 
 **Assertions:**
-- [ ] Skill outputs the "No downstream impact found" message
-- [ ] Verdict is NO IMPACT
-- [ ] No explicit user confirmation where required asks are issued (nothing to update)
-- [ ] Skill does NOT error or crash when no references are found
+- [ ] No matches are reported accurately.
+- [ ] No unrelated decision changes or unearned validation claims appear.
+- [ ] The output reports the actual number of ADRs searched and the zero-match result.
 
 ---
 
 ### Case 3: In-Progress Story Warning — Referenced story is currently being developed
 
 **Fixture:**
-- A story referencing this GDD has `Status: In Progress`
-- The developer has already started implementing this story
+- An In Progress migration story implements ADR-0009.
+- A save-format change in `design/gdd/saves.md` invalidates its assumed slot count.
+- The user has not chosen a disposition.
 
-**Input:** `ags-design-review design/gdd/[system].md`
+**Input:** `ags-design-review propagate design/gdd/saves.md`
 
-**Expected behavior:**
-1. Skill identifies the In Progress story as an affected artifact
-2. Skill outputs an elevated warning: "CAUTION: [story-file] is currently In Progress — a developer may be working on this. Coordinate before updating."
-3. The warning appears in the impact report before the explicit user confirmation where required ask for that story
-4. User can still approve or skip the update for that story
+**Expected behavior:** Quote the changed assumption and identify the affected implementation before requesting a schema decision.
 
 **Assertions:**
-- [ ] In Progress story is flagged with an elevated warning (distinct from regular affected-artifact entries)
-- [ ] Warning appears before the explicit user confirmation where required ask for that story
-- [ ] Skill still offers to update the story — the warning does not block the option
-- [ ] Other (non-In-Progress) artifacts are not affected by this warning
+- [ ] No silent schema change, approval rewrite or story restart occurs.
+- [ ] Existing work survives.
+- [ ] The in-flight story risk appears before the resolution choice.
 
 ---
 
 ### Case 4: Edge Case — No argument provided
 
 **Fixture:**
-- Multiple GDDs exist in `design/gdd/`
+- Two GDDs changed in the latest commit.
+- The user supplies no target path.
 
-**Input:** `ags-design-review` (no argument)
+**Input:** `ags-design-review propagate`
 
-**Expected behavior:**
-1. Skill detects no argument is provided
-2. Skill outputs a usage error: "No GDD specified. Usage: ags-design-review design/gdd/[system].md"
-3. Skill lists recently modified GDDs as suggestions (git log)
-4. No analysis is performed
+**Expected behavior:** Request a GDD path and show usage.
 
 **Assertions:**
-- [ ] Skill outputs a usage error when no argument is given
-- [ ] Usage example is shown with the correct path format
-- [ ] No impact analysis is performed without a target GDD
-- [ ] Skill does NOT silently pick a GDD without user input
+- [ ] No implicit target or downstream write is selected.
+- [ ] Usage includes `ags-design-review propagate design/gdd/inventory.md` or an equivalent concrete example.
 
 ---
 
 ### Case 5: Director Gate — No gate spawned regardless of review mode
 
 **Fixture:**
-- A GDD has been revised with downstream references
-- `production/session-state/review-mode.txt` exists with `full`
+- `modes.workflow: minimal`.
+- The user voluntarily supplied a fishing GDD with a price change.
+- Run under full, lean and solo review settings.
 
-**Input:** `ags-design-review design/gdd/[system].md`
+**Input:** `ags-design-review propagate design/gdd/fishing.md`
 
-**Expected behavior:**
-1. Skill reads the GDD and traces downstream references
-2. Skill does NOT read `production/session-state/review-mode.txt`
-3. No director gate agents are spawned at any point
-4. Impact report is produced and per-artifact approval proceeds normally
+**Expected behavior:** Resolve the minimal system workflow first. Report ADR propagation as inapplicable and stop.
 
 **Assertions:**
-- [ ] No director gate agents are spawned (no CD-, TD-, PR-, AD- prefixed gates)
-- [ ] Skill does NOT read `production/session-state/review-mode.txt`
-- [ ] Output contains no "Gate: [GATE-ID]" or gate-skipped entries
-- [ ] Review mode has no effect on this skill's behavior
+- [ ] No impact gate is dispatched in this no-ADR scope.
+- [ ] No review is credited or downstream file changed.
+- [ ] The explanation attributes the early exit to the minimal workflow.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads revised GDD and all potentially affected artifacts before producing impact report
-- [ ] Impact report shown in full before any explicit user confirmation where required ask
-- [ ] explicit user confirmation where required asked per artifact — never for the entire set at once
-- [ ] In Progress stories flagged with elevated warning before their approval ask
-- [ ] No director gates — no review-mode.txt read
-- [ ] Ends with next-step handoff appropriate to verdict (COMPLETE or NO IMPACT)
-
----
-
-## Coverage Notes
-
-- ADR impact (when a GDD change requires an ADR update or new ADR) follows the
-  same per-artifact approval pattern as story/epic updates — not independently
-  fixture-tested.
-- TR-registry impact (when changed GDD requires new or updated TR-IDs) is part
-  of the analysis phase but not independently fixture-tested.
-- The git diff comparison method (detecting what changed in the GDD) is a runtime
-  concern — fixtures use pre-arranged content differences.
+- [ ] When impact analysis applies, full review runs `TD-CHANGE-IMPACT` after the report. Lean and solo announce skips.
+- [ ] Resolve individual ADR choices before recording agreed traceability changes. Never delete prior decisions.

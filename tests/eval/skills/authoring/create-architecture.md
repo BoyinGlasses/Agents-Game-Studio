@@ -2,186 +2,112 @@
 
 ## Skill Summary
 
-`ags-architect` guides the user through section-by-section authoring of a
-technical architecture document. It uses a skeleton-first approach — the file is
-created with all required section headers before any content is filled. Each
-section is discussed, drafted, and written individually after user approval. If an
-architecture document already exists, the skill offers retrofit mode to update
-specific sections.
-
-In `full` review mode, TD-ARCHITECTURE (technical-director) and LP-FEASIBILITY
-(lead-programmer) spawn after the complete draft is finished. In `lean` or `solo`
-mode, both gates are skipped. The skill writes to `docs/architecture/architecture.md`.
-
----
+`ags-architect architecture` translates approved design into the master blueprint. Sign-off reviews the written document. New ADRs follow their own acceptance workflow.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: APPROVED, NEEDS REVISION, MAJOR REVISION NEEDED
-- [ ] Contains explicit user confirmation where required collaborative protocol language (per-section approval)
-- [ ] Has a next-step handoff at the end (`ags-arch-review` or `ags-architect`)
-- [ ] Documents skeleton-first approach
-- [ ] Documents gate behavior: TD-ARCHITECTURE + LP-FEASIBILITY in full mode; skipped in lean/solo
-- [ ] Documents retrofit mode for existing architecture documents
-
----
-
-## Director Gate Checks
-
-In `full` mode: TD-ARCHITECTURE (technical-director) and LP-FEASIBILITY
-(lead-programmer) spawn in parallel after all sections are drafted and before
-any final approval write.
-
-In `lean` mode: both gates are skipped. Output notes:
-"TD-ARCHITECTURE skipped — lean mode" and "LP-FEASIBILITY skipped — lean mode".
-
-In `solo` mode: both gates are skipped with equivalent notes.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-architect`](../../../../core/skills/ags-architect/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-architect/references/create-architecture.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — New architecture doc, skeleton-first, full mode gates approve
 
 **Fixture:**
-- No existing `docs/architecture/architecture.md`
-- `docs/architecture/` contains Accepted ADRs for reference
-- `production/session-state/review-mode.txt` contains `full`
+- Full review.
+- The systems index, concept, approved input GDD and Accepted input ADR agree with the engine pin.
+- No prior blueprint exists.
+- The user approves the layer map, ownership, data flow and final document.
+- Technical review returns `APPROVE` and the lead assessment is `FEASIBLE`.
 
-**Input:** `ags-architect`
+**Input:** `ags-architect architecture full`
 
-**Expected behavior:**
-1. Skill creates skeleton `docs/architecture/architecture.md` with all required section headers
-2. For each section: drafts content, shows draft, asks explicit user confirmation where required, writes after approval
-3. After all sections are drafted: TD-ARCHITECTURE and LP-FEASIBILITY spawn in parallel
-4. Both gates return APPROVED
-5. Final "May I confirm architecture is complete?" asked
-6. Session state updated
+**Expected behavior:** Plan the structure, map layers and ownership, trace requirements and agree the blueprint. Write `docs/architecture/architecture.md` before sign-off. Present both assessments and record the approved update in `## Document Status`.
 
 **Assertions:**
-- [ ] Skeleton file is created with all section headers before any content is written
-- [ ] explicit user confirmation where required asked per section during authoring
-- [ ] TD-ARCHITECTURE and LP-FEASIBILITY spawn in parallel (not sequentially)
-- [ ] Both gates complete before the final completion confirmation
-- [ ] Verdict is APPROVED when both gates return APPROVED
-- [ ] Next-step handoff to `ags-arch-review` or `ags-architect` is present
+- [ ] The document includes engine gaps, module ownership, data flow, API boundaries, ADR audit and required decisions.
+- [ ] `TD-ARCHITECTURE` reviews the blueprint.
+- [ ] `LP-FEASIBILITY` uses the read-only `code-reviewer` with the lead-programmer lens.
+- [ ] The handoff lists remaining prerequisites and a fresh-session review.
+- [ ] The confirmed status update preserves both assessment results and dates.
 
 ---
 
 ### Case 2: Failure Path — TD-ARCHITECTURE returns MAJOR REVISION
 
 **Fixture:**
-- Architecture doc is fully drafted (all sections)
-- `production/session-state/review-mode.txt` contains `full`
-- TD-ARCHITECTURE gate returns MAJOR REVISION: "[specific structural issue]"
+- Full review.
+- Two modules both claim exclusive inventory ownership.
+- The technical director rejects the written design for this structural conflict.
 
-**Input:** `ags-architect`
+**Input:** `ags-architect architecture full`
 
-**Expected behavior:**
-1. All sections are drafted and written
-2. TD-ARCHITECTURE gate runs and returns MAJOR REVISION with specific feedback
-3. Skill surfaces the feedback to the user
-4. Architecture is NOT marked as finalized
-5. User is asked: revise the flagged sections, or accept the document as a draft
+**Expected behavior:** Present the `TD-ARCHITECTURE` rejection and request resolution of the ownership conflict.
 
 **Assertions:**
-- [ ] Architecture is NOT marked finalized when TD-ARCHITECTURE returns MAJOR REVISION
-- [ ] Gate feedback is shown to the user with specific issue descriptions
-- [ ] User is given the option to revise specific sections
-- [ ] Skill does NOT auto-finalize despite MAJOR REVISION feedback
+- [ ] Name both owners.
+- [ ] Do not stamp successful sign-off or claim completion while blocked.
+- [ ] The handoff identifies the ownership decision and affected module.
 
 ---
 
 ### Case 3: Lean Mode — Both gates skipped; architecture written with user approval only
 
 **Fixture:**
-- No existing architecture doc
-- `production/session-state/review-mode.txt` contains `lean`
+- Lean review.
+- The approved input design, module boundaries, engine pin and ADRs agree.
+- The user confirms the blueprint.
 
-**Input:** `ags-architect`
+**Input:** `ags-architect architecture full`
 
-**Expected behavior:**
-1. Skeleton file is created
-2. All sections are authored and written per-section with user approval
-3. After completion: TD-ARCHITECTURE and LP-FEASIBILITY are skipped
-4. Output notes: "TD-ARCHITECTURE skipped — lean mode" and "LP-FEASIBILITY skipped — lean mode"
-5. Architecture is considered complete based on user approval alone
+**Expected behavior:** Perform the technical self-review and announce the skipped `LP-FEASIBILITY` delegation. Preserve the actual assessment in the document status.
 
 **Assertions:**
-- [ ] Both gate skip notes appear in output
-- [ ] Architecture document is written with only user approval in lean mode
-- [ ] Skill does NOT block completion because gates were skipped
-- [ ] Next-step handoff is still present
+- [ ] No independent lead approval is invented.
+- [ ] The skip names the resolved mode.
+- [ ] The blueprint write follows the authorized design decisions.
+- [ ] The proposal records actual technical review evidence independently of skipped lead review.
 
 ---
 
 ### Case 4: Retrofit Mode — Existing architecture doc, user updates a section
 
 **Fixture:**
-- `docs/architecture/architecture.md` already exists with all sections populated
+- A complete blueprint already exists.
+- The only requested change is the data flow for a checkpoint save.
+- The user approves the revised sequence.
 
-**Input:** `ags-architect`
+**Input:** `ags-architect architecture data-flow`
 
-**Expected behavior:**
-1. Skill detects existing architecture doc and reads its current content
-2. Skill offers retrofit mode: "Architecture doc already exists. Which section would you like to update?"
-3. User selects a section
-4. Skill authors only that section, asks explicit user confirmation where required
-5. Only the selected section is updated — other sections unchanged
+**Expected behavior:** Review the relevant module contracts and show the proposed producer, consumer, payload and timing. Restrict the change to the agreed scenario.
 
 **Assertions:**
-- [ ] Skill detects and reads the existing architecture doc before offering retrofit
-- [ ] User is asked which section to update — not asked to rewrite the whole document
-- [ ] Only the selected section is updated
-- [ ] Other sections are not modified during a retrofit session
+- [ ] Existing unrelated decisions and sections survive.
+- [ ] No new blueprint or inferred acceptance appears.
+- [ ] The sequence diagram or description identifies the save inputs and outputs.
 
 ---
 
 ### Case 5: Director Gate — Architecture references a Proposed ADR; flagged as risk
 
 **Fixture:**
-- Architecture doc is being authored
-- One section references or depends on an ADR that has `Status: Proposed`
-- `production/session-state/review-mode.txt` contains `full`
+- The input module relies on Proposed ADR-0008.
+- Its GDD requires controller remapping.
+- The remaining modules have Accepted decisions.
 
-**Input:** `ags-architect`
+**Input:** `ags-architect architecture adr-audit`
 
-**Expected behavior:**
-1. Skill authors all sections
-2. During authoring, skill detects a reference to a Proposed ADR
-3. Skill flags: "Note: [section] references ADR-NNN which is Proposed — this is a risk until the ADR is accepted"
-4. Risk flag is embedded in the relevant section's content
-5. TD-ARCHITECTURE and LP-FEASIBILITY still run — they are informed of the Proposed ADR risk
+**Expected behavior:** Flag the remapping requirement and explain the outstanding decision and its effect on readiness.
 
 **Assertions:**
-- [ ] Proposed ADR reference is detected and flagged during section authoring
-- [ ] Risk note is embedded in the architecture document section
-- [ ] TD-ARCHITECTURE and LP-FEASIBILITY still spawn (the risk does not block the gates)
-- [ ] Risk flag names the specific ADR number and title
+- [ ] Report ADR-0008 as Proposed.
+- [ ] Do not count it as Accepted or promote waiting stories.
+- [ ] Direct acceptance to `ags-architect adr accept ADR-0008`.
+- [ ] The audit names the affected remapping requirement.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Skeleton file created with all section headers before any content is written
-- [ ] explicit user confirmation where required asked per section during authoring
-- [ ] TD-ARCHITECTURE and LP-FEASIBILITY spawn in parallel in full mode
-- [ ] Skipped gates noted by name and mode in lean/solo output
-- [ ] Proposed ADR references flagged as risks in the document
-- [ ] Ends with next-step handoff: `ags-arch-review` or `ags-architect`
-
----
-
-## Coverage Notes
-
-- The required section list for architecture documents is defined in the skill
-  body and in the `ags-arch-review` skill — not re-enumerated here.
-- Engine version stamping in the architecture doc (parallel to ADR stamping)
-  is part of the authoring workflow — tested implicitly via Case 1.
-- The retrofit mode for updating multiple sections in one session follows the
-  same per-section approval pattern — not independently tested for multi-section
-  retrofits.
+- [ ] Confirm design decisions and the resulting artifact in scope. Review the saved blueprint before recording sign-off.
+- [ ] Report unverified engine assumptions and open decisions explicitly.

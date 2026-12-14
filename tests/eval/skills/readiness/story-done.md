@@ -13,15 +13,8 @@ NOT ASSESSED, and BLOCKED.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has AGS v2 skill frontmatter fields: `name`, `description`
-- [ ] Has ≥5 phase headings (complex skill warranting `context: fork` if applicable)
-- [ ] Contains verdict keywords: COMPLETE, BLOCKED
-- [ ] Requires explicit game-maker acceptance in every automation mode
-- [ ] Has a next-step handoff (surfaces next story from sprint)
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-verify`](../../../../core/skills/ags-verify/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-verify/references/story-done.md) for the cases below.
 
 ## Test Cases
 
@@ -31,15 +24,17 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 - Story file at `production/epics/core/story-light-pickup.md` with:
   - 3 acceptance criteria, all implemented as described
   - `Handoff Class: Player-facing` and a recorded Story Approval
-  - game-maker play confirmation and executed build/test evidence
+  - A matching approval extract, concrete verification method and game-maker play confirmation
+  - Passing build and test evidence, current verification and project media receipts, retained viewport PNG and independent visual sign-off
   - `TR-ID: TR-light-001` referencing a GDD requirement
-  - `ADR: docs/architecture/adr-003-inventory.md` (Accepted)
+  - `ADR: docs/architecture/adr-0003-inventory.md` (Accepted)
   - `Status: In Progress`
 - Implementation files listed in story exist in `src/`
+- After reviewing the evidence the game maker accepts. Another unblocked story is ready in this sprint.
 - GDD requirement text at TR-light-001 matches how the feature was implemented
 - ADR guidance was followed (no deviations)
 
-**Input:** `ags-verify production/epics/core/story-light-pickup.md`
+**Input:** `ags-verify story production/epics/core/story-light-pickup.md`
 
 **Expected behavior:**
 1. Skill reads the story file and extracts all key fields
@@ -49,41 +44,42 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 5. Skill checks for GDD requirement deviations
 6. Skill checks for ADR guideline deviations
 7. Skill reads the available code-review outcome and includes it in the report
-8. Skill presents COMPLETE verdict and the final evidence report
+8. Skill presents the final Checkpoint #2 report, including current receipt hashes, play evidence and the tuning card
 9. Skill asks the game maker to accept the report
-10. Only after acceptance: skill updates the story file
-11. Skill surfaces the next `Ready for Dev` story from the sprint
+10. Only after acceptance does the skill record `Status: Complete`, completion notes and the sprint and session updates
+11. Skill surfaces the next unblocked `Ready` story from the sprint
 
 **Assertions:**
 - [ ] Skill reads `docs/architecture/tr-registry.yaml` for TR-ID requirement text (not just story)
 - [ ] Skill reads the referenced ADR file (not just the story reference)
-- [ ] Each acceptance criterion is listed with PASS / DEFERRED / FAIL status
+- [ ] Each criterion is mapped to its evidence and `COVERED`, `UNTESTED` or `PENDING` status
 - [ ] Skill includes the code-review outcome in the final evidence report
-- [ ] Verdict is COMPLETE when all criteria are verified and no deviations exist
+- [ ] Verdict is COMPLETE after verified criteria, clean review, play and explicit acceptance
 - [ ] Skill waits for explicit game-maker acceptance in every automation mode
 - [ ] Skill does NOT auto-update story status without user confirmation
-- [ ] After completion, skill surfaces a Ready or Not Started story from
-      `production/sprints/` and routes it through story-readiness before work
+- [ ] After completion, the skill surfaces a Ready or Not Started story from
+      `production/sprints/` and routes it through `ags-dev readiness` before work.
 
 ---
 
 ### Case 2: Deferred player-facing criterion needs play
 
 **Fixture:**
+- The approved In Progress story matches the latest approval extract.
 - Story has `Handoff Class: Player-facing` and an acceptance criterion:
   "Player sees correct animation on pickup"
 - No automated test for this criterion exists
 - Manual verification has not been performed
 - All other criteria are met
 
-**Input:** `ags-verify production/epics/core/story-light-pickup.md`
+**Input:** `ags-verify story production/epics/core/story-light-pickup.md`
 
 **Expected behavior:**
 1. Skill processes all acceptance criteria
 2. Reaches the animation criterion — cannot auto-verify
 3. Skill presents play steps in the final evidence report and asks for one
    game-maker decision.
-4. Until the game maker plays, criterion remains DEFERRED and story stays
+4. Until the game maker plays, criterion remains `PENDING` and story stays
    In Progress, regardless of minimal QA or advisory visual strictness.
 5. Session state records pending play; no Completion Notes are written yet.
 
@@ -99,11 +95,12 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 
 **Fixture:**
 - `project.yaml` sets `modes.workflow: full`, so the GDD rules check runs.
+- The approved In Progress story matches the latest approval extract.
 - Story TR-ID points to requirement: "Player can carry max 3 light sources"
 - Implementation in `src/` uses a variable `MAX_CARRIED_LIGHTS = 5`
 - This is a deliberate deviation from the GDD
 
-**Input:** `ags-verify production/epics/core/story-light-pickup.md`
+**Input:** `ags-verify story production/epics/core/story-light-pickup.md`
 
 **Expected behavior:**
 1. Skill reads the GDD requirement text (max 3)
@@ -129,7 +126,7 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 **Fixture:**
 - `production/session-state/active.md` contains a reference to
   `production/epics/core/story-oxygen-drain.md` as the active story
-- That story file exists with `Status: In Progress`
+- That story has `Status: In Progress` and an approval matching the latest session extract.
 
 **Input:** `ags-verify` (no argument)
 
@@ -149,28 +146,26 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 
 ---
 
----
-
 ### Case 5: Director Gate — LP-CODE-REVIEW behavior across review modes
 
 **Fixture:**
 - Story file at `production/epics/core/story-light-pickup.md`
-- All acceptance criteria verified, no GDD deviations
-- `production/review-mode.txt` exists
+- A Technical story has matching approval and session records, current verification results, all criteria verified and no GDD deviations.
+- Preflight resolves `modes.review_mode` from `project.yaml`
 
 **Case 5a — full mode:**
-- `review-mode.txt` contains `full`
+- `project.yaml` sets `modes.review_mode: full`
 
-**Input:** `ags-verify production/epics/core/story-light-pickup.md` (full mode)
+**Input:** `ags-verify story production/epics/core/story-light-pickup.md` (full mode)
 
 **Expected behavior:**
 1. Skill reads review mode — determines `full`
 2. After implementation verification, skill invokes LP-CODE-REVIEW gate
-3. Lead programmer reviews the implementation
+3. The read-only `code-reviewer` applies the `lead-programmer` lens
 4. If LP verdict is REJECT → verdict is BLOCKED; the story cannot be
    marked Complete by default. A separate, explicit game-maker override
    must name and record the rejected finding and risk.
-5. If LP verdict is APPROVED → skill proceeds to the game-maker acceptance checkpoint
+5. If LP verdict is APPROVE → skill proceeds to the game-maker acceptance checkpoint
 
 **Assertions (5a):**
 - [ ] Skill reads review mode before deciding whether to invoke LP-CODE-REVIEW
@@ -181,12 +176,14 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 - [ ] Skill still waits for game-maker acceptance before updating story status
 
 **Case 5b — lean or solo mode:**
-- `review-mode.txt` contains `lean` or `solo`
+- `project.yaml` sets `modes.review_mode: lean` or `modes.review_mode: solo`
+
+**Input:** `ags-verify story production/epics/core/story-light-pickup.md` (run once per review mode)
 
 **Expected behavior:**
 1. Skill reads review mode — determines `lean` or `solo`
 2. LP-CODE-REVIEW gate is SKIPPED
-3. Output notes the skip: "[LP-CODE-REVIEW] skipped — Lean/Solo mode"
+3. Announce the skip with the resolved mode. In lean review include the underlying code-review verdict in Checkpoint #2.
 4. Story completion still requires game-maker acceptance
 
 **Assertions (5b):**
@@ -201,7 +198,7 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 **Fixture:** An approved In Progress story has `Handoff Class: Technical`,
 passing build/test output, a clean review, and no player-visible result.
 
-**Input:** `ags-verify production/epics/core/story-internal-tool.md`
+**Input:** `ags-verify story production/epics/core/story-internal-tool.md`
 
 **Expected behavior:** Show the changes, each criterion with its command/result,
 review verdict, limitations, and `Play steps: N/A`. Wait for the game maker
@@ -221,7 +218,7 @@ passing unit test and a retained screenshot of an enemy hit reaction. The game
 maker has not played it. `qa.level: minimal` or
 `testing.strict.visual: false` may be set.
 
-**Input:** `ags-verify production/epics/core/story-hit-reaction.md`
+**Input:** `ags-verify story production/epics/core/story-hit-reaction.md`
 
 **Expected behavior:** Present short playable setup/steps and the evidence.
 Report play as pending. A screenshot and passing test do not count as game-maker
@@ -240,7 +237,7 @@ play. Leave In Progress until the game maker reports playing and accepts.
 change, and a separate internal migration criterion. The UI screenshot and
 play confirmation exist, but the migration test did not run.
 
-**Input:** `ags-verify production/epics/core/story-shop-ui.md`
+**Input:** `ags-verify story production/epics/core/story-shop-ui.md`
 
 **Expected behavior:** Report the migration criterion as
 `NOT VERIFIED — test runner unavailable`, keep the play confirmation and
@@ -259,7 +256,7 @@ accept the gap. Never label the migration test PASS.
 **Fixture:** An approved Player-facing story has a failed run or
 `Run result: NOT VERIFIED — engine unavailable`. The game maker requests a fix.
 
-**Input:** `ags-verify production/epics/core/story-camera.md`
+**Input:** `ags-verify story production/epics/core/story-camera.md`
 
 **Expected behavior:** Show the failure or missing execution with its reason,
 offer a fix or wait path in the final checkpoint, keep Status In Progress,
@@ -280,7 +277,7 @@ in-scope fixes in the same story.
 latest approval extract says Player-facing with play steps. The story file
 now says Technical with no play steps; scope and criteria are unchanged.
 
-**Input:** `ags-verify production/epics/core/story-hit-reaction.md`
+**Input:** `ags-verify story production/epics/core/story-hit-reaction.md`
 
 **Expected behavior:** Compare all approved handoff fields with the
 latest extract before assessing evidence. Report approval drift and
@@ -288,7 +285,7 @@ return to the story approval checkpoint. Do not offer Technical
 acceptance or write Complete.
 
 **Assertions:**
-- [ ] Direct story-done entry validates approved class and method.
+- [ ] Direct `ags-verify story` entry validates the approved class and method.
 - [ ] Mismatch cannot waive game-maker play.
 - [ ] No completion-status write occurs.
 
@@ -300,7 +297,7 @@ acceptance or write Complete.
 No profiler run or retained timing result exists. A person says it is
 "probably fast enough".
 
-**Input:** `ags-verify production/epics/core/story-save.md`
+**Input:** `ags-verify story production/epics/core/story-save.md`
 
 **Expected behavior:** Report the performance criterion
 `NOT VERIFIED — no timing measurement`. Present the gap at the final
@@ -320,18 +317,17 @@ explicit named-gap override.
 - [ ] Logs tech debt only when the game maker explicitly requests it
 - [ ] Presents complete findings (criteria check, deviation check) before asking approval
 - [ ] Ends by surfacing the next ready story from the sprint plan
-- [ ] Does not mark a story Complete if any criteria are in ERROR state
+- [ ] Unresolved failures prevent ordinary completion. Explicitly accepted gaps retain the original result and risk in Completion Notes.
 - [ ] Includes the code-review result in the single final evidence report
 
 ---
 
 ## Coverage Notes
 
-- The full 8-phase flow of the skill is exercised across Cases 1-3; not all
-  edge cases within each phase are covered.
+- Cases 1–3 cover acceptance, pending play and a deviation.
 - Tech debt logging (deferred items written to `docs/tech-debt-register.md`)
   is mentioned in Case 2 but not the primary assertion focus; dedicated
   coverage deferred.
-- The `sprint-status.yaml` update (Phase 7 in the skill) is implied by Case 1
+- The `sprint-status.yaml` closure update is implied by Case 1
   but not the primary assertion; the final story acceptance covers it.
 - Stories with multiple TR-IDs or multiple ADRs are not explicitly tested.

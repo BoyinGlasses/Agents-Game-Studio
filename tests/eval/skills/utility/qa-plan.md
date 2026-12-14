@@ -2,174 +2,129 @@
 
 ## Skill Summary
 
-`ags-qa` generates a structured QA test plan for a feature or sprint milestone.
-It reads story files for the specified sprint, extracts acceptance criteria from
-each story, cross-references test standards from `coding-standards.md` to assign
-the appropriate test type (unit, integration, visual, UI, or config/data), and
-produces a prioritized QA plan document.
-
-The skill asks explicit user confirmation where required before
-persisting the output. If an existing test plan for the same sprint is found, the
-skill offers to update rather than replace. The verdict is COMPLETE when the plan
-is written. No director gates are used — gate-level story readiness is handled by
-`ags-dev`.
-
----
+`ags-qa qa-plan` maps stories to tests, manual checks, evidence and smoke scope using the [test plan](../../../../core/templates/test-plan.md). Resolve `qa.level` separately from the system workflow.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keyword: COMPLETE
-- [ ] Contains explicit user confirmation where required collaborative protocol language before writing the plan
-- [ ] Has a next-step handoff (e.g., `ags-qa` or `ags-dev`)
-
----
-
-## Director Gate Checks
-
-None. `ags-qa` is a planning utility. Story readiness gates are separate.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-qa`](../../../../core/skills/ags-qa/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-qa/references/qa-plan.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Sprint with 4 stories generates full test plan
 
 **Fixture:**
-- `production/sprints/sprint-003.md` lists 4 stories with defined acceptance criteria
-- Stories span types: 1 logic (formula), 1 integration, 1 visual, 1 UI
-- `coding-standards.md` is present with test evidence table
+- The latest sprint is sprint-003.
+- Its status file and plan list a Logic formula, Integration save round-trip, Visual/Feel impact timing and UI focus navigation.
+- All four have matching GDD criteria.
+- QA is standard.
+- The user approves the plan only.
 
-**Input:** `ags-qa sprint-003`
+**Input:** `ags-qa qa-plan sprint`
 
-**Expected behavior:**
-1. Skill reads sprint-003.md and identifies 4 stories
-2. Skill reads each story's acceptance criteria
-3. Skill assigns test types per coding-standards.md table:
-   - Logic story → Unit test (BLOCKING)
-   - Integration story → Integration test (BLOCKING)
-   - Visual story → Retained screenshot + lead sign-off (BLOCKING)
-   - UI story → Retained screenshot of each screen (BLOCKING)
-4. Skill drafts QA plan with story-by-story test type breakdown
-5. Skill asks explicit user confirmation where required
-6. File is written on approval; verdict is COMPLETE
+**Expected behavior:** Keep declared types. Map formula bounds to unit tests, save to integration checks and both visible stories to manual checks with retained viewport PNGs and independent visual review. Preview the plan before saving.
 
 **Assertions:**
-- [ ] All 4 stories are included in the plan
-- [ ] Test type is assigned per coding-standards.md (not guessed)
-- [ ] Gate level (BLOCKING vs ADVISORY) is noted for each story
-- [ ] explicit user confirmation where required is asked with the correct file path
-- [ ] Verdict is COMPLETE
+- [ ] All four stories appear in coverage, with concrete paths and pass conditions.
+- [ ] Write `production/qa/qa-plan-sprint-003-<date>.md` and the session extract.
+- [ ] Leave the optional story backfill untouched.
+- [ ] Each of the four classifications agrees with the existing story header.
 
 ---
 
 ### Case 2: Story With No Acceptance Criteria — Flagged as UNTESTABLE
 
 **Fixture:**
-- `production/sprints/sprint-004.md` lists 3 stories; one story has empty
-  acceptance criteria section
+- The latest sprint lists three stories.
+- One has no `## Acceptance Criteria` heading.
+- The two others have measurable criteria.
 
-**Input:** `ags-qa sprint-004`
+**Input:** `ags-qa qa-plan sprint`
 
-**Expected behavior:**
-1. Skill reads all 3 stories
-2. Skill detects the story with no AC
-3. Story is flagged as `UNTESTABLE — Acceptance Criteria required` in the plan
-4. Other 2 stories receive normal test type assignments
-5. Plan is written with the UNTESTABLE story flagged; verdict is COMPLETE
+**Expected behavior:** Read the affected story in full. Identify the missing criteria as a QA finding and plan tests for the other two.
 
 **Assertions:**
-- [ ] UNTESTABLE label appears for the story with no AC
-- [ ] Plan is not blocked — the other stories are still planned
-- [ ] Output suggests adding AC to the flagged story (next step)
-- [ ] Verdict is COMPLETE (the plan is still generated)
+- [ ] The denominator remains three.
+- [ ] The untestable story is named and receives no invented checks or execution credit.
+- [ ] The plan requests measurable criteria for the affected story before implementation.
 
 ---
 
 ### Case 3: Existing Test Plan Found — Offers update rather than replace
 
 **Fixture:**
-- `production/qa/qa-plan-sprint-003.md` already exists from a previous run
-- Sprint-003 has 2 new stories added since the last plan
+- The latest sprint-003 plan adds two stories to a previous dated QA plan with existing hand-written notes.
+- The user requests a refreshed plan and declines backfill.
 
-**Input:** `ags-qa sprint-003`
+**Input:** `ags-qa qa-plan sprint`
 
-**Expected behavior:**
-1. Skill reads sprint-003.md and detects 2 stories not in the existing plan
-2. Skill reports: "Existing QA plan found for sprint-003 — offering to update"
-3. Skill presents the 2 new stories and their proposed test assignments
-4. Skill asks "May I update `production/qa/qa-plan-sprint-003.md`?" (not overwrite)
-5. Updated plan is written on approval
+**Expected behavior:** Preview coverage including both additions. Confirm the dated output and preserve the earlier notes.
 
 **Assertions:**
-- [ ] Skill detects the existing plan file
-- [ ] "update" language is used (not "overwrite")
-- [ ] Only new stories are proposed for addition — existing entries preserved
-- [ ] Verdict is COMPLETE
+- [ ] The updated plan includes both additions.
+- [ ] The earlier report and story files remain intact.
+- [ ] Only the chosen plan-refresh action proceeds.
 
 ---
 
 ### Case 4: No Stories Found for Sprint — Error with guidance
 
 **Fixture:**
-- `production/sprints/sprint-007.md` does not exist
-- No other sprint file matching sprint-007
+- `production/sprints/` is empty and `production/sprint-status.yaml` is absent.
+- Repeat with an empty sprint plan containing no story references.
 
-**Input:** `ags-qa sprint-007`
+**Input:** `ags-qa qa-plan sprint`
 
-**Expected behavior:**
-1. Skill attempts to read sprint-007.md — file not found
-2. Skill outputs: "No sprint file found for sprint-007"
-3. Skill suggests running `ags-plan` to create the sprint first
-4. No plan is written; no explicit user confirmation where required is asked
+**Expected behavior:** Stop with `NOT ASSESSED — no stories in scope`. Distinguish the missing plan from an empty story list.
 
 **Assertions:**
-- [ ] Error message names the missing sprint file
-- [ ] `ags-plan` is suggested as the remediation step
-- [ ] No write tool is called
-- [ ] Verdict is not COMPLETE (error state)
+- [ ] Route the missing plan to `ags-plan sprint` and the empty list to `ags-plan stories`.
+- [ ] Neither run produces an empty plan or coverage percentage.
+- [ ] The response names the exact missing or empty sprint scope.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; QA planning is a utility
 
 **Fixture:**
-- Sprint with valid stories and AC
+- The current sprint has one Config/Data story changing an existing spawn value from 3 to 4.
+- `qa.level: minimal` and `modes.review_mode: full`.
 
-**Input:** `ags-qa sprint-003`
+**Input:** `ags-qa qa-plan sprint`
 
-**Expected behavior:**
-1. Skill generates and writes QA plan
-2. No director agents are spawned
-3. No gate IDs appear in output
+**Expected behavior:** Plan the smoke and acceptance checks at minimal QA depth. Leave the automated column blank and omit the automated-tests section.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No gate skip messages appear
-- [ ] Skill reaches COMPLETE without any gate check
+- [ ] No director gate or execution sign-off is claimed.
+- [ ] The plan still identifies what must be verified.
+- [ ] Minimal QA keeps an explicit check of the agreed spawn value.
+
+---
+
+### Case 6: Media, data and automated evidence across seven types
+
+**Fixture:**
+- The current sprint has seven stories with measurable GDD criteria.
+- Six declare Logic (cost clamp), Integration (save), Visual/Feel (timing), UI (focus), Asset (sprite sheet) and Audio (cue).
+- One edits only a price table and has no Type field.
+- `qa.level: full`.
+
+**Input:** `ags-qa qa-plan sprint`
+
+**Expected behavior:** Keep the six declarations and flag inferred `Config/Data` for confirmation. Include per-system coverage targets and distinct verification methods for all seven.
+
+**Assertions:**
+- [ ] Logic and Integration get concrete automated paths.
+- [ ] Config/Data gets smoke coverage.
+- [ ] Visual/Feel and UI need viewport evidence.
+- [ ] Asset needs a contact sheet or turntable.
+- [ ] Include `visual-critic` review for these three.
+- [ ] Audio needs a media receipt and `AU-SOUND-BIBLE` tied to the current media hash.
+- [ ] A screenshot cannot prove audio quality.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads coding-standards.md test evidence table before assigning test types
-- [ ] Assigns BLOCKING or ADVISORY gate level per story type
-- [ ] Flags stories with no AC as UNTESTABLE (does not silently skip them)
-- [ ] Detects existing plan and offers update path
-- [ ] Asks explicit user confirmation where required before creating or updating the plan file
-- [ ] Verdict is COMPLETE when plan is written
-
----
-
-## Coverage Notes
-
-- The case where `coding-standards.md` is missing (skill cannot assign test types)
-  is not fixture-tested; behavior would follow the BLOCKED pattern with a note
-  to restore the standards file.
-- Multi-sprint planning (spanning 2 sprints) is not tested; the skill is designed
-  for one sprint at a time.
-- Config/data story type (balance tuning → smoke check) follows the same
-  assignment pattern as other types in Case 1 and is not separately tested.
+- [ ] Plan all resolved stories. Flag absent criteria and inferred types.
+- [ ] Keep evidence obligations separate from actual execution results and approvals.

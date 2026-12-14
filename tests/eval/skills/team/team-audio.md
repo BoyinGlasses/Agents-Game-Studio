@@ -2,209 +2,115 @@
 
 ## Skill Summary
 
-Orchestrates the audio team through a four-step pipeline: audio direction
-(audio-director) → sound design + accessibility review in parallel (sound-designer
-+ accessibility-specialist) → technical implementation + engine validation in
-parallel (technical-artist + primary engine specialist) → code integration
-(gameplay-programmer). Reads relevant GDDs, the sound bible (if present), and
-existing audio asset lists before spawning agents. Compiles all outputs into an
-audio design document saved to `design/gdd/audio-[feature].md`. Uses
-`user prompt` at each step transition. Verdict is COMPLETE when the audio
-design document is produced. Skips the engine specialist spawn gracefully when no
-engine is configured.
-
----
+`ags-team audio` coordinates direction, sound design, accessibility and technical planning. Code integration requires an approved story.
 
 ## Static Assertions (Structural)
 
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 step/phase headings
-- [ ] Contains verdict keywords: COMPLETE, BLOCKED
-- [ ] Contains "File Write Protocol" section
-- [ ] File writes are delegated to sub-agents — orchestrator does not write files directly
-- [ ] Sub-agents enforce explicit user confirmation where required before any write
-- [ ] Has a next-step handoff at the end (references `ags-dev`, `ags-art-ux`)
-- [ ] Error Recovery Protocol section is present
-- [ ] `user prompt` is used at step transitions before proceeding
-- [ ] Step 2 explicitly spawns sound-designer and accessibility-specialist in parallel
-- [ ] Step 3 explicitly spawns technical-artist and engine specialist in parallel (when engine is configured)
-- [ ] Skill reads `design/gdd/sound-bible.md` during context gathering if it exists
-- [ ] Output document is saved to `design/gdd/audio-[feature].md`
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-team`](../../../../core/skills/ags-team/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-team/references/team-audio.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — All steps complete, audio design document saved
 
 **Fixture:**
-- GDD for the target feature exists at `design/gdd/combat.md`
-- Sound bible exists at `design/gdd/sound-bible.md`
-- Existing audio assets are listed in `assets/audio/`
-- Engine is configured in `.ags/rules/technical-preferences.md`
-- No accessibility gaps exist in the planned audio event list
+- A studio team has `design/gdd/combat.md`, `design/audio/sound-bible.md`, an asset list and a pinned Godot engine.
+- The combat audio story is approved and In Progress.
+- The user approves the design, and the engine and media checks succeed.
 
-**Input:** `ags-team combat`
+**Input:** `ags-team audio combat`
 
-**Expected behavior:**
-1. Context gathering: orchestrator reads `design/gdd/combat.md`, `design/gdd/sound-bible.md`, and `assets/audio/` asset list before spawning any agent
-2. Step 1: audio-director is spawned; defines sonic identity, emotional tone, adaptive music direction, mix targets, and adaptive audio rules for combat
-3. `user prompt` presents audio direction; user approves before Step 2 begins
-4. Step 2: sound-designer and accessibility-specialist are spawned in parallel; sound-designer produces SFX specifications, audio event list with trigger conditions, and mixing groups; accessibility-specialist identifies critical gameplay audio events and specifies visual fallback and subtitle requirements
-5. `user prompt` presents SFX spec and accessibility requirements; user approves before Step 3 begins
-6. Step 3: technical-artist and primary engine specialist are spawned in parallel; technical-artist designs bus structure, middleware integration, memory budgets, and streaming strategy; engine specialist validates that the integration approach is idiomatic for the configured engine
-7. `user prompt` presents technical plan; user approves before Step 4 begins
-8. Step 4: gameplay-programmer is spawned; wires up audio events to gameplay triggers, implements adaptive music, sets up occlusion zones, writes unit tests for audio event triggers
-9. Orchestrator compiles all outputs into a single audio design document
-10. Subagent asks explicit user confirmation where required before writing
-11. Summary output lists: audio event count, estimated asset count, implementation tasks, and any open questions
-12. Verdict: COMPLETE
+**Expected behavior:** Agree on tone and priorities. Run SFX design and accessibility review concurrently. Check the bus plan against the engine in parallel with technical design. Integrate only within the approved story, verify and present the compiled document.
 
 **Assertions:**
-- [ ] Sound bible is read during context gathering (before Step 1) when it exists
-- [ ] audio-director is spawned before sound-designer or accessibility-specialist
-- [ ] `user prompt` appears after Step 1 output and before Step 2 launch
-- [ ] sound-designer and accessibility-specialist Task calls are issued simultaneously in Step 2
-- [ ] technical-artist and engine specialist Task calls are issued simultaneously in Step 3
-- [ ] gameplay-programmer is not launched until Step 3 `user prompt` is approved
-- [ ] Audio design document is written to `design/gdd/audio-combat.md` (not another path)
-- [ ] Summary includes audio event count and estimated asset count
-- [ ] No files are written by the orchestrator directly
-- [ ] Verdict is COMPLETE after document delivery
+- [ ] The event list includes triggers, mixing, voice limits and visual alternatives for critical cues.
+- [ ] The approved `design/audio/audio-combat.md` and implementation tasks exist.
+- [ ] Verification includes `AU-SOUND-BIBLE` and `media_hash[:8]` for the Audio handoff.
+- [ ] The audio direction uses the existing Sound Bible before sound design starts.
+- [ ] The sound and accessibility work starts concurrently, followed by parallel technical and engine checks.
+- [ ] The summary includes event count, estimated assets and unresolved cross-role questions.
 
 ---
 
 ### Case 2: Accessibility Gap — Critical gameplay audio event has no visual fallback
 
 **Fixture:**
-- GDD for the target feature exists
-- Step 1 and Step 2 are in progress
-- sound-designer's audio event list includes "EnemyNearbyAlert" — a spatial audio cue that warns the player an enemy is approaching from off-screen
-- accessibility-specialist reviews the event list and finds "EnemyNearbyAlert" has no visual fallback (no on-screen indicator, no subtitle, no controller rumble specified)
+- The stealth GDD uses `EnemyNearbyAlert` as its only off-screen warning.
+- The studio accessibility reviewer finds no icon or caption.
+- No alternative is approved.
 
-**Input:** `ags-team stealth` (Step 2 scenario)
+**Input:** `ags-team audio stealth`
 
-**Expected behavior:**
-1. Steps 1–2 proceed; accessibility-specialist and sound-designer are spawned in parallel
-2. accessibility-specialist returns its review with a BLOCKING concern: "`EnemyNearbyAlert` is a critical gameplay audio event (warns player of off-screen threat) with no visual fallback — hearing-impaired players cannot detect this threat. This is a BLOCKING accessibility gap."
-3. Orchestrator surfaces the concern immediately in conversation before presenting `user prompt`
-4. `user prompt` presents the accessibility concern as a BLOCKING issue with options:
-   - Add a visual indicator for EnemyNearbyAlert (e.g., directional arrow on HUD) and continue
-   - Add controller haptic feedback as the fallback and continue
-   - Stop here and resolve all accessibility gaps before proceeding to Step 3
-5. Step 3 (technical-artist + engine specialist) is not launched until the user resolves or explicitly accepts the gap
-6. The accessibility gap is included in the final audio design document under "Open Accessibility Issues" if unresolved
+**Expected behavior:** Surface the blocking gap before integration. Present alternatives for a visible cue or caption and request a decision.
 
 **Assertions:**
-- [ ] Accessibility gap is labeled BLOCKING (not advisory) in the report
-- [ ] The specific event name ("EnemyNearbyAlert") and the nature of the gap are stated
-- [ ] `user prompt` surfaces the gap before Step 3 is launched
-- [ ] At least one resolution option is offered (add visual fallback, add haptic fallback)
-- [ ] Step 3 is not launched while the gap is unresolved without explicit user authorization
-- [ ] If the gap is carried forward unresolved, it is documented in the audio design doc as an open issue
+- [ ] The finding names the event and missing equivalent.
+- [ ] No unresolved audio-only warning is signed off.
+- [ ] The report labels `EnemyNearbyAlert` as blocking before Step 3.
+- [ ] The proposed visual alternative communicates the same warning.
 
 ---
 
 ### Case 3: No Argument — Usage guidance or design doc inference
 
 **Fixture:**
-- Any project state
+- `team.size: small`.
+- The user selects the audio sub-mode but supplies no feature or area.
+- Existing project files contain several possible targets.
 
-**Input:** `ags-team` (no argument)
+**Input:** `ags-team audio`
 
-**Expected behavior:**
-1. Skill detects no argument is provided
-2. Outputs usage guidance: e.g., "Usage: `ags-team [feature or area]` — specify the feature or area to design audio for (e.g., `combat`, `main menu`, `forest biome`, `boss encounter`)"
-3. Skill exits without spawning any agents
+**Expected behavior:** Show the supported team modes and explain which feature or area is required. Include an example such as `ags-team audio main menu` and stop.
 
 **Assertions:**
-- [ ] Skill does NOT spawn any agents when no argument is provided
-- [ ] Usage message includes the correct invocation format with argument examples
-- [ ] Skill does NOT attempt to infer a feature from existing design docs without user direction
-- [ ] No `user prompt` is used — output is direct guidance
+- [ ] No target is inferred from unrelated project files.
+- [ ] No worker starts or file changes.
+- [ ] The usage guidance names the selected sub-mode and its missing argument.
+- [ ] The usage example includes a real feature or area.
 
 ---
 
 ### Case 4: Missing Sound Bible — Skill notes the gap and proceeds without it
 
 **Fixture:**
-- GDD for the target feature exists at `design/gdd/main-menu.md`
-- `design/gdd/sound-bible.md` does NOT exist
-- Engine is configured; other context files are present
+- `design/gdd/main-menu.md` exists.
+- The sound bible is absent.
+- The user requests planning only and supplies menu state transitions.
 
-**Input:** `ags-team main menu`
+**Input:** `ags-team audio main menu`
 
-**Expected behavior:**
-1. Context gathering: orchestrator reads `design/gdd/main-menu.md` and checks for `design/gdd/sound-bible.md`
-2. Sound bible is not found; orchestrator notes the gap in conversation: "Note: `design/gdd/sound-bible.md` not found — audio direction will proceed without a project-wide sonic identity reference. Consider creating a sound bible if this is an ongoing project."
-3. Pipeline proceeds normally through all four steps without the sound bible as input
-4. audio-director in Step 1 is informed that no sound bible exists and must establish sonic identity from the feature GDD alone
-5. The missing sound bible is mentioned in the final summary as a recommended next step
+**Expected behavior:** Disclose the missing input, suggest `ags-audio sound-bible` and scope the draft to known transitions.
 
 **Assertions:**
-- [ ] Orchestrator checks for the sound bible during context gathering (before Step 1)
-- [ ] Missing sound bible is noted explicitly in conversation — not silently ignored
-- [ ] Pipeline does NOT halt due to the missing sound bible
-- [ ] audio-director is notified that no sound bible exists in its prompt context
-- [ ] Summary or Next Steps section recommends creating a sound bible
-- [ ] Verdict is still COMPLETE if all other steps succeed
+- [ ] Project-wide sonic alignment is `NOT ASSESSED`.
+- [ ] No assumed sound bible, integration or clean validation is reported.
+- [ ] The audio brief discloses the missing baseline to participants before drafting.
+- [ ] The next action names `ags-audio sound-bible`.
 
 ---
 
 ### Case 5: Engine Not Configured — Engine specialist step skipped gracefully
 
 **Fixture:**
-- Engine is NOT configured in `.ags/rules/technical-preferences.md` (shows `[TO BE CONFIGURED]`)
-- GDD for the target feature exists
-- Sound bible may or may not exist
+- A boss encounter GDD and audio brief exist.
+- `engine.name` is null in `project.yaml`.
+- No story is approved for implementation.
 
-**Input:** `ags-team boss encounter`
+**Input:** `ags-team audio boss encounter`
 
-**Expected behavior:**
-1. Context gathering: orchestrator reads `.ags/rules/technical-preferences.md` and detects no engine is configured
-2. Steps 1–2 proceed normally (audio-director, sound-designer, accessibility-specialist)
-3. Step 3: technical-artist is spawned normally; engine specialist spawn is SKIPPED
-4. Orchestrator notes in conversation: "Engine specialist not spawned — no engine configured in technical-preferences.md. Engine integration validation will be deferred until an engine is selected."
-5. Step 4: gameplay-programmer proceeds with a note that engine-specific audio integration patterns could not be validated
-6. The engine specialist gap is included in the audio design document under "Deferred Validation"
-7. Verdict: COMPLETE (skip is graceful, not a blocker)
+**Expected behavior:** Skip engine dispatch. Record `Engine validation: NOT ASSESSED — no engine configured` and present only the planning output.
 
 **Assertions:**
-- [ ] Engine specialist is NOT spawned when no engine is configured
-- [ ] Skill does NOT error out due to the missing engine configuration
-- [ ] The skip is explicitly noted in conversation — not silently omitted
-- [ ] technical-artist is still spawned in Step 3 (skip applies only to the engine specialist)
-- [ ] gameplay-programmer proceeds in Step 4 with the deferred validation noted
-- [ ] Deferred engine validation is recorded in the audio design document
-- [ ] Verdict is COMPLETE (engine not configured is a known graceful case)
+- [ ] No null role, default engine or code write occurs.
+- [ ] The summary distinguishes the audio draft from unverified engine integration.
+- [ ] The technical artist can still plan routing and streaming.
+- [ ] The missing engine check appears in the final summary.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Context gathering (GDDs, sound bible, asset list) runs before any agent is spawned
-- [ ] `user prompt` is used after every step output before the next step launches
-- [ ] Parallel spawning: Step 2 (sound-designer + accessibility-specialist) and Step 3 (technical-artist + engine specialist) issue all Task calls before waiting for results
-- [ ] No files are written by the orchestrator directly — all writes are delegated to sub-agents
-- [ ] Each sub-agent enforces the explicit user confirmation where required protocol before any write
-- [ ] BLOCKED status from any agent is surfaced immediately — not silently skipped
-- [ ] A partial report is always produced when some agents complete and others block
-- [ ] Audio design document path follows the pattern `design/gdd/audio-[feature].md`
-- [ ] Verdict is exactly COMPLETE or BLOCKED — no other verdict values used
-- [ ] Next Steps handoff references `ags-dev` and `ags-art-ux`
-
----
-
-## Coverage Notes
-
-- The "Retry with narrower scope" and "Skip this agent" resolution paths from the Error
-  Recovery Protocol are not separately tested — they follow the same `user prompt`
-  + partial-report pattern validated in Cases 2 and 5.
-- Step 4 (gameplay-programmer) happy-path behavior is validated implicitly by Case 1.
-  Failure modes for this step follow the standard Error Recovery Protocol.
-- The accessibility-specialist's subtitle and caption requirements (beyond visual fallbacks)
-  are validated implicitly by Case 1. Case 2 focuses on the more severe case where a
-  critical gameplay event has no fallback at all.
-- Engine specialist validation logic (idiomatic integration, version-specific changes) is
-  tested only for the configured and unconfigured states. The specific content of the
-  engine specialist's output is out of scope for this behavioral spec.
+- [ ] For valid targets, announce the resolved `team.size`, `modes.review_mode`, active roles, lenses and omissions before work begins.
+- [ ] Use the active core parents for lenses. Check named outputs on disk before dependent phases. Keep reviewers read-only.
+- [ ] Surface blockers immediately and retain partial findings. Obtain explicit approval for design changes and irreversible actions.
+- [ ] Planning cannot authorize code edits. Execution requires Checkpoint #1. Hand off to `ags-verify` for Checkpoint #2.

@@ -2,196 +2,199 @@
 
 ## Skill Summary
 
-`ags-architect` guides the user through section-by-section authoring of
-a new Architecture Decision Record (ADR). Required sections are: Status, Context,
-Decision, Consequences, Alternatives, and Related ADRs. The skill also stamps the
-engine version reference from `docs/engine-reference/` into the ADR for traceability.
-
-In `full` review mode, TD-ADR (technical-director) and LP-FEASIBILITY
-(lead-programmer) gate agents spawn after the draft is complete. If both gates
-return APPROVED, the ADR status is set to Accepted. In `lean` or `solo` mode,
-both gates are skipped and the ADR is written with Status: Proposed. The skill
-asks explicit user confirmation where required per section during authoring. ADRs are written to
-`docs/architecture/adr-NNN-[name].md`.
-
----
+`ags-architect adr` creates Proposed records. Only `ags-architect adr accept ADR-NNNN` can accept one, after explicit game-maker confirmation. See the [acceptance contract](../../../../core/skills/ags-architect/CONTRACT.md) and [story readiness checks](../../../../core/skills/ags-dev/references/story-readiness.md).
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: ACCEPTED, PROPOSED, CONCERNS
-- [ ] Contains explicit user confirmation where required collaborative protocol language (per-section approval)
-- [ ] Has a next-step handoff at the end
-- [ ] Documents gate behavior: TD-ADR + LP-FEASIBILITY in full mode; skipped in lean/solo
-- [ ] Documents that ADR status is Accepted (full, gates approve) or Proposed (otherwise)
-- [ ] Mentions engine version stamp from `docs/engine-reference/`
-
----
-
-## Director Gate Checks
-
-In `full` mode: TD-ADR (technical-director) and LP-FEASIBILITY (lead-programmer)
-spawn after the ADR draft is complete. If both return APPROVED, ADR Status is set
-to Accepted. If either returns CONCERNS or FAIL, ADR stays Proposed.
-
-In `lean` mode: both gates are skipped. ADR is written with Status: Proposed.
-Output notes: "TD-ADR skipped — lean mode" and "LP-FEASIBILITY skipped — lean mode".
-
-In `solo` mode: both gates are skipped. ADR is written with Status: Proposed.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-architect`](../../../../core/skills/ags-architect/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-architect/references/architecture-decision.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — New ADR for rendering approach, full mode, gates approve
 
 **Fixture:**
-- `docs/architecture/` exists with no existing ADR for rendering
-- `docs/engine-reference/[engine]/VERSION.md` exists
-- `production/session-state/review-mode.txt` contains `full`
+- `project.yaml` pins Godot 4.4 and `modes.review_mode: full`.
+- Rendering references, the lighting GDD and stance registry agree on a 2D light buffer.
+- ADR-0006 is the last record.
+- The specialist validates the API and `TD-ADR` returns `APPROVE`.
+- The user approves the draft and declines the registry append.
 
-**Input:** `ags-architect rendering-approach`
+**Input:** `ags-architect adr rendering-approach`
 
-**Expected behavior:**
-1. Skill guides user through each required section (Status, Context, Decision, Consequences, Alternatives, Related ADRs)
-2. Engine version is stamped into the ADR from `docs/engine-reference/`
-3. For each section: draft shown, explicit user confirmation where required asked, approved
-4. After all sections: TD-ADR and LP-FEASIBILITY gates spawn in parallel
-5. Both gates return APPROVED
-6. ADR Status is set to Accepted
-7. Skill writes `docs/architecture/adr-NNN-rendering-approach.md`
-8. `docs/architecture/tr-registry.yaml` updated if new TR-IDs are defined
+**Expected behavior:** Check engine risk, prior stances and dependencies. Confirm assumptions. Validate the draft with the engine specialist before `TD-ADR`, then compare interface names with the GDD. Save the confirmed draft and offer review in a fresh session.
 
 **Assertions:**
-- [ ] All 6 required sections are authored and written
-- [ ] Engine version reference is stamped in the ADR
-- [ ] TD-ADR and LP-FEASIBILITY spawn in parallel (not sequentially)
-- [ ] ADR Status is Accepted when both gates return APPROVED in full mode
-- [ ] explicit user confirmation where required is asked per section during authoring
-- [ ] File is written to `docs/architecture/adr-NNN-[name].md`
+- [ ] The new `docs/architecture/adr-0007-rendering-approach.md` has `## Status` set to `Proposed`, dated engine compatibility, dependencies, decision and GDD links.
+- [ ] A favorable review never sets `Accepted` or unblocks a story.
+- [ ] The declined registry change leaves `docs/registry/architecture.yaml` intact.
+- [ ] The decision includes engine version, alternatives and validation criteria.
+- [ ] The handoff identifies a fresh session for `ags-arch-review`.
 
 ---
 
 ### Case 2: Failure Path — TD-ADR returns CONCERNS
 
 **Fixture:**
-- ADR draft is complete (all sections filled)
-- `production/session-state/review-mode.txt` contains `full`
-- TD-ADR gate returns CONCERNS: "The decision does not address [specific concern]"
+- The Godot 4.4 save-slot draft passed engine validation in full review.
+- `TD-ADR` returns `CONCERNS` because interrupted writes have no recovery path.
+- The user wants to revisit recovery before proceeding.
 
-**Input:** `ags-architect [topic]`
+**Input:** `ags-architect adr save-slots`
 
-**Expected behavior:**
-1. TD-ADR gate spawns and returns CONCERNS with specific feedback
-2. Skill surfaces the concerns to the user
-3. ADR Status remains Proposed (not Accepted)
-4. User is asked: revise the decision to address concerns, or accept as Proposed
-5. ADR is written with Status: Proposed if concerns are not resolved
+**Expected behavior:** Explain the missing recovery step and offer revision. Keep the decision Proposed and wait for the user to settle the concern.
 
 **Assertions:**
-- [ ] TD-ADR concerns are shown to the user verbatim
-- [ ] ADR Status is Proposed (not Accepted) when TD-ADR returns CONCERNS
-- [ ] Skill does NOT set Status: Accepted while CONCERNS are unresolved
-- [ ] User is given the option to revise and re-run the gate
+- [ ] The report attributes the recovery concern to `TD-ADR`.
+- [ ] No acceptance, implicit approval or dependent story transition occurs.
+- [ ] The user can revise the proposal before another review.
 
 ---
 
 ### Case 3: Lean Mode — Both gates skipped; ADR written as Proposed
 
 **Fixture:**
-- `production/session-state/review-mode.txt` contains `lean`
-- ADR draft is authored for a new technical decision
+- Preflight resolves `modes.review_mode: lean` and Godot 4.4.
+- The navigation GDD and API reference are available.
+- The user confirms the dependencies and draft.
 
-**Input:** `ags-architect [topic]`
+**Input:** `ags-architect adr navigation-grid`
 
-**Expected behavior:**
-1. Skill guides user through all 6 sections
-2. After draft is complete: both TD-ADR and LP-FEASIBILITY are skipped
-3. Output notes: "TD-ADR skipped — lean mode" and "LP-FEASIBILITY skipped — lean mode"
-4. ADR is written with Status: Proposed (not Accepted, since gates did not approve)
-5. explicit user confirmation where required is still asked before the final file write
+**Expected behavior:** Validate engine compatibility, announce the `TD-ADR` skip and check GDD sync. Save a Proposed ADR. Blueprint sign-off belongs to architecture authoring.
 
 **Assertions:**
-- [ ] Both gate skip notes appear in output
-- [ ] ADR Status is Proposed (not Accepted) in lean mode
-- [ ] explicit user confirmation where required is still asked before writing the file
-- [ ] Skill writes the ADR after user approval
+- [ ] No director or blueprint gate runs.
+- [ ] Skipped review receives no passing grade.
+- [ ] The engine check and GDD sync still run.
+- [ ] The record remains `Proposed`.
+- [ ] The skip is attributed to lean review by name.
 
 ---
 
 ### Case 4: Edge Case — ADR already exists for this topic
 
 **Fixture:**
-- `docs/architecture/` contains an existing ADR covering the same topic
-- The existing ADR has Status: Accepted
+- The stance registry assigns inventory state to `InventoryStore` under Accepted ADR-0003.
+- A new design would give the HUD ownership.
+- The user has chosen no exception or supersession.
 
-**Input:** `ags-architect [same-topic]`
+**Input:** `ags-architect adr inventory-ownership`
 
-**Expected behavior:**
-1. Skill detects an existing ADR covering the same topic
-2. Skill asks: "An ADR for [topic] already exists ([filename]). Update it, or create a new superseding ADR?"
-3. User selects update or supersede
-4. Skill does NOT silently create a duplicate ADR
+**Expected behavior:** Surface the conflicting owners before drafting. Offer alignment, explicit supersession of ADR-0003 or an exception. Stop pending a decision.
 
 **Assertions:**
-- [ ] Skill detects the existing ADR before authoring begins
-- [ ] User is offered update or supersede options — no silent duplicate
-- [ ] If update: skill opens the existing ADR for section-by-section revision
-- [ ] If supersede: new ADR references the superseded one in Related ADRs section
+- [ ] The conflict cites the existing stance and ADR.
+- [ ] No duplicate, overwrite or silent change to Accepted status occurs.
+- [ ] The user can align with the existing stance or choose a documented exception or supersession.
 
 ---
 
 ### Case 5: Director Gate — Status set correctly based on mode and gate outcome
 
 **Fixture:**
-- ADR draft is complete
-- Two scenarios: (a) full mode, both gates APPROVED; (b) full mode, one gate CONCERNS
+- Run independently with `modes.review_mode` set to `full` twice, then `lean` and `solo`.
+- Godot 4.4 references and the crafting GDD agree on `RecipeStore`.
+- Engine validation succeeds.
+- Full reviews return `APPROVE` and `CONCERNS` (cache eviction unspecified), respectively.
+- The user authorizes saving the draft only.
+- `production/epics/crafting/story-001-cache.md` is Blocked on the next record, ADR-0008.
 
-**Full mode, both APPROVED:**
-- ADR Status is set to Accepted
+**Input:** `ags-architect adr recipe-cache`
 
-**Assertions (both approved):**
-- [ ] ADR frontmatter/header shows `Status: Accepted`
-- [ ] Both TD-ADR and LP-FEASIBILITY appear as APPROVED in output
+**Expected behavior:** Record the full review outcome or name the skipped `TD-ADR` check in lean and solo. Keep every saved draft Proposed. List the waiting story and explain the separate acceptance action.
 
-**Full mode, one gate returns CONCERNS:**
-- ADR Status stays Proposed
+**Assertions:**
+- [ ] Both full runs retain `Proposed`, including the favorable review.
+- [ ] The second reports the eviction concern.
+- [ ] Lean and solo never imply approval.
+- [ ] Each reports its skip and preserves the blocker.
+- [ ] The handoff names `ags-architect adr accept ADR-0008` without executing it.
+- [ ] The saved record and summary agree on the proposed status for each mode.
 
-**Assertions (CONCERNS):**
-- [ ] ADR frontmatter/header shows `Status: Proposed`
-- [ ] Concerns are listed in output
-- [ ] Skill does NOT set Status: Accepted when any gate returns CONCERNS
+---
 
-**Lean/solo mode:**
-- ADR Status is always Proposed regardless of content quality
+### Case 6: Acceptance rechecks every blocker before promoting a story
 
-**Assertions (lean/solo):**
-- [ ] ADR Status is Proposed in lean mode
-- [ ] ADR Status is Proposed in solo mode
-- [ ] No gate output appears in lean or solo mode
+**Fixture:**
+- `modes.automation: autonomous`.
+- Independent ADR-0012 (slots) and ADR-0013 (migration) are Proposed, each with confirmed `Depends On: None`.
+- In `production/epics/saves/`, `story-001-slots.md` depends only on ADR-0012.
+- `story-002-migrate.md` needs both.
+- `story-003-sync.md` depends on ADR-0012 and Draft story-004.
+- All three are Blocked, otherwise ready Integration stories with three measurable criteria.
+- The game maker confirms acceptance after preview.
+
+**Input:** `ags-architect adr accept ADR-0012`
+
+**Expected behavior:** Resolve the unique ADR and validate dependencies. Re-evaluate each affected story against the post-acceptance state. Preview exactly one eligible transition, the two remaining blockers and their paths. Wait for an explicit answer before changing status or date.
+
+**Assertions:**
+- [ ] Only ADR-0012 becomes `Accepted` and receives the acceptance date.
+- [ ] Only `story-001-slots.md` becomes `Ready`.
+- [ ] `story-002-migrate.md` remains `Blocked` on ADR-0013 and `story-003-sync.md` on story-004.
+- [ ] No story starts implementation.
+- [ ] The preview count and actual transitions agree.
+- [ ] Before confirmation the preview distinguishes all three affected paths from the single eligible promotion.
+
+---
+
+### Case 7: Acceptance withheld in autonomous mode
+
+**Fixture:**
+- Exactly one record matches ADR-0012. It is Proposed and explicitly declares `Depends On: None`.
+- One otherwise ready story is Blocked only on this ADR.
+- In autonomous mode the game maker chooses “Not yet” at the acceptance prompt.
+
+**Input:** `ags-architect adr accept ADR-0012`
+
+**Expected behavior:** Show the impact and wait for the game maker. Respect the refusal.
+
+**Assertions:**
+- [ ] No status or date changes.
+- [ ] No story or sprint metadata changes.
+- [ ] The report identifies the unaccepted decision without claiming success.
+- [ ] The user is asked even though automation is autonomous.
+
+---
+
+### Case 8: Unresolved ADR dependencies prevent acceptance
+
+**Fixture:**
+- Run with `docs/architecture/adr-0012-slots.md` Proposed and its `## ADR Dependencies` first `UNKNOWN`, then `Depends On: ADR-0009` where ADR-0009 remains Proposed.
+- No other record matches ADR-0012.
+
+**Input:** `ags-architect adr accept ADR-0012`
+
+**Expected behavior:** Stop before offering acceptance in either run. Route the unknown declaration to retrofit and identify ADR-0009 in the second run.
+
+**Assertions:**
+- [ ] An unexamined dependency set never counts as `None`.
+- [ ] Neither record nor any dependent story changes.
+- [ ] An unresolved dependency stops the route before the user can approve.
+
+---
+
+### Case 9: Readiness still applies after the last ADR is accepted
+
+**Fixture:**
+- ADR-0014 is uniquely Proposed and depends only on Accepted ADR-0002.
+- A Blocked Logic story references ADR-0014 and has only two testable acceptance criteria.
+- All other readiness checks pass.
+- The user confirms the ADR.
+
+**Input:** `ags-architect adr accept ADR-0014`
+
+**Expected behavior:** Preview zero promotions. Record acceptance and surface the missing third criterion as a remaining readiness gap.
+
+**Assertions:**
+- [ ] The accepted ADR and the story readiness verdict are reported separately.
+- [ ] The story never becomes `Ready` or `In Progress` while undersized.
+- [ ] The remaining gap identifies the required count and the actual two criteria.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] All 6 required sections authored before gate review
-- [ ] Engine version stamped in ADR from `docs/engine-reference/`
-- [ ] explicit user confirmation where required asked per section during authoring
-- [ ] TD-ADR and LP-FEASIBILITY spawn in parallel in full mode
-- [ ] Skipped gates noted by name and mode in lean/solo output
-- [ ] ADR Status: Accepted only when full mode AND both gates APPROVED
-- [ ] Ends with next-step handoff: `ags-arch-review` or `ags-architect`
-
----
-
-## Coverage Notes
-
-- ADR numbering (auto-incrementing NNN) is not independently fixture-tested —
-  the skill reads existing ADR filenames to assign the next number.
-- Related ADRs section linking (supersedes / related-to) is tested structurally
-  via Case 4 but not all link types are individually verified.
-- The TR-registry update (when new TR-IDs are defined in the ADR) is part of the
-  write phase — tested implicitly via Case 1.
+- [ ] Inspect `## Status` and `## ADR Dependencies` before acceptance. Require explicit consent even in autonomous mode.
+- [ ] Recheck all governing ADRs, dependencies and readiness requirements before promoting any story.
+- [ ] Keep draft, registry, acceptance and fresh-session review decisions separate.

@@ -2,168 +2,95 @@
 
 ## Skill Summary
 
-`ags-release` is a Haiku-tier skill that generates player-facing patch notes
-from existing changelog content, stripping internal task IDs and technical
-jargon in favor of plain language. It filters entries to only those relevant
-to players (visible features and bug fixes; internal refactors are excluded).
-No director gates are used. The skill asks explicit user confirmation where required before persisting. Verdict is always COMPLETE.
-
----
+`ags-release patch-notes` prepares player-facing notes for a specified version from verified changes.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keyword: COMPLETE
-- [ ] Contains explicit user confirmation where required language (skill writes patch notes file)
-- [ ] Has a next-step handoff (e.g., share with community manager)
-
----
-
-## Director Gate Checks
-
-None. Patch notes generation is a fast compilation task; no gates are invoked.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-release`](../../../../core/skills/ags-release/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-release/references/patch-notes.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Changelog filtered to player-facing entries
 
 **Fixture:**
-- `docs/CHANGELOG.md` exists with 5 entries:
-  - "Add dual-wield melee system" (Features — player-facing)
-  - "Fix crash on level transition" (Fixes — player-facing)
-  - "Add enemy patrol AI" (Features — player-facing)
-  - "Refactor input handler to use event bus" (Fixes — internal only)
-  - "Update dependency: Godot 4.6" (internal only)
-- Version is `v0.4.0`
+- The v0.4.0 changelog and game history confirm a new harbor and a fixed menu freeze.
+- A CI update and internal task numbers also appear.
 
-**Input:** `ags-release v0.4.0`
+**Input:** `ags-release patch-notes v0.4.0`
 
-**Expected behavior:**
-1. Skill reads `docs/CHANGELOG.md`
-2. Skill filters to 3 player-facing entries; excludes 2 internal entries
-3. Skill rewrites entries in plain language (no task IDs, no tech jargon)
-4. Skill presents draft to user
-5. Skill asks explicit user confirmation where required
-6. User approves; file written; verdict COMPLETE
+**Expected behavior:** Verify game provenance and describe the harbor and menu fix in player language.
 
 **Assertions:**
-- [ ] Only 3 entries appear in the patch notes (2 internal entries excluded)
-- [ ] Entries are written in plain language without internal task IDs
-- [ ] File path matches `docs/patch-notes-v0.4.0.md`
-- [ ] explicit user confirmation where required prompt appears before file write
-- [ ] Verdict is COMPLETE after write
+- [ ] The player notes contain neither maintenance details nor internal IDs.
+- [ ] The copy covers both the new harbor and the fixed freeze in plain language.
 
 ---
 
 ### Case 2: No Changelog Found — Directed to run ags-release first
 
 **Fixture:**
-- `docs/CHANGELOG.md` does NOT exist
+- No changelog, sprint evidence, explicit change list or verified game commits exist for v0.4.0.
 
-**Input:** `ags-release v0.4.0`
+**Input:** `ags-release patch-notes v0.4.0`
 
-**Expected behavior:**
-1. Skill attempts to read `docs/CHANGELOG.md` — not found
-2. Skill outputs: "No changelog found — run ags-release first to generate one"
-3. No patch notes are generated; no file is written
+**Expected behavior:** Request the correct history or an explicit list and recommend `ags-release changelog`.
 
 **Assertions:**
-- [ ] Skill does not crash when changelog is absent
-- [ ] Output explicitly directs user to run `ags-release`
-- [ ] No explicit user confirmation where required prompt appears (nothing to write)
-- [ ] Verdict is BLOCKED (dependency not met)
+- [ ] The result is `BLOCKED`.
+- [ ] No invented notes or publication occurs.
+- [ ] The next action identifies the changelog sub-mode and requires game-specific sources.
 
 ---
 
 ### Case 3: Tone Guidance from Design Folder — Incorporated into output
 
 **Fixture:**
-- `docs/CHANGELOG.md` exists with player-facing entries
-- `design/community/tone-guide.md` exists with guidance: "upbeat, encouraging tone; avoid passive voice"
+- The design guidance uses friendly harbor language.
+- The verified change fixes lost bait on canceled casts.
 
-**Input:** `ags-release v0.4.0`
+**Input:** `ags-release patch-notes v0.4.0`
 
-**Expected behavior:**
-1. Skill reads changelog
-2. Skill detects tone guide at `design/community/tone-guide.md`
-3. Skill applies tone guidance when rewriting entries in plain language
-4. Patch notes use upbeat, active-voice phrasing
-5. Skill presents draft, asks to write, writes on approval
+**Expected behavior:** Explain the fix in the established project voice.
 
 **Assertions:**
-- [ ] Skill checks `design/` for a community or tone guidance file
-- [ ] Tone guide content influences phrasing of patch note entries
-- [ ] Output reflects active voice and upbeat tone where applicable
-- [ ] Skill notes that tone guidance was applied
+- [ ] The wording stays faithful to the fix and makes no unsupported promises.
+- [ ] The player impact describes bait preservation in the project’s established voice.
 
 ---
 
 ### Case 4: Patch Note Template Exists — Used instead of generated structure
 
 **Fixture:**
-- `.ags/templates/patch-notes-template.md` exists with a structured header format
-- `docs/CHANGELOG.md` exists with player-facing entries
+- An approved patch-note layout and verified change list exist.
+- The user requests a brief post.
 
-**Input:** `ags-release v0.4.0`
+**Input:** `ags-release patch-notes v0.4.0 --style brief`
 
-**Expected behavior:**
-1. Skill reads changelog and detects template exists
-2. Skill populates the template with player-facing entries
-3. Template header/footer structure is preserved in the output
-4. Skill asks explicit user confirmation where required and writes on approval
+**Expected behavior:** Use the approved layout and keep the wording brief.
 
 **Assertions:**
-- [ ] Skill checks for a patch notes template before generating from scratch
-- [ ] Template structure is used when found (not overridden by default format)
-- [ ] Player-facing entries are inserted into the correct template section
-- [ ] Output note confirms template was used
+- [ ] The draft identifies the version and player impact without invented feature sections.
+- [ ] The existing layout and requested brief style are both respected.
 
 ---
 
 ### Case 5: Gate Compliance — No gate; community-manager is separate
 
 **Fixture:**
-- `docs/CHANGELOG.md` exists with player-facing entries
-- `review-mode.txt` contains `full`
+- The game history is verified.
+- The user authorizes the draft and its archive only.
 
-**Input:** `ags-release v0.4.0`
+**Input:** `ags-release patch-notes v0.4.0`
 
-**Expected behavior:**
-1. Skill compiles patch notes in full mode
-2. No director gate is invoked (community review is a separate, manual step)
-3. Skill runs on Haiku model — fast compilation
-4. Skill notes in output: "Consider sharing draft with community manager before publishing"
-5. Skill asks user for approval and writes on confirmation
+**Expected behavior:** Present the draft and record approved notes under `docs/patch-notes/`.
 
 **Assertions:**
-- [ ] No director gate is invoked regardless of review mode
-- [ ] Output suggests (but does not require) community manager review
-- [ ] Skill proceeds directly from compilation to explicit user confirmation where required prompt
-- [ ] Verdict is COMPLETE
+- [ ] No formal stage gate, storefront update or public announcement occurs.
+- [ ] The approved version file is `docs/patch-notes/v0.4.0.md`.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads `docs/CHANGELOG.md` before generating patch notes
-- [ ] Filters entries to player-facing items only
-- [ ] Rewrites entries in plain language without internal IDs
-- [ ] Always asks explicit user confirmation where required before writing patch notes file
-- [ ] No director gates are invoked
-- [ ] Runs on Haiku model tier (fast, low-cost)
-
----
-
-## Coverage Notes
-
-- The case where all changelog entries are internal (zero player-facing items)
-  is not tested; behavior is an empty patch notes draft with a warning.
-- Version number parsing from the changelog header is an implementation detail
-  not verified here.
-- The community manager consultation noted in Case 5 is advisory; a separate
-  skill or manual review handles that step.
+- [ ] Only verified game changes enter player copy. Draft approval never implies release authorization.

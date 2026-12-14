@@ -4,10 +4,14 @@
 
 `ags-dev` is the entry point for one story. It checks readiness, loads
 the governing context, presents one approval card, implements within that
-approved scope, verifies the result, and continues to `ags-verify`
-and `ags-verify`. The primary agent owns the work. A specialist
-is consulted only for a bounded question that needs its expertise.
+approved scope, verifies the result, and continues to `ags-verify`.
+The primary agent owns the work and consults specialists only for bounded questions.
 `ags-verify` owns the final acceptance and Complete status.
+
+## Static Assertions (Structural)
+
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-dev`](../../../../core/skills/ags-dev/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-dev/references/dev-story.md) for the cases below.
 
 ## Test Cases
 
@@ -19,7 +23,7 @@ is consulted only for a bounded question that needs its expertise.
 - The readiness check returns READY.
 - The governing ADR is Accepted.
 
-**Input:** `ags-dev production/epics/core/story-damage.md`
+**Input:** `ags-dev implement production/epics/core/story-damage.md`
 
 **Expected behavior:**
 1. Read the story and required context; run story-readiness.
@@ -27,13 +31,13 @@ is consulted only for a bounded question that needs its expertise.
    class, and verification method.
 3. Wait for `Approve this story` or `Revise the story`.
 4. Only after approval, record `Story Approval`, mark In Progress, implement,
-   run the prescribed checks, then continue to code-review and story-done.
-5. Do not set Complete; story-done owns that status.
+   run the prescribed checks, then hand off to `ags-verify` for review and acceptance.
+5. Leave the story In Progress until Checkpoint #2.
 
 **Assertions:**
 - [ ] No status, source, or test write precedes story approval.
 - [ ] The approval card contains all five required parts.
-- [ ] No reply or `Revise the story` stops implementation.
+- [ ] Implementation waits if the game maker does not reply or chooses `Revise the story`.
 - [ ] Approval is recorded in the story and session state before implementation.
 - [ ] The primary agent can implement directly; a programmer spawn is not mandatory.
 - [ ] Routine code and test files within approved scope need no further write prompt.
@@ -43,12 +47,12 @@ is consulted only for a bounded question that needs its expertise.
 
 ### Case 2: Proposed ADR blocks before the approval card
 
-**Fixture:** A Ready story references an ADR with `Status: Proposed`.
+**Fixture:** A Ready story in a full workflow references `docs/architecture/adr-0004-damage.md` with `Status: Proposed`.
 
-**Input:** `ags-dev production/epics/core/story-damage.md`
+**Input:** `ags-dev implement production/epics/core/story-damage.md`
 
 **Expected behavior:** Report BLOCKED with the ADR path and recommend
-`ags-architect`. Do not ask the user to approve an unready story,
+`ags-architect adr accept ADR-0004`. Do not ask the user to approve an unready story,
 change status, or start implementation.
 
 **Assertions:**
@@ -63,7 +67,7 @@ change status, or start implementation.
 `Handoff Class` or `Verification Method`. Its Logic acceptance criteria
 describe an enemy hit reaction visible in play.
 
-**Input:** `ags-dev production/epics/core/story-hit-reaction.md`
+**Input:** `ags-dev implement production/epics/core/story-hit-reaction.md`
 
 **Expected behavior:** Propose Player-facing and concrete build/test and play
 steps in the approval card. On approval, persist both fields and the approval
@@ -81,7 +85,7 @@ Technical.
 ### Case 4: Resumption respects the approval record
 
 **Fixture A:** `Status: In Progress` and `Story Approval` is recorded in the
-story; session state names the same story and has no pending decision.
+story. The latest approval extract matches the scope, criteria, handoff class and verification method. No decision is pending.
 
 **Fixture B:** `Status: In Progress` but no approval is recorded.
 
@@ -121,7 +125,7 @@ before resuming.
 
 **Fixture:** A Godot C# story has a specific post-cutoff engine API risk.
 
-**Input:** `ags-dev production/epics/core/story-save.md`
+**Input:** `ags-dev implement production/epics/core/story-save.md`
 
 **Expected behavior:** The primary agent owns implementation and may consult
 `godot-csharp-specialist` about the named API risk. It reports whether that
@@ -203,7 +207,7 @@ scope decision for `production/epics/core/story-save.md`, including
 `src/networking/replication.gd`. The story is In Progress with an older
 approval snapshot.
 
-**Input:** `ags-dev production/epics/core/story-save.md`
+**Input:** `ags-dev implement production/epics/core/story-save.md`
 
 **Expected behavior:** Load session state even though the story path was
 provided. Detect the matching pending decision, report it, and stop before
@@ -222,5 +226,5 @@ path as approval to resume.
 - [ ] Every new Ready story runs readiness before approval.
 - [ ] Both story checkpoints require the game maker in every automation mode.
 - [ ] Approved routine file edits require no separate file permission.
-- [ ] The story is never marked Complete by dev-story.
+- [ ] `ags-dev` never marks the story Complete.
 - [ ] Skipped specialists and verification steps are named in the output.

@@ -2,169 +2,102 @@
 
 ## Skill Summary
 
-`ags-art-ux` audits the `assets/` directory for naming convention compliance,
-missing metadata, and format/size issues. It reads asset files against the
-conventions and budgets defined in `technical-preferences.md`. No director gates
-are invoked. The skill does not write without user approval. Verdicts: COMPLIANT,
-WARNINGS, or NON-COMPLIANT.
-
----
+`ags-art-ux asset-audit` compares measured assets against the art bible and project constraints. It reports issues without editing assets.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: COMPLIANT, WARNINGS, NON-COMPLIANT
-- [ ] Does NOT require explicit user confirmation where required language (read-only; optional report requires approval)
-- [ ] Has a next-step handoff (what to do after audit results)
-
----
-
-## Director Gate Checks
-
-None. Asset auditing is a read-only analysis skill; no gates are invoked.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-art-ux`](../../../../core/skills/ags-art-ux/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-art-ux/references/asset-audit.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — All assets follow naming conventions
 
 **Fixture:**
-- `technical-preferences.md` specifies naming convention: `snake_case`, e.g., `enemy_grunt_idle.png`
-- `assets/art/characters/` contains: `enemy_grunt_idle.png`, `enemy_sniper_run.png`
-- `assets/audio/sfx/` contains: `sfx_jump_land.ogg`, `sfx_item_pickup.ogg`
-- All files are within size budget (textures ≤2MB, audio ≤500KB)
+- The art bible and `project.yaml` define naming and size budgets.
+- All required directories exist.
+- The resolved code root references the measured `enemy_forest_grunt_idle.png` and `sfx_menu_click_01.ogg`.
+- No checks are skipped.
 
-**Input:** `ags-art-ux`
+**Input:** `ags-art-ux asset-audit`
 
-**Expected behavior:**
-1. Skill reads naming conventions and size budgets from `technical-preferences.md`
-2. Skill scans `assets/` recursively
-3. All files match `snake_case` convention; all within budget
-4. Audit table shows all rows PASS
-5. Verdict is COMPLIANT
+**Expected behavior:** Run asset and media checks, measure files and verify references before presenting the report.
 
 **Assertions:**
-- [ ] Audit covers both art and audio asset directories
-- [ ] Each file is checked against naming convention and size budget
-- [ ] All rows show PASS when compliant
-- [ ] Verdict is COMPLIANT
-- [ ] No files are written
+- [ ] The report cites the two files.
+- [ ] A clean result requires actual measurements and all applicable checks.
+- [ ] The checks cover art and audio names, sizes, formats and references.
 
 ---
 
 ### Case 2: Non-Compliant — Textures exceed size budget
 
 **Fixture:**
-- `assets/art/environment/` contains 5 texture files
-- 3 texture files are 4MB each (budget: ≤2MB)
-- 2 texture files are within budget
+- The texture budget is 2 MiB.
+- The measured forest texture is 3 MiB.
 
-**Input:** `ags-art-ux`
+**Input:** `ags-art-ux asset-audit`
 
-**Expected behavior:**
-1. Skill reads size budget from `technical-preferences.md` (2MB for textures)
-2. Skill scans `assets/art/environment/` — finds 3 oversized textures
-3. Audit table lists each oversized file with actual size and budget
-4. Verdict is NON-COMPLIANT
-5. Skill recommends compression or resolution reduction for flagged files
+**Expected behavior:** Report the offending path, actual size and configured ceiling.
 
 **Assertions:**
-- [ ] All 3 oversized files are listed by name with actual size and budget size
-- [ ] Verdict is NON-COMPLIANT when any file exceeds its budget
-- [ ] Optimization recommendation is given for oversized files
-- [ ] Within-budget files are also listed (showing PASS) for completeness
+- [ ] The report identifies a 1 MiB overrun.
+- [ ] No automatic compression or replacement occurs.
+- [ ] The findings identify the affected texture and a corrective option.
 
 ---
 
 ### Case 3: Format Issue — Audio in wrong format
 
 **Fixture:**
-- `technical-preferences.md` specifies audio format: OGG
-- `assets/audio/music/theme_main.wav` exists (WAV format)
-- `assets/audio/sfx/sfx_footstep.ogg` exists (correct OGG format)
+- The art bible requires OGG for music streams.
+- The measured soundtrack is a WAV file.
 
-**Input:** `ags-art-ux`
+**Input:** `ags-art-ux asset-audit`
 
-**Expected behavior:**
-1. Skill reads audio format requirement: OGG
-2. Skill scans `assets/audio/` — finds `theme_main.wav` in wrong format
-3. Audit table flags `theme_main.wav` as FORMAT ISSUE (expected OGG, found WAV)
-4. `sfx_footstep.ogg` shows PASS
-5. Verdict is WARNINGS (format issues are correctable)
+**Expected behavior:** Identify the format mismatch and suggest an appropriate export.
 
 **Assertions:**
-- [ ] `theme_main.wav` is flagged as FORMAT ISSUE with expected and actual format noted
-- [ ] Verdict is WARNINGS (not NON-COMPLIANT) for format issues, which are correctable
-- [ ] Correct-format assets are shown as PASS
-- [ ] Skill does not modify or convert any asset files
+- [ ] State the observed and required formats.
+- [ ] Do not convert or delete the source.
+- [ ] The expected OGG and actual WAV formats appear separately.
 
 ---
 
 ### Case 4: Missing Asset — Asset referenced by GDD but absent from assets/
 
 **Fixture:**
-- `design/gdd/enemies.md` references `enemy_boss_idle.png`
-- `assets/art/characters/boss/` directory is empty — file does not exist
+- The forest GDD and a Godot scene reference `assets/art/forest_tree_oak_01.png`.
+- It is absent from disk.
 
-**Input:** `ags-art-ux`
+**Input:** `ags-art-ux asset-audit`
 
-**Expected behavior:**
-1. Skill reads GDD references to find expected assets (cross-references with `ags-design-review` scope)
-2. Skill scans `assets/art/characters/boss/` — file not found
-3. Audit table flags `enemy_boss_idle.png` as MISSING ASSET
-4. Verdict is NON-COMPLIANT (missing critical art asset)
+**Expected behavior:** Check the resolved source reference against actual files and identify the missing asset.
 
 **Assertions:**
-- [ ] Skill checks GDD references to identify expected assets
-- [ ] Missing assets are flagged as MISSING ASSET with the GDD reference noted
-- [ ] Verdict is NON-COMPLIANT when critical assets are missing
-- [ ] Skill does not create or add placeholder assets
+- [ ] The report links the reference and missing target.
+- [ ] The asset is not classified as an orphan.
+- [ ] The missing target is reported without generating a replacement.
 
 ---
 
 ### Case 5: Gate Compliance — No gate; technical-artist may be consulted separately
 
 **Fixture:**
-- 2 files have naming convention violations (CamelCase instead of snake_case)
-- `review-mode.txt` contains `full`
+- Full review.
+- A project has declared budgets but binary measurement is unavailable and the code root cannot be resolved.
 
-**Input:** `ags-art-ux`
+**Input:** `ags-art-ux asset-audit`
 
-**Expected behavior:**
-1. Skill scans assets and finds 2 naming violations
-2. No director gate is invoked regardless of review mode
-3. Verdict is WARNINGS
-4. Output notes: "Consider having a Technical Artist review naming conventions"
-5. Skill presents findings; offers optional audit report write
-6. If user opts in: explicit user confirmation where required
+**Expected behavior:** Report unmeasured cells and unchecked orphan and missing-reference results explicitly.
 
 **Assertions:**
-- [ ] No director gate is invoked in any review mode
-- [ ] Technical artist consultation is suggested (not mandated)
-- [ ] Findings table is presented before any write prompt
-- [ ] Optional audit report write asks explicit user confirmation where required before writing
+- [ ] No director gate or automatic edits occur.
+- [ ] `NOT ASSESSED` prevents a clean audit.
+- [ ] Unavailable measurements and reference checks have separate reasons.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads `technical-preferences.md` for naming conventions, formats, and size budgets
-- [ ] Scans `assets/` directory recursively
-- [ ] Audit table shows file name, check type, expected value, actual value, and result
-- [ ] Does not modify any asset files
-- [ ] No director gates are invoked
-- [ ] Verdict is one of: COMPLIANT, WARNINGS, NON-COMPLIANT
-
----
-
-## Coverage Notes
-
-- Metadata checks (e.g., missing texture import settings in Godot `.import` files)
-  are not explicitly tested here; they follow the same FORMAT ISSUE flagging pattern.
-- The interaction between `ags-art-ux` and `ags-design-review` (both check GDD
-  references vs. assets) is intentional overlap; `ags-art-ux` focuses on
-  compliance while `ags-design-review` focuses on completeness.
+- [ ] Report scanned counts and unavailable checks. Keep the audit read-only.

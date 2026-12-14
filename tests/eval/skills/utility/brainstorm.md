@@ -2,188 +2,105 @@
 
 ## Skill Summary
 
-`ags-ideate` facilitates guided game concept ideation. It presents 2-4 concept
-options with pros/cons, lets the user choose and refine a concept, and produces
-a structured `design/gdd/game-concept.md` document. The skill is collaborative —
-it asks questions before proposing options and iterates until the user approves
-a concept direction.
-
-In `full` review mode, four director gates spawn in parallel after the concept
-is drafted: CD-PILLARS (creative-director), AD-CONCEPT-VISUAL (art-director),
-TD-FEASIBILITY (technical-director), and PR-SCOPE (producer). In `lean` mode,
-all 4 inline gates are skipped (lean mode only runs PHASE-GATEs, and brainstorm
-has none). In `solo` mode, all gates are skipped. The skill asks explicit user confirmation where required
-before writing `design/gdd/game-concept.md`.
-
----
+`ags-ideate brainstorm` explores concepts and confirms pillars before the feasibility and scope decisions. The full workflow records a game concept.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: APPROVED, REJECTED, CONCERNS
-- [ ] Contains explicit user confirmation where required collaborative protocol language (for game-concept.md)
-- [ ] Has a next-step handoff at the end (`ags-gdd`)
-- [ ] Documents 4 director gates in full mode: CD-PILLARS, AD-CONCEPT-VISUAL, TD-FEASIBILITY, PR-SCOPE
-- [ ] Documents that all 4 gates are skipped in lean and solo modes
-
----
-
-## Director Gate Checks
-
-In `full` mode: CD-PILLARS, AD-CONCEPT-VISUAL, TD-FEASIBILITY, and PR-SCOPE
-spawn in parallel after the concept draft is approved by the user.
-
-In `lean` mode: all 4 inline gates are skipped (brainstorm has no PHASE-GATEs,
-so lean mode skips everything). Output notes all 4 as: "[GATE-ID] skipped — lean mode".
-
-In `solo` mode: all 4 gates are skipped. Output notes all 4 as: "[GATE-ID] skipped — solo mode".
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-ideate`](../../../../core/skills/ags-ideate/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-ideate/references/brainstorm.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Full mode, 3 concepts, user picks one, all 4 directors approve
 
 **Fixture:**
-- No existing `design/gdd/game-concept.md`
-- `production/session-state/review-mode.txt` contains `full`
+- Full workflow and review.
+- The user wants a fishing game about patient observation, selects one of three concepts and confirms its pillars.
+- The four reviews are favorable and the user approves the final concept.
 
-**Input:** `ags-ideate`
+**Input:** `ags-ideate brainstorm patient fishing`
 
-**Expected behavior:**
-1. Skill asks the user questions about genre, scope, and target feeling
-2. Skill presents 3 concept options with pros/cons each
-3. User selects one concept
-4. Skill elaborates the chosen concept into a structured draft
-5. All 4 director gates spawn in parallel: CD-PILLARS, AD-CONCEPT-VISUAL, TD-FEASIBILITY, PR-SCOPE
-6. All 4 return APPROVED
-7. Skill asks explicit user confirmation where required
-8. Concept written after approval
+**Expected behavior:** Explore motivations, present three alternatives and refine the chosen loop. Run `CD-PILLARS` and `AD-CONCEPT-VISUAL` concurrently. Resolve the visual anchor and platform before `TD-FEASIBILITY` and `PR-SCOPE`.
 
 **Assertions:**
-- [ ] Exactly 3 concept options are presented (not 1, not 5+)
-- [ ] All 4 director gates spawn in parallel (not sequentially)
-- [ ] All 4 gates complete before the explicit user confirmation where required ask
-- [ ] explicit user confirmation where required is asked before writing
-- [ ] Concept file is NOT written without user approval
-- [ ] Next-step handoff to `ags-gdd` is present
+- [ ] The two early reviews precede feasibility and scope.
+- [ ] Engine preference is requested explicitly.
+- [ ] The saved `design/gdd/game-concept.md` contains pillars, anti-pillars, visual direction and a viable MVP.
+- [ ] The game maker receives three distinct concept options and an explicit visual anchor choice.
 
 ---
 
 ### Case 2: Failure Path — CD-PILLARS returns REJECT
 
 **Fixture:**
-- Concept draft is complete
-- `production/session-state/review-mode.txt` contains `full`
-- CD-PILLARS gate returns REJECT: "The concept has no identifiable creative pillar"
+- Full review.
+- The core fantasy promises patient observation but the only pillar rewards speed.
+- `CD-PILLARS` returns `REJECT`.
+- The user wants to rethink the pillar.
 
-**Input:** `ags-ideate`
+**Input:** `ags-ideate brainstorm patient fishing`
 
-**Expected behavior:**
-1. CD-PILLARS gate returns REJECT with specific feedback
-2. Skill surfaces the rejection to the user
-3. Concept is NOT written to file
-4. User is asked: rethink the concept direction, or override the rejection
-5. If rethinking: skill returns to the concept options phase
+**Expected behavior:** Explain the conflict and return to the affected pillar before finalizing visual direction.
 
 **Assertions:**
-- [ ] Concept is NOT written when CD-PILLARS returns REJECT
-- [ ] Rejection feedback is shown to the user verbatim
-- [ ] User is given the option to rethink or override
-- [ ] Skill returns to concept ideation phase if user chooses to rethink
+- [ ] No rejected concept is saved or credited with approval.
+- [ ] The rejection identifies the conflicting pillar and returns to its decision point.
 
 ---
 
 ### Case 3: Lean Mode — All 4 gates skipped; concept written after user confirms
 
 **Fixture:**
-- No existing game concept
-- `production/session-state/review-mode.txt` contains `lean`
+- Standard workflow and lean review.
+- The user selects a compact fishing loop, confirms engine preference and approves the final document.
 
-**Input:** `ags-ideate`
+**Input:** `ags-ideate brainstorm fishing harbor`
 
-**Expected behavior:**
-1. Concept options are presented and user selects one
-2. Concept is elaborated into a structured draft
-3. All 4 director gates are skipped — each noted: "[GATE-ID] skipped — lean mode"
-4. Skill asks user to confirm the concept is ready to write
-5. explicit user confirmation where required asked after confirmation
-6. Concept written after approval
+**Expected behavior:** Announce the skipped inline checks and honor the confirmed concept decision.
 
 **Assertions:**
-- [ ] All 4 gate skip notes appear: "CD-PILLARS skipped — lean mode", "AD-CONCEPT-VISUAL skipped — lean mode", "TD-FEASIBILITY skipped — lean mode", "PR-SCOPE skipped — lean mode"
-- [ ] Concept is written after user confirmation only (no director approval needed in lean)
-- [ ] explicit user confirmation where required is still asked before writing
+- [ ] The four skipped reviews receive no votes.
+- [ ] Document approval covers the agreed write.
+- [ ] Each skipped inline check is named with the resolved mode.
 
 ---
 
 ### Case 4: Solo Mode — All gates skipped; concept written with only user approval
 
 **Fixture:**
-- No existing game concept
-- `production/session-state/review-mode.txt` contains `solo`
+- Standard workflow with solo review.
+- The user approves a garden game concept and selects no engine preference.
 
-**Input:** `ags-ideate`
+**Input:** `ags-ideate brainstorm garden seasons`
 
-**Expected behavior:**
-1. Concept options are presented and user selects one
-2. Concept draft is shown to user
-3. All 4 director gates are skipped — each noted with "solo mode"
-4. explicit user confirmation where required asked
-5. Concept written after user approval
+**Expected behavior:** Skip director checks with a mode notice. Record the agreed concept and recommend engine setup.
 
 **Assertions:**
-- [ ] All 4 skip notes appear with "solo mode" label
-- [ ] No director agents are spawned
-- [ ] Concept is written with only user approval
-- [ ] Behavior is otherwise equivalent to lean mode for this skill
+- [ ] Do not invent an engine choice or reviewer approval.
+- [ ] The chosen workflow still produces a concept.
+- [ ] The user sees the engine-setup handoff without a guessed engine selection.
 
 ---
 
 ### Case 5: Director Gate — PR-SCOPE returns CONCERNS (scope too large)
 
 **Fixture:**
-- Concept draft is complete
-- `production/session-state/review-mode.txt` contains `full`
-- PR-SCOPE gate returns CONCERNS: "The concept scope would require 18+ months for a solo developer"
+- Full review.
+- The proposed MVP has ten islands for one developer in six weeks.
+- `PR-SCOPE` returns `CONCERNS`.
+- The user reduces the MVP to one harbor.
 
-**Input:** `ags-ideate`
+**Input:** `ags-ideate brainstorm island exploration`
 
-**Expected behavior:**
-1. PR-SCOPE gate returns CONCERNS with specific scope feedback
-2. Skill surfaces the scope concerns to the user
-3. Scope concerns are documented in the concept draft before writing
-4. User is asked: reduce scope, accept concerns and document them, or rethink
-5. If concerns are accepted: concept is written with a "Scope Risk" note embedded
+**Expected behavior:** Show the capacity concern and the revised scope before the final concept decision.
 
 **Assertions:**
-- [ ] PR-SCOPE concerns are shown to the user before the explicit user confirmation where required ask
-- [ ] Skill does NOT write concept without surfacing scope concerns
-- [ ] If user accepts: scope concerns are documented in the concept file
-- [ ] Skill does NOT auto-reject a concept due to PR-SCOPE CONCERNS (user decides)
+- [ ] The approved MVP and full vision stay distinct.
+- [ ] No silent scope override occurs.
+- [ ] The proposed revision identifies the original ten islands and the one-harbor MVP.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Presents 2-4 concept options with pros/cons before user commits
-- [ ] User confirms concept direction before director gates are invoked
-- [ ] All 4 director gates spawn in parallel in full mode
-- [ ] All 4 gates skipped in lean AND solo mode — each noted by name
-- [ ] explicit user confirmation where required asked before writing
-- [ ] Ends with next-step handoff: `ags-gdd`
-
----
-
-## Coverage Notes
-
-- AD-CONCEPT-VISUAL gate (art director feasibility) is grouped with the other
-  3 gates in the parallel spawn — not independently fixture-tested.
-- The iterative concept refinement loop (user rejects all options, skill
-  generates new ones) is not fixture-tested — it follows the same pattern as
-  the option selection phase.
-- The game-concept.md document structure (required sections) is defined in the
-  skill body and not re-enumerated in test assertions.
+- [ ] Resolve review depth separately from workflow. Keep game-maker scope and engine choices visible.

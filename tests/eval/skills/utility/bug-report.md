@@ -2,173 +2,101 @@
 
 ## Skill Summary
 
-`ags-bugs` creates a structured bug report document from a user description.
-It produces a report with the following required fields: Title, Repro Steps,
-Expected Behavior, Actual Behavior, Severity (CRITICAL/HIGH/MEDIUM/LOW), Affected
-System(s), and Build/Version. If the user's initial description is missing any
-required field, the skill asks follow-up questions to fill the gaps before
-producing the draft.
-
-The skill checks for possibly duplicate reports (by comparing to existing files
-in `production/bugs/`) and offers to link rather than create a new report. Each
-report is written to `production/bugs/bug-[date]-[slug].md` after a explicit user confirmation where required
-ask. No director gates are used — bug reporting is an operational utility.
-
----
+`ags-bugs report` documents symptoms, reproduction, impact and affected systems in `production/qa/bugs/`.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keyword: COMPLETE
-- [ ] Contains explicit user confirmation where required collaborative protocol language before writing the report
-- [ ] Has a next-step handoff (e.g., `ags-bugs` to reprioritize, `ags-release` for critical)
-
----
-
-## Director Gate Checks
-
-None. `ags-bugs` is an operational documentation skill. No director gates apply.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-bugs`](../../../../core/skills/ags-bugs/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-bugs/references/bug-report.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — User describes a crash, full report produced
 
 **Fixture:**
-- `production/bugs/` directory exists and is empty
-- No similar existing reports
+- The register is empty.
+- In build rc-3 entering the boss arena always crashes before play resumes.
+- The tester expects the arena to load.
+- The user approves the report.
 
-**Input:** `ags-bugs` (user describes: "Game crashes when player enters the boss arena")
+**Input:** `ags-bugs report Crash on entering the boss arena`
 
-**Expected behavior:**
-1. Skill extracts: Title = "Game crashes when entering boss arena"
-2. Skill recognizes crash reports as CRITICAL severity
-3. Skill confirms repro steps, expected (no crash), actual (crash), affected system
-   (arena/boss), and build version with the user
-4. Skill drafts the full structured report
-5. Skill asks explicit user confirmation where required
-6. File is written on approval; verdict is COMPLETE
+**Expected behavior:** Confirm the reproduction, build, expected result and observed crash. Draft a numbered incident with distinct severity and priority.
 
 **Assertions:**
-- [ ] All 7 required fields are present in the report
-- [ ] Severity is CRITICAL for a crash report
-- [ ] Filename follows the `bug-[date]-[slug].md` convention
-- [ ] explicit user confirmation where required is asked with the full file path
-- [ ] Verdict is COMPLETE
+- [ ] The first report is `production/qa/bugs/BUG-0001.md`.
+- [ ] It identifies S1 impact and Open status.
+- [ ] No automatic code change follows filing.
+- [ ] The report distinguishes the expected arena load from the reproducible crash.
 
 ---
 
 ### Case 2: Minimal Input — Skill asks follow-up questions for missing fields
 
 **Fixture:**
-- User provides: "Sometimes the audio cuts out"
-- No existing reports
+- The tester can provide the platform and steps when asked but has supplied no build number or expected behavior.
 
-**Input:** `ags-bugs`
+**Input:** `ags-bugs report Sometimes the audio cuts out`
 
-**Expected behavior:**
-1. Skill identifies missing required fields: repro steps, expected vs. actual,
-   severity, affected system, build
-2. Skill asks targeted follow-up questions for each missing field (one at a time
-   or in a structured prompt)
-3. User provides answers
-4. Skill compiles complete report from answers
-5. Skill asks explicit user confirmation where required and writes on approval
+**Expected behavior:** Ask targeted questions about trigger, frequency, expected behavior and build.
 
 **Assertions:**
-- [ ] At least 3 follow-up questions are asked to fill missing fields
-- [ ] Each required field is filled before the report is finalized
-- [ ] Report is not written until all required fields are present
-- [ ] Verdict is COMPLETE after all fields are filled and file is written
+- [ ] Unknown details never become verified reproduction steps.
+- [ ] The draft is presented before the collaborative save decision.
+- [ ] The user sees the missing build and trigger questions before persistence.
 
 ---
 
 ### Case 3: Possible Duplicate — Offers to link rather than create new
 
 **Fixture:**
-- `production/bugs/bug-2026-03-20-audio-cut-out.md` already exists with
-  similar title and MEDIUM severity
+- BUG-0011 documents intermittent audio loss on pause.
+- A tester reports the same symptom after resuming.
+- The trigger has not been confirmed identical.
 
-**Input:** `ags-bugs` (user describes: "Audio randomly stops working")
+**Input:** `ags-bugs report Audio drops after resume`
 
-**Expected behavior:**
-1. Skill scans existing reports and finds the similar audio bug
-2. Skill reports: "A similar bug report exists: bug-2026-03-20-audio-cut-out.md"
-3. Skill presents options: link as duplicate (add note to existing), create new anyway
-4. If user chooses link: skill adds a cross-reference note to the existing file
-   (asks "May I update the existing report?")
-5. If user chooses create new: normal report creation proceeds
+**Expected behavior:** Compare the reports and ask whether the new evidence should be linked or filed separately.
 
 **Assertions:**
-- [ ] Existing similar report is surfaced before creating a new one
-- [ ] User is given the choice (not forced to link or create)
-- [ ] If linking: "May I update" is asked before modifying the existing file
-- [ ] Verdict is COMPLETE in either path
+- [ ] No unsupported duplicate closure, overwrite or conflicting reuse of BUG-0011 occurs.
+- [ ] The report identifies BUG-0011 and offers a linking decision.
 
 ---
 
 ### Case 4: Multi-System Bug — Report created with multiple system tags
 
 **Fixture:**
-- No existing reports
+- Completing level two freezes save processing and prevents the results screen from opening.
+- The player can reproduce it on rc-8.
 
-**Input:** `ags-bugs` (user describes: "After finishing a level, the save system
-  freezes and the UI doesn't show the completion screen")
+**Input:** `ags-bugs report Save freezes and results screen never opens`
 
-**Expected behavior:**
-1. Skill identifies 2 affected systems from the description: Save System and UI
-2. Report is drafted with both systems listed under Affected System(s)
-3. Severity is assessed (likely HIGH — data loss risk from save freeze)
-4. Skill asks explicit user confirmation where required with the appropriate filename
-5. Report is written with both systems tagged; verdict is COMPLETE
+**Expected behavior:** Capture both affected systems and the shared trigger in one incident.
 
 **Assertions:**
-- [ ] Both affected systems are listed in the report
-- [ ] Single report is created (not one per system)
-- [ ] Severity reflects the most impactful component (save freeze → HIGH or CRITICAL)
-- [ ] Verdict is COMPLETE
+- [ ] Save and UI appear together.
+- [ ] Data loss is not asserted without evidence.
+- [ ] The record retains the shared trigger and the reported build.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; bug reporting is operational
 
 **Fixture:**
-- Any bug description provided
+- The user reports a reproducible typo in the pause menu on PC build rc-4 and approves the draft.
 
-**Input:** `ags-bugs`
+**Input:** `ags-bugs report Pause menu says Resuem`
 
-**Expected behavior:**
-1. Skill creates and writes the bug report
-2. No director agents are spawned
-3. No gate IDs appear in output
+**Expected behavior:** File the confirmed cosmetic issue and explain the next triage step.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No gate skip messages appear
-- [ ] Skill reaches COMPLETE without any gate check
+- [ ] No director gate is invoked.
+- [ ] The report does not claim the typo is fixed.
+- [ ] The typo is classified separately from a gameplay blocker.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Collects all 7 required fields before drafting the report
-- [ ] Asks follow-up questions for any missing required fields
-- [ ] Checks for similar existing reports before creating a new one
-- [ ] Asks explicit user confirmation where required before writing
-- [ ] Verdict is COMPLETE when the report file is written
-
----
-
-## Coverage Notes
-
-- The case where the user provides a severity that seems too low for the
-  described impact (e.g., LOW for a crash) is not tested; the skill may suggest
-  a higher severity but ultimately respects user input.
-- Build/version field is required but may be "unknown" if the user doesn't know —
-  this is accepted as a valid value and not tested separately.
-- Report slug generation (sanitizing the title into a filename) is an
-  implementation detail not assertion-tested here.
+- [ ] Use a stable BUG number and distinguish S1–S4 impact from P1–P4 urgency. Follow `modes.automation` when saving.

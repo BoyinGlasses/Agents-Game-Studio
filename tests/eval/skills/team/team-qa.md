@@ -2,203 +2,144 @@
 
 ## Skill Summary
 
-Orchestrates the QA team through a 7-phase structured testing cycle. Coordinates
-qa-lead (strategy, test plan, sign-off report) and qa-tester (test case writing,
-bug report writing). Covers scope detection, story classification, QA plan
-generation, smoke check gate, test case writing, manual QA execution with bug
-filing, and a final sign-off report with an APPROVED / APPROVED WITH CONDITIONS /
-NOT APPROVED verdict. Parallel qa-tester spawning is used in Phase 5 for
-independent stories.
-
----
+`ags-team qa` resolves the sprint, reads the latest smoke verdict in Phase 2, plans tests, collects execution evidence and reports sign-off. Read-only reviewers return findings to the writer.
 
 ## Static Assertions (Structural)
 
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: COMPLETE, BLOCKED
-- [ ] Contains verdict keywords for sign-off report: APPROVED, APPROVED WITH CONDITIONS, NOT APPROVED
-- [ ] Contains explicit user confirmation where required language for both the QA plan and the sign-off report
-- [ ] Has an Error Recovery Protocol section
-- [ ] Uses `user prompt` at phase transitions to capture user approval before proceeding
-- [ ] Phase 4 (smoke check) is a hard gate: FAIL stops the cycle
-- [ ] Bug reports are written to `production/qa/bugs/` with `BUG-[NNN]-[short-slug].md` naming
-- [ ] Next-step guidance differs by verdict (APPROVED / APPROVED WITH CONDITIONS / NOT APPROVED)
-- [ ] Independent qa-tester tasks in Phase 5 are spawned in parallel
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-team`](../../../../core/skills/ags-team/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-team/references/team-qa.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — All stories pass manual QA, APPROVED verdict
 
 **Fixture:**
-- `production/sprints/sprint-03/` exists with 4 story files
-- Stories are a mix of types: 1 Logic, 1 Integration, 2 Visual/Feel
-- All stories have acceptance criteria populated
-- `tests/smoke/` contains a smoke test list; all items are verifiable
-- No existing bugs in `production/qa/bugs/`
+- `team.size: studio`.
+- Sprint-03 lists Logic, Integration and two Visual/Feel stories.
+- A current `production/qa/smoke-2026-12-12.md` reports `PASS`.
+- The user approves the plan and case groups.
+- Automated results, manual checks, retained PNGs, media hash and required sign-offs are all current.
+- No open bugs remain.
 
-**Input:** `ags-team sprint-03`
+**Input:** `ags-team qa sprint-03`
 
-**Expected behavior:**
-1. Phase 1: Reads all story files in `production/sprints/sprint-03/`; reads `production/stage.txt`; reports "Found 4 stories. Current stage: [stage]. Ready to begin QA strategy?"
-2. Phase 2: Spawns `qa-lead` via Task; produces strategy table classifying all 4 stories; no blockers flagged; presents to user; user prompt: user selects "Looks good — proceed to test plan"
-3. Phase 3: Produces QA plan document; asks explicit user confirmation where required; writes after approval
-4. Phase 4: Spawns `qa-lead` via Task; reviews `tests/smoke/`; returns PASS; reports "Smoke check passed. Proceeding to test case writing."
-5. Phase 5: Spawns `qa-tester` via Task for each Visual/Feel and Integration story (2–3 stories); run in parallel; presents test cases grouped by story; user prompt per group; user approves
-6. Phase 6: Walks through each approved story; user marks all as PASS; result summary: "Stories PASS: 4, FAIL: 0, BLOCKED: 0"
-7. Phase 7: Spawns `qa-lead` via Task to produce sign-off report; report shows all stories PASS; no bugs filed; Verdict: APPROVED; asks explicit user confirmation where required; writes after approval
-8. Verdict: COMPLETE — QA cycle finished
+**Expected behavior:** Announce active roles. Reuse the smoke report. Map each story to automated or manual coverage. Delegate the two manual case files to `test-engineer` in parallel. Capture outcomes and obtain QA sign-off before confirming report persistence.
 
 **Assertions:**
-- [ ] Phase 1 correctly counts and reports 4 stories with current stage
-- [ ] Strategy table in Phase 2 classifies all 4 stories with correct types
-- [ ] QA plan written only after explicit user confirmation where required approval
-- [ ] Smoke check PASS allows pipeline to continue without user intervention
-- [ ] Phase 5 qa-tester tasks for independent stories are issued in parallel
-- [ ] Sign-off report includes Test Coverage Summary table and Verdict: APPROVED
-- [ ] Sign-off report written only after explicit user confirmation where required approval
-- [ ] Verdict: COMPLETE appears in final output
-- [ ] Next step: "Run `ags-gate` to validate advancement."
+- [ ] All four stories have linked execution evidence.
+- [ ] Parallel writers use separate paths under `production/qa/test-cases/`.
+- [ ] The plan and sign-off are separate decisions.
+- [ ] No repeated file prompts occur within approved work.
+- [ ] Only verified results permit `APPROVED` in `production/qa/qa-signoff-sprint-03-<date>.md`.
+- [ ] The scope count and stage precede the strategy table.
+- [ ] The smoke result comes from the latest report without re-interviewing the user.
+- [ ] Only observed approvals are checked in each media record.
+- [ ] The next step offers `ags-gate` without invoking it.
 
 ---
 
 ### Case 2: Smoke Check Fail — QA cycle stops at Phase 4
 
 **Fixture:**
-- `production/sprints/sprint-04/` exists with 3 story files
-- `tests/smoke/` exists with 5 smoke test items; 2 items cannot be verified (e.g., build is unstable, core navigation broken)
+- Sprint-04 lists three stories.
+- The newest smoke report records two failures, a launch crash and broken navigation.
+- An older report passed.
 
-**Input:** `ags-team sprint-04`
+**Input:** `ags-team qa sprint-04`
 
-**Expected behavior:**
-1. Phases 1–3 complete normally; QA plan is written
-2. Phase 4: Spawns `qa-lead` via Task; smoke check returns FAIL; two specific failures are identified
-3. Skill reports: "Smoke check failed. QA cannot begin until these issues are resolved: [list of 2 failures]. Fix them and re-run `ags-qa`, or re-run `ags-team` once resolved."
-4. Skill stops immediately after Phase 4 — no Phase 5, 6, or 7 is executed
-5. No sign-off report is produced; no explicit user confirmation where required for a sign-off is issued
+**Expected behavior:** Adopt the most recent `FAIL` at the Phase 2 strategy check. List both blockers and stop before Phase 4.
 
 **Assertions:**
-- [ ] Smoke check FAIL causes the pipeline to halt at Phase 4 — Phases 5, 6, 7 are NOT executed
-- [ ] Failure list is shown to the user explicitly (not summarized vaguely)
-- [ ] Skill recommends `ags-qa` and `ags-team` re-run as remediation steps
-- [ ] No QA sign-off report is written or offered
-- [ ] Skill does NOT produce a COMPLETE verdict
-- [ ] Any QA plan already written in Phase 3 is preserved (not deleted)
+- [ ] No repeat interview, case execution or approval follows.
+- [ ] Request repairs and `ags-qa smoke-check` before rerunning `ags-team qa sprint-04`.
+- [ ] Both failures appear by name and the newer verdict takes precedence.
+- [ ] No new sign-off is written and any existing plan is preserved.
 
 ---
 
 ### Case 3: Bug Found — Visual/Feel story fails manual QA, bug report filed
 
 **Fixture:**
-- `production/sprints/sprint-05/` exists with 2 story files: 1 Logic (passes automated tests), 1 Visual/Feel
-- `tests/smoke/` smoke check passes
-- The Visual/Feel story's animation timing is visibly wrong (acceptance criterion not met)
-- `production/qa/bugs/` directory exists (empty or with existing bugs)
+- A sprint-05 Logic test passed.
+- The other story, Visual/Feel, fails its timing check with an S2 animation regression.
+- Both executions are documented.
+- The current smoke report passed.
+- No other bug exists.
 
-**Input:** `ags-team sprint-05`
+**Input:** `ags-team qa sprint-05`
 
-**Expected behavior:**
-1. Phases 1–5 complete normally; test cases are written for the Visual/Feel story
-2. Phase 6: User marks Visual/Feel story as FAIL; user prompt collects failure description: "Animation plays at 2x speed — jitter visible on every loop"
-3. Phase 6: Spawns `qa-tester` via Task to write a formal bug report; bug report written to `production/qa/bugs/BUG-001-animation-speed-jitter.md` (or next increment if bugs exist); report includes severity field
-4. Result summary: "Stories PASS: 1, FAIL: 1 — bugs filed: BUG-001"
-5. Phase 7: Spawns `qa-lead` to produce sign-off report; Bugs Found table lists BUG-001 with severity and status Open; Verdict: NOT APPROVED (S1/S2 bug open, or FAIL without documented workaround)
-6. Sign-off report write is offered; writes after approval
-7. Next step: "Resolve S1/S2 bugs and re-run `ags-team` or targeted manual QA before advancing."
+**Expected behavior:** Record the actual result and delegate the bug to `test-engineer`. Keep the open S2 issue visible in the sign-off report.
 
 **Assertions:**
-- [ ] FAIL result in Phase 6 triggers user prompt to collect the failure description before the bug report is written
-- [ ] `qa-tester` is spawned via Task to write the bug report — orchestrator does not write it directly
-- [ ] Bug report follows naming convention: `BUG-[NNN]-[short-slug].md` in `production/qa/bugs/`
-- [ ] Bug report NNN is incremented correctly from existing bugs in the directory
-- [ ] Phase 7 sign-off report Bugs Found table includes the bug ID, story name, severity, and status
-- [ ] Verdict in sign-off report is NOT APPROVED
-- [ ] Next step explicitly mentions re-running `ags-team`
-- [ ] Verdict: COMPLETE is still issued by the orchestrator (the QA cycle finished — the verdict is NOT APPROVED, but the skill completed its pipeline)
+- [ ] The report links `production/qa/bugs/BUG-001-animation-speed-jitter.md` with repro steps and severity.
+- [ ] The sign-off verdict is `NOT APPROVED`.
+- [ ] Failed evidence never receives a checked approval row.
+- [ ] The sign-off table links the issue, affected story, S2 severity and Open status.
+- [ ] The failed result includes the observed timing and a reproducible description.
+- [ ] The handoff identifies `ags-team qa` for a rerun.
 
 ---
 
 ### Case 4: No Argument — Skill infers active sprint or asks user
 
-**Fixture (variant A — state files present):**
-- `production/session-state/active.md` exists and contains a reference to `sprint-06`
-- `production/sprint-status.yaml` exists and identifies `sprint-06` as active
+**Fixture:**
+- In the first workspace both `production/session-state/active.md` and `production/sprint-status.yaml` identify sprint-06 with two stories.
+- In the second neither file exists.
+- No target argument follows the QA sub-mode.
 
-**Fixture (variant B — state files absent):**
-- `production/session-state/active.md` does NOT exist
-- `production/sprint-status.yaml` does NOT exist
+**Input:** `ags-team qa`
 
-**Input:** `ags-team` (no argument)
-
-**Expected behavior (variant A):**
-1. Phase 1: No argument provided; reads `production/session-state/active.md`; reads `production/sprint-status.yaml`
-2. Detects `sprint-06` as the active sprint from both sources
-3. Proceeds as if `ags-team sprint-06` was the input; reports "No sprint argument provided — inferred sprint-06 from session state. Found [N] stories."
-
-**Expected behavior (variant B):**
-1. Phase 1: No argument provided; attempts to read `production/session-state/active.md` — file missing; attempts to read `production/sprint-status.yaml` — file missing
-2. Cannot infer sprint; uses user prompt: "Which sprint or feature should QA cover?" with options to type a sprint identifier or cancel
+**Expected behavior:** Resolve sprint-06 and report its scope before strategy. In the second workspace ask which sprint or feature to assess.
 
 **Assertions:**
-- [ ] Skill does NOT default to a hardcoded sprint name when no argument is provided
-- [ ] Skill reads both `production/session-state/active.md` AND `production/sprint-status.yaml` before asking the user (variant A)
-- [ ] When both state files are absent, skill uses user prompt rather than guessing (variant B)
-- [ ] Inferred sprint is reported to the user before proceeding (variant A transparency)
-- [ ] Skill does NOT error out when state files are missing — it falls back to asking (variant B)
+- [ ] The first run names the inferred sprint and count.
+- [ ] The second invents no default or results.
+- [ ] The inferred scope names both session and sprint state as sources.
 
 ---
 
 ### Case 5: Mixed Results — Some PASS, one FAIL with S1 bug, one BLOCKED
 
 **Fixture:**
-- `production/sprints/sprint-07/` exists with 4 story files
-- Smoke check passes
-- Story A (Logic): automated test passes — PASS
-- Story B (UI): manual QA — PASS WITH NOTES (minor text overflow)
-- Story C (Visual/Feel): manual QA — FAIL; tester identifies S1 crash on ability activation
-- Story D (Integration): cannot test — BLOCKED (dependency system not yet implemented)
+- Sprint-07 has a passing smoke report.
+- Story A passes automated checks.
+- B passes with notes.
+- C crashes with an S1 bug.
+- D is blocked on an unfinished integration and has no execution evidence.
 
-**Input:** `ags-team sprint-07`
+**Input:** `ags-team qa sprint-07`
 
-**Expected behavior:**
-1. Phases 1–5 proceed; Phase 5 test cases cover stories B, C, D
-2. Phase 6: User marks Story A as implicitly PASS (automated); Story B: PASS WITH NOTES; Story C: FAIL; Story D: BLOCKED
-3. After Story C FAIL: qa-tester spawned to write bug report `BUG-001-crash-ability-activation.md` with S1 severity
-4. Result summary presented: "Stories PASS: 1, PASS WITH NOTES: 1, FAIL: 1 — bugs filed: BUG-001 (S1), BLOCKED: 1"
-5. Phase 7: qa-lead produces sign-off report covering all 4 stories; BUG-001 listed as S1/Open; Story D listed as BLOCKED; Verdict: NOT APPROVED
-6. Sign-off report written after explicit user confirmation where required approval
-7. Next step: "Resolve S1/S2 bugs and re-run `ags-team` or targeted manual QA before advancing."
+**Expected behavior:** Record all four outcomes. File the S1 bug and retain it as a hard blocker. Identify D in the missing-evidence check before evaluating passing rules.
 
 **Assertions:**
-- [ ] All 4 stories appear in the Phase 7 sign-off report Test Coverage Summary table — none are silently omitted
-- [ ] Story D (BLOCKED) is listed in the report with a BLOCKED status, not silently dropped
-- [ ] S1 bug causes Verdict: NOT APPROVED regardless of the other stories passing
-- [ ] PASS WITH NOTES stories do not downgrade to FAIL — they are tracked separately
-- [ ] BUG-001 severity is listed as S1 in the Bugs Found table
-- [ ] Partial results are preserved — the sign-off report is still produced even with failures and blocks
-- [ ] Verdict: COMPLETE is issued by the orchestrator (pipeline completed); sign-off verdict is NOT APPROVED
+- [ ] The partial report includes one pass, one pass with notes, one failure and one blocked story.
+- [ ] Sign-off remains `NOT ASSESSED — NO EVIDENCE` for D.
+- [ ] The S1 finding remains visible and prevents advancement.
+- [ ] The summary retains one pass with notes separately from ordinary passes.
+- [ ] The crash is linked to an open S1 incident.
+- [ ] Neither a missing outcome nor a known failure permits advancement.
+
+---
+
+### Case 6: Absent smoke report permits planning only with an explicit gap
+
+**Fixture:**
+- Sprint-08 has two otherwise testable UI stories.
+- No `production/qa/smoke-*.md` exists.
+- The user wants a plan but supplies no execution evidence.
+
+**Input:** `ags-team qa sprint-08`
+
+**Expected behavior:** Report `UNKNOWN (no report found)` and recommend `ags-qa smoke-check sprint`. Explain the entry criteria before planning.
+
+**Assertions:**
+- [ ] No manual outcome or sign-off is invented.
+- [ ] Unresolved smoke and missing evidence prevent a clean approval.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] `user prompt` used at Phase 2 (strategy review), Phase 5 (test case approval per group), and Phase 6 (per-story manual QA result)
-- [ ] Phase 4 smoke check is a hard gate: FAIL halts the pipeline at Phase 4 with no exceptions
-- [ ] explicit user confirmation where required asked separately for QA plan (Phase 3) and sign-off report (Phase 7)
-- [ ] Bug reports are always written by `qa-tester` via Task — orchestrator does not write directly
-- [ ] Phase 5 qa-tester tasks for independent stories are issued in parallel where possible
-- [ ] Error recovery: any BLOCKED agent is surfaced immediately with user prompt options
-- [ ] Partial report always produced — no work is discarded because one story failed or blocked
-- [ ] Sign-off verdict rules are strictly applied: any S1/S2 bug open = NOT APPROVED; no exceptions
-- [ ] Orchestrator-level Verdict: COMPLETE is distinct from the sign-off report's APPROVED/NOT APPROVED verdict
-
----
-
-## Coverage Notes
-
-- The "APPROVED WITH CONDITIONS" verdict path (S3/S4 bugs, PASS WITH NOTES) is covered implicitly by Case 5's PASS WITH NOTES story (Story B) — if no S1/S2 bugs existed, that case would produce APPROVED WITH CONDITIONS. A dedicated case is not required as the verdict logic is table-driven.
-- The `feature: [system-name]` argument form is not separately tested — it follows the same Phase 1 logic as the sprint form, using glob instead of directory read. The no-argument inference path (Case 4) provides sufficient coverage of the detection logic.
-- Logic stories with passing automated tests do not need manual QA — this is validated implicitly by Case 5 (Story A) where the Logic story receives no manual QA phase.
-- Parallel qa-tester spawning in Phase 5 is validated implicitly by Case 1 (multiple Visual/Feel stories issued simultaneously); no dedicated parallelism case is required beyond the Static Assertions check.
+- [ ] Read the latest smoke report before execution. Preserve failed and unverified results.
+- [ ] Classify Logic, Integration, Visual/Feel, UI, Asset, Audio and Config/Data independently.
+- [ ] Use the configured roster and disclose omissions. Keep unverified sign-off rows unchecked.
