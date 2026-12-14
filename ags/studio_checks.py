@@ -146,13 +146,13 @@ def run_check_lfs(root: Path | None = None) -> tuple[int, str]:
 
 
 def run_check_save_compat(root: Path | None = None) -> tuple[int, str]:
-    """Verify monotonic save_version migrators (`v1 -> v2 -> ...`) and golden save fixtures."""
+    """Check golden save versions and adjacent migrator names without executing project code."""
     proj_root = find_project_root(root)
     fixtures_dir = proj_root / "tests" / "fixtures" / "saves"
     code_root, _ = resolve_code_root(proj_root)
 
     migrator_edges: set[tuple[int, int]] = set()
-    mig_re = re.compile(r"migrate_v?(\d+)_to_v?(\d+)", re.I)
+    mig_re = re.compile(r"\bmigrate_v?([0-9]+)_to_v?([0-9]+)\b", re.I)
 
     scan_dirs = [proj_root / code_root] if code_root and (proj_root / code_root).is_dir() else []
     if (proj_root / "tests").is_dir():
@@ -172,27 +172,33 @@ def run_check_save_compat(root: Path | None = None) -> tuple[int, str]:
             rel = str(fp.relative_to(proj_root)).replace("\\", "/")
             try:
                 data = json.loads(fp.read_text(encoding="utf-8-sig"))
-                ver = data.get("save_version", data.get("version"))
-                if isinstance(ver, int):
+                ver = data.get("save_version", data.get("version")) if isinstance(data, dict) else None
+                if type(ver) is int and ver > 0:
                     fixture_versions.append(ver)
                 else:
-                    errors.append(f"{rel}: missing integer `save_version` field")
+                    errors.append(f"{rel}: expected a positive integer `save_version` field")
             except Exception as exc:
                 errors.append(f"{rel}: invalid JSON save fixture ({exc})")
 
     if not migrator_edges and not fixture_versions and not errors:
         return 0, "SAVE_COMPAT: NOT ASSESSED (no save migrators or tests/fixtures/saves/*.json found)\n"
 
+    for start, end in sorted(migrator_edges):
+        if start < 1 or end != start + 1:
+            errors.append(f"SAVE_COMPAT: invalid migrator v{start} -> v{end} (expected positive adjacent versions)")
+
     all_vers = sorted(set(fixture_versions) | {v for edge in migrator_edges for v in edge})
-    if len(all_vers) >= 2:
-        min_v, max_v = min(all_vers), max(all_vers)
-        for v in range(min_v, max_v):
-            if (v, v + 1) not in migrator_edges:
-                errors.append(f"SAVE_COMPAT: missing monotonic migrator step v{v} -> v{v + 1}")
+    # Report each gap once, even when a fixture declares a very large version.
+    for start, end in zip(all_vers, all_vers[1:]):
+        if (start, start + 1) not in migrator_edges:
+            gap = f" through v{end - 1} -> v{end}" if end > start + 1 else ""
+            errors.append(f"SAVE_COMPAT: missing monotonic migrator step v{start} -> v{start + 1}{gap}")
 
     status = "FAIL" if errors else "PASS"
     lines = [
-        f"SAVE_COMPAT: status={status} versions={all_vers} migrators={len(migrator_edges)} fixtures={len(fixture_versions)}"
+        f"SAVE_COMPAT: status={status} versions={all_vers} migrators={len(migrator_edges)} fixtures={len(fixture_versions)} "
+        "tier=STATIC_ONLY",
+        "Migration and reload: NOT EXECUTED.",
     ]
     lines.extend(errors)
     return (1 if errors else 0), "\n".join(lines) + "\n"
