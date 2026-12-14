@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import csv
 import hashlib
 import json
 import os
@@ -12,16 +13,18 @@ import sys
 import tempfile
 import zlib
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from typing import Any
 
-from ags import __version__
+from ags import PACKAGE_NAME, __version__
 from ags.adapters import ENGINE_PACK_MAP
+from ags.build import _snapshot_tree
 from ags.config import (
-    GENRE_CHOICES, _preprocess_lines, _split_key_value, _split_top_level, _strip_inline_comment,
+    _preprocess_lines, _split_key_value, _split_top_level, _strip_inline_comment,
     _unquote, get_nested, load_yaml, normalize_genre, parse_frontmatter, parse_yaml,
 )
-from ags.roles import CORE_ROLES, SKILL_ROLES
+from ags.roles import CORE_ROLES
 
 _ENGINE_DISPLAY = {
     "godot": "Godot",
@@ -382,6 +385,31 @@ def _parse_role_file(md_path: Path, default_category: str = "lens") -> RoleSpec:
     )
 
 
+def _core_inventory() -> set[str]:
+    """Use the release's tracked paths, independent of the supplied --core tree."""
+    if __file__.startswith("<ags-bundle:"):
+        return set()
+    package = Path(__file__).resolve().parents[1]
+    if (package / "_core").is_dir():
+        # metadata.files() filters out missing files on Python 3.12+.
+        try:
+            record = distribution(PACKAGE_NAME).read_text("RECORD") or ""
+        except PackageNotFoundError:
+            return set()
+        return {
+            row[0].removeprefix("ags/_core/") for row in csv.reader(record.splitlines())
+            if row and row[0].startswith("ags/_core/")
+        }
+    if (package.parent / ".git").exists() and shutil.which("git"):
+        result = subprocess.run(
+            ["git", "ls-tree", "-rz", "--name-only", "HEAD", "--", "core/"],
+            cwd=package.parent, capture_output=True, timeout=10,
+        )
+        if result.returncode == 0:
+            return {p.removeprefix("core/") for p in result.stdout.decode().split("\0") if p}
+    return set()
+
+
 def validate_core_dir(core_dir: Path) -> Path:
     """Reject partial sources before their missing files can be treated as stale mounts."""
     hint = f"Invalid AGS core at {core_dir}. Pass `--core <path-to-ags/core>`"
@@ -390,30 +418,21 @@ def validate_core_dir(core_dir: Path) -> Path:
     if catalog.errors or not isinstance(steps, list) or not steps:
         raise ValueError(f"{hint}. Missing or invalid workflow-catalog.yaml")
 
-    required = [
-        "rules/AGENTS.md", "gates/INDEX.md", "templates/project.yaml", "templates/session-state.md",
-        "templates/story.md", "engine-reference/README.md",
-    ]
-    required.extend(f"skills/{name}/SKILL.md" for name in SKILL_ROLES)
-    required.extend(f"agents/core/{name}.md" for name in CORE_ROLES)
-    required.extend(f"genres/{name}.md" for name in GENRE_CHOICES)
-    if (core_dir / "project.yaml").exists():
-        required.append("project.yaml")
-    groups = {"agents/lenses": 38, "gates": 39, "rules": 2}  # Gates include INDEX.md.
-    for pack in set(ENGINE_PACK_MAP.values()) - {"none"}:
-        required.append(f"engine-reference/{pack}/VERSION.md")
-        groups[f"agents/engines/{pack}"] = 5 if pack in ("godot", "unity", "unreal") else 3
     try:
-        for directory, minimum in groups.items():
-            files = list((core_dir / directory).glob("*.md"))
-            if len(files) < minimum:
-                raise ValueError(f"{hint}. Incomplete {directory}/")
-            required.extend(str(p.relative_to(core_dir)) for p in files)
-        for rel in required:
-            path = core_dir / rel
-            if not path.is_file() or not path.read_text(encoding="utf-8-sig").strip():
+        files = _snapshot_tree(core_dir)
+        required = _core_inventory()
+        if not required:
+            # Bundles and archives lack an index. Pin sorted paths only, allowing content edits.
+            required = files.keys() - {"project.yaml"}
+            digest = _sha256_bytes("\n".join(sorted(required)).encode())
+            if digest != "cc96116d0714639be87be3a985fc085bb53e8e36bcafb6476bab0ef651de433e":
+                raise ValueError(f"{hint}. Expected the complete AGS {__version__} layout")
+        if (core_dir / "project.yaml").exists():
+            required.add("project.yaml")
+        for rel in sorted(required):
+            if not files.get(rel, b"").decode("utf-8-sig").strip():
                 raise ValueError(f"{hint}. Missing or empty {rel}")
-    except (OSError, UnicodeError) as exc:
+    except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"{hint}. {exc}") from exc
     return core_dir
 
