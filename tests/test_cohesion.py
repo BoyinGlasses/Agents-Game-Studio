@@ -614,13 +614,7 @@ class TestCohesion(unittest.TestCase):
             [a.get("spec") for a in agents],
             [p.relative_to(ROOT).as_posix() for p in (eval_dir / "agents").rglob("*.md")],
         )
-        spec_names = {
-            "art-ux-director": "art-director",
-            "art-director": "art-director (lens)",
-            "gameplay-coder": "gameplay-programmer",
-            "tech-artist": "technical-artist",
-            "test-engineer": "qa-tester",
-        }
+        spec_names = {"art-director": "art-director (lens)"}
         read_only_cores = {"scout", "creative-director", "technical-director", "qa-lead", "code-reviewer", "visual-critic"}
         for entry in agents:
             name = entry["name"]
