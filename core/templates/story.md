@@ -3,7 +3,7 @@
 - **Epic**: `production/epics/[epic-slug]/EPIC.md`
 - **Layer**: `[Foundation | Core | Feature | Presentation]`
 - **Type**: `[Logic | Integration | Visual/Feel | UI | Asset | Audio | Config/Data]`
-- **Status**: `Ready` *(lifecycle: `Draft | Blocked | Ready | In Progress` -> closed only by `ags-verify`)*
+- **Status**: `[Ready | Blocked]` *(lifecycle: `Draft | Blocked | Ready | In Progress` -> closed only by `ags-verify`)*
 - **Handoff Class**: `[Player-facing | Technical | Mixed]`
 - **Estimate**: `[S | M | L]`
 - **Manifest Version**: `[YYYY-MM-DD | N/A]`
@@ -16,7 +16,7 @@
 - **Goal**: [One-sentence outcome for the player or engine module.]
 - **GDD**: `design/gdd/[system].md` *(or `design/game-brief.md` at `minimal`)*
 - **Requirement**: `TR-[system]-[NNN]`
-- **ADR Governing Implementation**: `[docs/architecture/adr-NNNN-slug.md | N/A — reason]`
+- **ADR Governing Implementation**: `[docs/architecture/adr-NNNN-slug.md | N/A — reason]` *(List every governing ADR, primary first.)*
 - **ADR Decision Summary**: [Bounded summary from governing ADR `## Decision`, or `N/A`.]
 - **ADR Version**: `[YYYY-MM-DD | unversioned | N/A]`
 - **Control Manifest Rules**: [Applicable layer rules from `docs/architecture/control-manifest.md`, or `N/A`.]
@@ -25,8 +25,11 @@
 
 ## Acceptance Criteria
 
-1. **[AC-1]**: [Binary, measurable pass/fail condition — e.g.,Given X, When Y, Then Z within threshold.]
-2. **[AC-2]**: [Second measurable criterion.]
+*Use the `ags-dev readiness` minimums even for one `fine` objective (`Logic`/`Integration` >= 3, `Visual/Feel`/`UI`/`Asset`/`Audio` >= 2, `Config/Data` >= 1). Add or remove rows to match the distinct checks. Remove these instructions and unused placeholders.*
+
+1. **[AC-1]**: [Given X, when Y, then Z within the stated threshold.]
+2. **[AC-2]**: [Second independently testable condition.]
+3. **[AC-3]**: [Third independently testable condition.]
 
 ## Implementation Notes
 
@@ -57,4 +60,4 @@
 
 ## Dependencies
 
-- `[None | production/epics/<epic>/story-MMM-<slug>.md (Status: Ready/Done)]`
+- `[None | production/epics/<epic>/story-MMM-<slug>.md (Status: <current status>)]`
