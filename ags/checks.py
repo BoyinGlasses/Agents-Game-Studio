@@ -10,7 +10,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1139,8 +1138,49 @@ def review_scope(root: Path | None = None) -> CheckResult:
 # 7. rotate-session-state
 # ---------------------------------------------------------------------------
 
+_STATE_MARKERS = ("<!-- STATUS -->", "<!-- /STATUS -->", "<!-- CHECKPOINT -->", "<!-- /CHECKPOINT -->")
+
+
+def _split_session_notes(lines: list[str]) -> tuple[list[str], list[str]]:
+    """Retain legacy approval sections, ags-dev cards and later pending decisions in order."""
+    approvals = []
+    notes = []
+    card_level = 0
+    end_marker = ""
+    for line in lines:
+        text = line.strip().lower().replace("**", "").removeprefix("- ")
+        if re.fullmatch(r"<!-- /?(?:story[ _-])?approval(?:[ _-]extract)? -->", text):
+            if text == end_marker:
+                end_marker = ""
+            elif end_marker or text.startswith("<!-- /"):
+                raise ValueError("unexpected approval marker")
+            else:
+                end_marker = text.replace("<!-- ", "<!-- /")
+            approvals.append(line)
+            continue
+        if end_marker:
+            approvals.append(line)
+            continue
+        heading = re.match(r"^(#+)\s+(.+)", text)
+        if heading and re.match(r"(?:story )?approval\b", heading[2]):
+            card_level = len(heading[1])
+        elif text == "---" or (heading and len(heading[1]) <= card_level):
+            card_level = 0
+        elif text.startswith(("story:", "story path:")) or (approvals and text.startswith("scope:")):
+            card_level = card_level or 2
+        if card_level or text.startswith(("story approval:", "approval extract:", "pending decision:")):
+            approvals.append(line)
+        else:
+            notes.append(line)
+        if text.startswith("pending decision:"):
+            card_level = 0
+    if end_marker:
+        raise ValueError("unclosed approval marker")
+    return approvals, notes
+
+
 def rotate_session_state(dry_run: bool = False, root: Path | None = None) -> CheckResult:
-    """Move narrative below <!-- /CHECKPOINT --> in active.md into dated session log."""
+    """Archive narrative only after validating the complete standalone marker sequence."""
     proj_root = find_project_root(root)
     state_path = proj_root / "production" / "session-state" / "active.md"
     log_dir = proj_root / "production" / "session-logs"
@@ -1148,24 +1188,26 @@ def rotate_session_state(dry_run: bool = False, root: Path | None = None) -> Che
     if not state_path.is_file():
         return CheckResult(0, "no session state at production/session-state/active.md — nothing to rotate\n")
 
-    lines = state_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-    split_idx: int | None = None
-    for idx, ln in enumerate(lines, 1):
-        if "<!-- /CHECKPOINT -->" in ln:
-            split_idx = idx
-            break
-
-    if split_idx is None:
-        msg = (
-            f"REFUSED: production/session-state/active.md has no <!-- /CHECKPOINT --> marker.\n"
-            "  Rotation splits the file at that marker, so without it this command\n"
-            "  cannot tell the checkpoint from the narrative and would move both.\n"
-            "  Re-create the file from .ags/templates/session-state.md first.\n"
-        )
-        return CheckResult(3, msg)
-
-    total = len(lines)
-    narrative_count = total - split_idx
+    try:
+        text = state_path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeError) as exc:
+        return CheckResult(1, "", f"rotate-session-state: FAILED — {exc}\n")
+    lines = text.splitlines(keepends=True)
+    markers = []
+    for index, line in enumerate(lines, 1):
+        marker = line.removeprefix("\ufeff").strip()
+        if marker in _STATE_MARKERS:
+            markers.append((index, marker))
+    # Older active.md files have only the checkpoint pair.
+    if tuple(marker for _, marker in markers) not in (_STATE_MARKERS, _STATE_MARKERS[2:]):
+        return CheckResult(3, "REFUSED: active.md needs one standalone CHECKPOINT pair, optionally preceded "
+                              "by one STATUS pair. Check .ags/templates/session-state.md.\n")
+    split_idx = markers[-1][0]
+    try:
+        approvals, notes = _split_session_notes(lines[split_idx:])
+    except ValueError as exc:
+        return CheckResult(3, f"REFUSED: active.md has an {exc}.\n")
+    narrative_count = len(notes)
     if narrative_count <= 5:
         return CheckResult(0, f"narrative is {narrative_count} lines — nothing worth rotating\n")
 
@@ -1174,36 +1216,30 @@ def rotate_session_state(dry_run: bool = False, root: Path | None = None) -> Che
     archive_path = log_dir / f"session-state-{stamp}.md"
 
     if dry_run:
+        moved = "" if approvals else f"lines {split_idx + 1}-{len(lines)} "
         msg = (
             "DRY RUN — no changes written\n"
             f"  checkpoint kept : lines 1-{split_idx}\n"
-            f"  narrative moved : lines {split_idx + 1}-{total} ({narrative_count} lines)\n"
+            f"  approval kept   : {len(approvals)} lines\n"
+            f"  narrative moved : {moved}({narrative_count} lines)\n"
             f"  destination     : {archive_rel}\n"
         )
         return CheckResult(0, msg)
 
-    log_dir.mkdir(parents=True, exist_ok=True)
-    narrative_block = "\n".join(lines[split_idx:])
-    append_text = (
-        f"\n---\n\n## Rotated from active.md on {stamp} ({narrative_count} lines)\n\n"
-        f"{narrative_block}\n"
-    )
-    with archive_path.open("a", encoding="utf-8") as fh:
-        fh.write(append_text)
+    from ags.init_cmd import _atomic_write_bytes
 
-    kept = "\n".join(lines[:split_idx])
-    new_active = (
-        f"{kept}\n\n---\n\n## Notes\n\n"
-        f"_Narrative through {stamp} rotated to `{archive_rel}`._\n\n"
-    )
-    fd, tmp_name = tempfile.mkstemp(prefix=".ags-rotate-", dir=str(state_path.parent))
+    newline = "\r\n" if "\r\n" in text else "\n"
+    archive_header = f"\n---\n\n## Rotated from active.md on {stamp} ({narrative_count} lines)\n\n"
+    kept = "".join(lines[:split_idx] + approvals)
+    footer = f"\n---\n\n## Notes\n_Narrative through {stamp} rotated to `{archive_rel}`._\n"
+    new_active = kept + footer.replace("\n", newline)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as tmp_fh:
-            tmp_fh.write(new_active)
-        os.replace(tmp_name, state_path)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        with archive_path.open("a", encoding="utf-8", newline="") as fh:
+            fh.write(archive_header.replace("\n", newline))
+            fh.writelines(notes)
+        _atomic_write_bytes(state_path, new_active.encode("utf-8"))
     except OSError as exc:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
         return CheckResult(1, "", f"rotate-session-state: FAILED — {exc}\n")
 
     new_total = len(new_active.splitlines())
@@ -2031,6 +2067,30 @@ def validate_file_content(
     return validate_single_engine_file(norm_rel, clean, root, eng)
 
 
+def _verification_capabilities(checks: list[dict[str, Any]]) -> dict[str, str]:
+    """Report only the evidence each check can provide, regardless of legacy tier labels."""
+    capabilities = dict.fromkeys(("static", "tests", "compilation", "game_run", "playtest"), "NOT VERIFIED")
+    check_types = {
+        "project_commands_test": "tests",
+        "godot_headless_check": "compilation",
+        "unity_dotnet_build": "compilation",
+        "web_tsc_check": "compilation",
+        "bevy_cargo_check": "compilation",
+        "love2d_luac_check": "compilation",
+        "custom_cmake_build": "compilation",
+    }
+    priority = {"NOT VERIFIED": 0, "PASS": 1, "WARN": 2, "FAIL": 3}
+    for check in checks:
+        capability = check_types.get(check["name"], "static")
+        check["capability"] = capability
+        status = "FAIL" if check.get("errors") else check["status"]
+        if status == "PASS" and check.get("files_checked") == 0:
+            continue
+        if priority.get(status, 0) > priority[capabilities[capability]]:
+            capabilities[capability] = status
+    return capabilities
+
+
 def verify_project(
     root: Path | None = None,
     engine_override: str | None = None,
@@ -2039,6 +2099,7 @@ def verify_project(
 ) -> dict[str, Any]:
     """Run universal, engine-aware, and optional test/compiler checks; emit two-tier receipt.json."""
     proj_root = find_project_root(root)
+    tree_hash = compute_tree_hash(proj_root)
     engine = _detect_engine(proj_root, engine_override)
     project_files = _walk_project_files(proj_root)
 
@@ -2053,7 +2114,7 @@ def verify_project(
     ]
 
     py_data = load_yaml(proj_root / "project.yaml").data if (proj_root / "project.yaml").is_file() else {}
-    build_cmd = get_yaml_key(py_data, "commands.build")
+    build_cmd = (get_yaml_key(py_data, "commands.build") or "").strip()
 
     if engine == "godot":
         checks.extend(validate_godot(proj_root, project_files, which_fn=shutil.which, fast=fast))
@@ -2074,7 +2135,10 @@ def verify_project(
     elif engine == "bevy":
         checks.extend(validate_bevy(proj_root, project_files, which_fn=shutil.which, fast=fast))
     elif engine in ("love2d", "defold", "love2d-defold"):
-        checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
+        try:
+            checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
+        except subprocess.TimeoutExpired as exc:
+            checks.append({"name": "love2d_luac_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
     elif engine == "gamemaker":
         checks.extend(validate_gamemaker(proj_root, project_files))
     elif engine == "custom":
@@ -2082,9 +2146,11 @@ def verify_project(
     elif engine in ("roblox", "uefn", "ugc"):
         checks.extend(validate_ugc(proj_root, project_files, engine=engine))
 
+    # Check compiler output before another command can undo an input change.
+    current_hash = compute_tree_hash(proj_root)
     # Execute `commands.test` from project.yaml if configured (unless --fast)
-    test_cmd = get_yaml_key(py_data, "commands.test")
-    if test_cmd and not fast:
+    test_cmd = (get_yaml_key(py_data, "commands.test") or "").strip()
+    if test_cmd and not fast and current_hash == tree_hash:
         try:
             proc = subprocess.run(
                 test_cmd,
@@ -2099,44 +2165,46 @@ def verify_project(
             checks.append(
                 {
                     "name": "project_commands_test",
-                    "tier": "compiler",
+                    "tier": "test",
                     "status": "PASS" if proc.returncode == 0 else "FAIL",
                     "errors": t_errs,
                 }
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "project_commands_test", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+            checks.append({"name": "project_commands_test", "tier": "test", "status": "FAIL", "errors": [str(exc)]})
+        current_hash = compute_tree_hash(proj_root)
 
-    all_errors: list[str] = []
-    all_warnings: list[str] = []
-    full_tier_ran = False
-    for chk in checks:
-        all_errors.extend(chk.get("errors", []))
-        all_warnings.extend(chk.get("warnings", []))
-        if chk.get("tier") == "compiler" and chk.get("status") == "PASS":
-            full_tier_ran = True
+    capabilities = _verification_capabilities(checks)
+    all_errors = [error for check in checks for error in check.get("errors", [])]
+    all_warnings = [warning for check in checks for warning in check.get("warnings", [])]
+    invalidated = current_hash != tree_hash
+    if invalidated:
+        all_errors.append("Project inputs changed during verification. Receipt invalidated. Run verify again on stable inputs.")
 
-    verdict = "FAIL" if all_errors else "PASS"
+    verdict = "FAIL" if all_errors or "FAIL" in capabilities.values() else "PASS"
+    full_tier_ran = capabilities["tests"] == "PASS" or capabilities["compilation"] == "PASS"
     verification_tier = "FULL" if (verdict == "PASS" and full_tier_ran) else "STATIC_ONLY"
-    tree_hash = compute_tree_hash(proj_root)
     timestamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     receipt: dict[str, Any] = {
         "schema_version": 2,
         "tree_hash": tree_hash,
+        "tree_hash_after": current_hash,
+        "invalidated": invalidated,
         "timestamp": timestamp,
         "engine": engine,
         "verdict": verdict,
         "verification_tier": verification_tier,
+        "capabilities": capabilities,
         "checks": checks,
         "errors": all_errors,
         "warnings": all_warnings,
     }
 
     if write_receipt:
-        state_dir = proj_root / ".ags" / "state"
-        state_dir.mkdir(parents=True, exist_ok=True)
-        receipt_path = state_dir / "receipt.json"
-        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        from ags.init_cmd import _atomic_write_bytes
+
+        receipt_path = proj_root / ".ags" / "state" / "receipt.json"
+        _atomic_write_bytes(receipt_path, (json.dumps(receipt, indent=2) + "\n").encode("utf-8"))
 
     return receipt
