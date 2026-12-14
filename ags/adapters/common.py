@@ -21,8 +21,8 @@ from ags import PACKAGE_NAME, __version__
 from ags.adapters import ENGINE_PACK_MAP
 from ags.build import _snapshot_tree
 from ags.config import (
-    _preprocess_lines, _split_key_value, _split_top_level, _strip_inline_comment,
-    _unquote, get_nested, load_yaml, normalize_genre, parse_frontmatter, parse_yaml, parse_yaml_with_diagnostics,
+    _parse_block, _preprocess_lines, _split_key_value, _split_top_level, _strip_inline_comment,
+    _unquote, get_nested, load_yaml, normalize_genre, parse_frontmatter, parse_yaml_with_diagnostics,
 )
 from ags.roles import CORE_ROLES
 
@@ -410,6 +410,30 @@ def _core_inventory() -> set[str]:
     return set()
 
 
+def _project_mapping(text: str, source: str = "project.yaml") -> dict[str, Any]:
+    """Reject YAML the reader cannot resolve before sync changes the project."""
+    parsed = parse_yaml_with_diagnostics(text)
+    if parsed.errors:
+        raise ValueError(f"{source}: {parsed.errors[0]}")
+    rows, _ = _preprocess_lines(text)
+    if rows:
+        # The reader stops silently at an indentless sequence, losing all following settings.
+        _, indent, first = rows[0]
+        end = 1 if first.startswith("{") else _parse_block(rows, 0, indent, text.splitlines())[1]
+        if end != len(rows) or (not parsed.data and first.strip() != "{}"):
+            raise ValueError(f"{source}: use a mapping and indent list items under their key")
+    for section in ("engine", "project", "mcp"):
+        value = parsed.data.get(section)
+        if value is not None and not isinstance(value, dict):
+            raise ValueError(f"{source}: use a mapping without anchors for {section}")
+    for field in ("engine.name", "mcp.enabled", "genres", "project.genres"):
+        value = get_nested(parsed.data, field)
+        values = value if field.endswith("genres") and isinstance(value, list) else [value]
+        if any(isinstance(v, (dict, list)) or str(v).startswith(("&", "*", "!")) for v in values):
+            raise ValueError(f"{source}: use plain values without anchors, aliases or tags for {field}")
+    return parsed.data
+
+
 def validate_core_dir(core_dir: Path) -> Path:
     """Reject partial sources before their missing files can be treated as stale mounts."""
     hint = f"Invalid AGS core at {core_dir}. Pass `--core <path-to-ags/core>`"
@@ -433,11 +457,8 @@ def validate_core_dir(core_dir: Path) -> Path:
             text = files.get(rel, b"").decode("utf-8-sig")
             if not text.strip():
                 raise ValueError(f"{hint}. Missing or empty {rel}")
-            if rel in ("project.yaml", "templates/project.yaml"):
-                template = parse_yaml_with_diagnostics(text)
-                if template.errors or not template.data:
-                    reason = template.errors[0] if template.errors else "expected a project mapping"
-                    raise ValueError(f"{hint}. Invalid {rel}: {reason}")
+            if rel in ("project.yaml", "templates/project.yaml") and not _project_mapping(text, f"{hint}. {rel}"):
+                raise ValueError(f"{hint}. Invalid {rel}: expected a project mapping")
     except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"{hint}. {exc}") from exc
     return core_dir
@@ -467,6 +488,10 @@ def load_roles(core_dir: Path, engine: str) -> list[RoleSpec]:
 
 def load_roles_from_mounted(target_dir: Path) -> list[RoleSpec]:
     """Load RoleSpecs directly from already-mounted `.ags/roles/*.md` for offline sync."""
+    # Offline sync skips assemble_common and refreshes the CLI before editing project.yaml.
+    project = target_dir / "project.yaml"
+    if project.is_file():
+        _project_mapping(project.read_bytes().decode("utf-8"))
     roles_dir = target_dir / ".ags" / "roles"
     if not roles_dir.is_dir():
         return []
@@ -593,11 +618,11 @@ def update_project_yaml(
     enable_mcp: bool | None = None,
 ) -> str:
     """Leave implicit selections and unrelated YAML exactly as written."""
+    data = _project_mapping(text)
     if engine is not None:
         text = _set_yaml_field(text, "engine", "name", _ENGINE_DISPLAY.get(engine, engine))
     if genres is not None:
         value = f"[{', '.join(genres)}]"
-        data = parse_yaml(text)
         legacy = get_nested(data, "project.genres") is not None
         if not legacy or "genres" in data:
             text = _set_yaml_field(text, "genres", None, value)
@@ -714,6 +739,9 @@ def assemble_common(
 ) -> list[RoleSpec]:
     """Assemble engine- and genre-filtered AGS files into `target_dir` non-destructively."""
     validate_core_dir(core_dir)
+    py_dest = target_dir / "project.yaml"
+    if sync_only and py_dest.is_file():
+        _project_mapping(py_dest.read_bytes().decode("utf-8"))
     target_dir.mkdir(parents=True, exist_ok=True)
     norm_genres: list[str] = []
     for g in genres or []:
@@ -741,7 +769,6 @@ def assemble_common(
             force,
         )
 
-    py_dest = target_dir / "project.yaml"
     if not sync_only or not py_dest.is_file():
         py_dest.write_text(
             _render_project_yaml(
