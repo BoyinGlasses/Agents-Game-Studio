@@ -339,6 +339,52 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertTrue(any("srgb=1" in i for i in all_issues), all_issues)
             self.assertTrue(any("turntable quadrant" in i for i in all_issues), all_issues)
 
+    def test_audio_wav_rejects_truncated_chunks_and_partial_samples(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "sfx_tone.wav"
+            _write_wav(wav, [0.0, 0.2, 0.0, -0.2] * 2400)
+            original = check_audio(wav)
+            self.assertEqual(original["status"], "PASS", original)
+            self.assertEqual(original["metrics"]["duration_ms"], 200)
+            raw = bytearray(wav.read_bytes())
+            for missing in (1, 2):
+                with self.subTest(missing=missing):
+                    wav.write_bytes(raw[:-missing])
+                    self.assertEqual(check_audio(wav)["status"], "FAIL")
+            # Even a correctly padded data chunk cannot contain half a PCM16 sample.
+            struct.pack_into("<I", raw, 40, len(raw) - 45)
+            wav.write_bytes(raw)
+            self.assertEqual(check_audio(wav)["status"], "FAIL")
+
+    def test_audio_ogg_multipage_duration_and_truncation(self) -> None:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("ffmpeg unavailable")
+        encoders = subprocess.check_output([ffmpeg, "-v", "error", "-encoders"], text=True, timeout=10)
+        with tempfile.TemporaryDirectory() as tmp:
+            ogg = Path(tmp) / "sfx_tone.ogg"
+            for codec, ms in (("libopus", 1495), ("libopus", 1990), ("libvorbis", 1990)):
+                with self.subTest(codec=codec, ms=ms):
+                    if codec not in encoders:
+                        self.skipTest(f"{codec} encoder unavailable")
+                    tone = f"sine=frequency=440:sample_rate=48000:duration={ms / 1000}"
+                    raw = subprocess.check_output([ffmpeg, "-v", "error", "-f", "lavfi", "-i", tone,
+                                                   "-c:a", codec, "-f", "ogg", "-"], timeout=10)
+                    ogg.write_bytes(raw)
+                    result = check_audio(ogg)
+                    self.assertEqual(result["status"], "PASS", result)
+                    with self.subTest(check="duration"):
+                        self.assertEqual(result["metrics"].get("duration_ms"), ms)
+                    # The first audio page still decodes when the final page is cut short or lost.
+                    last = raw.rindex(b"OggS")
+                    previous = raw.rindex(b"OggS", 0, last)
+                    for data in (raw[:-1], raw[:last], raw[:previous] + raw[last:]):
+                        with self.subTest(size=len(data)):
+                            ogg.write_bytes(data)
+                            damaged = check_audio(ogg)
+                            self.assertEqual(damaged["status"], "FAIL", damaged)
+                            self.assertFalse(damaged["metrics"]["ogg_container_verified"])
+
     def test_audio_pcm16_ieee_float32_clipping_leading_silence_loop_seam_and_ogg(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -431,17 +477,37 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                 "0000000000000002000000b170faba012148822ed96c45654522b1846a298f6c9b665795a93517e4aebe077b"
                 "8b49fd1da986"
             ))
+            with mock.patch.dict(os.environ, {"PATH": ""}):
+                unassessed = check_audio(ogg)
+                self.assertEqual(unassessed["status"], "NOT_ASSESSED", unassessed)
+                self.assertFalse(unassessed["metrics"]["ogg_container_verified"])
             with mock.patch("shutil.which", {"ffprobe": "ffprobe", "ffmpeg": "ffmpeg"}.get):
                 empty = subprocess.CompletedProcess(["ffprobe"], 0, '{"streams": []}', "")
                 with self.subTest(tools="probe without audio"), mock.patch("subprocess.run", return_value=empty):
                     self.assertEqual(check_audio(ogg)["status"], "FAIL")
-                probe = subprocess.CompletedProcess(["ffprobe"], 0, '{"streams": [{"sample_rate": "48000"}]}', "")
-                error = subprocess.CompletedProcess(["ffmpeg"], 1, "", "Error parsing the packet header")
-                with self.subTest(tools="decode error"), mock.patch("subprocess.run", side_effect=[probe, error]):
-                    damaged = check_audio(ogg)
-                    self.assertEqual(damaged["status"], "FAIL", damaged)
-                    self.assertEqual(damaged["metrics"]["probe_status"], "PASS")
-                    self.assertEqual(damaged["metrics"]["decode_status"], "FAIL")
+                probe = subprocess.CompletedProcess(["ffprobe"], 0, '{"streams": [{"sample_rate": "48000", "duration": "0.0165"}]}', "")
+                for code, message in ((1, "Error parsing the packet header"), (0, "CRC mismatch!")):
+                    error = subprocess.CompletedProcess(["ffmpeg"], code, "", message)
+                    with self.subTest(error=message), mock.patch("subprocess.run", side_effect=[probe, error]):
+                        damaged = check_audio(ogg)
+                        self.assertEqual(damaged["status"], "FAIL", damaged)
+                        self.assertEqual(damaged["metrics"]["probe_status"], "PASS")
+                        self.assertEqual(damaged["metrics"]["decode_status"], "FAIL")
+                        self.assertFalse(damaged["metrics"]["ogg_container_verified"])
+                # A successful process exit can still mean only a prefix was decoded.
+                decoded = subprocess.CompletedProcess(["ffmpeg"], 0, "", "")
+                with self.subTest(tools="clean decode"), mock.patch("subprocess.run", side_effect=[probe, decoded]):
+                    valid = check_audio(ogg)
+                    self.assertEqual(valid["status"], "PASS", valid)
+                    self.assertEqual(valid["metrics"]["duration_ms"], 10)
+                raw = ogg.read_bytes()
+                for data in (raw[:-1], raw[:-1] + bytes([raw[-1] ^ 1])):
+                    with self.subTest(size=len(data)), mock.patch("subprocess.run", side_effect=[probe, decoded]):
+                        ogg.write_bytes(data)
+                        damaged = check_audio(ogg)
+                        self.assertEqual(damaged["status"], "FAIL", damaged)
+                        self.assertFalse(damaged["metrics"]["ogg_container_verified"])
+                ogg.write_bytes(raw)
             if ffprobe:
                 with self.subTest(tools="probe only"), mock.patch("shutil.which", {"ffprobe": ffprobe}.get):
                     probed = check_audio(ogg)
@@ -449,22 +515,24 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                     self.assertEqual(probed["metrics"]["probe_status"], "PASS")
                     self.assertEqual(probed["metrics"]["decode_status"], "NOT_ASSESSED")
                     self.assertEqual(probed["metrics"]["sample_rate_hz"], sr)
+                    self.assertEqual(probed["metrics"]["duration_ms"], 10)
             if ffmpeg:
                 with self.subTest(tools="installed"):
                     decoded = check_audio(ogg)
                     self.assertEqual(decoded["status"], "PASS", decoded)
                     self.assertTrue(decoded["metrics"]["ogg_container_verified"])
                     self.assertEqual(decoded["metrics"].get("decode_status"), "PASS")
+                    self.assertEqual(decoded["metrics"].get("duration_ms"), 10)
                     if ffprobe:
                         self.assertEqual(decoded["metrics"]["probe_status"], "PASS")
                         self.assertEqual(decoded["metrics"]["sample_rate_hz"], sr)
-                        self.assertGreater(decoded["metrics"]["duration_ms"], 0)
                 with self.subTest(tools="decoder only"), mock.patch("shutil.which", {"ffmpeg": ffmpeg}.get):
                     self.assertEqual(check_audio(root / "o.ogg")["status"], "FAIL")
                     decoded = check_audio(ogg)
                     self.assertEqual(decoded["status"], "PASS", decoded)
                     self.assertEqual(decoded["metrics"]["probe_status"], "NOT_ASSESSED")
                     self.assertEqual(decoded["metrics"]["decode_status"], "PASS")
+                    self.assertEqual(decoded["metrics"].get("duration_ms"), 10)
 
     def test_shaders_fonts_workshop_bpy_script_tool_missing_and_fast_windowed_hash(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
