@@ -6,6 +6,7 @@ import argparse
 import json
 import shutil
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ _LONG_DESC = (
 _DEFAULT_PROMPT = "Initialize or advance a game project with Agents Game Studio."
 _PLUGIN_LOGO = "assets/logo.png"
 _CODEX_LOGO = "./assets/logo.png"
+_CODEX_AUTHOR = "Donchitos / Codex port"
 _BRAND_COLOR = "#38BDF8"
 
 
@@ -78,13 +80,11 @@ def _updated_root_plugin(existing: dict[str, Any]) -> dict[str, Any]:
     data = dict(existing)
     data.setdefault("$schema", "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json")
     data["name"] = PACKAGE_NAME
-    data["displayName"] = _DISPLAY_NAME
     data["version"] = __version__
     data["description"] = (
         "Agents Game Studio (AGS v4): universal 9-engine, 12-genre creative multi-harness game studio OS, "
         "pure-stdlib media QA & workshop, simulation lab, MCP server, specialist roles, project scaffold, and validation hooks."
     )
-    data["logo"] = _PLUGIN_LOGO
     data.setdefault("author", {"name": "BoyinGlasses"})
     data["repository"] = "https://github.com/BoyinGlasses/Agents-Game-Studio"
     data.setdefault("license", "MIT")
@@ -120,6 +120,8 @@ def _updated_root_plugin(existing: dict[str, Any]) -> dict[str, Any]:
     openai_ext["interface"] = iface
     extensions["com.openai"] = openai_ext
     data["extensions"] = extensions
+    data["displayName"] = _DISPLAY_NAME
+    data["logo"] = _PLUGIN_LOGO
     return data
 
 
@@ -130,7 +132,7 @@ def _updated_codex_plugin(existing: dict[str, Any]) -> dict[str, Any]:
     data["description"] = (
         "Agents Game Studio (AGS v4): universal creative multi-harness game studio workflows and project template."
     )
-    data.setdefault("author", {"name": "Donchitos / BoyinGlasses"})
+    data.setdefault("author", {"name": _CODEX_AUTHOR})
     data["skills"] = "./skills/"
     iface = dict(data.get("interface") or {})
     iface.update(
@@ -138,7 +140,7 @@ def _updated_codex_plugin(existing: dict[str, Any]) -> dict[str, Any]:
             "displayName": _DISPLAY_NAME,
             "shortDescription": _SHORT_DESC,
             "longDescription": _LONG_DESC,
-            "developerName": iface.get("developerName") or "Donchitos / BoyinGlasses",
+            "developerName": iface.get("developerName") or _CODEX_AUTHOR,
             "category": iface.get("category") or "Productivity",
             "capabilities": iface.get("capabilities") or ["Read", "Write"],
             "defaultPrompt": _DEFAULT_PROMPT,
@@ -158,29 +160,21 @@ def _updated_marketplace(existing: dict[str, Any]) -> dict[str, Any]:
     iface["displayName"] = _DISPLAY_NAME
     data["interface"] = iface
     plugins = list(data.get("plugins") or [])
-    if plugins:
-        first = dict(plugins[0])
-        first["name"] = PACKAGE_NAME
-        src = dict(first.get("source") or {})
-        src["source"] = "url"
-        src["url"] = "https://github.com/BoyinGlasses/Agents-Game-Studio.git"
-        src.setdefault("ref", "main")
-        first["source"] = src
-        plugins[0] = first
-    else:
-        plugins = [
-            {
-                "name": PACKAGE_NAME,
-                "source": {
-                    "source": "url",
-                    "url": "https://github.com/BoyinGlasses/Agents-Game-Studio.git",
-                    "ref": "main",
-                },
-                "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
-                "category": "Productivity",
-            }
-        ]
-    data["plugins"] = plugins
+    first = dict(plugins[0]) if plugins else {}
+    first["name"] = PACKAGE_NAME
+    first["source"] = {
+        **dict(first.get("source") or {}),
+        "source": "url",
+        "url": "https://github.com/BoyinGlasses/Agents-Game-Studio.git",
+        "ref": "main",
+    }
+    first["policy"] = {
+        **dict(first.get("policy") or {}),
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL",
+    }
+    first["category"] = "Productivity"
+    data["plugins"] = [first, *plugins[1:]]
     return data
 
 
@@ -194,18 +188,32 @@ def _read_json_or_empty(path: Path) -> dict[str, Any]:
         return {}
 
 
-def _snapshot_tree(root: Path) -> dict[str, bytes]:
+def _snapshot_tree(root: Path, pattern: str = "*") -> dict[str, bytes]:
     if not root.is_dir():
         return {}
     out: dict[str, bytes] = {}
-    for p in sorted(root.rglob("*")):
+    for p in sorted(root.rglob(pattern)):
         rel_p = p.relative_to(root)
-        if "__pycache__" in rel_p.parts or p.name in (".DS_Store", "Thumbs.db"):
+        if "__pycache__" in rel_p.parts or p.suffix == ".pyc" or p.name in (".DS_Store", "Thumbs.db"):
             continue
         if p.is_file():
             rel = str(rel_p).replace("\\", "/")
             out[rel] = p.read_bytes()
     return out
+
+
+def _tree_drift(label: str, source: Mapping[str, bytes | str], actual: Mapping[str, bytes | str]) -> list[str]:
+    drifts = []
+    missing = sorted(source.keys() - actual.keys())
+    extra = sorted(actual.keys() - source.keys())
+    changed = sorted(k for k in source.keys() & actual.keys() if source[k] != actual[k])
+    if missing:
+        drifts.append(f"{label} missing {len(missing)} file(s): {', '.join(missing[:5])}")
+    if extra:
+        drifts.append(f"{label} has {len(extra)} stale file(s): {', '.join(extra[:5])}")
+    if changed:
+        drifts.append(f"{label} differs on {len(changed)} file(s): {', '.join(changed[:5])}")
+    return drifts
 
 
 def run_build(repo_root: Path | None = None, check: bool = False) -> tuple[int, str]:
@@ -216,47 +224,39 @@ def run_build(repo_root: Path | None = None, check: bool = False) -> tuple[int, 
 
     if not core_skills.is_dir():
         return 1, f"ERROR: core/skills directory not found at {core_skills}\n"
+    if not any(p.is_file() for p in core_skills.glob("*/SKILL.md")):
+        return 1, "ERROR: core/skills contains no skill entry points\n"
 
-    manifest_specs = [
-        (root / "hooks.json", _expected_root_hooks()),
-        (root / "plugin.json", _updated_root_plugin(_read_json_or_empty(root / "plugin.json"))),
-        (
-            root / ".codex-plugin" / "plugin.json",
-            _updated_codex_plugin(_read_json_or_empty(root / ".codex-plugin" / "plugin.json")),
-        ),
-        (
-            root / ".agents" / "plugins" / "marketplace.json",
-            _updated_marketplace(_read_json_or_empty(root / ".agents" / "plugins" / "marketplace.json")),
-        ),
-    ]
-
-    if check:
-        drifts: list[str] = []
-        src_snap = _snapshot_tree(core_skills)
-        dst_snap = _snapshot_tree(root_skills)
-        if src_snap != dst_snap:
-            missing = sorted(set(src_snap) - set(dst_snap))
-            extra = sorted(set(dst_snap) - set(src_snap))
-            changed = sorted(k for k in (set(src_snap) & set(dst_snap)) if src_snap[k] != dst_snap[k])
-            if missing:
-                drifts.append(f"skills/ missing {len(missing)} file(s): {', '.join(missing[:5])}")
-            if extra:
-                drifts.append(f"skills/ has {len(extra)} stale file(s): {', '.join(extra[:5])}")
-            if changed:
-                drifts.append(f"skills/ differs on {len(changed)} file(s): {', '.join(changed[:5])}")
-
-        for mpath, expected_obj in manifest_specs:
-            rel = str(mpath.relative_to(root)).replace("\\", "/")
-            if not mpath.is_file():
+    drifts: list[str] = []
+    manifest_specs = []
+    for rel, render in (
+        ("hooks.json", None),
+        ("plugin.json", _updated_root_plugin),
+        (".codex-plugin/plugin.json", _updated_codex_plugin),
+        (".agents/plugins/marketplace.json", _updated_marketplace),
+    ):
+        path = root / rel
+        actual = _read_json_or_empty(path)
+        try:
+            expected = render(actual) if render else _expected_root_hooks()
+        except (TypeError, ValueError) as exc:
+            drifts.append(f"{rel}: invalid manifest structure ({exc})")
+            continue
+        manifest_specs.append((path, expected))
+        if check:
+            if not path.is_file():
                 drifts.append(f"{rel}: file missing")
-                continue
-            actual_obj = _read_json_or_empty(mpath)
-            if actual_obj != expected_obj:
+            # JSON distinguishes false from 0 and true from 1, unlike Python equality.
+            elif json.dumps(actual, sort_keys=True) != json.dumps(expected, sort_keys=True):
                 drifts.append(f"{rel}: out of sync with build spec")
 
-        if drifts:
-            return 1, "OUT OF SYNC:\n" + "\n".join(f"  - {d}" for d in drifts) + "\n"
-        return 0, f"Build in sync ({len(src_snap)} skill files, 4 manifests).\n"
+    if check:
+        src_snap = _snapshot_tree(core_skills)
+        drifts.extend(_tree_drift("skills/", src_snap, _snapshot_tree(root_skills)))
+    if drifts:
+        return 1, "OUT OF SYNC:\n" + "\n".join(f"  - {d}" for d in drifts) + "\n"
+    if check:
+        return 0, f"Build in sync ({len(src_snap)} skill files, {len(manifest_specs)} manifests).\n"
 
     # Perform build
     if root_skills.exists():

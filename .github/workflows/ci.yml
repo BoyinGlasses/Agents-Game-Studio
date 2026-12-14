@@ -37,7 +37,7 @@ jobs:
       - name: Verify compiled skills and manifests are in sync
         run: python -B -m ags.build --check
 
-      - name: Verify package and plugin version parity
+      - name: Verify package, plugin, template, documentation and hero versions
         run: python -B scripts/ci_check.py parity
 
       - name: Run repository doctor health check
@@ -104,10 +104,13 @@ jobs:
       - name: Install PEP 517 build tool
         run: python -m pip install --upgrade pip build
 
-      - name: Build sdist and wheel
+      - name: Verify generated skills and four manifests on the packaging OS
+        run: python -B -m ags.build --check
+
+      - name: Build sdist and wheel from sdist
         run: python -m build --outdir dist
 
-      - name: Smoke-test isolated wheel install across all 4 harnesses
+      - name: Compare installed files and standalone CLI with source and smoke-test all 4 harnesses
         run: python -B scripts/ci_check.py smoke-wheel dist --require-node
 
       - name: Generate archive checksums
