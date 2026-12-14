@@ -17,11 +17,11 @@ from ags.adapters.antigravity import apply_antigravity
 from ags.adapters.claude import apply_claude
 from ags.adapters.codex import apply_codex
 from ags.adapters.common import (
-    _prune_empty_parents, _read_manifest, assemble_common, bundle_standalone_cli, load_roles_from_mounted,
+    _project_mapping, _prune_empty_parents, _read_manifest, assemble_common, bundle_standalone_cli, load_roles_from_mounted,
     update_project_yaml, validate_core_dir,
 )
 from ags.adapters.opencode import apply_opencode
-from ags.config import GENRE_CHOICES, get_yaml_key, load_yaml, normalize_genre, parse_frontmatter, resolve_genres
+from ags.config import GENRE_CHOICES, get_yaml_key, normalize_genre, parse_frontmatter, resolve_genres
 from ags.doctor import _detect_enabled_harnesses
 from ags.roles import CORE_ROLES
 
@@ -598,7 +598,10 @@ def run_sync(
 ) -> dict[str, Any]:
     """Sync an existing game project's `.ags/`, `.agents/skills/`, genres, and harness adapters."""
     target_path = Path(target).resolve()
-    py_data = load_yaml(target_path / "project.yaml").data if (target_path / "project.yaml").is_file() else {}
+    project_yaml_path = target_path / "project.yaml"
+    local_path = target_path / "project.local.yaml"
+    py_data = _project_mapping(project_yaml_path.read_text(encoding="utf-8-sig")) if project_yaml_path.is_file() else {}
+    local_data = _project_mapping(local_path.read_text(encoding="utf-8-sig"), local_path.name) if local_path.is_file() else {}
 
     if engine:
         eng = engine.strip().lower()
@@ -613,12 +616,6 @@ def run_sync(
     else:
         selected_genres, _ = resolve_genres(py_data)
 
-    local_data = (
-        load_yaml(target_path / "project.local.yaml").data
-        if (target_path / "project.local.yaml").is_file()
-        else {}
-    )
-    project_yaml_path = target_path / "project.yaml"
     prev_manifest_data = _read_manifest(target_path)
     prev_managed = prev_manifest_data.get("managed_files") or {}
     prev_harness_files = list(prev_manifest_data.get("harness_files") or [])
@@ -696,6 +693,7 @@ def run_sync(
                 explicit_mcp=enable_mcp,
                 sync_only=True,
                 force=force,
+                defer_config=True,
             )
             manifest = json.loads((stage_root / ".ags/manifest.json").read_bytes())
             managed = manifest["managed_files"]

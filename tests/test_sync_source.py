@@ -20,6 +20,20 @@ CORE = Path(__file__).resolve().parents[1] / "core"
 
 
 class TestSyncSource(unittest.TestCase):
+    def test_default_sync_rejects_partial_config_before_pruning_mounts(self) -> None:
+        for filename, text in (
+            ("project.yaml", "genres:\n- shooter\nengine:\n  name: Godot\n"),
+            ("project.local.yaml", "mcp:\n  enabled: false\ninvalid line\n"),
+        ):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmp:
+                game = Path(tmp)
+                run_init(game, engine="godot", genres="shooter", harnesses="all", enable_mcp=True)
+                (game / filename).write_text(text, encoding="utf-8")
+                before = _snapshot_tree(game)
+                with self.assertRaisesRegex(ValueError, filename):
+                    run_sync(game)
+                self.assertEqual(_snapshot_tree(game), before)
+
     def test_direct_sync_persists_explicit_selections(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             game = Path(tmp)
