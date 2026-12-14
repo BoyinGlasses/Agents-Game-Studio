@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ags.checks import verify_project
+from ags.checks import rotate_session_state, verify_project
 from ags.hooks import run_hook_cli
 
 
@@ -100,6 +100,27 @@ class TestHooksUnified(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertLessEqual(len(out.strip().splitlines()), 12)
             self.assertIn("[AGS Compass] Starlight", out)
+
+    def test_session_hooks_read_real_checkpoint_after_rotation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            active = root / "production/session-state/active.md"
+            active.parent.mkdir(parents=True)
+            active.write_text(
+                "The marker `<!-- /CHECKPOINT -->` ends the checkpoint.\n"
+                "<!-- STATUS -->\nTask: S-12\n<!-- /STATUS -->\n"
+                "<!-- CHECKPOINT -->\nNext: Test jump\n<!-- /CHECKPOINT -->\n"
+                + "History line\n" * 241,
+                encoding="utf-8",
+            )
+            self.assertEqual(rotate_session_state(root=root).returncode, 0)
+            for event in ("session_start", "PreCompact"):
+                rc, out, err = run_hook_cli("codex", event, "{}", root=root)
+                self.assertEqual(rc, 0, err)
+                self.assertIn("Task: S-12", out)
+                self.assertIn("Next: Test jump", out)
+                self.assertNotIn("History line", out)
 
     def test_post_edit_asset_json_and_naming_across_harnesses(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

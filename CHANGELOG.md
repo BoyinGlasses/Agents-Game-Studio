@@ -5,6 +5,21 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.1.0] — 2026-12-15
+
+**Agents Game Studio v4.1.0** preserves local project changes during upgrades and makes verification results easier to interpret.
+
+### Changed & Fixed
+
+- **Non-destructive sync** preserves local edits to managed files and honors an explicit `--engine none` when switching to an engine-agnostic project.
+- **Scoped migrations** update the intended fields in `project.yaml` while preserving unrelated `version` keys and project settings.
+- **Session checkpoints** stay in `production/session-state/active.md` when `ags check rotate-state` archives session notes.
+- **Verification** detects inputs that change during `ags verify` and rejects stale results. Compile and test outcomes appear separately, so a successful build alone cannot imply that tests passed.
+- **Godot signal checks** distinguish legacy Godot 3 `connect()` calls from valid Godot 4 calls that use a `Callable`.
+- **Packaging parity** keeps the Python package, plugin manifests, project template, and generated onboarding skill at `4.1.0`.
+
+---
+
 ## [4.0.1] — 2026-12-10
 
 **Agents Game Studio v4.0.1**: Native Antigravity subagents, deterministic preflight persona routing, advisory domain-lens hooks, mandatory Persona Activation Protocol across all 26 skills, plus post-v4.0.0 CI/CD and multi-harness hardening.

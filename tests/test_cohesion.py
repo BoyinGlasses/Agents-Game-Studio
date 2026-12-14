@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
+from ags import PACKAGE_NAME
+from ags.build import run_build
 from ags.config import GENRE_CHOICES, load_yaml, parse_frontmatter as _shared_parse_frontmatter
 from ags.sim import SIM_ENGINES
 
@@ -794,6 +798,67 @@ class TestCohesion(unittest.TestCase):
                 rel_check.read_text(encoding="utf-8"),
                 f"{rel_check.relative_to(ROOT)} missing schema_version: 3 reference",
             )
+
+    def test_build_check_reports_all_manifest_and_generated_skill_drift_without_repair(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            skill = root / "core/skills/ags-start"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_bytes(b"Start\n")
+            (skill / "guide.md").write_bytes(b"Guide\n")
+            self.assertEqual(run_build(root)[0], 0)
+            self.assertEqual(run_build(root, check=True)[0], 0)
+
+            generated = root / "skills/ags-start"
+            (generated / "SKILL.md").write_bytes(b"Start\r\n")
+            (generated / "guide.md").unlink()
+            (generated / "extra.md").write_bytes(b"Stale\n")
+            changes = {
+                "hooks.json": (PACKAGE_NAME, "enabled", 0),  # JSON number, not false
+                "plugin.json": ("version", "0.0.0"),
+                ".codex-plugin/plugin.json": ("skills", "./old/"),
+                ".agents/plugins/marketplace.json": ("plugins", 0, "source", "ref", "old-branch"),
+            }
+            for name, (*keys, field, value) in changes.items():
+                path = root / name
+                data = target = json.loads(path.read_bytes())
+                with self.subTest(regenerated=name):
+                    self.assertEqual(data, json.loads((ROOT / name).read_bytes()))
+                for key in keys:
+                    target = target[key]
+                target[field] = value
+                path.write_text(json.dumps(data), encoding="utf-8")
+
+            rc, msg = run_build(root, check=True)
+            self.assertEqual(rc, 1, msg)
+            for name in changes:
+                with self.subTest(manifest=name):
+                    self.assertIn(f"- {name}:", msg)
+            for reason, filename in (("differs", "SKILL.md"), ("missing", "guide.md"), ("stale", "extra.md")):
+                self.assertRegex(msg, rf"skills/ .*{reason}.*ags-start/{re.escape(filename)}")
+            self.assertEqual((generated / "SKILL.md").read_bytes(), b"Start\r\n")
+            self.assertEqual(run_build(root)[0], 0)
+            self.assertEqual(run_build(root, check=True)[0], 0)
+
+    def test_build_check_rejects_empty_source_and_malformed_nested_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            skill = root / "core/skills/ags-start/SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_bytes(b"Start\n")
+            self.assertEqual(run_build(root)[0], 0)
+            skill.unlink()
+            (root / "skills/ags-start/SKILL.md").unlink()
+            rc, msg = run_build(root, check=True)
+            self.assertEqual(rc, 1, msg)
+            self.assertIn("core/skills", msg)
+
+            skill.write_bytes(b"Start\n")
+            self.assertEqual(run_build(root)[0], 0)
+            (root / "plugin.json").write_text('{"extensions": 1}', encoding="utf-8")
+            rc, msg = run_build(root, check=True)
+            self.assertEqual(rc, 1, msg)
+            self.assertIn("plugin.json", msg)
 
     def test_build_check_passes(self) -> None:
         result = subprocess.run(

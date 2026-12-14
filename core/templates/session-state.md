@@ -3,14 +3,18 @@
 <!--
   THE CONTRACT. Read this before editing the file or any hook that consumes it.
 
-  This file has TWO regions and they are not interchangeable:
+  Keep the latest story approval extract and pending decisions above the STATUS
+  block. Include the story path, approval date, scope, out-of-scope items,
+  acceptance criteria, handoff class, verification method and pending decision.
+  Keep each marker on its own line. Use one STATUS pair followed by one
+  CHECKPOINT pair. Never repeat the markers in notes or examples.
 
     1. The CHECKPOINT region below (STATUS + CHECKPOINT blocks) is the part
        machines read. Hooks inject it verbatim into the context, so it is
        BOUNDED BY CONSTRUCTION: keep it under ~25 lines. It is OVERWRITTEN on
        every update, never appended to.
 
-    2. Everything after `<!-- /CHECKPOINT -->` is free-form narrative for humans
+    2. Everything after the closing CHECKPOINT marker is narrative for humans
        and for a returning agent that wants detail. No hook ever injects it, so
        it may grow — but see Rotation below.
 
