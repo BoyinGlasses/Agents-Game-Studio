@@ -11,9 +11,11 @@ import re
 import uuid
 from collections import deque
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from ags.checks import _GDD_PLACEHOLDER_RE
 from ags.config import find_project_root, parse_frontmatter, parse_yaml_with_diagnostics
 
 SIM_ENGINES: tuple[str, ...] = (
@@ -251,8 +253,13 @@ def _sim_economy(spec: dict[str, Any], seed: int) -> tuple[dict[str, Any], str, 
     return metrics, verdict, warnings
 
 
+def _fraction(value: int | float | str) -> Fraction:
+    """Preserve decimal input at zero, cancellation and whole-hit boundaries."""
+    return Fraction(str(value))
+
+
 def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], str, list[str]]:
-    armor_k = max(1.0, float(spec.get("armor_constant", 100.0)))
+    armor_k = max(1, _fraction(spec.get("armor_constant", 100)))
     min_ttk = float(spec.get("min_ttk_sec", 0.5))
     max_ttk = float(spec.get("max_ttk_sec", 60.0))
 
@@ -268,23 +275,23 @@ def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
     verdict = "PASS"
 
     for atk in attackers:
-        base = float(atk.get("base_damage", 10.0))
+        base = _fraction(atk.get("base_damage", 10))
         rate = max(0.01, float(atk.get("attack_rate", 1.0)))
-        add_b = 1.0 + float(atk.get("additive_bonus", 0.0))
-        mul_b = float(atk.get("mult_bonus", 1.0))
-        cc = min(1.0, max(0.0, float(atk.get("crit_chance", 0.0))))
-        cm = max(1.0, float(atk.get("crit_mult", 1.5)))
+        add_b = 1 + _fraction(atk.get("additive_bonus", 0))
+        mul_b = _fraction(atk.get("mult_bonus", 1))
+        cc = min(1, max(0, _fraction(atk.get("crit_chance", 0))))
+        cm = max(1, _fraction(atk.get("crit_mult", 1.5)))
         raw_hit = base * add_b * mul_b
 
         for dfn in defenders:
-            hp = max(1.0, float(dfn.get("hp", 100.0)))
-            armor = float(dfn.get("armor", 0.0))
-            flat_dr = float(dfn.get("flat_dr", 0.0))
-            mitigation = armor_k / (armor_k + max(0.0, armor)) if armor >= 0 else (2.0 - armor_k / (armor_k - armor))
-            normal_hit = max(0.0, raw_hit * mitigation - flat_dr)
-            crit_hit = max(0.0, raw_hit * cm * mitigation - flat_dr)
+            hp = max(1, _fraction(dfn.get("hp", 100)))
+            armor = _fraction(dfn.get("armor", 0))
+            flat_dr = _fraction(dfn.get("flat_dr", 0))
+            mitigation = armor_k / (armor_k + armor) if armor >= 0 else 2 - armor_k / (armor_k - armor)
+            normal_hit = max(0, raw_hit * mitigation - flat_dr)
+            crit_hit = max(0, raw_hit * cm * mitigation - flat_dr)
             mitigated_hit = normal_hit + cc * (crit_hit - normal_hit)
-            ehp = round(hp / max(1e-6, mitigation), 2)
+            ehp = round(float(hp / max(1e-6, mitigation)), 2)
             if mitigated_hit <= 0.0:
                 hits = None
                 ttk = float("inf")
@@ -306,9 +313,9 @@ def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
                 {
                     "attacker": str(atk.get("id", "atk")),
                     "defender": str(dfn.get("id", "def")),
-                    "mitigated_normal_hit": round(normal_hit, 2),
-                    "mitigated_crit_hit": round(crit_hit, 2),
-                    "mitigated_hit": round(mitigated_hit, 2),
+                    "mitigated_normal_hit": round(float(normal_hit), 2),
+                    "mitigated_crit_hit": round(float(crit_hit), 2),
+                    "mitigated_hit": round(float(mitigated_hit), 2),
                     "effective_dps": dps,
                     "ehp": ehp,
                     "hits_to_kill": hits,
@@ -669,6 +676,9 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
             raise ValueError(f"Non-finite capacity for recipe '{rid}'")
         parsed_recipes.append((rid, capacity, inputs, outputs))
 
+    # Use a stable summation order, including when recipe IDs are omitted or repeated.
+    order = sorted(range(len(recipes)), key=lambda i: json.dumps(recipes[i], sort_keys=True))
+
     # Iterative mass-conserving flow solver across multi-pass DAG steps and shared inputs
     produced: dict[str, float] = {}
     converged = False
@@ -678,54 +688,57 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         for item, qty in produced.items():
             pool[item] = pool.get(item, 0.0) + qty
 
-        plans = []
-        eff_demand: dict[str, float] = {}
-        for rid, capacity, inputs, outputs in parsed_recipes:
+        pending = []
+        for i in order:
+            _, capacity, inputs, _ = parsed_recipes[i]
             crafts = capacity
             starved_by = None
             for item, qty in inputs.items():
                 if qty > 0 and pool.get(item, 0.0) / qty < crafts:
                     crafts = pool.get(item, 0.0) / qty
                     starved_by = item
-            for item, qty in inputs.items():
-                eff_demand[item] = eff_demand.get(item, 0.0) + qty * crafts
-            plans.append((rid, capacity, inputs, outputs, crafts, starved_by))
-
-        item_share = {
-            item: min(1.0, pool.get(item, 0.0) / req_total)
-            for item, req_total in eff_demand.items()
-            if req_total > 0
-        }
+            pending.append((i, crafts, starved_by))
 
         next_produced: dict[str, float] = {}
         consumed: dict[str, float] = {}
-        stats = []
-        for rid, capacity, inputs, outputs, crafts, starved_by in plans:
-            share = 1.0
-            for item, qty in inputs.items():
-                if qty > 0 and item_share.get(item, 1.0) < share:
-                    share = item_share[item]
-                    starved_by = item
-            actual_crafts = crafts * share
-            # A rounded proportional share can overspend the last fraction of an input.
-            for item, qty in inputs.items():
-                spent = consumed.get(item, 0.0)
-                available = pool.get(item, 0.0)
-                if spent + qty * actual_crafts > available:
-                    actual_crafts = math.nextafter((available - spent) / qty, 0.0)
-            for item, qty in inputs.items():
-                consumed[item] = consumed.get(item, 0.0) + qty * actual_crafts
-            for item, qty in outputs.items():
-                next_produced[item] = next_produced.get(item, 0.0) + qty * actual_crafts
+        stats = [{} for _ in recipes]
+        while pending:
+            # Settle users of the tightest input first. Others can share what they leave behind.
+            demand: dict[str, float] = {}
+            for i, crafts, _ in pending:
+                for item, qty in parsed_recipes[i][2].items():
+                    demand[item] = demand.get(item, 0.0) + qty * crafts
+            share, limit = min(
+                (((pool.get(k, 0.0) - consumed.get(k, 0.0)) / req, k) for k, req in demand.items() if req > 0),
+                default=(1.0, None),
+            )
+            deferred = []
+            for i, crafts, starved_by in pending:
+                rid, capacity, inputs, outputs = parsed_recipes[i]
+                if share < 1.0:
+                    if not inputs.get(limit):
+                        deferred.append((i, crafts, starved_by))
+                        continue
+                    starved_by = limit
+                actual_crafts = crafts * min(1.0, share)
+                # A rounded proportional share can overspend the last fraction of an input.
+                for item, qty in inputs.items():
+                    spent = consumed.get(item, 0.0)
+                    available = pool.get(item, 0.0)
+                    if spent + qty * actual_crafts > available:
+                        actual_crafts = math.nextafter((available - spent) / qty, 0.0)
+                for item, qty in inputs.items():
+                    consumed[item] = consumed.get(item, 0.0) + qty * actual_crafts
+                for item, qty in outputs.items():
+                    next_produced[item] = next_produced.get(item, 0.0) + qty * actual_crafts
 
-            stats.append(
-                {
+                stats[i] = {
                     "id": rid,
                     "utilization": round(actual_crafts / capacity, 4) if capacity else 0.0,
                     "crafts_per_min": actual_crafts,
                     "starved_by": starved_by,
                 }
-            )
+            pending = deferred
 
         # The prior pool sets demand. Only this iteration's output can cover its consumption.
         net = {}
@@ -734,7 +747,7 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
             used = consumed.get(item, 0.0)
             if not math.isfinite(available) or not math.isfinite(used):
                 raise ValueError(f"Non-finite throughput for '{item}'")
-            net[item] = available - used
+            net[item] = float(_fraction(available) - _fraction(used)) if 0 < used < available else available - used
         resource_deficits = {item: -rate for item, rate in net.items() if rate < 0}
         max_change = max((abs(v - produced.get(k, 0.0)) for k, v in next_produced.items()), default=0.0)
         if not resource_deficits:
@@ -813,6 +826,10 @@ def load_sim_spec(input_path: Path | str | None = None, inline_params: str | Non
             raise ValueError("Simulation params must be an object")
         spec.update(loaded_inline)
     return spec
+
+
+def _has_sim_placeholder(spec: dict[str, Any]) -> bool:
+    return _GDD_PLACEHOLDER_RE.search(json.dumps(spec, ensure_ascii=False)) is not None
 
 
 def _has_sim_input(engine: str, spec: dict[str, Any], metrics: dict[str, Any]) -> bool:
@@ -917,8 +934,8 @@ def _sim_receipt_info(root: Path, engine: str) -> tuple[dict[str, Any], bytes | 
         spec.update(params)
         if _sim_input_hash(engine, seed, spec) != run["input_hash"]:
             info["verdict"] = "INVALID" if source == "inline" else "STALE"
-        elif run["sample_input"] or not _has_sim_input(engine, spec, run["metrics"]):
-            info["verdict"] = "NOT_ASSESSED"
+        elif run["sample_input"] or _has_sim_placeholder(spec) or not _has_sim_input(engine, spec, run["metrics"]):
+            info.update(sample_input=True, verdict="NOT_ASSESSED")
         return info, raw
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return {"exists": True, "engine": engine, "verdict": "INVALID"}, None
@@ -1002,8 +1019,12 @@ def run_simulation(
         "graph-solver": _sim_graph_solver,
         "throughput": _sim_throughput,
     }
-    metrics, verdict, warnings = runners[eng](clean_spec, seed)
-    sample_input = not _has_sim_input(eng, clean_spec, metrics)
+    sample_input = _has_sim_placeholder(clean_spec)
+    if sample_input:
+        metrics, warnings = {"input_status": "PLACEHOLDER"}, []
+    else:
+        metrics, verdict, warnings = runners[eng](clean_spec, seed)
+        sample_input = not _has_sim_input(eng, clean_spec, metrics)
     if sample_input:
         warnings.insert(0, "Sample input only. Supply a concrete GDD spec for production evidence.")
         verdict = "NOT_ASSESSED"
