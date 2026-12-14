@@ -16,7 +16,14 @@ from pathlib import Path
 from typing import Any
 
 from ags.checks import _GDD_PLACEHOLDER_RE
-from ags.config import find_project_root, parse_frontmatter, parse_yaml_with_diagnostics
+from ags.config import (
+    _parse_block,
+    _preprocess_lines,
+    _strip_inline_comment,
+    find_project_root,
+    parse_frontmatter,
+    parse_yaml_with_diagnostics,
+)
 
 SIM_ENGINES: tuple[str, ...] = (
     "economy",
@@ -813,10 +820,24 @@ def load_sim_spec(input_path: Path | str | None = None, inline_params: str | Non
         if p.suffix.lower() == ".json":
             loaded = json.loads(raw)
         else:
-            parsed = parse_yaml_with_diagnostics(raw)
-            if parsed.errors:
-                raise ValueError("; ".join(parsed.errors))
-            loaded = parsed.data
+            lines, tabs = _preprocess_lines(raw)
+            if tabs:
+                raise ValueError(f"line {tabs[0]}: YAML forbids tabs for indentation")
+            for pos, marker in ((0, "---"), (-1, "...")):
+                if lines and lines[pos][1] == 0 and _strip_inline_comment(lines[pos][2]) == marker:
+                    lines.pop(pos)
+            errors: list[str] = []
+            inline = _strip_inline_comment(lines[0][2]) if len(lines) == 1 else ""
+            if inline.startswith("{") and inline.endswith("}"):
+                parsed = parse_yaml_with_diagnostics(inline)
+                loaded, errors = parsed.data, parsed.errors
+            else:
+                # The config reader accepts partial mappings. Simulation hashes require the whole document.
+                loaded, end = _parse_block(lines, 0, lines[0][1] if lines else 0, raw.splitlines(), errors)
+                if end < len(lines):
+                    errors.append(f"line {lines[end][0]}: unparsed YAML input; indent list items under their key")
+            if errors:
+                raise ValueError("; ".join(errors))
         if not isinstance(loaded, dict):
             raise ValueError("Simulation input must be an object")
         spec.update(loaded)
@@ -862,6 +883,17 @@ def _sim_input_hash(engine: str, seed: int, spec: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _read_sim_json(path: Path) -> tuple[dict[str, Any], bytes]:
+    try:
+        raw = path.read_bytes()
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            return data, raw
+    except (FileNotFoundError, ValueError, RecursionError):
+        pass
+    return {}, b""
+
+
 def _save_sim_receipt(root: Path, receipt: dict[str, Any]) -> None:
     from ags.init_cmd import _atomic_write_bytes
 
@@ -869,9 +901,19 @@ def _save_sim_receipt(root: Path, receipt: dict[str, Any]) -> None:
     folder = state / "simulations" / receipt["engine"]
     data = (json.dumps(receipt, indent=2, allow_nan=False) + "\n").encode("utf-8")
     latest = {"run_id": receipt["run_id"], "sha256": hashlib.sha256(data).hexdigest()}
+    global_path = state / "sim-receipt.json"
+    previous, raw = _read_sim_json(global_path)
+    engine = previous.get("engine")
+    if engine in SIM_ENGINES and engine != receipt["engine"]:
+        # Preserve a legacy writer's conflict before replacing the only copy of its run.
+        pointer = state / "simulations" / engine / "latest.json"
+        index, _ = _read_sim_json(pointer)
+        if index and index.get("sha256") != hashlib.sha256(raw).hexdigest():
+            index["superseded"] = True
+            _atomic_write_bytes(pointer, json.dumps(index).encode("utf-8"))
     _atomic_write_bytes(folder / receipt["run_id"] / "receipt.json", data)
     _atomic_write_bytes(folder / "latest.json", json.dumps(latest).encode("utf-8"))
-    _atomic_write_bytes(state / "sim-receipt.json", data)
+    _atomic_write_bytes(global_path, data)
 
 
 def _required_simulations(root: Path, genres: list[str]) -> tuple[list[str], list[str]]:
@@ -925,10 +967,11 @@ def _sim_receipt_info(root: Path, engine: str) -> tuple[dict[str, Any], bytes | 
         fields = ("engine", "run_id", "seed", "input_hash", "source_spec", "sample_input", "verdict")
         info = {key: run[key] for key in fields}
         info["exists"] = True
-        try:
-            spec = {} if source == "inline" else load_sim_spec(root / source)
-        except FileNotFoundError:
-            return {**info, "verdict": "STALE"}, raw
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return {"exists": True, "engine": engine, "verdict": "INVALID"}, None
+
+    try:
+        spec = {} if source == "inline" else load_sim_spec(root / source)
         if source != "inline" and params and _sim_input_hash(engine, seed, spec) != run["source_hash"]:
             return {**info, "verdict": "STALE"}, raw
         spec.update(params)
@@ -936,9 +979,13 @@ def _sim_receipt_info(root: Path, engine: str) -> tuple[dict[str, Any], bytes | 
             info["verdict"] = "INVALID" if source == "inline" else "STALE"
         elif run["sample_input"] or _has_sim_placeholder(spec) or not _has_sim_input(engine, spec, run["metrics"]):
             info.update(sample_input=True, verdict="NOT_ASSESSED")
-        return info, raw
+        elif index.get("superseded") and info["verdict"] == "PASS":
+            info["verdict"] = "INVALID"
+    except FileNotFoundError:
+        info["verdict"] = "STALE"
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        return {"exists": True, "engine": engine, "verdict": "INVALID"}, None
+        info["verdict"] = "INVALID"
+    return info, raw
 
 
 def simulation_preflight(root: Path, genres: list[str]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -950,9 +997,8 @@ def simulation_preflight(root: Path, genres: list[str]) -> tuple[dict[str, Any],
     if latest_path.is_file():
         latest = {"exists": True, "verdict": "INVALID"}
         try:
-            raw = latest_path.read_bytes()
-            data = json.loads(raw)
-            if isinstance(data, dict):
+            data, raw = _read_sim_json(latest_path)
+            if data:
                 latest.update({key: data.get(key) for key in ("engine", "seed", "input_hash")})
             engine = latest.get("engine")
             if engine in SIM_ENGINES:
@@ -964,7 +1010,7 @@ def simulation_preflight(root: Path, genres: list[str]) -> tuple[dict[str, Any],
                     info = {**info, "verdict": "INVALID"}
                 if engine in required:
                     by_engine[engine] = info
-        except (OSError, ValueError, RecursionError):
+        except OSError:
             pass
     for engine in required:
         if engine not in by_engine:
