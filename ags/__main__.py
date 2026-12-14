@@ -159,7 +159,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mig2.add_argument("--dry-run", action="store_true", help="Preview migration without writing.")
     p_mig2.add_argument("project_root", nargs="?", default=None, help="Optional project root directory.")
 
-    p_mig3 = chk_sub.add_parser("migrate-v3", help="Upgrade project.yaml idempotently to schema_version: 3 (AGS v4.0.0).")
+    p_mig3 = chk_sub.add_parser("migrate-v3", help=f"Upgrade project.yaml idempotently to schema_version: 3 (AGS v{__version__}).")
     p_mig3.add_argument("--dry-run", action="store_true", help="Preview migration without writing.")
     p_mig3.add_argument("project_root", nargs="?", default=None, help="Optional project root directory.")
 
