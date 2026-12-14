@@ -629,6 +629,15 @@ def project_coherence(root: Path | None = None) -> CheckResult:
         return summarise()
 
     engine_lc = engine.lower()
+
+    def version_series(value: str) -> str:
+        number = re.search(r"[0-9]+\.[0-9]+", value)
+        if not number:
+            return ""
+        series = number.group()
+        return re.sub(r"^6000\.", "6.", series) if engine_lc == "unity" else series
+
+    declared = version_series(version)
     verfile = proj_root / "docs" / "engine-reference" / engine_lc / "VERSION.md"
     verfile_rel = f"docs/engine-reference/{engine_lc}/VERSION.md"
 
@@ -636,15 +645,17 @@ def project_coherence(root: Path | None = None) -> CheckResult:
         skip(f"pinned-reference checks — {verfile_rel} does not exist")
     else:
         vtext = verfile.read_text(encoding="utf-8-sig", errors="replace")
-        pinned = ""
-        installed_row = ""
+        fields: dict[str, str] = {}
         for line in vtext.splitlines():
-            m_pin = re.match(r"^\|\s*\*\*Engine Version\*\*\s*\|\s*(.*?)\s*\|$", line)
-            if m_pin:
-                pinned = m_pin.group(1).strip()
-            m_inst = re.match(r"^\|\s*\*\*Installed at pin time\*\*\s*\|\s*(.*?)\s*\|$", line)
-            if m_inst:
-                installed_row = m_inst.group(1).strip()
+            row = re.fullmatch(r"\|\s*\*\*([^*|]+)\*\*\s*\|([^|]*)\|", line.strip())
+            if row:
+                fields[row.group(1).lower()] = row.group(2).strip()
+
+        pin_label = "Engine Version"
+        if any(key.startswith("engine version (") for key in fields):
+            pin_label += f" ({engine_lc})"
+        pinned = fields.get(pin_label.lower(), "")
+        installed_row = fields.get("installed at pin time", "")
 
         if not installed_row:
             diff(
@@ -660,10 +671,12 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             match(f"VERSION.md records the installed version at pin time: {installed_row}")
 
         if not pinned:
-            skip(f"project.yaml version vs pinned reference — no Engine Version row in {verfile_rel}")
+            skip(f"project.yaml version vs pinned reference — no {pin_label} row in {verfile_rel}")
+        elif pinned.upper() == "UNPINNED":
+            skip(f"project.yaml version vs pinned reference — {verfile_rel} marks {pin_label} as UNPINNED")
         elif not version:
             skip("project.yaml version vs pinned reference — project.yaml has no engine.version")
-        elif version in pinned:
+        elif version == pinned or (declared and declared == version_series(pinned)):
             match(f"engine.version ({version}) agrees with {verfile_rel} ({pinned})")
         else:
             diff(
@@ -683,27 +696,24 @@ def project_coherence(root: Path | None = None) -> CheckResult:
         if exe:
             try:
                 res = subprocess.run([exe, *bargs], capture_output=True, text=True, timeout=10, check=False)
-                first = (res.stdout or res.stderr or "").splitlines()
-                probe = first[0].strip() if first else ""
+                if res.returncode == 0:
+                    first = (res.stdout or res.stderr or "").splitlines()
+                    probe = first[0].strip() if first else ""
             except (OSError, subprocess.TimeoutExpired):
                 probe = ""
 
-    if not probe:
-        skip(f"declared version vs installed binary — no {engine} binary found on PATH.")
+    installed = version_series(probe)
+    if not installed:
+        skip(f"declared version vs installed binary — could not determine the {engine} version on PATH.")
     elif not version:
         skip("declared version vs installed binary — project.yaml has no engine.version")
+    elif declared == installed:
+        match(f"engine.version {version} matches the installed binary ({probe})")
     else:
-        want_m = re.match(r"^([0-9]+\.[0-9]+)", version)
-        got_m = re.search(r"([0-9]+\.[0-9]+)", probe)
-        want = want_m.group(1) if want_m else ""
-        got = got_m.group(1) if got_m else ""
-        if want and want == got:
-            match(f"engine.version {version} matches the installed binary ({probe})")
-        else:
-            diff(
-                f"engine.version is '{version}' but the binary on PATH is '{probe}'. "
-                "Build, test and smoke commands target the declared version."
-            )
+        diff(
+            f"engine.version is '{version}' but the binary on PATH is '{probe}'. "
+            "Build, test and smoke commands target the declared version."
+        )
 
     godot_file = proj_root / "project.godot"
     if engine_lc == "godot":
@@ -771,10 +781,7 @@ def project_coherence(root: Path | None = None) -> CheckResult:
                 m_ver = re.search(r"^m_EditorVersion:\s*(\S+)", pv_text, re.M)
                 editor_ver = m_ver.group(1) if m_ver else ""
                 if editor_ver:
-                    norm_decl = re.sub(r"^6\.([0-9]+)", r"6000.\1", version.strip())
-                    decl_mm = re.match(r"^([0-9]+\.[0-9]+)", norm_decl)
-                    ed_mm = re.match(r"^([0-9]+\.[0-9]+)", editor_ver)
-                    if decl_mm and ed_mm and decl_mm.group(1) == ed_mm.group(1):
+                    if declared and declared == version_series(editor_ver):
                         match(f"engine.version ({version}) agrees with ProjectVersion.txt ({editor_ver})")
                     else:
                         diff(f"engine.version is '{version}' but ProjectVersion.txt sets '{editor_ver}'.")
@@ -807,9 +814,7 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             if not assoc:
                 skip(f"project-file checks — {uprojects[0].name} has no EngineAssociation")
             else:
-                decl_mm = re.search(r"([0-9]+\.[0-9]+)", version)
-                assoc_mm = re.search(r"([0-9]+\.[0-9]+)", assoc)
-                if decl_mm and assoc_mm and decl_mm.group(1) == assoc_mm.group(1):
+                if declared and declared == version_series(assoc):
                     match(f"engine.version ({version}) agrees with {uprojects[0].name} ({assoc})")
                 elif assoc.startswith("{"):
                     skip(f"project-file checks — {uprojects[0].name} uses source-build GUID EngineAssociation")
