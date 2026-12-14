@@ -16,9 +16,9 @@ recommended_lenses: [network-programmer, security-engineer, audio-tech-designer,
 
 # Genre Cartridge: Co-op, Party, Social Deduction & MMO (`coop-social-mmo`)
 
-## Asymmetric Authority, VoIP & Session Resilience (`system_type: network`)
+## Asymmetric State Hiding, VoIP & Host Migration
 - Social deduction and fog-of-war games MUST strip secret roles, cooldowns, and unseen actor positions at the replication serialization boundary (client UI hiding is a critical security failure).
 - Specify spatial proximity **VoIP** attenuation/occlusion curves (dead players routed to ghost bus), non-verbal ping wheel + speech-to-text accessibility, invite-code/lobby NAT traversal, and drop-in/host-migration state handoff.
 
-## Economy Integrity & Couch+Online Input (`system_type: economy`)
+## Trade Ledger, Anti-Dupe & Social Progression
 - Every player-to-player trade, mail claim, auction, or guild bank transfer MUST use atomic server transaction IDs with rollback on partial failure. Local+online co-op must isolate per-controller Action Maps and UI focus cursors.

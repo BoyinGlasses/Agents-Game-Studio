@@ -24,12 +24,14 @@ recommended_lenses: [ai-programmer, economy-designer, balance-simulator, perform
 - Decouple simulation ticks (`UPS`, e.g., `20–60Hz`) from rendering (`FPS`). Lockstep multiplayer transmits player commands (`tick_id`, `player_id`, `cmd_payload`) rather than unit transforms; verify tick CRC hashes across peers.
 - Cross-platform determinism requires integer/fixed-point math or software float rules, deterministic collection iteration order (never hash-pointer order), and seeded RNG per subsystem.
 
-## Crowd Navigation & Logistics (`system_type: world` / `economy`)
+## Crowd Navigation & Map Topology
 - Use hierarchical pathfinding (**HPA\***) or **Flow Fields** + local RVO/boids separation for `1,000–10,000+` units; forbid per-unit full-map A\* on every tick.
+
+## Production Throughput & Resource DAG
 - Factory/colony logistics must specify item-per-minute belt/pipe capacities, inserter/worker latency, backpressure behavior, and power brownout priority tiers (`ags simulate throughput`).
 
-## AI Decision Architecture (`system_type: ai`)
+## AI Scheduling & Diplomacy Rules
 - Bound AI frame slice (`<= 2ms/tick`) via time-sliced **Utility AI**, **GOAP/HTN**, or **AI Storyteller** threat-point budgets. Expose AI difficulty modifiers transparently (distinguish smart tactics from resource-cheat multipliers).
 
-## High-Density Strategy UX (`system_type: ui`)
+## Nested Tooltip & Map-Lens UX
 - Support lockable **nested tooltips** (hover-to-pin `0.4s` -> inspect hyperlinked sub-terms), **map lenses/overlays** (logistics, threat, fertility, diplomacy), and multi-unit selection control groups.

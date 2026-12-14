@@ -17,10 +17,13 @@ recommended_lenses: [combat-feel-designer, camera-designer, network-programmer]
 
 # Genre Cartridge: Racing, Vehicle, Flight & Sports (`racing-sports`)
 
-## Vehicle / Ball Simulation (`system_type: vehicle`)
+## Tire/Aero Physics & Substepping
 - Run suspension raycasts/wheel colliders, Pacejka or lookup-table lateral/longitudinal slip curves, drivetrain torque, and aero drag/downforce on a fixed `120–500Hz` physics substep so lap times never depend on player monitor Hz.
+
+## FFB, Camera Horizon & Assist Tiers
+- Define force feedback for changes in grip and surface, including intensity and a disabled setting.
 - Provide layered driving/flight assists (ABS, TCS, counter-steer assist, auto-shift) and comfort camera horizon-lock options without penalizing raw simulation mastery.
 
-## Track Timing, Referee State Machine & Ethics (`system_type: world`)
+## Track Splines, Checkpoints & Referee Rules
 - Specify anti-cut checkpoint gates, off-track penalty decay, sector delta HUD, deterministic ghost replay serialization, and sports referee rulebook edge cases (advantage play, offside/out-of-bounds tie-breakers, overtime).
 - Document AI catch-up / rubber-banding bounds transparently (cap top-speed boost `<= 5%` or use slipstream physics rather than rubber-band cheating).
