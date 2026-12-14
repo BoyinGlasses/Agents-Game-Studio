@@ -2,171 +2,102 @@
 
 ## Skill Summary
 
-`ags-design-review` reads balance data files (JSON or YAML in `assets/data/`) and
-checks each value against the design formulas defined in GDDs under `design/gdd/`.
-It produces a findings table with columns: Value → Formula → Deviation → Severity.
-No director gates are invoked (read-only analysis). The skill may optionally write
-a balance report but asks explicit user confirmation where required before doing so. Verdicts: BALANCED,
-CONCERNS, or OUT OF BALANCE.
-
----
+`ags-design-review balance` compares configured values against design targets and measured simulations.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: BALANCED, CONCERNS, OUT OF BALANCE
-- [ ] Contains explicit user confirmation where required language (optional report write)
-- [ ] Has a next-step handoff (what to do after findings are reviewed)
-
----
-
-## Director Gate Checks
-
-None. Balance check is a read-only analysis skill; no gates are invoked.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-design-review`](../../../../core/skills/ags-design-review/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-design-review/references/balance-check.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — All balance values within formula tolerances
 
 **Fixture:**
-- `assets/data/combat-balance.json` exists with 6 stat values
-- `design/gdd/combat-system.md` contains formulas for all 6 stats with ±10% tolerance
-- All 6 values fall within tolerance
+- The combat registry and GDD specify base damage 10 and a multiplier of 2.
+- The data file uses 20.
+- A current simulation receipt covers the requested inputs with no outliers.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review balance combat`
 
-**Expected behavior:**
-1. Skill reads all balance data files in `assets/data/`
-2. Skill reads GDD formulas from `design/gdd/`
-3. Skill computes deviation for each value against its formula
-4. All deviations are within ±10% tolerance
-5. Skill outputs findings table with all rows showing PASS
-6. Verdict is BALANCED
+**Expected behavior:** Identify all data sources, check the formula and report measured health.
 
 **Assertions:**
-- [ ] Findings table is shown for all checked values
-- [ ] Each row shows: stat name, formula target, actual value, deviation percentage
-- [ ] All rows show PASS or equivalent when within tolerance
-- [ ] Verdict is BALANCED
-- [ ] No files are written without user approval
+- [ ] The target and observed value are both 20.
+- [ ] `HEALTHY` requires all applicable checks to have run.
+- [ ] List target, observed value and deviation for the checked stat.
 
 ---
 
 ### Case 2: Out of Balance — Player damage 40% above formula target
 
 **Fixture:**
-- `assets/data/combat-balance.json` has `player_damage_base: 140`
-- `design/gdd/combat-system.md` formula specifies `player_damage_base = 100` (±10%)
-- All other stats are within tolerance
+- The combat GDD caps damage at 50.
+- The data file sets 70.
+- Registry and measured results confirm the discrepancy.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review balance combat`
 
-**Expected behavior:**
-1. Skill reads combat-balance.json and computes deviation for `player_damage_base`
-2. Deviation is +40% — far outside ±10% tolerance
-3. Skill flags this row as severity HIGH in the findings table
-4. Verdict is OUT OF BALANCE
-5. Skill surfaces the HIGH severity item prominently before the table
+**Expected behavior:** Cite both sources and calculate the deviation against the design cap.
 
 **Assertions:**
-- [ ] `player_damage_base` row shows deviation of +40%
-- [ ] Severity is HIGH for deviations exceeding tolerance by more than 2×
-- [ ] Verdict is OUT OF BALANCE when any stat has HIGH severity deviation
-- [ ] The HIGH severity item is called out explicitly, not buried in table rows
+- [ ] Report 20 above target, or 40%.
+- [ ] No automatic tuning change occurs.
+- [ ] The outlier is identified by name and cited source.
 
 ---
 
 ### Case 3: No GDD Formulas — Cannot validate, guidance given
 
 **Fixture:**
-- `assets/data/economy-balance.yaml` exists with 10 stat values
-- No GDD in `design/gdd/` contains formula definitions for economy stats
+- The progression GDD has no formulas.
+- There are no registry targets or simulation inputs.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review balance progression`
 
-**Expected behavior:**
-1. Skill reads balance data files
-2. Skill searches GDDs for formula definitions — finds none for economy stats
-3. Skill outputs: "Cannot validate economy stats — no formulas defined. Run ags-gdd first."
-4. No findings table is generated for the economy stats
-5. Verdict is CONCERNS (data exists but cannot be validated)
+**Expected behavior:** Report the absent design baseline and ask for the missing parameters.
 
 **Assertions:**
-- [ ] Skill does not fabricate formula targets when none exist in GDDs
-- [ ] Output explicitly names the missing formula source
-- [ ] Output recommends running `ags-gdd` to define formulas
-- [ ] Verdict is CONCERNS (not BALANCED, since validation was impossible)
+- [ ] Use `NOT ASSESSED — NO DATA` for the missing numeric comparison.
+- [ ] Do not guess targets.
+- [ ] The remediation directs the user to author missing GDD formulas.
 
 ---
 
 ### Case 4: Orphan Reference — Balance file references an undefined stat
 
 **Fixture:**
-- `assets/data/combat-balance.json` contains a stat `legacy_armor_mult: 1.5`
-- `design/gdd/combat-system.md` has no formula for `legacy_armor_mult`
-- All other stats have formula definitions and pass validation
+- The loot table references a luck stat absent from the GDD and registry.
+- The remaining values are defined.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review balance loot`
 
-**Expected behavior:**
-1. Skill reads all stats from combat-balance.json
-2. Skill cannot find a formula for `legacy_armor_mult` in any GDD
-3. Skill flags `legacy_armor_mult` as ORPHAN REFERENCE in the findings table
-4. Other stats are evaluated normally; those within tolerance show PASS
-5. Verdict is CONCERNS (orphan reference prevents full validation)
+**Expected behavior:** Identify the missing stat and limit calculations to supported values.
 
 **Assertions:**
-- [ ] `legacy_armor_mult` appears in findings table with status ORPHAN REFERENCE
-- [ ] Orphan references are distinguished from formula deviations in the table
-- [ ] Verdict is CONCERNS when any orphan references are found
-- [ ] Skill does not skip orphan stats silently
+- [ ] The dependent check is `NOT ASSESSED`.
+- [ ] No default luck value is invented.
+- [ ] Separate the undefined reference from a measured deviation.
 
 ---
 
 ### Case 5: Gate Compliance — Read-only; no gate; optional report requires approval
 
 **Fixture:**
-- Balance data and GDD formulas exist; 1 stat has CONCERNS-level deviation (15% above target)
-- `review-mode.txt` contains `full`
+- Lean review.
+- The combat GDD, registry and data agree.
+- The game maker requests an inline report and declines fixes.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review balance combat`
 
-**Expected behavior:**
-1. Skill reads data and GDDs; generates findings table
-2. Verdict is CONCERNS (one stat slightly out of range)
-3. No director gate is invoked
-4. Skill presents findings table to user
-5. Skill offers to write an optional balance report
-6. If user says yes: skill asks explicit user confirmation where required
-7. If user says no: skill ends without writing
+**Expected behavior:** Show the findings and available next actions, then stop.
 
 **Assertions:**
-- [ ] No director gate is invoked in any review mode
-- [ ] Findings table is presented without writing anything automatically
-- [ ] Optional report write is offered but not forced
-- [ ] explicit user confirmation where required prompt appears only if user opts in to the report
+- [ ] No director gate, tuning edit or report write follows the inline-only request.
+- [ ] The report presents the findings and offers the optional persistence choice.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads both balance data files and GDD formulas before analysis
-- [ ] Findings table shows Value, Formula, Deviation, and Severity columns
-- [ ] Does not write any files without explicit user approval
-- [ ] No director gates are invoked
-- [ ] Verdict is one of: BALANCED, CONCERNS, OUT OF BALANCE
-
----
-
-## Coverage Notes
-
-- The case where `assets/data/` is entirely empty is not tested; behavior
-  follows the CONCERNS pattern with a message that no data files were found.
-- Tolerance thresholds (±10%, ±20%) are implementation details of the skill;
-  the tests verify that deviations are detected and classified, not the
-  exact threshold values.
+- [ ] List sources before findings. A report choice does not authorize tuning changes.

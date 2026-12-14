@@ -2,212 +2,185 @@
 
 ## Skill Summary
 
-`ags-plan` breaks a single epic into developer-ready story files. It reads
-the EPIC.md, the corresponding GDD, governing ADRs, the control manifest, and the
-TR registry. Each story gets structured frontmatter including: Title, Epic, Layer,
-Priority, Status, TR-ID, ADR references, Acceptance Criteria, and Definition of
-Done. Stories are classified by type (`Logic` / `Integration` / `Visual/Feel` / `UI` / `Asset` / `Audio` / `Config/Data`) which determines the required test/media evidence path.
-
-In `full` review mode, a QL-STORY-READY check runs per story after creation. In
-`lean` or `solo` mode, QL-STORY-READY is skipped. The skill asks explicit user confirmation where required
-before writing each story file. Stories are written to
-`production/epics/[layer]/story-[name].md`.
-
----
+`ags-plan stories` decomposes one epic into independently verifiable outcomes. Apply the [story template](../../../../core/templates/story.md) and [readiness checklist](../../../../core/skills/ags-dev/references/story-readiness.md). Logic and Integration need at least 3 measurable criteria each. Visual/Feel, UI, Asset and Audio need at least 2 each. Config/Data needs at least 1.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has exact S2 2-key frontmatter: `name` (`ags-plan`) and `description` (`"Use when ... Do NOT use when ..."`), with no obsolete keys (`argument-hint`, `user-invocable`, `sandbox_mode`)
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: COMPLETE, CONCERNS, NOT ASSESSED, BLOCKED
-- [ ] Contains explicit user confirmation where required collaborative protocol language (per-story approval)
-- [ ] Has a next-step handoff at the end (`ags-dev readiness` / `ags-dev implement`)
-- [ ] Documents story Status: Blocked when governing ADR is Proposed
-- [ ] Documents QL-STORY-READY gate: active in full mode, skipped in lean/solo
-
----
-
-## Director Gate Checks
-
-In `full` mode: QL-STORY-READY check runs per story after creation. Stories that
-fail the check are noted as NEEDS WORK before the explicit user confirmation where required ask.
-
-In `lean` mode: QL-STORY-READY is skipped. Output notes:
-"QL-STORY-READY skipped — lean mode" per story.
-
-In `solo` mode: QL-STORY-READY is skipped with equivalent notes.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-plan`](../../../../core/skills/ags-plan/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-plan/references/create-stories.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Epic with 3 stories, all ADRs Accepted
 
 **Fixture:**
-- `production/epics/[layer]/EPIC-[name].md` exists with 3 GDD requirements
-- Corresponding GDD exists with matching acceptance criteria
-- All governing ADRs have `Status: Accepted`
-- `docs/architecture/control-manifest.md` exists
-- `docs/architecture/tr-registry.yaml` has TR-IDs for all 3 requirements
-- `project.yaml` (`schema_version: 3`) sets `modes.review_mode: lean`
+- `production/epics/inventory/EPIC.md` covers capacity, save round-trip and a slot-count HUD.
+- Each has a distinct TR-ID, measurable GDD criteria and an Accepted governing ADR.
+- The manifest, engine pin, commands and epics index exist.
+- Review is lean and automation is collaborative.
+- The user approves the proposed set.
 
-**Input:** `ags-plan [epic-name]`
+**Input:** `ags-plan stories inventory`
 
-**Expected behavior:**
-1. Skill reads EPIC.md, GDD, governing ADRs, control manifest, and TR registry
-2. Classifies each requirement into a story type (`Logic` / `Integration` / `Visual/Feel` / `UI` / `Asset` / `Audio` / `Config/Data`)
-3. Drafts 3 story files with correct frontmatter schema
-4. QL-STORY-READY is skipped (lean mode) — noted in output
-5. Asks explicit user confirmation where required before writing each story file
-6. Writes all 3 story files after approval
+**Expected behavior:** Read the referenced requirements, registry, manifest layer and bounded ADR sections. Draft Logic, Integration and UI stories. Show criteria, evidence, handoff and dependencies together. Announce the `QL-STORY-READY` skip and write the approved set.
 
 **Assertions:**
-- [ ] Each story's frontmatter contains: Title, Epic, Layer, Priority, Status, TR-ID, ADR reference, Acceptance Criteria, DoD
-- [ ] Story types are correctly classified (at least one Logic type in fixture)
-- [ ] explicit user confirmation where required is asked per story (not once for the entire batch)
-- [ ] QL-STORY-READY skip is noted in output
-- [ ] All 3 story files are written with correct naming: `story-[name].md`
-- [ ] Skill does NOT start implementation
+- [ ] Each `production/epics/inventory/story-NNN-<slug>.md` has a unique number, correct TR-ID, version stamps and scoped rules.
+- [ ] Capacity and save each have at least three measurable criteria.
+- [ ] The HUD has at least two measurable criteria.
+- [ ] Update both `EPIC.md` and `production/epics/index.md` under the agreed scope.
+- [ ] No per-file prompts or implementation follow.
+- [ ] The preview names the handoff class and concrete verification method for each story.
 
 ---
 
 ### Case 2: Failure Path — No epic file found
 
 **Fixture:**
-- The epic path provided does not exist in `production/epics/`
+- `modes.workflow: full`.
+- `production/epics/inventory/EPIC.md` is missing.
+- Another epic exists for input.
 
-**Input:** `ags-plan nonexistent-epic`
+**Input:** `ags-plan stories inventory`
 
-**Expected behavior:**
-1. Skill attempts to read the EPIC.md file
-2. File not found
-3. Skill outputs a clear error with the path it searched
-4. Skill suggests checking `production/epics/` or running `ags-plan` first
-5. No story files are created
+**Expected behavior:** Name the missing epic path and direct the user to `ags-plan epics inventory`.
 
 **Assertions:**
-- [ ] Skill outputs a clear error naming the missing file path
-- [ ] No story files are written
-- [ ] Skill recommends the correct next action (`ags-plan`)
-- [ ] Skill does NOT create stories without a valid EPIC.md
+- [ ] No stories are created and no unrelated epic is selected.
+- [ ] An absent full-workflow epic cannot trigger minimal brief synthesis.
+- [ ] The searched path is `production/epics/inventory/EPIC.md`.
 
 ---
 
 ### Case 3: Blocked Story — ADR is Proposed
 
 **Fixture:**
-- EPIC.md exists with 2 requirements
-- Requirement 1 is covered by an Accepted ADR
-- Requirement 2 is covered by an ADR with `Status: Proposed`
+- The save epic has two requirements.
+- Both reference Accepted ADR-0004.
+- Migration also references Proposed ADR-0009.
+- The GDD, manifest and TR entries are current.
+- All other readiness checks pass.
+- The user approves both drafts.
 
-**Input:** `ags-plan [epic-name]`
+**Input:** `ags-plan stories saves`
 
-**Expected behavior:**
-1. Skill reads the ADR for Requirement 2 and finds Status: Proposed
-2. Story for Requirement 2 is drafted with `Status: Blocked`
-3. Blocking note references the specific ADR: "BLOCKED: ADR-NNN is Proposed"
-4. Story for Requirement 1 is drafted normally with `Status: Ready`
-5. Both stories are shown in the draft — user asked explicit user confirmation where required for both
+**Expected behavior:** Check every governing ADR. Preview the blocked migration alongside the ready save story, then record the statuses and cause in the approved output.
 
 **Assertions:**
-- [ ] Story 2 has `Status: Blocked` in its frontmatter
-- [ ] Blocking note names the specific ADR number and recommends `ags-architect`
-- [ ] Story 1 has `Status: Ready` — blocked status does not affect non-blocked stories
-- [ ] Blocked status is shown in the draft preview before writing
-- [ ] Both story files are written (blocked stories are still written — just flagged)
+- [ ] Migration stays `Status: Blocked` with ADR-0009 and the `ags-architect adr accept ADR-0009` handoff.
+- [ ] The independent save story is `Ready`.
+- [ ] No accepted primary ADR hides a Proposed secondary ADR.
+- [ ] The epic table matches both statuses and the report surfaces the concern.
+- [ ] The preview identifies the blocking decision before persistence.
 
 ---
 
 ### Case 4: Edge Case — No argument provided
 
 **Fixture:**
-- `production/epics/` directory exists with ≥2 epic subdirectories
+- `modes.workflow: standard`.
+- Input and clock each have `EPIC.md` under `production/epics/`.
+- The user supplies no epic selection.
 
-**Input:** `ags-plan` (no argument)
+**Input:** `ags-plan stories`
 
-**Expected behavior:**
-1. Skill detects no argument is provided
-2. Outputs a usage error: "No epic specified. Usage: ags-plan [epic-name]"
-3. Skill lists available epics from `production/epics/`
-4. No story files are created
+**Expected behavior:** Discover both epic paths and request the target. Stop pending the choice.
 
 **Assertions:**
-- [ ] Skill outputs a usage error when no argument is given
-- [ ] Skill lists available epics to help the user choose
-- [ ] No story files are written
-- [ ] Skill does NOT silently pick an epic without user input
+- [ ] Both real candidates are available.
+- [ ] No empty-list prompt, silent selection or write occurs.
+- [ ] No `EPIC.md` or index changes occur without a target.
 
 ---
 
 ### Case 5: Director Gate — Full mode runs QL-STORY-READY; stories failing noted as NEEDS WORK
 
 **Fixture:**
-- EPIC.md exists with 2 requirements
-- Both governing ADRs are Accepted
-- `project.yaml` (`schema_version: 3`) sets `modes.review_mode: full`
-- QL-STORY-READY check finds one story has ambiguous acceptance criteria
+- The combat epic has two requirements with Accepted ADRs.
+- Full review is active.
+- The QA lead rates damage `ADEQUATE` and hit timing `GAPS` because the feedback delay lacks a threshold.
+- No timing decision is available.
 
-**Input:** `ags-plan [epic-name]`
+**Input:** `ags-plan stories combat`
 
-**Expected behavior:**
-1. Both stories are drafted
-2. QL-STORY-READY check runs for each story
-3. Story 1 passes QL-STORY-READY
-4. Story 2 fails QL-STORY-READY — noted as NEEDS WORK with specific feedback
-5. Both stories are shown to user with pass/fail status before explicit user confirmation where required
-6. User can proceed (story written as-is with NEEDS WORK note) or revise first
+**Expected behavior:** Send the batch to `qa-lead` once for `QL-STORY-READY`. Obtain verdicts and test specs for both stories. Explain why hit timing needs work and ask for the missing threshold before proceeding.
 
 **Assertions:**
-- [ ] QL-STORY-READY results appear per story in the output
-- [ ] Story 2 is flagged as NEEDS WORK with the specific failing criteria
-- [ ] Story 1 shows as passing QL-STORY-READY
-- [ ] User is given the choice to proceed or revise before writing
-- [ ] Skill does NOT auto-block writing of stories that fail QL-STORY-READY without user input
+- [ ] The single review receives both types, TR-IDs and source criteria.
+- [ ] The output distinguishes the adequate story from the gap.
+- [ ] No invented threshold, approval bypass or `Ready` label for the incomplete story.
+- [ ] The gap identifies which test condition cannot yet be evaluated.
 
 ---
 
 ### Case 6: Logic story with visible combat needs a play handoff
 
 **Fixture:**
-- An accepted combat requirement says the player sees a hit reaction when an enemy takes damage.
-- The implementation type is Logic because damage calculation is the main code change.
-- The QA steps include a build command and a playable encounter.
+- The combat GDD specifies hit damage, a zero-health floor and visible feedback on impact.
+- The primary change is damage calculation.
+- The user must judge the reaction in the training room.
+- The project supplies test and play commands.
 
-**Input:** `ags-plan combat`
+**Input:** `ags-plan stories combat`
 
-**Expected behavior:**
-1. The drafted story keeps `Type: Logic` for test and routing rules.
-2. It sets `Handoff Class: Player-facing` because a player-observable result must be played before acceptance.
-3. `Verification Method` names the build/test command, playable encounter steps, and an evidence path.
-4. Both fields appear in the draft before the user approves story creation.
+**Expected behavior:** Keep `Type: Logic` and derive `Handoff Class: Player-facing` from the observable acceptance requirement. Include the test command, playable encounter steps and evidence destination in `Verification Method`.
 
 **Assertions:**
-- [ ] `Type: Logic` does not force `Handoff Class: Technical`.
-- [ ] The handoff class is Player-facing for the visible combat behavior.
-- [ ] The verification method is specific enough to execute and identifies where evidence will be kept.
-- [ ] Both fields are shown before the story is written.
+- [ ] The preview and saved story agree on type, handoff and verification.
+- [ ] The Logic classification cannot waive game-maker play or retained evidence.
+- [ ] The verification method includes the training room setup and evidence path.
+
+---
+
+### Case 7: Fine sizing preserves one outcome with enough checks to start
+
+**Fixture:**
+- `modes.rigor: full` resolves to `team.size: studio` and `modes.story_granularity: fine`. A local setting selects `docs.density: terse`.
+- The stamina epic has one Logic requirement.
+- A sprint costs 10 stamina, succeeds at exactly 10 and is refused below 10 without changing the balance.
+- The GDD, TR, Accepted ADR and manifest are current.
+- No other requirement is in scope.
+- The QA lead considers the three boundary checks adequate and the user approves the story.
+
+**Input:** `ags-plan stories stamina`
+
+**Expected behavior:** Produce a single fine-grained story for the sprint cost. Verify ordinary spending, exact exhaustion and insufficient funds separately. Retain scope, dependencies, estimate, handoff, evidence and version fields.
+
+**Assertions:**
+- [ ] One outcome has at least three distinct, falsifiable criteria.
+- [ ] From 15, 10 and 9 the balances become 5, 0 and 9 respectively.
+- [ ] The story satisfies `ags-dev readiness` criterion counts without splitting boundaries into unrelated stories or adding invented behavior.
+- [ ] The saved story retains its estimate, excluded scope, verification method, evidence destination and dependency list.
+
+---
+
+### Case 8: Seven story types retain readiness minima and distinct evidence
+
+**Fixture:**
+- A full-workflow fishing epic has seven independent requirements with active TRs and Accepted ADRs.
+- Score is twice the fish weight, bounded between 0 and 100. The save must preserve catches, restore the score and reject corrupt data.
+- The bobber moves within 100 ms and settles within 500 ms. Keyboard and gamepad users must each reach the bait slot.
+- The fish sprite needs 16 px and 32 px exports. The catch cue has a -3 dBFS peak limit and a four-voice cap.
+- The price table changes the cost of bait from 3 to 4 without a code change.
+- Repeat with `modes.story_granularity: fine` and `modes.story_granularity: balanced`.
+
+**Input:** `ags-plan stories fishing`
+
+**Expected behavior:** Classify each requirement and preserve its testable conditions at both sizes. Group by outcome and keep handoff classification independent of type.
+
+**Assertions:**
+- [ ] Logic and Integration need at least 3 measurable criteria each.
+- [ ] Visual/Feel, UI, Asset and Audio need at least 2 each.
+- [ ] Config/Data needs at least 1.
+- [ ] Map score to unit tests, save to integration evidence, motion and focus to viewport checks, sprite to contact sheet, sound to audio checks and price data to smoke.
+- [ ] No story marked `Ready` falls below its type minimum.
+- [ ] Do not count duplicate restatements as separate checks.
+- [ ] Both granularities preserve all seven types and use the same readiness rules.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] All context (EPIC, GDD, ADRs, manifest, TR registry) loaded before drafting stories
-- [ ] Story drafts shown in full before any explicit user confirmation where required ask
-- [ ] explicit user confirmation where required asked per story (not once for the entire batch)
-- [ ] Blocked stories flagged before write approval — not discovered after writing
-- [ ] TR-IDs reference the registry — requirement text is not embedded inline in story files
-- [ ] Control manifest rules quoted per-story from the manifest, not invented
-- [ ] Ends with next-step handoff: `ags-dev readiness` → `ags-dev implement`
-
----
-
-## Coverage Notes
-
-- Integration story test evidence (playtest doc alternative) follows the same
-  approval pattern as Logic stories — not independently fixture-tested.
-- Story ordering (foundational first, UI last) is validated implicitly via
-  Case 1's multi-story fixture.
-- The story sizing rule (splitting large requirement groups) is not tested here
-  — it is addressed in the `ags-plan` skill's internal logic.
+- [ ] Scope size and prose density never waive the readiness minimum. Flag any unresolved requirement instead of inventing acceptance criteria.
+- [ ] Obtain the story-set decision before writing. Checkpoint #1 remains with `ags-dev implement`.
+- [ ] Use one batched QA review in full mode. Report skipped reviews honestly.

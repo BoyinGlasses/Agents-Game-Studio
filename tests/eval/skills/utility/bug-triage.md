@@ -2,173 +2,93 @@
 
 ## Skill Summary
 
-`ags-bugs` reads all open bug reports in `production/bugs/` and produces a
-prioritized triage table sorted by severity (CRITICAL → HIGH → MEDIUM → LOW).
-It runs on the Haiku model (read-only, formatting/sorting task) and produces no
-file writes — the triage output is conversational. The skill flags bugs missing
-reproduction steps and identifies possible duplicates by comparing titles and
-affected systems.
-
-The verdict is always TRIAGED — the skill is advisory and informational. No
-director gates apply. The output is intended to help a producer or QA lead
-prioritize which bugs to address next.
-
----
+`ags-bugs triage` evaluates impact, priority, capacity and trends from the available backlog.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keyword: TRIAGED
-- [ ] Does NOT contain explicit user confirmation where required language (skill is read-only)
-- [ ] Has a next-step handoff (e.g., `ags-bugs` to create new reports, `ags-release` for critical bugs)
-
----
-
-## Director Gate Checks
-
-None. `ags-bugs` is a read-only advisory skill. No director gates apply.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-bugs`](../../../../core/skills/ags-bugs/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-bugs/references/bug-triage.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — 5 bugs of varying severity, sorted table produced
 
 **Fixture:**
-- `production/bugs/` contains 5 bug report files:
-  - bug-2026-03-10-audio-crash.md (CRITICAL)
-  - bug-2026-03-12-score-overflow.md (HIGH)
-  - bug-2026-03-14-ui-overlap.md (MEDIUM)
-  - bug-2026-03-15-typo-tutorial.md (LOW)
-  - bug-2026-03-16-vfx-flicker.md (HIGH)
+- Five open reports describe an S1 crash, an S2 broken save menu, two S3 display issues and an S4 typo.
+- The sprint has capacity for one fix.
 
-**Input:** `ags-bugs`
+**Input:** `ags-bugs triage sprint`
 
-**Expected behavior:**
-1. Skill reads all 5 bug report files
-2. Skill extracts severity, title, system, and repro status from each
-3. Skill produces a triage table sorted: CRITICAL first, then HIGH, MEDIUM, LOW
-4. Within the same severity, bugs are ordered by date (oldest first)
-5. Verdict is TRIAGED
+**Expected behavior:** Separate severity from priority. Show immediate blockers, capacity and any priority overflow before offering a dated report.
 
 **Assertions:**
-- [ ] Triage table has exactly 5 rows
-- [ ] CRITICAL bug appears before both HIGH bugs
-- [ ] HIGH bugs appear before MEDIUM and LOW bugs
-- [ ] Verdict is TRIAGED
-- [ ] No files are written
+- [ ] Account for all five reports.
+- [ ] No extra sprint assignment is invented.
+- [ ] The report distinguishes the S1 crash from lower-impact issues before assigning the single available slot.
 
 ---
 
 ### Case 2: No Bug Reports Found — Guidance to run ags-bugs
 
 **Fixture:**
-- `production/bugs/` directory exists but is empty (or does not exist)
+- The bugs directory, consolidated bug file and QA plan fallback are absent.
 
-**Input:** `ags-bugs`
+**Input:** `ags-bugs triage full`
 
-**Expected behavior:**
-1. Skill scans `production/bugs/` and finds no reports
-2. Skill outputs: "No open bug reports found in production/bugs/"
-3. Skill suggests running `ags-bugs` to create a bug report
-4. No triage table is produced
+**Expected behavior:** Report `NOT ASSESSED — no bug files found` and suggest `ags-bugs report`.
 
 **Assertions:**
-- [ ] Output explicitly states no bugs were found
-- [ ] `ags-bugs` is suggested as the next step
-- [ ] Skill does not error out — it handles empty directory gracefully
-- [ ] Verdict is TRIAGED (with "no bugs found" context)
+- [ ] No empty clean triage report or inferred zero-bug count appears.
+- [ ] The response names the missing sources and the bug-reporting route.
 
 ---
 
 ### Case 3: Bug Missing Reproduction Steps — Flagged as NEEDS REPRO INFO
 
 **Fixture:**
-- `production/bugs/` contains 3 bug reports; one has an empty "Repro Steps" section
+- Open BUG-0023 describes missing item labels but has no reproduction steps.
 
-**Input:** `ags-bugs`
+**Input:** `ags-bugs triage full`
 
-**Expected behavior:**
-1. Skill reads all 3 reports
-2. Skill detects the report with no repro steps
-3. That bug appears in the triage table with a `NEEDS REPRO INFO` tag
-4. Other bugs are triaged normally
-5. Verdict is TRIAGED
+**Expected behavior:** Request the missing reproduction information and keep the defect visible.
 
 **Assertions:**
-- [ ] `NEEDS REPRO INFO` tag appears next to the bug missing repro steps
-- [ ] The flagged bug is still included in the table (not excluded)
-- [ ] Other bugs are unaffected
-- [ ] Verdict is TRIAGED
+- [ ] The issue is never silently closed or marked verified.
+- [ ] BUG-0023 remains in the table and its missing steps are explicit.
 
 ---
 
 ### Case 4: Possible Duplicate Bugs — Flagged in triage output
 
 **Fixture:**
-- `production/bugs/` contains 2 bug reports with similar titles:
-  - bug-2026-03-18-player-fall-through-floor.md
-  - bug-2026-03-20-player-clips-through-floor.md
-  - Both affect the "Physics" system with identical severity
+- BUG-0011 and BUG-0012 describe the same menu freeze and repro on the same build.
 
-**Input:** `ags-bugs`
+**Input:** `ags-bugs triage full`
 
-**Expected behavior:**
-1. Skill reads both reports and detects similar title + same system + same severity
-2. Both bugs are included in the triage table
-3. Each is tagged with `POSSIBLE DUPLICATE` and cross-references the other report
-4. No bugs are merged or deleted — flagging is advisory
-5. Verdict is TRIAGED
+**Expected behavior:** Surface both IDs as potential duplicates and retain their histories.
 
 **Assertions:**
-- [ ] Both bugs appear in the table (not merged)
-- [ ] Both are tagged `POSSIBLE DUPLICATE`
-- [ ] Each cross-references the other (by filename or title)
-- [ ] Verdict is TRIAGED
+- [ ] No automatic deletion or unsupported closure occurs.
+- [ ] Both IDs remain available for the user to compare.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; triage is advisory
 
 **Fixture:**
-- `production/bugs/` contains any number of reports
+- The backlog has three reports in one inventory system.
+- Header fields and story statuses exist.
 
-**Input:** `ags-bugs`
+**Input:** `ags-bugs triage trend`
 
-**Expected behavior:**
-1. Skill produces the triage table
-2. No director agents are spawned
-3. No gate IDs appear in output
-4. No write tool is called
+**Expected behavior:** Summarize trends and identify the repeated system without changing sprint assignments.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No write tool is called
-- [ ] No gate skip messages appear
-- [ ] Verdict is TRIAGED without any gate check
+- [ ] No director gate or register mutation occurs in this read-only trend check.
+- [ ] The trend report flags all three inventory reports as a repeated pattern.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads all files in `production/bugs/` before generating the table
-- [ ] Sorts by severity (CRITICAL → HIGH → MEDIUM → LOW)
-- [ ] Flags bugs missing repro steps
-- [ ] Flags possible duplicates by title/system similarity
-- [ ] Does not write any files
-- [ ] Verdict is TRIAGED in all cases (even empty)
-
----
-
-## Coverage Notes
-
-- The case where a bug report is malformed (missing severity field entirely)
-  is not fixture-tested; skill would flag it as `UNKNOWN SEVERITY` and sort it
-  last in the table.
-- Status transitions (marking bugs as resolved) are outside this skill's scope —
-  bug-triage is read-only.
-- The duplicate detection heuristic (title similarity + same system) is
-  approximate; exact matching logic is defined in the skill body.
+- [ ] Use S1–S4 for severity and P1–P4 for priority. Respect the agreed report scope.

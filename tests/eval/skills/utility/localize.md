@@ -2,175 +2,102 @@
 
 ## Skill Summary
 
-`ags-localize` manages the full localization pipeline: it extracts all player-facing
-strings from source files, manages translation files in `assets/localization/`,
-and validates completeness across all locale files. For new languages, it creates
-a locale file skeleton with all current strings as keys and empty values. For
-existing locale files, it produces a diff showing additions, removals, and
-changed keys.
-
-Translation files are written to `assets/localization/[locale-code].csv` (or
-engine-appropriate format) after a explicit user confirmation where required ask. No director gates apply.
-Verdicts: LOCALIZATION COMPLETE (all locales are complete) or GAPS FOUND (at
-least one locale is missing string keys).
-
----
+`ags-localize` updates the English source table and reports target-locale gaps for translators. Validation and status checks are read-only.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: LOCALIZATION COMPLETE, GAPS FOUND
-- [ ] Contains explicit user confirmation where required collaborative protocol language before writing locale files
-- [ ] Has a next-step handoff (e.g., send locale skeletons to translators)
-
----
-
-## Director Gate Checks
-
-None. `ags-localize` is a pipeline utility. No director gates apply. Localization
-lead agent may review separately but is not invoked within this skill.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-localize`](../../../../core/skills/ags-localize/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-localize/references/extraction-and-validation.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: New Language — String Extraction and Locale Skeleton Created
 
 **Fixture:**
-- Source code in `src/` contains player-facing strings (UI text, tutorial messages)
-- Existing locale: `assets/localization/en.csv`
-- No French locale exists
+- A Godot menu introduces `menu.main.fish_button`.
+- The English table exists.
+- French is newly requested.
+- The user approves the source diff.
 
-**Input:** `ags-localize fr`
+**Input:** `ags-localize extract`
 
-**Expected behavior:**
-1. Skill extracts all player-facing strings from source files
-2. Skill finds the same strings in `en.csv` as a reference
-3. Skill generates `fr.csv` skeleton with all string keys and empty values
-4. Skill asks explicit user confirmation where required
-5. File written on approval; verdict is GAPS FOUND (file created but empty values)
-6. Skill notes: "fr.csv created — send to translator to fill values"
+**Expected behavior:** Inspect the resolved code root and freeze state, then present the English diff and translator context. Identify French coverage as pending.
 
 **Assertions:**
-- [ ] All string keys from `en.csv` are present in `fr.csv`
-- [ ] All values in `fr.csv` are empty (not copied from English)
-- [ ] explicit user confirmation where required is asked before creating the file
-- [ ] Verdict is GAPS FOUND (file is created but untranslated)
+- [ ] Only approved source entries change in `assets/data/strings/strings-en.json`.
+- [ ] No French translation is inserted.
+- [ ] The proposed source entry includes scene, text limit and applicable placeholder meanings.
 
 ---
 
 ### Case 2: Existing Locale Diff — Additions, Removals, and Changes Listed
 
 **Fixture:**
-- `assets/localization/fr.csv` exists with 20 string keys translated
-- Source code has changed: 3 new strings added, 1 string removed, 2 strings
-  with changed English source text
+- The French table has an obsolete label, a stale greeting and no entry for a new action.
+- Source keys and code references are available.
 
-**Input:** `ags-localize fr`
+**Input:** `ags-localize validate`
 
-**Expected behavior:**
-1. Skill extracts current strings from source
-2. Skill diffs against existing `fr.csv`
-3. Skill produces diff report:
-   - 3 new keys (need translation — listed as empty in fr.csv)
-   - 1 removed key (marked as obsolete — suggest removal)
-   - 2 changed keys (English source changed — French may need update, flagged)
-4. Skill asks "May I update `assets/localization/fr.csv`?"
-5. File updated with new empty keys added, obsolete keys marked; verdict is GAPS FOUND
+**Expected behavior:** List missing, orphaned and stale keys by locale and severity.
 
 **Assertions:**
-- [ ] New keys appear as empty in the updated file (not auto-translated)
-- [ ] Removed keys are flagged as obsolete (not silently deleted)
-- [ ] Changed source strings are flagged for translator review
-- [ ] Verdict is GAPS FOUND (new empty keys exist)
+- [ ] No translation or source is silently rewritten.
+- [ ] Each finding is tied to a real key.
+- [ ] The comparison distinguishes the new, obsolete and changed entries.
 
 ---
 
 ### Case 3: String Missing in One Locale — GAPS FOUND With Missing Key List
 
 **Fixture:**
-- 3 locale files exist: `en.csv`, `fr.csv`, `de.csv`
-- `de.csv` is missing 4 keys that exist in both `en.csv` and `fr.csv`
+- English and German include `menu.main.play_button`.
+- The French table omits that key.
+- All tables are readable.
 
-**Input:** `ags-localize`
+**Input:** `ags-localize status`
 
-**Expected behavior:**
-1. Skill reads all 3 locale files and cross-references keys
-2. `de.csv` is missing 4 keys
-3. Skill produces GAPS FOUND report listing the 4 missing keys by locale:
-   "de.csv missing: [key1], [key2], [key3], [key4]"
-4. Skill offers to add the missing keys as empty values to `de.csv`
-5. After approval: file updated; verdict remains GAPS FOUND (values still empty)
+**Expected behavior:** Report coverage for each locale, naming the French gap.
 
 **Assertions:**
-- [ ] Missing keys are listed explicitly (not just a count)
-- [ ] Missing keys are attributed to the specific locale file
-- [ ] Verdict is GAPS FOUND (not LOCALIZATION COMPLETE)
-- [ ] Missing keys are added as empty (not auto-translated from English)
+- [ ] French coverage stays below 100%.
+- [ ] No language is credited for missing entries.
+- [ ] The report identifies the exact missing key and the French locale.
 
 ---
 
 ### Case 4: Translation File Has Syntax Error — Error With Line Reference
 
 **Fixture:**
-- `assets/localization/fr.csv` has a malformed line at line 47
-  (missing quote closure)
+- The French table contains malformed JSON on line 7.
+- The English source is valid.
 
-**Input:** `ags-localize fr`
+**Input:** `ags-localize validate`
 
-**Expected behavior:**
-1. Skill reads `fr.csv` and encounters a parse error at line 47
-2. Skill outputs: "Parse error in fr.csv at line 47: [error detail]"
-3. Skill cannot diff or validate the file until the error is fixed
-4. Skill does NOT attempt to overwrite or auto-fix the malformed file
-5. Skill suggests fixing the file manually and re-running `ags-localize`
+**Expected behavior:** Name the unreadable table and parsing location. Explain which checks could not run.
 
 **Assertions:**
-- [ ] Error message includes line number (line 47)
-- [ ] Error detail describes the nature of the parse error
-- [ ] Skill does NOT overwrite or modify the malformed file
-- [ ] Manual fix + re-run is suggested as remediation
+- [ ] No fabricated coverage or clean verdict for French.
+- [ ] Other verified results remain separate.
+- [ ] The diagnostic identifies the French file and the failing line.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; localization is a pipeline utility
 
 **Fixture:**
-- Source code with player-facing strings
+- The engine resolves to Godot and the source contains one hardcoded menu string.
 
-**Input:** `ags-localize fr`
+**Input:** `ags-localize scan`
 
-**Expected behavior:**
-1. Skill extracts strings and manages locale files
-2. No director agents are spawned
-3. No gate IDs appear in output
+**Expected behavior:** Report the finding with a source location without editing the game.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No gate skip messages appear
-- [ ] Verdict is LOCALIZATION COMPLETE or GAPS FOUND — no gate verdict
+- [ ] No director gate or locale write occurs during the scan.
+- [ ] The result includes the actual file and line of the hardcoded text.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Extracts strings from source before operating on locale files
-- [ ] Creates new locale files with all keys as empty values (not auto-translated)
-- [ ] Diffs existing locale files against current source strings
-- [ ] Flags missing keys by locale and by key name
-- [ ] Asks explicit user confirmation where required before creating or updating any locale file
-- [ ] Verdict is LOCALIZATION COMPLETE (all locales fully translated) or GAPS FOUND
-
----
-
-## Coverage Notes
-
-- LOCALIZATION COMPLETE is only achievable when all locale files have all keys
-  with non-empty values; new-language skeleton creation always results in GAPS FOUND.
-- Engine-specific locale formats (Godot `.translation`, Unity `.po` files) are
-  handled by the skill body; `.csv` is used as the canonical format in tests.
-- The case where source strings change at a very high rate (continuous integration
-  of new UI text) is not tested; the diff logic handles this case.
+- [ ] Keep translated files read-only. Present the incremental source diff before authorization.
+- [ ] Missing source tables or unresolved roots yield `NOT ASSESSED`.

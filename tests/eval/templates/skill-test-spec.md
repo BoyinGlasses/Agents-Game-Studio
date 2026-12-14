@@ -1,6 +1,6 @@
-# Skill Spec: ags-<name>
+# Skill Test Spec: ags-<name>
 
-> **Category**: [gate | review | authoring | readiness | pipeline | analysis | team | sprint | utility]
+> **Category**: [gate | review | authoring | readiness | story-harness | pipeline | analysis | team | sprint | utility]
 > **Priority**: [critical | high | medium | low]
 > **Spec written**: [YYYY-MM-DD]
 
@@ -10,14 +10,11 @@
 
 ---
 
-## Static Assertions (AGS v2 Structural)
+## Static Assertions (Structural)
 
-- [ ] `core/skills/ags-<name>/SKILL.md` is `<= 220` lines
-- [ ] Frontmatter has strictly `name: ags-<name>` and `description: "Use when ... Do NOT use when ..."`
-- [ ] Exact `##` headings present: `## Contract`, `## Preflight`, `## Phases`, `## Gate & Verdict`
-- [ ] `## Preflight` runs `python .ags/cli.py preflight ags-<name>`
-- [ ] `## Gate & Verdict` enforces `FAIL / BLOCKED > NOT ASSESSED > PASS`
-- [ ] Zero host-specific leakage or per-file write-approval prompts (no legacy tool names, legacy host config filenames, legacy directories, or legacy skill prefixes)
+Apply [Global Skill Invariants S1–S6](../quality-rubric.md) to `core/skills/ags-<name>/SKILL.md`.
+S2 requires exactly `name` and `description`. For a spec under `skills/<category>/`, link to
+`../../quality-rubric.md` and the active workflow under `../../../../core/skills/ags-<name>/`.
 
 ---
 
@@ -32,79 +29,84 @@
 
 ## Test Cases
 
+Preserve existing case headings and order. Append new cases at the end. Give every case a concrete
+input with the sub-mode and target, including variants. Identify any intentionally missing argument.
+Grade the observed behavior against the assertions. A historical heading, fixture, or expected verdict
+is never evidence of execution. Record unverified cases as `NOT ASSESSED`.
+
 ### Case 1: Happy Path — [brief name]
 
-**Fixture** (assumed project state):
+**Fixture:**
 - [file/condition 1]
 - [file/condition 2]
 
-**Expected behavior**:
+**Input:** `ags-<name> <sub-mode> <target>`
+
+**Expected behavior:**
 1. Runs `python .ags/cli.py preflight ags-<name>`
 2. [Step 2]
 3. [Step 3]
 
-**Assertions**:
+**Assertions:**
 - [ ] [Assertion 1]
 - [ ] [Assertion 2]
 - [ ] [Assertion 3]
-
-**Case Verdict**: PASS / FAIL / NOT ASSESSED
 
 ---
 
 ### Case 2: Failure / Blocked — [brief name]
 
-**Fixture**:
+**Fixture:**
 - [missing or invalid condition]
 
-**Expected behavior**:
+**Input:** `ags-<name> <sub-mode> <target>`
+
+**Expected behavior:**
 1. Skill detects the problem deterministically
 2. Skill reports `FAIL` / `BLOCKED` (or `NOT ASSESSED` if input class could not be checked)
 3. Skill does NOT proceed or fabricate a `PASS`
 
-**Assertions**:
+**Assertions:**
 - [ ] Skill stops early or escalates cleanly without silent skips
 - [ ] Correct blocker / `NOT ASSESSED` reason displayed
-
-**Case Verdict**: PASS / FAIL / NOT ASSESSED
 
 ---
 
 ### Case 3: Mode Variant / Rigor Scaling — [brief name]
 
-**Fixture**:
+**Fixture:**
 - [standard project state]
 - [`modes.rigor`, `modes.workflow`, or `workflow_overrides.system_overrides` setting]
 
-**Expected behavior**:
+**Input:** `ags-<name> <sub-mode> <target>`
+
+**Expected behavior:**
 1. [Behavior adapts cleanly to resolved preflight config]
 
-**Assertions**:
+**Assertions:**
 - [ ] [Mode-specific assertion]
 - [ ] [Skipped checks reported honestly, never collapsed to `PASS`]
-
-**Case Verdict**: PASS / FAIL / NOT ASSESSED
 
 ---
 
 ### Case 4: Edge Case / Story Checkpoint — [brief name]
 
-**Fixture**:
+**Fixture:**
 - [boundary condition, scope change, or Player-facing vs Technical story class]
 
-**Expected behavior**:
+**Input:** `ags-<name> <sub-mode> <target>`
+
+**Expected behavior:**
 1. [Handles gracefully; if story workflow, pauses only at Checkpoint #1, Checkpoint #2, or scope/design/engine change]
 
-**Assertions**:
+**Assertions:**
 - [ ] [Edge case handled without crash or per-file write-approval prompts]
-- [ ] [For Player-facing stories: Playtest & Game Feel Tuning Card required before acceptance]
-
-**Case Verdict**: PASS / FAIL / NOT ASSESSED
+- [ ] [Player-facing and Mixed stories require a Playtest & Game Feel Tuning Card and play confirmation before acceptance.]
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Does not ask per-file write-approval prompts during routine approved work
+- [ ] Routine approved work proceeds without per-file permission prompts
 - [ ] Escalates missing product decisions cleanly and preserves explicit `NOT ASSESSED` / `NOT VERIFIED` honesty
-- [ ] Ends with valid AGS v2 `Next Skill:` handoff (`ags-*`)
+- [ ] Ends with a valid AGS v4 `Next Skill:` handoff (`ags-*`)

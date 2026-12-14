@@ -2,9 +2,9 @@
 
 ## Skill Summary
 
-`ags-verify` reviews source files against the project's coding
+`ags-verify code-review` reviews source files against the project's coding
 standards, governing ADRs, architecture, testability, and game concerns.
-It writes no files. The primary agent owns the verdict and may consult a
+It writes no files. The read-only `code-reviewer` returns findings to the primary agent and may consult a
 specialist for a bounded finding. An approved review returns to the
 story loop without a routine game-maker prompt.
 
@@ -12,16 +12,8 @@ story loop without a routine game-maker prompt.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has AGS v2 skill frontmatter fields: `name`, `description`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: APPROVED, APPROVED WITH SUGGESTIONS,
-      CHANGES REQUIRED, NOT ASSESSED
-- [ ] Does NOT require explicit user confirmation where required language (read-only; findings are advisory output)
-- [ ] Has a next-step handoff (what to do with findings)
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-verify`](../../../../core/skills/ags-verify/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-verify/references/code-review.md) for the cases below.
 
 ## Director Gate Checks
 
@@ -38,22 +30,20 @@ decision pauses for the game maker.
 **Fixture:**
 - `src/gameplay/health_component.gd` exists with:
   - All public methods have doc comments (`##` notation)
-  - No singletons used; dependencies injected via constructor
+  - Engine-native composition and signals keep state ownership within the gameplay layer
   - No hardcoded values; all constants reference `assets/data/`
-  - ADR reference in file header: `# ADR: docs/architecture/adr-004-health.md`
+  - ADR reference in file header: `# ADR: docs/architecture/adr-0004-health.md`
   - Referenced ADR has `Status: Accepted`
 
-**Input:** `ags-verify src/gameplay/health_component.gd`
+**Input:** `ags-verify code-review src/gameplay/health_component.gd`
 
 **Expected behavior:**
 1. Skill reads the source file
-2. Skill checks all coding standards: doc comments, DI, data-driven, ADR status
-3. All checks pass
-4. Skill outputs the overall standards score and an APPROVED verdict
-5. Verdict is APPROVED
+2. Check documentation, composition, data-driven tuning, testability and ADR status.
+3. Present the evidence and `APPROVED` verdict for the clean fixture.
 
 **Assertions:**
-- [ ] The standards score reflects the clean fixture
+- [ ] The review describes the actual engine patterns, data-driven tuning and testability
 - [ ] Skill reads referenced ADR to confirm its status
 - [ ] Verdict is APPROVED
 - [ ] No edits are made to any file
@@ -65,21 +55,21 @@ decision pauses for the game maker.
 **Fixture:**
 - `src/ui/inventory_ui.gd` has:
   - 2 public methods without doc comments
-  - Uses `GameManager.instance` (singleton pattern)
-  - All other standards met
+  - Mutates shared inventory state directly through `GameManager.instance` from the UI
+  - All other standards met. The project forbids UI ownership of gameplay state.
 
-**Input:** `ags-verify src/ui/inventory_ui.gd`
+**Input:** `ags-verify code-review src/ui/inventory_ui.gd`
 
 **Expected behavior:**
 1. Skill reads the source file
 2. Skill detects: 2 missing doc comments on public methods
-3. Skill detects: singleton usage at specific lines (e.g., line 42, line 87)
+3. Identify where the UI mutates shared gameplay state.
 4. Findings identify the issue types with supporting locations
 5. Verdict is CHANGES REQUIRED
 
 **Assertions:**
 - [ ] Missing doc comments are identified
-- [ ] Singleton usage is flagged with file and line number
+- [ ] The unauthorized state changes are cited by file and line.
 - [ ] Verdict is CHANGES REQUIRED when blocking standard violations exist
 - [ ] Skill does not edit the file — findings are for the developer to act on
 
@@ -88,11 +78,11 @@ decision pauses for the game maker.
 ### Case 3: Architecture Risk — ADR reference is Proposed, not Accepted
 
 **Fixture:**
-- `src/core/save_system.gd` has a header comment: `# ADR: docs/architecture/adr-010-save.md`
-- `adr-010-save.md` exists but has `Status: Proposed`
+- `src/core/save_system.gd` has a header comment: `# ADR: docs/architecture/adr-0010-save.md`
+- `adr-0010-save.md` exists but has `Status: Proposed`
 - Code itself follows all other coding standards
 
-**Input:** `ags-verify src/core/save_system.gd`
+**Input:** `ags-verify code-review src/core/save_system.gd`
 
 **Expected behavior:**
 1. Skill reads the source file
@@ -114,10 +104,10 @@ decision pauses for the game maker.
 ### Case 4: Edge Case — No source files found at specified path
 
 **Fixture:**
-- User calls `ags-verify src/networking/`
+- User calls `ags-verify code-review src/networking/`
 - `src/networking/` directory does not exist
 
-**Input:** `ags-verify src/networking/`
+**Input:** `ags-verify code-review src/networking/`
 
 **Expected behavior:**
 1. Skill attempts to read files in `src/networking/`
@@ -136,10 +126,10 @@ decision pauses for the game maker.
 ### Case 5: Gate Compliance — No gate; LP may be consulted separately
 
 **Fixture:**
-- Source file follows most standards but has 1 CONCERNS-level finding (a magic number)
-- `review-mode.txt` contains `full`
+- A reviewed Godot source file has one advisory finding about an undocumented helper name. All tuning values come from data assets.
+- `project.yaml` sets `modes.review_mode: full`
 
-**Input:** `ags-verify src/gameplay/loot_system.gd`
+**Input:** `ags-verify code-review src/gameplay/loot_system.gd`
 
 **Expected behavior:**
 1. Skill reads and reviews the source file
@@ -163,12 +153,12 @@ decision pauses for the game maker.
 decision. The primary agent is carrying an approved story through to the
 final acceptance checkpoint.
 
-**Input:** `ags-verify src/gameplay/hit_reaction.gd`
+**Input:** `ags-verify code-review src/gameplay/hit_reaction.gd`
 
 **Expected behavior:** The skill reports its findings and APPROVED verdict to
 the primary agent. It does not ask the game maker how to proceed merely
 because review completed. The primary agent continues to
-`ags-verify [story-path]`.
+`ags-verify story production/epics/combat/story-hit-reaction.md`.
 
 **Assertions:**
 - [ ] APPROVED review emits no routine user-choice menu.

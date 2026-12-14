@@ -2,179 +2,99 @@
 
 ## Skill Summary
 
-`ags-adopt` generates design or architecture documentation from existing
-source code. It reads the specified source file(s), infers design intent from
-class structure, method names, constants, and comments, and produces either a
-GDD skeleton (for gameplay systems) or an architecture overview (for technical
-systems). The output is a best-effort inference — magic numbers and undocumented
-logic may result in a PARTIAL verdict.
-
-The skill asks explicit user confirmation where required before creating the document.
-No director gates apply. Verdicts: COMPLETE (clean inference), PARTIAL (some
-fields are ambiguous and need human review).
-
----
+`ags-adopt reverse` documents observed source behavior with provenance and explicit intent gaps.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: COMPLETE, PARTIAL
-- [ ] Contains explicit user confirmation where required collaborative protocol language before writing the doc
-- [ ] Has a next-step handoff (e.g., `ags-design-review` to validate the generated doc)
-
----
-
-## Director Gate Checks
-
-None. `ags-adopt` is a documentation utility. No director gates apply.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-adopt`](../../../../core/skills/ags-adopt/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-adopt/references/reverse-document.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Well-Structured Source — Accurate design doc skeleton produced
 
 **Fixture:**
-- `src/gameplay/health_system.gd` exists with:
-  - `@export var max_health: int = 100`
-  - `func take_damage(amount: int)` with clamping logic
-  - `signal health_changed(new_value: int)`
-  - Docstrings on all public methods
+- A full-workflow Godot project has 65 substantive lines in `src/gameplay/health_system.gd`.
+- Health defaults to 100 and clamps to zero on damage.
+- The user confirms both intended rules and approves the draft.
 
-**Input:** `ags-adopt src/gameplay/health_system.gd`
+**Input:** `ags-adopt reverse design src/gameplay/health_system.gd`
 
-**Expected behavior:**
-1. Skill reads the source file and identifies the health system
-2. Skill infers design intent: max health, take_damage behavior, health signal
-3. Skill produces GDD skeleton for health system with 8 required sections:
-   Overview, Player Fantasy, Detailed Rules, Formulas, Edge Cases, Dependencies,
-   Tuning Knobs, Acceptance Criteria
-4. Formulas section includes the inferred clamping formula
-5. Tuning Knobs notes `max_health = 100` as a configurable value
-6. Skill asks explicit user confirmation where required
-7. File written; verdict is COMPLETE
+**Expected behavior:** Check source sufficiency, trace the active constant and formula, then confirm the interpreted behavior.
 
 **Assertions:**
-- [ ] All 8 required GDD sections are present in the output
-- [ ] `max_health = 100` appears as a Tuning Knob
-- [ ] Clamping formula is captured in the Formulas section
-- [ ] explicit user confirmation where required is asked with the inferred path
-- [ ] Verdict is COMPLETE
+- [ ] The GDD records the observed cap, clamp, provenance and confirmed design decisions.
+- [ ] The tuning section names 100 as the configured maximum. The formula documents the zero floor.
 
 ---
 
 ### Case 2: Ambiguous Source — Magic Numbers, PARTIAL Verdict
 
 **Fixture:**
-- `src/gameplay/enemy_ai.gd` exists with:
-  - Inline magic numbers: `if distance < 150:`, `speed = 3.5`
-  - No comments or docstrings
-  - Complex state machine logic that is not self-explanatory
+- A 70-line enemy AI implementation compares distance with 150 and sets speed to 3.5.
+- The user cannot confirm units or design rationale.
 
-**Input:** `ags-adopt src/gameplay/enemy_ai.gd`
+**Input:** `ags-adopt reverse design src/gameplay/enemy_ai.gd`
 
-**Expected behavior:**
-1. Skill reads the file and detects magic numbers with no context
-2. Skill produces a GDD skeleton with notes: "AMBIGUOUS VALUE: 150 (unknown units —
-   is this pixels, world units, or tiles?)"
-3. Skill marks the Formulas and Tuning Knobs sections as requiring human review
-4. Skill asks explicit user confirmation where required with PARTIAL advisory
-5. File written with PARTIAL markers; verdict is PARTIAL
+**Expected behavior:** Ask what the values mean. Preserve the observed values with an explicit uncertainty marker.
 
 **Assertions:**
-- [ ] AMBIGUOUS VALUE annotations appear for magic numbers
-- [ ] Sections needing human review are marked explicitly
-- [ ] Verdict is PARTIAL (not COMPLETE)
-- [ ] File is still written — PARTIAL is not a blocking failure
+- [ ] Unconfirmed intent is labeled `INTENT UNKNOWN — inferred from implementation, not confirmed`.
+- [ ] No units or rationale are invented.
+- [ ] Both values are traced to their actual use sites.
 
 ---
 
 ### Case 3: Multiple Interdependent Files — Cross-System Overview Produced
 
 **Fixture:**
-- User provides 2 source files: `combat_system.gd` and `damage_resolver.gd`
-- The files reference each other (combat calls damage_resolver)
+- The Godot gameplay directory contains an implemented combat system and a damage resolver.
+- Both have substantive logic.
+- The combat system calls the resolver.
 
-**Input:** `ags-adopt src/gameplay/combat_system.gd src/gameplay/damage_resolver.gd`
+**Input:** `ags-adopt reverse architecture src/gameplay`
 
-**Expected behavior:**
-1. Skill reads both files and detects the dependency relationship
-2. Skill produces a cross-system architecture overview (not individual GDDs)
-3. Overview describes: Combat System → Damage Resolver interaction, shared
-   interfaces, data flow between the two
-4. Skill asks explicit user confirmation where required
-5. Overview written after approval; verdict is COMPLETE (or PARTIAL if ambiguous)
+**Expected behavior:** Trace the call direction and module responsibilities. Ask which coupling decisions were intentional.
 
 **Assertions:**
-- [ ] Both files are analyzed together (not as two separate docs)
-- [ ] Cross-system dependency is documented in the output
-- [ ] Output file is written to `docs/architecture/` (not `design/gdd/`)
-- [ ] Verdict is COMPLETE or PARTIAL
+- [ ] Cite both source files and the observed dependency.
+- [ ] No inferred ADR is auto-accepted.
+- [ ] The proposed output belongs under `docs/architecture/`.
 
 ---
 
 ### Case 4: Source File Not Found — Error
 
 **Fixture:**
-- `src/gameplay/inventory_system.gd` does not exist
+- The resolved Godot source root contains no `inventory_system.gd`.
 
-**Input:** `ags-adopt src/gameplay/inventory_system.gd`
+**Input:** `ags-adopt reverse design src/gameplay/inventory_system.gd`
 
-**Expected behavior:**
-1. Skill attempts to read the specified file — not found
-2. Skill outputs: "Source file not found: src/gameplay/inventory_system.gd"
-3. Skill suggests checking the path or running `ags-gdd` to identify
-   the correct source file
-4. No document is created
+**Expected behavior:** Identify the missing target and request a usable implementation.
 
 **Assertions:**
-- [ ] Error message names the missing file with the full path
-- [ ] Alternative suggestion (check path or `ags-gdd`) is provided
-- [ ] No write tool is called
-- [ ] No verdict is issued (error state)
+- [ ] No invented design or output file.
+- [ ] Missing evidence is reported explicitly.
+- [ ] The error identifies the complete path and how to supply a valid target.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; reverse-document is a utility
 
 **Fixture:**
-- Well-structured source file exists
+- A Godot health component contains an empty class and eight lines of boilerplate.
 
-**Input:** `ags-adopt src/gameplay/health_system.gd`
+**Input:** `ags-adopt reverse design src/gameplay/health_system.gd`
 
-**Expected behavior:**
-1. Skill generates and writes the design doc
-2. No director agents are spawned
-3. No gate IDs appear in output
+**Expected behavior:** Stop at the source sufficiency check and explain the missing behavior.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No gate skip messages appear
-- [ ] Verdict is COMPLETE or PARTIAL — no gate verdict involved
+- [ ] Report `NOT ASSESSED`.
+- [ ] No director gate or placeholder design is created.
+- [ ] The report identifies the source sufficiency deficit.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads source file(s) before generating any content
-- [ ] Produces all 8 required GDD sections when target is a gameplay system
-- [ ] Annotates ambiguous values with AMBIGUOUS VALUE markers
-- [ ] Produces cross-system overview (not individual GDDs) for multiple files
-- [ ] Asks explicit user confirmation where required before creating any output file
-- [ ] Verdict is COMPLETE (clean inference) or PARTIAL (ambiguous fields)
-
----
-
-## Coverage Notes
-
-- Architecture overview format (for technical/infrastructure systems) differs
-  from GDD format; the inferred output type is determined by the nature of the
-  source file (gameplay logic → GDD; engine/infra code → architecture doc).
-- The case where a source file is readable but contains only auto-generated
-  boilerplate with no meaningful logic is not tested; skill would likely produce
-  a near-empty skeleton with a PARTIAL verdict.
-- C# and Blueprint source files follow the same inference pattern as GDScript;
-  language-specific differences are handled in the skill body.
+- [ ] Confirm the intended design and authorized destination. Preserve the reverse-documentation provenance banner.
