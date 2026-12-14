@@ -1,0 +1,275 @@
+"""Exercise artifact observations against mounted catalogs and on-disk evidence."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from ags.checks import artifact_check, compute_tree_hash, verify_project
+from ags.config import load_yaml
+from ags.media import compute_media_hash
+
+
+REPO = Path(__file__).resolve().parents[1]
+CATALOG = REPO / "core" / "workflow-catalog.yaml"
+SMOKE = "production/qa/smoke-2026-12-15.md"
+
+
+class TestArtifactEvidence(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.write(".ags/workflow-catalog.yaml", CATALOG.read_text(encoding="utf-8"))
+        self.write("project.yaml", "engine:\n  name: Web\n")
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def row(self, phase: str, step: str) -> str:
+        result = artifact_check(phase, self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return next(line for line in result.stdout.splitlines() if line.startswith(f"  STEP: {step} "))
+
+    def test_missing_and_hollow_documents_are_distinct(self) -> None:
+        self.assertIn("status=ABSENT", self.row("concept", "game-concept"))
+        for text in ("", " \t\n", "# Concept\n<!-- describe it -->\nTBD", "## Pillars\n[To be designed]",
+                     "[TBD]", "TODO: fill in", "---\nstatus: draft\n---\n# Title only"):
+            with self.subTest(text=text):
+                self.write("design/gdd/game-concept.md", text)
+                row = self.row("concept", "game-concept")
+                self.assertIn("status=NOT_ASSESSED", row)
+                self.assertIn("empty", row)
+        self.write("design/gdd/game-concept.md", "# Concept\nCatch falling stars before dawn.")
+        self.assertIn("status=PRESENT", self.row("concept", "game-concept"))
+
+    def test_count_excludes_empty_documents(self) -> None:
+        for i, body in enumerate(("First decision", "Second decision", "# ADR\nTODO")):
+            self.write(f"docs/architecture/adr-{i}.md", body)
+        row = self.row("technical-setup", "architecture-decision")
+        self.assertIn("status=SHORT", row)
+        self.assertIn("count=2", row)
+        self.assertIn("min=3", row)
+
+    def test_artifact_verdict_and_unreadable_content(self) -> None:
+        path = "docs/architecture/architecture-review-2026-12-01.md"
+        for text, status in (("**Verdict**: `NOT ASSESSED`", "NOT_ASSESSED"), ("Verdict: FAIL", "FAIL"),
+                             ("Status: STALE", "STALE"), ("FAIL", "FAIL"), ("## Verdict\nNOT_ASSESSED", "NOT_ASSESSED")):
+            with self.subTest(text=text):
+                self.write(path, f"# Review\n{text}\n")
+                self.assertIn(f"status={status}", self.row("technical-setup", "architecture-review"))
+        (self.root / path).write_bytes(b"\xff\xfe")
+        self.assertIn("status=NOT_ASSESSED", self.row("technical-setup", "architecture-review"))
+
+    def test_invalid_pattern_or_minimum_cannot_grant_presence(self) -> None:
+        for rule in ('pattern: "["', 'min_count: "many"', 'min_count: 0'):
+            with self.subTest(rule=rule):
+                self.write(".ags/workflow-catalog.yaml", f"""phases:
+  sample:
+    steps:
+      - id: bad-rule
+        artifact:
+          glob: "project.yaml"
+          {rule}
+""")
+                self.assertIn("status=NOT_ASSESSED", self.row("sample", "bad-rule"))
+
+    def test_any_of_requires_one_complete_alternative(self) -> None:
+        self.write(".ags/workflow-catalog.yaml", """phases:
+  sample:
+    steps:
+      - id: review
+        artifact:
+          any_of:
+            - glob: "docs/*.md"
+              min_count: 2
+              pattern: "Status:[[:space:]]*Approved"
+            - glob: "other.md"
+              pattern: "Signed"
+""")
+        self.write("docs/a.md", "Status: Draft")
+        self.assertIn("status=PATTERN_MISS", self.row("sample", "review"))
+        self.write("docs/b.md", "Status: Approved\nStatus: Approved")
+        self.write("other.md", "Pending")
+        row = self.row("sample", "review")
+        self.assertIn("status=SHORT", row)
+        self.assertIn("count=1", row)
+        self.write("other.md", "Signed by producer")
+        self.assertIn("status=PRESENT alt=2", self.row("sample", "review"))
+        self.write("docs/a.md", "Status: Approved")
+        self.assertIn("status=PRESENT alt=1", self.row("sample", "review"))
+        self.write("other.md", "Signed by producer\nVerdict: FAIL")
+        self.assertIn("status=FAIL", self.row("sample", "review"))
+
+    def test_epic_indexes_are_not_stories_and_readiness_is_manual(self) -> None:
+        for name in ("first/EPIC", "second/EPIC", "index"):
+            self.write(f"production/epics/{name}.md", "Stories: Not yet created")
+        self.assertIn("status=ABSENT", self.row("pre-production", "create-stories"))
+        for step in ("story-readiness", "qa-plan"):
+            row = self.row("production", step)
+            self.assertIn("NOT ASSESSED", row)
+            self.assertIn("no stories in scope", row)
+        self.write("production/epics/first/story-001-jump.md", "# Story 001: Jump\nStatus: Ready")
+        self.assertIn("status=PRESENT count=1", self.row("pre-production", "create-stories"))
+        row = self.row("production", "story-readiness")
+        self.assertIn("status=NO_CHECK", row)
+        self.assertNotIn("no stories in scope", row)
+        for phase, step in (("systems-design", "design-system"), ("release", "launch-checklist")):
+            manual = self.row(phase, step)
+            self.assertIn("status=NO_CHECK", manual)
+            self.assertIn("NOT ASSESSED", manual)
+        self.assertIn("note=Check design/gdd/systems-index.md", self.row("systems-design", "design-system"))
+
+    def test_media_receipt_needs_current_assessed_project_checks(self) -> None:
+        path = ".ags/state/media-receipt.json"
+        self.write("assets/menu.shader", "void main() {}")
+        receipt = {"scope": "project", "verdict": "PASS", "media_hash": compute_media_hash(self.root),
+                   "checks": [{"status": "PASS", "target": "assets/menu.shader"}]}
+        for change, status in (({"verdict": "NOT_ASSESSED"}, "NOT_ASSESSED"),
+                               ({"verdict": "FAIL"}, "FAIL"), ({"checks": []}, "NOT_ASSESSED"),
+                               ({"checks": [{"status": "NOT ASSESSED"}]}, "NOT_ASSESSED"),
+                               ({"checks": [{"status": "FAIL"}]}, "FAIL"), ({}, "PRESENT")):
+            with self.subTest(change=change):
+                self.write(path, json.dumps(receipt | change))
+                self.assertIn(f"status={status}", self.row("production", "visual-qa"))
+        self.write("assets/menu.shader", "void main() { draw(); }")
+        self.assertIn("status=STALE", self.row("production", "visual-qa"))
+        for malformed in ("{", "[]", "{}"):
+            self.write(path, malformed)
+            self.assertIn("status=NOT_ASSESSED", self.row("production", "visual-qa"))
+
+    def test_verification_receipt_cannot_substitute_for_smoke_report(self) -> None:
+        receipt = verify_project(self.root, fast=True)
+        self.assertEqual(receipt["verification_tier"], "STATIC_ONLY")
+        for phase in ("production", "polish"):
+            row = self.row(phase, "smoke-check")
+            self.assertIn("status=NOT_ASSESSED", row)
+            self.assertIn("STATIC_ONLY", row)
+        path = ".ags/state/receipt.json"
+        receipt["verification_tier"] = "FULL"
+        receipt["capabilities"]["compilation"] = "PASS"
+        self.write(path, json.dumps(receipt))
+        self.assertIn("status=NOT_ASSESSED", self.row("production", "smoke-check"))
+        receipt["capabilities"]["tests"] = "PASS"
+        self.write(path, json.dumps(receipt))
+        self.assertNotIn("status=PRESENT", self.row("polish", "smoke-check"))
+        self.write("src/game.js", "jump()")
+        self.assertIn("status=STALE", self.row("polish", "smoke-check"))
+        self.write(path, json.dumps(receipt | {"verdict": "FAIL"}))
+        self.assertIn("status=FAIL", self.row("polish", "smoke-check"))
+
+    def smoke_report(self) -> str:
+        return ("# Smoke run\nBuild ID: 42\nCommit: abc1234\nPlatform: PC\nEnvironment: staging\n"
+                f"Tree hash: {compute_tree_hash(self.root)}\nMode: sprint\n"
+                "Runner: node --test (see run.log)\nAutomated tests: PASS 12/12\n"
+                "Batch 1: PASS\nBatch 2: PASS\nSave/load: PASS\nPerformance: 60 FPS in town (profiler)\n"
+                "**Verdict**: `PASS WITH WARNINGS`\n")
+
+    def test_smoke_gaps_and_integrity_failures_override_claimed_pass(self) -> None:
+        self.write("production/qa/smoke-tests.md", "Checklist: verify save/load and performance.")
+        with self.subTest(checklist=True):
+            self.assertIn("status=ABSENT", self.row("polish", "smoke-check"))
+        self.write("production/qa/smoke-2026-12-10.md", self.smoke_report())
+        for gap in ("Runner: missing", "NOT RUN — no runner", "Performance not checked this session",
+                    "Performance: skipped", "Mode: quick", "Batch 2: NOT ASSESSED", "Verdict: NOT_ASSESSED",
+                    "Coverage: UNKNOWN", "Platform checks: incomplete", "Runner: not configured",
+                    "Platform checks: not confirmed"):
+            with self.subTest(gap=gap):
+                self.write(SMOKE, self.smoke_report() + gap)
+                self.assertIn("status=NOT_ASSESSED", self.row("polish", "smoke-check"))
+        verify_project(self.root, fast=True)
+        for failure in ("| Save/load | FAIL |", "Batch 3: failed save/load", "Verdict: FAIL",
+                        "Save/load: progress lost", "Data integrity: failure", "Tests timed out",
+                        "Save/load: data loss", "Save/load: corrupted"):
+            with self.subTest(failure=failure):
+                self.write(SMOKE, self.smoke_report() + f"Runner: missing\n{failure}")
+                self.assertIn("status=FAIL", self.row("production", "smoke-check"))
+
+    def test_smoke_does_not_hide_a_failed_verification_of_the_same_build(self) -> None:
+        receipt = verify_project(self.root, fast=True)
+        self.write(SMOKE, self.smoke_report())
+        self.assertIn("status=PRESENT", self.row("polish", "smoke-check"))
+        receipt["verdict"] = "FAIL"
+        receipt["capabilities"]["tests"] = "FAIL"
+        self.write(".ags/state/receipt.json", json.dumps(receipt))
+        self.assertIn("status=FAIL", self.row("polish", "smoke-check"))
+
+    def test_undated_smoke_failure_is_visible_but_undated_pass_cannot_establish_readiness(self) -> None:
+        path = "production/qa/smoke-latest.md"
+        self.write(path, "Verdict: PASS WITH WARNINGS\nSave/load: FAIL")
+        self.assertIn("status=FAIL", self.row("production", "smoke-check"))
+        self.write(path, self.smoke_report())
+        self.assertIn("status=NOT_ASSESSED", self.row("production", "smoke-check"))
+
+    def test_smoke_report_requires_execution_and_measured_performance_on_current_build(self) -> None:
+        report = self.smoke_report()
+        for old, new in (("60 FPS", "[16.67ms]"), ("60 FPS", "target 60 FPS"), ("60 FPS", "estimated 60 FPS"),
+                         ("Save/load: PASS", "Save/load: N/A"), ("12/12", "0/0"), ("12/12", "11/12"),
+                         ("Build ID: 42", ""), ("Environment: staging", ""), ("Platform: PC", ""), (report, "Verdict: PASS")):
+            with self.subTest(old=old, new=new):
+                self.write(SMOKE, report.replace(old, new))
+                self.assertIn("status=NOT_ASSESSED", self.row("polish", "smoke-check"))
+        self.write(SMOKE, report + "Fail: 0\n0 skipped\nCoverage: MISSING advisory test\nReached the fail state as expected.")
+        for phase in ("production", "polish"):
+            row = self.row(phase, "smoke-check")
+            self.assertIn("required=true", row)
+            self.assertIn("status=PRESENT", row)
+        self.write("src/game.js", "save()")
+        self.assertIn("status=STALE", self.row("production", "smoke-check"))
+
+    @unittest.skipUnless(shutil.which("git"), "Git is needed for commit-bound reports")
+    def test_smoke_report_commit_must_match_head(self) -> None:
+        # A detached HEAD lets git rev-parse read a candidate without creating a commit.
+        (self.root / ".git/objects").mkdir(parents=True)
+        (self.root / ".git/refs").mkdir()
+        self.write(".git/HEAD", "abc1234" + "0" * 33 + "\n")
+        report = self.smoke_report().replace(f"Tree hash: {compute_tree_hash(self.root)}\n", "")
+        self.write(SMOKE, report)
+        self.assertIn("status=PRESENT", self.row("polish", "smoke-check"))
+        self.write(".git/HEAD", "1" * 40 + "\n")
+        self.assertIn("status=STALE", self.row("polish", "smoke-check"))
+
+    def test_cli_observes_all_seven_phases_without_writing(self) -> None:
+        catalog = load_yaml(CATALOG)
+        self.assertEqual(catalog.errors, [])
+        phases = catalog.data["phases"]
+        self.assertEqual(len(phases), 7)
+        self.write("prototypes/town-concept/REPORT.md", "Tested a playable loop.")
+        self.write("docs/architecture/adr-001.md", "Use a fixed timestep.")
+        self.write("production/epics/town/EPIC.md", "Stories: Not yet created")
+        self.write("production/gtm/store-page.md", "Catch falling stars before dawn.")
+        self.write(SMOKE, "Verdict: PASS\nSave/load: FAIL")
+
+        def snapshot() -> dict[Path, bytes]:
+            return {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+        before = snapshot()
+        all_rows = []
+        for phase, info in phases.items():
+            with self.subTest(phase=phase):
+                proc = subprocess.run(
+                    [sys.executable, "-B", "-m", "ags", "check", "artifacts", "--phase", phase, "--root", str(self.root)],
+                    cwd=REPO, text=True, capture_output=True, check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                steps = info["steps"]
+                self.assertIn(f"STEPS: {len(steps)}\n", proc.stdout)
+                self.assertIn(f"PHASE: {phase}\n", proc.stdout)
+                self.assertEqual([line.split()[1] for line in proc.stdout.splitlines() if line.startswith("  STEP:")],
+                                 [step["id"] for step in steps])
+                self.assertIn(f"NO_CHECK: {proc.stdout.count('status=NO_CHECK')}\n", proc.stdout)
+                all_rows.extend(line for line in proc.stdout.splitlines() if line.startswith("  STEP:"))
+                if phase in ("production", "polish"):
+                    self.assertRegex(proc.stdout, r"STEP: smoke-check required=true .*status=FAIL")
+        combined = artifact_check(root=self.root)
+        self.assertEqual(combined.returncode, 0)
+        self.assertIn(f"STEPS: {sum(len(phase['steps']) for phase in phases.values())}\n", combined.stdout)
+        self.assertEqual([line for line in combined.stdout.splitlines() if line.startswith("  STEP:")], all_rows)
+        self.assertEqual(snapshot(), before)

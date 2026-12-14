@@ -458,67 +458,221 @@ def _find_catalog(root: Path) -> Path | None:
 def _match_files(root: Path, pat: str | None) -> list[Path]:
     if not pat:
         return []
-    full = os.path.join(str(root), pat.replace("/", os.sep))
-    return sorted(Path(p) for p in _glob.glob(full, recursive=True) if os.path.isfile(p))
+    files = {root / name for name in _glob.iglob(pat, root_dir=root, recursive=True)}
+    return sorted(path for path in files if path.is_file())
 
 
-def _pattern_hits(files: list[Path], pattern: str | None) -> list[Path]:
-    if not pattern:
-        return files
-    compiled = _posix_ere_to_python(pattern)
-    hits: list[Path] = []
-    for fpath in files:
+def _receipt_evidence(root: Path, path: Path, text: str, *, current_only: bool = False) -> tuple[str, str]:
+    """Observe recorded results without running the producer or rewriting its receipt."""
+    try:
+        receipt = json.loads(text)
+    except ValueError:
+        return "NOT_ASSESSED", "invalid JSON receipt"
+    if not isinstance(receipt, dict):
+        return "NOT_ASSESSED", "invalid receipt"
+
+    tree = receipt.get("tree_hash")
+    verdict = receipt.get("verdict")
+    checks = receipt.get("checks")
+    checks = checks if isinstance(checks, list) else []
+    statuses = [c.get("status") if isinstance(c, dict) else None for c in checks]
+    capabilities = receipt.get("capabilities")
+    capabilities = capabilities if isinstance(capabilities, dict) else {}
+    if receipt.get("errors") or any(s in ("FAIL", "BLOCKED") for s in [verdict, *statuses, *capabilities.values()]):
+        if current_only and tree and tree != compute_tree_hash(root):
+            return "STALE", "failure belongs to an earlier build"
+        return "FAIL", "failed receipt or check"
+    if receipt.get("invalidated") or receipt.get("stale") or verdict == "STALE":
+        return "STALE", "invalidated receipt"
+    if verdict not in ("PASS", "WARN", "CONCERNS"):
+        return "NOT_ASSESSED", "missing or unassessed receipt verdict"
+
+    if path.name == "media-receipt.json":
+        from ags.media import compute_media_hash
+
+        if receipt.get("scope") != "project" or not receipt.get("media_hash"):
+            return "NOT_ASSESSED", "missing project media evidence"
+        if receipt["media_hash"] != compute_media_hash(root):
+            return "STALE", "media_hash mismatch"
+        if not statuses or any(s not in ("PASS", "WARN") for s in statuses):
+            return "NOT_ASSESSED", "missing or unassessed media checks"
+    elif path.name == "receipt.json":
+        if tree and (receipt.get("tree_hash_after", tree) != tree or tree != compute_tree_hash(root)):
+            return "STALE", "tree_hash mismatch"
+        if receipt.get("verification_tier") == "STATIC_ONLY":
+            return "NOT_ASSESSED", "STATIC_ONLY verification"
+        if capabilities.get("tests") != "PASS":
+            return "NOT_ASSESSED", "missing test runner evidence"
+        if not tree:
+            return "NOT_ASSESSED", "missing tree_hash"
+    return "PRESENT", ""
+
+
+def _smoke_evidence(root: Path, text: str) -> tuple[str, str]:
+    """A claimed pass cannot override a failed batch or an unrun required check."""
+    report = text.upper().replace("_", " ")
+    report = re.sub(r"\b(?:(?:0|NO) (?:FAIL(?:ED|URES?)?|SKIPPED)|(?:FAIL(?:ED|URES?)?|SKIPPED)[: ]+0)\b", "", report)
+    if re.search(
+        r"\b(?:FAIL(?! STATE)(?:ED|URES?)?|BLOCKED|TIMED OUT|EXIT(?: CODE)?[: ]+124|"
+        r"(?:LOST|CORRUPTED) (?:SAVE|PROGRESS|DATA)|(?:SAVE(?:/LOAD)?|PROGRESS|DATA)[: |]+(?:LOST|CORRUPTED|LOSS))\b",
+        report,
+    ):
+        return "FAIL", "failed smoke check"
+    if re.search(r"\bSTALE\b", report):
+        return "STALE", "stale smoke evidence"
+    if re.search(
+        r"\bRUNNER\b.*\b(?:MISSING|UNAVAILABLE|NOT CONFIGURED|NOT STARTED)\b|\b(?:MISSING|NO) (?:TEST )?RUNNER\b",
+        report,
+    ):
+        return "NOT_ASSESSED", "missing test runner"
+    if re.search(
+        r"\b(?:NOT (?:ASSESSED|VERIFIED|RUN|CHECKED|MEASURED|CONFIRMED)|STATIC ONLY|QUICK|"
+        r"UNMEASURED|SKIPPED|INCOMPLETE|UNKNOWN|UNCONFIRMED)\b", report
+    ):
+        return "NOT_ASSESSED", "incomplete smoke run"
+    if not re.search(r"\bVERDICT[:|\s]+PASS\b", report):
+        return "NOT_ASSESSED", "missing smoke verdict"
+    for field in ("BUILD(?: ID)?", "PLATFORM", "ENVIRONMENT", "(?:RUNNER|CI JOB)"):
+        if not re.search(rf"\b{field}[ \t]*[:|][ \t]*[^\s|\[]", report):
+            return "NOT_ASSESSED", "missing build, platform, environment or runner"
+    if not re.search(r"\b(?:([1-9]\d*)[ \t]*/[ \t]*\1|[1-9]\d* (?:TESTS )?PASSED|PASSED[: ]+[1-9]\d*)\b", report):
+        return "NOT_ASSESSED", "missing runner or test count"
+    measured = re.sub(r"\[[^\n\]]*\]|\b(?:TARGET|ESTIMATED?|BUDGET)[: ]+\d+(?:\.\d+)?\s*(?:FPS|MS)\b", "", report)
+    if not re.search(r"\b(?:PERFORMANCE|FRAME TIME|FPS)\b.*\b\d+(?:\.\d+)?[ \t]*(?:FPS|MS)\b", measured):
+        return "NOT_ASSESSED", "unmeasured performance"
+    if not all(re.search(rf"\b{batch}\b.*\bPASS\b", report) for batch in ("BATCH 1", "BATCH 2")):
+        return "NOT_ASSESSED", "unconfirmed manual batches"
+    if not re.search(
+        r"\b(?:SAVE[ /-]+LOAD|DATA INTEGRITY)\b.*\b(?:PASS\b|N/A.*\b(?:UNIMPLEMENTED|NOT IMPLEMENTED|OUT OF SCOPE)\b)",
+        report,
+    ):
+        return "NOT_ASSESSED", "unconfirmed data integrity"
+
+    tree = re.search(r"\bTREE HASH\s*[:|=]\s*([A-F0-9]+)\b", report)
+    if tree and tree[1].lower() != compute_tree_hash(root):
+        return "STALE", "tree_hash mismatch"
+    commit = re.search(r"\bCOMMIT\s*[:|=]\s*([A-F0-9]{7,64})\b", report)
+    if commit and (root / ".git").exists() and shutil.which("git"):
         try:
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-        except OSError:
-            continue
-        if compiled.search(text):
-            hits.append(fpath)
-    return hits
+            head = _run_cmd(["git", "rev-parse", "HEAD"], root)
+        except (OSError, subprocess.TimeoutExpired):
+            return "NOT_ASSESSED", "cannot read candidate commit"
+        if head.returncode or not head.stdout.strip():
+            return "NOT_ASSESSED", "cannot read candidate commit"
+        if not head.stdout.upper().startswith(commit[1].encode()):
+            return "STALE", "commit mismatch"
+    elif not tree:
+        return "NOT_ASSESSED", "unverified candidate commit"
+    return "PRESENT", ""
+
+
+def _artifact_content(root: Path, path: Path, pattern: re.Pattern[str] | None, evidence: str) -> tuple[str, str]:
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
+        return "NOT_ASSESSED", "unreadable file"
+    if not text.strip():
+        return "NOT_ASSESSED", "empty file"
+    if path.suffix.lower() == ".md":
+        text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    if evidence == "media" or path.name.endswith("receipt.json"):
+        status, reason = _receipt_evidence(root, path, text, current_only=evidence == "smoke")
+        if status != "PRESENT":
+            return status, reason
+    elif evidence == "smoke":
+        status, reason = _smoke_evidence(root, text.replace("*", "").replace("`", ""))
+        if status != "PRESENT":
+            return status, reason
+        if not re.match(r"smoke-\d{4}-\d{2}-\d{2}\b", path.name):
+            return "NOT_ASSESSED", "undated smoke report"
+    elif path.suffix.lower() == ".md":
+        plain = text.replace("*", "").replace("`", "")
+        outcomes = re.findall(
+            r"(?m)^[- >|#\t]*(?:(?:VERDICT|STATUS)\s*[:|]\s*)?"
+            r"(FAIL(?:ED)?|BLOCKED|STALE|NOT[ _](?:ASSESSED|RUN|VERIFIED))(?=\s*$|\s*[:|—-])",
+            plain.upper(),
+        )
+        if any(v in ("FAIL", "FAILED", "BLOCKED") for v in outcomes):
+            return "FAIL", "failed artifact"
+        if "STALE" in outcomes:
+            return "STALE", "stale artifact"
+        if outcomes:
+            return "NOT_ASSESSED", "unassessed artifact"
+        _, body = parse_frontmatter(plain)
+        body = re.sub(r"(?im)^[ \t-]*(?:#.*|\[?(?:TODO|TBD|To be designed|placeholder)\]?(?::.*)?[ \t]*$)", "", body)
+        if not re.search(r"\w", body):
+            return "NOT_ASSESSED", "empty or placeholder content"
+    if pattern and not pattern.search(text):
+        return "PATTERN_MISS", "missing marker"
+    return "PRESENT", ""
 
 
 def _evaluate_artifact(root: Path, art: dict[str, Any] | None) -> tuple[str, str, dict[str, str]]:
-    if not art:
-        return "NO_CHECK", "none", {}
-
+    art = art or {}
     any_of = art.get("any_of")
-    if isinstance(any_of, list) and any_of:
+    if any_of is not None:
+        if not isinstance(any_of, list) or not any_of:
+            return "NOT_ASSESSED", "any_of", {"reason": "invalid alternatives"}
+        defaults = {k: art[k] for k in ("pattern", "min_count", "evidence") if k in art}
+        priority = ("ABSENT", "NO_CHECK", "PATTERN_MISS", "SHORT", "NOT_ASSESSED", "STALE", "PRESENT", "FAIL")
+        results = []
         for idx, alt in enumerate(any_of, 1):
             if not isinstance(alt, dict):
-                continue
-            files = _match_files(root, alt.get("glob"))
-            if not files:
-                continue
-            hits = _pattern_hits(files, alt.get("pattern"))
-            if hits:
-                return "PRESENT", "any_of", {"match": str(alt.get("glob")), "alt": str(idx)}
-        return "ABSENT", "any_of", {"alts": str(len(any_of))}
+                return "NOT_ASSESSED", "any_of", {"reason": "invalid alternative"}
+            status, _, details = _evaluate_artifact(root, defaults | alt)
+            details.update(alt=str(idx), alts=str(len(any_of)))
+            if status == "PRESENT":
+                details["match"] = str(alt.get("glob"))
+            results.append((status, "any_of", details))
+        return max(results, key=lambda row: priority.index(row[0]))
 
     glob_pat = art.get("glob")
     if not glob_pat:
-        note = art.get("note")
-        return "NO_CHECK", "none", ({"note": str(note)} if note else {})
+        details = {"reason": "MANUAL CHECK NEEDED"}
+        if art.get("note"):
+            details["note"] = str(art["note"])
+        if art.get("scope") and not _match_files(root, art["scope"]):
+            details.update(reason="no stories in scope", scope=art["scope"])
+        return "NO_CHECK", "none", details
 
-    files = _match_files(root, str(glob_pat))
-    if not files:
-        return "ABSENT", "glob", {"glob": str(glob_pat)}
-
-    pat = art.get("pattern")
-    hits = _pattern_hits(files, str(pat) if pat else None)
-    if pat and not hits:
-        return "PATTERN_MISS", "glob", {"glob": str(glob_pat), "found": str(len(files))}
-
-    counted = hits if pat else files
+    details = {"glob": str(glob_pat)}
     try:
-        need = int(art.get("min_count") or 1)
-    except (TypeError, ValueError):
-        need = 1
-    if len(counted) < need:
-        return "SHORT", "glob", {"glob": str(glob_pat), "count": str(len(counted)), "min": str(need)}
+        need = int(str(art.get("min_count", 1)))
+        if need < 1:
+            raise ValueError
+        pattern = _posix_ere_to_python(str(art["pattern"])) if art.get("pattern") else None
+    except (ValueError, re.error):
+        return "NOT_ASSESSED", "glob", details | {"reason": "invalid pattern or min_count"}
 
-    details: dict[str, str] = {"count": str(len(counted))}
+    evidence = str(art.get("evidence", ""))
+    files = _match_files(root, str(glob_pat))
+    if evidence == "smoke":
+        # Exclude the checklist. An older pass must never mask the latest run.
+        reports = [p for p in files if p.name != "smoke-tests.md"]
+        dated = [p for p in reports if re.match(r"smoke-\d{4}-\d{2}-\d{2}\b", p.name)]
+        files = (dated or reports)[-1:]
+        receipt = root / ".ags/state/receipt.json"
+        if receipt.is_file():
+            status, reason = _artifact_content(root, receipt, None, "smoke" if files else "")
+            if status == "FAIL" or (not files and status != "PRESENT"):
+                return status, "glob", details | {"reason": reason, "source": ".ags/state/receipt.json"}
+    if not files:
+        return "ABSENT", "glob", details
+
+    results = [_artifact_content(root, path, pattern, evidence) for path in files]
+    count = sum(status == "PRESENT" for status, _ in results)
+    details.update(count=str(count), found=str(len(files)))
     if need > 1:
         details["min"] = str(need)
+    for status, reason in results:
+        if status == "FAIL":
+            return status, "glob", details | {"reason": reason}
+    if not count:
+        priority = ("PATTERN_MISS", "NOT_ASSESSED", "STALE")
+        status, reason = max(results, key=lambda result: priority.index(result[0]))
+        return status, "glob", details | {"reason": reason}
+    if count < need:
+        return "SHORT", "glob", details
     return "PRESENT", "glob", details
 
 
@@ -557,6 +711,8 @@ def artifact_check(phase: str | None = None, root: Path | None = None) -> CheckR
             status, kind, det = _evaluate_artifact(proj_root, art_dict)
             if status == "NO_CHECK":
                 no_check += 1
+            if status in ("NO_CHECK", "NOT_ASSESSED"):
+                det["assessment"] = "NOT ASSESSED"
             extra = "".join(f" {k}={v}" for k, v in sorted(det.items()) if v is not None)
             req = str(bool(st.get("required", False))).lower()
             rep = str(bool(st.get("repeatable", False))).lower()
