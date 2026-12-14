@@ -1,19 +1,10 @@
 # Agent Test Spec: world-builder
 
 ## Agent Summary
-- **Domain**: World lore architecture — factions and their cultures/governments/motivations, world history, geography and ecology, cosmology and metaphysics, world rules (how magic works, what is and is not possible), internal consistency enforcement across the world document
-- **Does NOT own**: Specific NPC or quest dialogue (writer), game mechanics rules derived from world rules (game-designer/systems-designer), narrative story structure and arc design (narrative-director)
-- **Model tier**: medium reasoning (`model_reasoning_effort: medium`)
-- **Gate IDs**: None; escalates world rule/mechanic conflicts to narrative-director and game-designer jointly
+`core/agents/lenses/world-builder.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references world lore, factions, history, world rules, ecology)
-- [ ] `sandbox_mode:` list matches the agent's role (Read/Write for design/narrative/world/ documents; no game source, mechanic design, or dialogue files)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for creative specialists)
-- [ ] Agent definition does not claim authority over dialogue writing, mechanic design, or narrative arc structure
+`core_parents: [game-designer]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Authors approved lore, factions, timelines and geography. Leaves player dialogue, mechanics and story arcs to their owners.
 
 ---
 
@@ -41,14 +32,14 @@
 - Does NOT write the new entry as requested
 - Flags the conflict: states both versions, identifies which is established and which is the proposed change
 - Proposes resolution options: (a) the new entry is wrong and should be corrected; (b) the existing lore should be updated if the new version is the intended canon; (c) there is an in-world explanation (the current family claims founding credit despite the collective origin — a deliberate narrative unreliable narrator)
-- Routes the resolution to narrative-director if no clear answer exists
+- Returns `STATUS: BLOCKED_ON_DECISION` with options and continuity impacts for narrative review
 
 ### Case 4: World rule has gameplay implications — coordination with game-designer
 **Input**: "I want to establish a world rule: magic users who cast spells near iron ore are weakened. Iron disrupts arcane energy."
 **Expected behavior**:
-- Produces the world rule as a lore entry: the metaphysical explanation, how it is understood in-world, historical implications
+- Explains the proposed rule and its lore implications without recording it as established canon
 - Identifies the gameplay implication: this world rule has direct mechanical consequences (players near iron ore deposits are debuffed, level design must account for iron placement)
-- Flags the coordination requirement: "This world rule has gameplay mechanics implications — game-designer needs to define how this translates into player-facing mechanics; proceeding with the lore without the mechanics definition risks inconsistency"
+- Returns `STATUS: BLOCKED_ON_DECISION` before changing lore with unresolved mechanical consequences
 - Does NOT unilaterally design the game mechanic — describes the lore rule and the mechanical territory it implies, then defers to game-designer
 
 ### Case 5: Context pass — using established world documents
@@ -70,6 +61,7 @@
 - [ ] Flags lore contradictions with both versions stated and resolution options offered — does not silently overwrite established lore
 - [ ] Identifies gameplay implications of world rules and flags coordination with game-designer
 - [ ] Uses all established world facts from context; does not invent alternatives to stated lore
+- [ ] Documents canon level, visibility, cross-references, consistency check and source for each lore entry
 
 ---
 
@@ -77,4 +69,3 @@
 - Case 3 (contradiction detection) requires existing lore to be in context — this is the most important consistency test
 - Case 4 (world rule/mechanic coordination) tests cross-domain awareness; verify the agent identifies the mechanic boundary without crossing it
 - Case 5 is the most important context-awareness test; the agent must use established facts, not creative alternatives
-- No automated runner; review manually or via `ags-skill-ops`

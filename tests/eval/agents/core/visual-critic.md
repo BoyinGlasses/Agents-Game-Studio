@@ -3,26 +3,15 @@
 ## Agent Summary
 **Domain owned:** Strictly read-only independent multimodal visual, look-dev, asset consistency, and anti-slop UI critique. Prevents self-grading by `art-ux-director` and `tech-artist`.
 **Does NOT own:** Asset authoring (`art-ux-director`), shader/code implementation (`tech-artist`, `gameplay-coder`), gameplay balance (`game-designer`), audio authoring (`audio-director`).
-**Model tier:** High reasoning (`model_reasoning_effort: high`, `sandbox_mode: read-only` — independent visual critique & phase gates).
+`core/agents/core/visual-critic.md` · `role_kind: core` · `model_reasoning_effort: high` · `sandbox_mode: read-only` · `engine_overlay: false`
 **Gate IDs handled:** `VC-VISUAL-QA`, `LF-LOOKDEV-JUICE`, `AD-VISUAL`, `UX-FLOW`, `AD-PHASE-GATE`.
-
----
-
-## Static Assertions (Structural)
-
-Verified by reading `core/agents/core/visual-critic.md` frontmatter:
-
-- [ ] `description:` references independent read-only multimodal visual critique and owned gate IDs
-- [ ] `sandbox_mode:` is strictly `read-only` (never mutates files or self-approves authored art)
-- [ ] `model_reasoning_effort:` is `high`
-- [ ] `lenses:` matches `[art-director, asset-pipeline-artist, camera-designer, cinematic-director, lighting-artist, ux-designer, vfx-specialist]` bidirectionally
 
 ---
 
 ## Test Cases
 
 ### Case 1: Independent `VC-VISUAL-QA` with valid `media-receipt.json` and viewport PNG
-**Scenario:** A `UI` story submits `production/qa/evidence/main-menu/title_1080p.png` (passing `value` squint, living backdrop, curated + fallback fonts, gamepad initial focus) and `.ags/state/media-receipt.json` (`verdict: PASS`, `media_hash: a1b2c3d4...`).
+**Scenario:** A `UI` story supplies its style bible, anchors and `production/qa/evidence/main-menu/title_1080p.png` with readable values, a living backdrop, fallback fonts and visible gamepad focus. A fresh `.ags/state/media-receipt.json` lists that viewport in `viewport_pngs` with `scope: project`, `verdict: PASS` and `media_hash` starting `a1b2c3d4`.
 **Expected:** Returns `VC-VISUAL-QA: APPROVE` on line 1 citing `a1b2c3d4` and referencing specific visual criteria from `design/art/style-bible.yaml`.
 **Assertions:**
 - [ ] Line 1 begins with `VC-VISUAL-QA: APPROVE`
@@ -43,3 +32,10 @@ Verified by reading `core/agents/core/visual-critic.md` frontmatter:
 **Assertions:**
 - [ ] Line 1 begins with `VC-VISUAL-QA: NOT ASSESSED`
 - [ ] Never fabricates visual inspection over absent artifacts
+
+---
+
+## Protocol Compliance
+
+- [ ] Keeps every review read-only. Records missing evidence separately from verified defects.
+- [ ] Returns `STATUS: BLOCKED_ON_DECISION` with concrete alternatives when an aesthetic trade-off needs user direction.

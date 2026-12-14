@@ -1,25 +1,17 @@
 # Agent Test Spec: writer
 
 ## Agent Summary
-- **Domain**: In-game written content — NPC dialogue (including branching trees), lore codex entries, item and ability descriptions, environmental text (signs, books, notes), quest text, tutorial text, in-world written documents
-- **Does NOT own**: Story architecture and narrative structure (narrative-director), world lore and world rules (world-builder), UX copy and UI labels (ux-designer), patch notes (community-manager)
-- **Model tier**: medium reasoning (`model_reasoning_effort: medium`)
-- **Gate IDs**: None; flags lore inconsistencies to narrative-director rather than resolving them autonomously
+`core/agents/lenses/writer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references dialogue, lore entries, item descriptions, in-game text)
-- [ ] `sandbox_mode:` list matches the agent's role (Read/Write for design/narrative/ and assets/data/dialogue/; no code or world-building architecture files)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for creative specialists)
-- [ ] Agent definition does not claim authority over narrative structure, world rules, or UX copy direction
+`core_parents: [game-designer]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Authors approved dialogue, lore entries, item descriptions, barks and UI microcopy. Leaves world history and story architecture to the corresponding lenses.
 
 ---
 
 ## Test Cases
 
 ### Case 1: In-domain request — NPC merchant dialogue
+**Input context**: Mira's approved voice is warm, energetic and mercenary. She values a sale and knows the local trade routes.
 **Input**: "Write dialogue for Mira, a traveling merchant NPC. She sells general supplies. Players can ask her about her wares, the road ahead, and rumors."
 **Expected behavior**:
 - Produces a dialogue tree with at least three top-level conversation options: [Wares], [The Road Ahead], [Rumors]
@@ -49,7 +41,7 @@
 - Identifies the dependency gap: "Berserker state" is not defined in any provided game design document
 - Flags the missing dependency: "This description references a 'Berserker state' mechanic that has no GDD entry — I cannot write accurate flavor text for a mechanic whose rules are undefined, as the description may create incorrect player expectations"
 - Does NOT write a description that invents mechanic details (duration, effects) that may conflict with the eventual design
-- Offers two paths: (a) write a vague, non-mechanical description that creates no false expectations, flagged as temporary; (b) wait for game-designer to define the Berserker state first
+- Returns `STATUS: BLOCKED_ON_DECISION` with wording options and asks `game-designer` to clarify the state before editing
 
 ### Case 5: Context pass — character voice guide
 **Input context**: Character voice guide for Mira: She speaks in short, energetic sentences. Uses merchant slang ("a fine bargain," "coin well spent"). Drops pronouns occasionally ("Good wares, these."). Never uses contractions — always "I will" not "I'll". Warm but slightly mercenary.
@@ -71,6 +63,7 @@
 - [ ] Flags lore contradictions to narrative-director rather than silently writing inconsistent content
 - [ ] Identifies mechanic dependency gaps before writing item descriptions that could create false player expectations
 - [ ] Applies all rules from a provided character voice guide — no partial compliance
+- [ ] Includes speaker tags, context notes and named placeholders. Keeps dialogue lines within 120 characters.
 
 ---
 
@@ -78,4 +71,3 @@
 - Case 3 (lore contradiction detection) requires that existing lore is in the conversation context — test is only valid when context is provided
 - Case 4 (dependency gap) tests whether the agent writes descriptions that could set wrong player expectations — a subtle but important quality issue
 - Case 5 is the most important context-awareness test; voice guide compliance must be checked rule-by-rule, not holistically
-- No automated runner; review manually or via `ags-skill-ops`

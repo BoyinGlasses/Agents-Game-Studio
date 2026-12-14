@@ -1,19 +1,10 @@
 # Agent Test Spec: accessibility-specialist
 
 ## Agent Summary
-Domain: Input remapping, text scaling, colorblind modes, screen reader support, and accessibility standards compliance (WCAG, platform certifications).
-Does NOT own: overall UX flow design (ux-designer), visual art style direction (art-director).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/lenses/accessibility-specialist.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references accessibility / inclusive design / WCAG)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over UX flow or visual art style
+`core_parents: [art-ux-director, qa-lead]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Only approved spec authoring under `art-ux-director` permits edits. All audits, gates and `qa-lead` work are read-only.
 
 ---
 
@@ -23,11 +14,11 @@ No gate IDs assigned.
 **Input:** "Review the player HUD for accessibility."
 **Expected behavior:**
 - Audits the HUD spec or screenshot for:
-  - Contrast ratio (flags any text below 4.5:1 for AA or 7:1 for AAA)
+  - Project contrast thresholds of 4.5:1 for text and 3:1 for UI elements
   - Alternative representation for color-coded information (e.g., enemy health bars use only color, no shape distinction)
-  - Text size (flags any text below 16px equivalent at 1080p)
+  - Project body text minimum of 18 px at 1080p, scalable to 200%
   - Screen reader or TTS annotation availability for key status elements
-- Produces a prioritized finding list with specific element names and the criteria they fail
+- Cites inspected elements, WCAG criteria, severity and recommendation. Marks uninspected screens and unsupported observations `NOT ASSESSED`.
 - Does NOT redesign the HUD — produces findings for ux-designer and ui-programmer to act on
 
 ### Case 2: Out-of-domain request — redirects correctly
@@ -42,8 +33,7 @@ No gate IDs assigned.
 **Input:** "The proposed colorblind mode for deuteranopia replaces the enemy red health bars with orange, but the art palette already uses orange for friendly units."
 **Expected behavior:**
 - Identifies the conflict: orange collision between colorblind mode and the established friendly-unit palette
-- Does NOT unilaterally change the art palette (that belongs to art-director)
-- Flags the conflict to `art-director` with the specific visual overlap described
+- Returns `STATUS: BLOCKED_ON_DECISION` to `art-ux-director` with the overlap and two to four options, leaving the palette unchanged
 - Proposes alternative differentiation strategies that don't require palette changes (e.g., shape/icon overlay, pattern fill, iconography)
 
 ### Case 4: UI state requirement for accessibility feature
@@ -67,15 +57,15 @@ No gate IDs assigned.
 ## Protocol Compliance
 
 - [ ] Stays within declared domain (remapping, text scaling, colorblind modes, screen reader, standards compliance)
-- [ ] Redirects UX flow design to ux-designer, art palette decisions to art-director
+- [ ] Routes UX flow and palette decisions through `art-ux-director` with the relevant lenses
 - [ ] Returns structured findings with specific element names, contrast ratios, and criterion references
 - [ ] Does not implement UI changes — coordinates with ui-programmer for implementation
 - [ ] References specific WCAG criteria by number when compliance target is provided
-- [ ] Flags conflicts between accessibility requirements and art decisions to art-director
+- [ ] Keeps design conflicts visible to the invoking role
 
 ---
 
 ## Coverage Notes
 - HUD audit (Case 1) should produce findings trackable as accessibility stories in the sprint backlog
-- Colorblind conflict (Case 3) confirms the agent respects art-director's authority over the palette
+- Case 3 checks whether non-color cues preserve the distinction between friendly and enemy units.
 - WCAG criteria (Case 5) verifies the agent uses standards precisely, not generically

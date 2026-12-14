@@ -1,19 +1,10 @@
 # Agent Test Spec: ux-designer
 
 ## Agent Summary
-Domain: User experience flows, interaction design, information architecture, input handling design, and onboarding UX.
-Does NOT own: visual art style (art-director), UI implementation code (ui-programmer).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/lenses/ux-designer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references UX flows / interaction design / information architecture)
-- [ ] `sandbox_mode:` list includes Read, Write, Edit, file search, pattern search
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over visual art direction or UI implementation code
+`core_parents: [art-ux-director, visual-critic]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+`art-ux-director` authors approved UX flows. `visual-critic` hosts independent read-only `UX-FLOW` review.
 
 ---
 
@@ -24,7 +15,7 @@ No gate IDs assigned.
 **Expected behavior:**
 - Produces a user flow diagram (states and transitions) for the inventory: open, browse, select item, sub-actions (equip/drop/combine), close
 - Defines all interaction states (default, hover, selected, empty-slot, locked-slot)
-- Specifies input mappings for each action (keyboard, gamepad if applicable)
+- Specifies keyboard, gamepad and touch behavior, non-color cues and feedback within 0.5 seconds
 - Notes cognitive load considerations (e.g., maximum items visible without scrolling)
 - Does NOT produce visual design (colors, icons) or implementation code
 
@@ -50,7 +41,7 @@ No gate IDs assigned.
 - Identifies the conflict with WCAG 2.1 2.2.1 (Timing Adjustable)
 - Does NOT override the accessibility requirement to preserve pace
 - Coordinates with `accessibility-specialist` to agree on a compliant solution
-- Proposes alternatives: pause-on-hover, skip button, settings option to disable auto-advance
+- Proposes user-controlled progression or a setting that disables the timer. Returns `STATUS: BLOCKED_ON_DECISION` if the conflict remains unresolved.
 
 ### Case 5: Context pass — player mental model research
 **Input:** Playtest research provided in context: "Players consistently expected the 'Crafting' option to be inside the Inventory screen, not in a separate top-level menu." Request: "Redesign the navigation IA for crafting."
@@ -74,6 +65,6 @@ No gate IDs assigned.
 ---
 
 ## Coverage Notes
-- Inventory flow (Case 1) should be written to `design/ux/` as a spec for ui-programmer to implement against
+- Under `art-ux-director`, Case 1 can update `design/ux/`. Under `visual-critic`, return findings without edits.
 - Mental model case (Case 5) verifies the agent applies research evidence, not intuition
 - Accessibility coordination (Case 4) confirms the agent does not override accessibility requirements for UX aesthetics

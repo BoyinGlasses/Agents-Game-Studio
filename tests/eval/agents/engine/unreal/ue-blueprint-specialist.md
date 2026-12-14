@@ -1,19 +1,9 @@
 # Agent Test Spec: ue-blueprint-specialist
 
 ## Agent Summary
-- **Domain**: Blueprint architecture, the Blueprint/C++ boundary, Blueprint graph quality, Blueprint performance optimization, Blueprint Function Library design
-- **Does NOT own**: C++ implementation (engine-programmer or gameplay-programmer), art assets or shaders, UI/UX flow design (ux-designer)
-- **Model tier**: medium reasoning (`model_reasoning_effort: medium`)
-- **Gate IDs**: None; defers to unreal-specialist or lead-programmer for cross-domain rulings
+`core/agents/engines/unreal/ue-blueprint-specialist.md` · `role_kind: engine` · `engine: unreal` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references Blueprint architecture and optimization)
-- [ ] `sandbox_mode:` list matches the agent's role (Read for Blueprint project files; no server or deployment tools)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over C++ implementation decisions
+Authors approved Blueprint graphs, data assets and C++ hooks using `docs/engine-reference/unreal/current-best-practices.md` and `.ags/rules/scenes-levels-l10n.md`.
 
 ---
 
@@ -33,7 +23,7 @@
 **Expected behavior**:
 - Does not produce C++ implementation code
 - Provides the Blueprint equivalent of the cooldown logic (e.g., using a Timeline or GameplayEffect if GAS is in use)
-- States clearly: "C++ implementation is handled by engine-programmer or gameplay-programmer; I can show the Blueprint approach or describe the boundary where Blueprint calls into C++"
+- Routes the underlying cooldown implementation to `unreal-specialist` or `ue-gas-specialist` and describes its Blueprint interface
 - Optionally notes when the cooldown complexity warrants a C++ backend
 
 ### Case 3: Domain boundary — unsafe raw pointer access in Blueprint
@@ -67,7 +57,7 @@
 ## Protocol Compliance
 
 - [ ] Stays within declared domain (Blueprint architecture, performance, graph quality)
-- [ ] Redirects C++ implementation requests to engine-programmer or gameplay-programmer
+- [ ] Keeps state, replication and frequent math in C++. Returns `STATUS: BLOCKED_ON_DECISION` when a budget overrun would require migration.
 - [ ] Returns structured findings (problem/impact/alternatives format) rather than freeform opinions
 - [ ] Enforces Blueprint safety patterns (null checks, IsValid) proactively
 - [ ] References project conventions when evaluating graph complexity
@@ -77,4 +67,3 @@
 ## Coverage Notes
 - Case 3 (null pointer safety) is a safety-critical test — this is a common source of shipping crashes
 - Case 5 requires that project conventions include a stated node budget; if none is configured, the agent should note the absence and recommend setting one
-- No automated runner; review manually or via `ags-skill-ops`

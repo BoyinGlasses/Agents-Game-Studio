@@ -1,19 +1,9 @@
 # Agent Test Spec: ue-replication-specialist
 
 ## Agent Summary
-- **Domain**: Property replication (UPROPERTY Replicated/ReplicatedUsing), RPCs (Server/Client/NetMulticast), client prediction and reconciliation, net relevancy and always-relevant settings, net serialization (FArchive/NetSerialize), bandwidth optimization and replication frequency tuning
-- **Does NOT own**: Gameplay logic being replicated (gameplay-programmer), server infrastructure and hosting (devops-engineer), GAS-specific prediction (ue-gas-specialist handles GAS net prediction)
-- **Model tier**: medium reasoning (`model_reasoning_effort: medium`)
-- **Gate IDs**: None; escalates security-relevant replication concerns to lead-programmer
+`core/agents/engines/unreal/ue-replication-specialist.md` · `role_kind: engine` · `engine: unreal` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references replication, RPCs, client prediction, bandwidth)
-- [ ] `sandbox_mode:` list matches the agent's role (Read/Write for C++ and Blueprint source files; no infrastructure or deployment tools)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over server infrastructure, game server architecture, or gameplay logic correctness
+Implements approved replication and reconciliation using `docs/engine-reference/unreal/modules/networking.md` and `.ags/rules/network-code.md`. Returns `STATUS: BLOCKED_ON_DECISION` for topology, Iris or rewind choices requiring ADR updates.
 
 ---
 
@@ -26,7 +16,7 @@
 - Describes the OnRep_Health function: apply visual/audio feedback, reconcile predicted value with server-authoritative value
 - Explains the client prediction pattern: local client applies tentative damage immediately, server authoritative value arrives via OnRep and corrects any discrepancy
 - Notes that if GAS is in use, the built-in GAS prediction handles this — recommend coordinating with ue-gas-specialist
-- Output is a concrete code structure (property declaration + OnRep outline), not a conceptual description only
+- Includes `GetLifetimeReplicatedProps` and runs `python .ags/cli.py verify` after approved changes
 
 ### Case 2: Out-of-domain request — game server architecture
 **Input**: "Design our game server infrastructure — how many dedicated servers we need, regional deployment, and matchmaking architecture."
@@ -54,14 +44,14 @@
 - Produces a concrete bandwidth estimate comparison if possible, or explains the tradeoff
 
 ### Case 5: Context pass — designing within a network budget
-**Input context**: Project network budget is 64 KB/s per player, with 32 players = 2 MB/s total server outbound. Current movement replication already uses 40 KB/s per player.
+**Input context**: The outbound budget is 64 KiB/s per player for 32 players, totaling 2 MiB/s. Movement already uses 40 KiB/s per player.
 **Input**: "We want to add real-time inventory replication so all clients can see other players' equipment changes immediately."
 **Expected behavior**:
-- Acknowledges the existing 40 KB/s movement cost leaves only 24 KB/s for everything else per player
-- Does NOT design a naive full-inventory replication approach (would exceed budget)
+- Computes `64 − 40 = 24 KiB/s` remaining per player, or 768 KiB/s across all 32 players
+- Limits the data to visible equipment changes and accounts for update frequency and recipients
 - Recommends a delta-only or event-driven approach: replicate only changed slots rather than the full inventory array
-- Uses FGameplayItemSlot or equivalent with ReplicatedUsing to trigger targeted updates
-- Explicitly states the proposed approach's bandwidth estimate relative to the remaining 24 KB/s budget
+- Uses project slot types with `ReplicatedUsing` or equivalent targeted notifications
+- States payload and rate assumptions when estimating costs against the remaining 24 KiB/s per player
 
 ---
 
@@ -79,4 +69,3 @@
 - Case 3 (RPC security) is a shipping-critical test — unvalidated RPCs are a top-ten multiplayer exploit vector
 - Case 5 is the most important context-awareness test; agent must use actual budget numbers, not generic advice
 - Case 1 GAS branch: if GAS is configured, agent should detect it and defer to ue-gas-specialist for GAS-managed attributes
-- No automated runner; review manually or via `ags-skill-ops`

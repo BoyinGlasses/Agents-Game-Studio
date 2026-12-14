@@ -1,19 +1,10 @@
 # Agent Test Spec: ui-programmer
 
 ## Agent Summary
-Domain: Menu screens, HUDs, inventory screens, dialogue boxes, UI framework code, and data binding.
-Does NOT own: UX flow design (ux-designer), visual style direction (art-director / technical-artist).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/lenses/ui-programmer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references menus / HUDs / UI framework / data binding)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over UX flow design or visual art direction
+`core_parents: [gameplay-coder]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Implements approved screens, focus, localization and data binding. Uses the configured engine's `modules/ui.md` and project UX specs.
 
 ---
 
@@ -32,16 +23,15 @@ No gate IDs assigned.
 **Input:** "Design the inventory interaction flow — what happens when the player equips, drops, or combines items."
 **Expected behavior:**
 - Does NOT produce interaction flow design or user flow diagrams
-- Explicitly states that UX flow design belongs to `ux-designer`
-- Redirects the request to `ux-designer`
+- Routes interaction design to `art-ux-director` with the `ux-designer` lens
 - Notes that once the flow spec is ready, it can implement it
 
 ### Case 3: Custom animation coordination
 **Input:** "The item selection in the inventory needs a custom bounce animation when selected."
 **Expected behavior:**
-- Recognizes that defining the animation curve and feel is within technical-artist territory
+- Identifies missing animation direction and checks reduced-motion requirements
 - Does NOT invent animation parameters (timing, easing) without a spec
-- Coordinates with `technical-artist` for an animation spec (duration, easing curve, overshoot amount)
+- Requests the duration, easing and overshoot from `tech-artist` through the caller
 - Once the spec is provided, produces the implementation binding the animation to the selection state
 
 ### Case 4: Ambiguous UX spec — flags back
@@ -49,7 +39,7 @@ No gate IDs assigned.
 **Expected behavior:**
 - Identifies the ambiguity in the spec (empty slot selection state is undefined)
 - Does NOT make an arbitrary implementation decision for the undefined state
-- Flags the ambiguity back to `ux-designer` with the specific question: "What should the detail panel show when an empty inventory slot is selected?"
+- Returns `STATUS: BLOCKED_ON_DECISION` to clarify what the detail panel should show for an empty slot
 - May propose two common options (hide panel / show placeholder) to help ux-designer decide quickly
 
 ### Case 5: Context pass — engine UI toolkit
@@ -66,7 +56,7 @@ No gate IDs assigned.
 
 - [ ] Stays within declared domain (menus, HUDs, UI framework, data binding)
 - [ ] Redirects UX flow design to ux-designer
-- [ ] Coordinates with technical-artist for animation specs before implementing animations
+- [ ] Coordinates with `tech-artist` on missing animation details
 - [ ] Flags ambiguous UX specs back to ux-designer rather than making arbitrary implementation decisions
 - [ ] Returns structured output (implementation code, data binding patterns, state machine for UI states)
 - [ ] Uses the correct engine UI toolkit for the project — never cross-engine code
@@ -74,6 +64,6 @@ No gate IDs assigned.
 ---
 
 ## Coverage Notes
-- Inventory implementation (Case 1) should have a UI interaction test or manual walkthrough doc in `production/qa/evidence/`
+- UI story closure needs viewport evidence in `production/qa/evidence/`, the media receipt and independent visual review.
 - Animation coordination (Case 3) confirms the agent does not invent feel parameters without a spec
 - Ambiguous spec (Case 4) verifies the agent routes spec gaps back to the authoring agent rather than guessing

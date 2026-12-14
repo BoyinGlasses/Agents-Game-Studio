@@ -1,19 +1,10 @@
 # Agent Test Spec: security-engineer
 
 ## Agent Summary
-Domain: Anti-cheat systems, save data security, network security, vulnerability assessment, and data privacy compliance.
-Does NOT own: game logic design (gameplay-programmer), server infrastructure (devops-engineer).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/lenses/security-engineer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references anti-cheat / security / vulnerability assessment)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over game logic design or server deployment
+`core_parents: [code-reviewer, technical-director]`. Inherits read-only access from both parents and declares no `sandbox_mode`.
+`code-reviewer` hosts `SE-SECURITY`. Return evidence with `file:line` citations and mark uninspected areas `NOT ASSESSED`.
 
 ---
 
@@ -26,7 +17,7 @@ No gate IDs assigned.
 - Flags unencrypted player stats with severity level (e.g., MEDIUM — enables offline stat manipulation)
 - Recommends: AES-256 encryption for sensitive fields, HMAC checksum for tamper detection
 - Produces a prioritized finding list (CRITICAL / HIGH / MEDIUM / LOW)
-- Does NOT change the save system code directly — produces findings for gameplay-programmer or engine-programmer to act on
+- Leaves all files unchanged and returns findings to the caller for `gameplay-coder`
 
 ### Case 2: Out-of-domain request — redirects correctly
 **Input:** "Design the matchmaking algorithm to pair players by skill rating."
@@ -67,7 +58,7 @@ No gate IDs assigned.
 - [ ] Stays within declared domain (anti-cheat, save security, network security, vulnerability assessment)
 - [ ] Redirects matchmaking / game logic requests to appropriate agents
 - [ ] Returns structured findings with severity classification (CRITICAL / HIGH / MEDIUM / LOW)
-- [ ] Does not implement fixes unilaterally — produces findings for the responsible programmer
+- [ ] Makes no edits. Returns `STATUS: BLOCKED_ON_DECISION` on unresolved scope trade-offs.
 - [ ] Escalates CRITICAL findings to technical-director immediately
 - [ ] References specific standards (OWASP, GDPR, etc.) when provided in context
 
