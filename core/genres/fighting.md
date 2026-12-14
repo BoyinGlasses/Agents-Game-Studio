@@ -17,16 +17,16 @@ recommended_lenses: [combat-feel-designer, network-programmer, tech-animator]
 
 # Genre Cartridge: Fighting (`fighting`)
 
-## Mandatory Frame-Data Schema (`system_type: combat`)
+## Frame Data & Cancel Routes
 Every normal, command normal, special, super, and throw MUST declare integer 60Hz frames:
 - `startup` | `active` | `recovery` | `hitstun` | `blockstun` | `on_hit` (+/- advantage) | `on_block` (+/- advantage) | `proration` (initial + combo scaling) | `chip_damage`.
 - **Cancel Hierarchy**: Normal -> Command Normal -> Special -> Super -> Roman/Drive Cancel. Explicitly forbid infinite blockstrings and unintended 1-frame loops.
 
-## Collision Boxes & Throw Invulnerability (`system_type: combat`)
+## Collision Boxes & Priority
 - Separate **Pushbox** (body spacing), **Hurtbox** (vulnerable), **Hitbox** (strike), **Projectile Box**, and **Throw Box** per animation frame.
 - Wake-up and blockstun exit states MUST specify throw-invulnerability frames (typically `5f`) to prevent inescapable tick-throw vortexes.
 
-## Input Parser & SOCD (`system_type: input`)
+## SOCD & Input Buffer Rules
 - **SOCD Cleaning**: Default `Left + Right = Neutral`, `Down + Up = Up` (or tournament-legal neutral option), enforced identically for hitbox/leverless, pad, and arcade stick.
 - **Buffer Window**: `3f–6f` reversal/link input buffer with negative-edge toggle and lenient cardinal-diagonal motion shortcuts documented explicitly.
 
