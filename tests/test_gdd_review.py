@@ -1,6 +1,7 @@
 """Source contracts for GDD content checks and incremental cross-system review."""
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -58,6 +59,15 @@ class TestGddReview(unittest.TestCase):
                       "Edge Cases,Dependencies,Tuning Knobs,Acceptance Criteria", output)
         self.assertIn("new.md PRESENT: \n", output)
         self.assertNotIn("new.md -> ", review_scope(root=self.root).stdout)
+
+    def test_quick_reference_alone_is_not_a_summary(self) -> None:
+        (self.root / "project.yaml").write_text("modes:\n  workflow: standard\n", encoding="utf-8")
+        metadata = "> **Quick reference** — Layer: `Core` · Priority: `MVP` · Key deps: `None`\n"
+        self.write("draft.md", "## Summary\n" + metadata)
+        self.write("clock.md", "## Summary\nThe timer ends the round at zero.\n" + metadata)
+        output = gdd_structure_check(root=self.root).stdout
+        self.assertIn("draft.md SUMMARY_ABSENT:", output)
+        self.assertNotIn("clock.md SUMMARY_ABSENT:", output)
 
     def test_edits_to_mounted_template_count_without_its_other_examples(self) -> None:
         mount = self.root / ".ags" / "templates"
@@ -149,6 +159,20 @@ class TestGddReview(unittest.TestCase):
         self.assertEqual([line.strip() for line in output.splitlines() if " -> " in line], [
             "clock.md -> score.md", "legacy.md -> score.md", "stats.md -> score.md",
         ])
+
+    def test_system_name_still_resolves_with_a_file_in_another_column(self) -> None:
+        self.write("hud.md", "## Dependencies\n| System | Direction | Nature of Dependency |\n"
+                   "|---|---|---|\n| Match Clock | Depends on | See rules.md |\n")
+        self.write("gdd-cross-review-2026-11-01.md", "# Reviewed\n", 1000000010)
+        self.write("match-clock.md", "## Overview\nRounds last three minutes.\n", 1000000020)
+        self.assertIn("hud.md -> match-clock.md", review_scope(root=self.root).stdout)
+
+    def test_template_dependency_link_resolves_from_a_system_gdd(self) -> None:
+        draft = self.write("hud.md", TEMPLATE)
+        clock = self.write("match-clock.md", "# Match Clock\n")
+        link = re.search(r"\[Match Clock\]\(([^)]+)\)", TEMPLATE)
+        self.assertIsNotNone(link)
+        self.assertEqual(draft.parent / link[1], clock)
 
     @unittest.skipUnless(shutil.which("git"), "requires git rename history")
     def test_rename_keeps_consumers_of_old_path_and_untracked_gdds(self) -> None:

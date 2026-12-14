@@ -125,7 +125,8 @@ class EngineReferenceTests(unittest.TestCase):
         for version in (1, 3):
             (saves / f"v{version}.json").write_text(json.dumps({"save_version": version}), encoding="utf-8")
         code = self.root / "tests/save.py"
-        code.write_text("def migrate_v1_to_v2(data): pass\ndef almost_migrate_v2_to_v3(data): pass", encoding="utf-8")
+        code.write_text("def migrate_v1_to_v2(data): pass  # migrate_v2_to_v3 pending\n"
+                        "def almost_migrate_v2_to_v3(data): pass", encoding="utf-8")
         rc, out = run_check_save_compat(self.root)
         self.assertEqual(rc, 1, out)
         self.assertIn("v2 -> v3", out)
@@ -138,3 +139,17 @@ class EngineReferenceTests(unittest.TestCase):
                 rc, out = run_check_save_compat(self.root)
                 self.assertEqual(rc, 1, out)
                 self.assertIn(step.replace("_to_", " -> "), out)
+
+    def test_commented_shortcuts_do_not_invalidate_real_migrators(self) -> None:
+        tests = self.root / "tests"
+        tests.mkdir()
+        for name, source in (
+            ("save.py", "# No migrate_v1_to_v3 shortcut.\ndef migrate_v1_to_v2(data): pass"),
+            ("save.gd", "func migrate_v2_to_v3(d): return d  # migrate_v3_to_v1"),
+            ("save.cs", "/* old\nmigrate_v1_to_v4 */ void migrate_v3_to_v4() {} // migrate_v0_to_v1"),
+            ("save.lua", "--[[\nmigrate_v2_to_v5\n]]\nfunction migrate_v4_to_v5(d) end -- migrate_v5_to_v1"),
+        ):
+            (tests / name).write_text(source, encoding="utf-8")
+        rc, out = run_check_save_compat(self.root)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("migrators=4 ", out)

@@ -87,7 +87,7 @@ should have a clear resolution.]
 ## Dependencies
 
 [List each dependency in both systems' GDDs and specify its direction. In the
-System column, link the name to its GDD, e.g. `[Match Clock](design/gdd/match-clock.md)`.
+System column, link the name to its GDD, e.g. `[Match Clock](match-clock.md)`.
 For a name alone, review-scope looks for its kebab-case filename.]
 
 | System | Direction | Nature of Dependency |

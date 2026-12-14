@@ -24,6 +24,7 @@ from ags.config import (
     resolve_genres,
 )
 from ags.media import scan_banned_fonts_in_text
+from ags.validators import _strip_c_comments_and_strings, _strip_gdscript_strings_and_comments
 
 _LFS_HEAVY_EXTS = frozenset({".psd", ".wav", ".ogg", ".fbx", ".glb", ".uasset", ".umap", ".blend", ".mp4", ".hdr", ".exr", ".ktx2"})
 _ASSET_NAME_RE = re.compile(r"^[a-z0-9]+_[a-z0-9]+_[a-z0-9_]+_[a-z0-9]+\.[a-z0-9]+$")
@@ -160,10 +161,24 @@ def run_check_save_compat(root: Path | None = None) -> tuple[int, str]:
 
     for sdir in scan_dirs:
         for fpath in sdir.rglob("*"):
-            if fpath.is_file() and fpath.suffix.lower() in (".gd", ".cs", ".cpp", ".h", ".rs", ".ts", ".lua", ".py", ".gml"):
-                txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
-                for m in mig_re.finditer(txt):
-                    migrator_edges.add((int(m.group(1)), int(m.group(2))))
+            ext = fpath.suffix.lower()
+            if ext not in (".gd", ".cs", ".cpp", ".h", ".rs", ".ts", ".lua", ".py", ".gml") or not fpath.is_file():
+                continue
+            txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
+            if not mig_re.search(txt):
+                continue
+            if ext in (".gd", ".py"):
+                txt = _strip_gdscript_strings_and_comments(txt)
+            elif ext == ".lua":
+                # Lua long strings and comments use matching brackets, e.g. --[=[ ... ]=].
+                txt = re.sub(
+                    r"""(?:--)?\[(=*)\[.*?\]\1\]|--[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""",
+                    " ", txt, flags=re.S,
+                )
+            else:
+                txt = _strip_c_comments_and_strings(txt)
+            for m in mig_re.finditer(txt):
+                migrator_edges.add((int(m.group(1)), int(m.group(2))))
 
     fixture_versions: list[int] = []
     errors: list[str] = []

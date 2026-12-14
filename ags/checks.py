@@ -355,6 +355,8 @@ def _gdd_sections(body: str, extensions: tuple[str, ...] = ()) -> dict[str, list
         if active:
             # A nested required section owns its data. Ordinary subheadings keep the parent.
             label = active[-1][1]
+            if label == "Summary" and re.match(r">\s*\*\*Quick reference\*\*", line, re.I):
+                continue
             if not fence or label not in ("Dependencies", "Cross-References"):
                 sections[label].append(line)
     return sections
@@ -1106,7 +1108,7 @@ def _gdd_references(gdd: Path, names: dict[str, str], template: set[str]) -> set
                 continue
 
             paths = re.findall(r"[\w.-]+\.md\b", line, re.I)
-            if not paths and system:
+            if system:
                 # The template's System column uses the display name of a kebab-case file.
                 filename = re.sub(r"\s+", "-", system.strip("*` ").casefold()) + ".md"
                 if filename in names:

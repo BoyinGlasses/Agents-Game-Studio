@@ -157,6 +157,19 @@ None. Prototypes are throwaway validation artifacts. No director gates apply.
 
 ---
 
+### Case 6: Vertical slice — proposed KILL falls short of confirmation
+
+**Fixture:** The debrief or director proposes `KILL`. Only one checklist item applies. The user chooses `PIVOT`.
+
+**Input:** `ags-ideate vertical-slice`
+
+**Assertions:**
+- [ ] No unconfirmed `KILL` reaches `REPORT.md`, `prototypes/index.md` or `prototypes/GRAVEYARD.md`.
+- [ ] The confirmed report recommendation and its single index row both say `PIVOT`. Follow the pivot branch.
+- [ ] On a later correction, update the same report and row before following the revised branch.
+
+---
+
 ## Protocol Compliance
 
 - [ ] Asks explicit user confirmation where required before creating any files
