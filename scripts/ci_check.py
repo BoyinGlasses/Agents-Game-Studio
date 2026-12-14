@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,15 @@ import tempfile
 import venv
 from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from ags import PACKAGE_NAME, __version__
+from ags.adapters.common import bundle_standalone_cli
+from ags.build import _snapshot_tree, _tree_drift
+from ags.config import parse_yaml
 
 try:
     import tomllib  # type: ignore[import-not-found]
@@ -59,10 +69,42 @@ def _read_init_version(init_path: Path) -> str:
 
 def _read_json_version(path: Path) -> str:
     data = json.loads(path.read_text(encoding="utf-8-sig"))
-    version = data.get("version")
+    version = data.get("version") if isinstance(data, dict) else None
     if not isinstance(version, str) or not version.strip():
-        raise ValueError(f"{path.name} missing string 'version'")
+        raise ValueError(f"{path} missing string 'version'")
     return version.strip()
+
+
+def _current_version_drift(root: Path, version: str) -> list[str]:
+    """Check only the current release labels, leaving history and engine pins alone."""
+    hero = r"<text\b[^>]*>\s*v([^<\s]+)\s*</text>"
+    labels = {
+        "README.md": r"^\| `ags build [^`]+` .*?\bsync `([^`]+)` manifests",
+        "docs/PARITY-LEDGER.md": r"^- \*\*Config template\*\*: `core/templates/project\.yaml`.*?`version:\s*([^`]+)`",
+        "docs/assets/hero-dark.svg": hero,
+        "docs/assets/hero-light.svg": hero,
+        "core/templates/project.yaml": None,
+        "core/skills/ags-start/references/onboard-flow.md": None,
+    }
+    drifts = []
+    for name, pattern in labels.items():
+        path = root / name
+        if not path.is_file():
+            drifts.append(f"{name}: file missing")
+            continue
+        text = path.read_text(encoding="utf-8-sig")
+        if pattern:
+            match = re.search(pattern, text, re.MULTILINE)
+            actual = match.group(1) if match else None
+        else:
+            if path.suffix == ".md":
+                blocks = re.findall(r"(?ms)^```yaml[ \t]*\n(.*?)^```", text)
+                text = next((b for b in blocks if re.search(r"(?m)^framework:", b)), "")
+            framework = parse_yaml(text).get("framework")
+            actual = framework.get("version") if isinstance(framework, dict) else None
+        if actual != version:
+            drifts.append(f"{name}: expected {version}, found {actual!r}")
+    return drifts
 
 
 def extract_changelog_section(changelog_text: str, version: str) -> str:
@@ -89,12 +131,15 @@ def check_version_parity(
     notes_out: Path | None = None,
 ) -> tuple[int, str]:
     """Verify synchronized versions across package/plugin manifests and optional release tag."""
-    versions = {
-        "ags/__init__.py": _read_init_version(repo_root / "ags" / "__init__.py"),
-        "pyproject.toml": _read_pyproject_version(repo_root / "pyproject.toml"),
-        "plugin.json": _read_json_version(repo_root / "plugin.json"),
-        ".codex-plugin/plugin.json": _read_json_version(repo_root / ".codex-plugin" / "plugin.json"),
-    }
+    try:
+        versions = {
+            "ags/__init__.py": _read_init_version(repo_root / "ags" / "__init__.py"),
+            "pyproject.toml": _read_pyproject_version(repo_root / "pyproject.toml"),
+            "plugin.json": _read_json_version(repo_root / "plugin.json"),
+            ".codex-plugin/plugin.json": _read_json_version(repo_root / ".codex-plugin" / "plugin.json"),
+        }
+    except (OSError, ValueError) as exc:
+        return 1, f"VERSION ERROR: {exc}\n"
     unique = sorted(set(versions.values()))
     if len(unique) != 1:
         detail = ", ".join(f"{k}={v!r}" for k, v in versions.items())
@@ -103,6 +148,10 @@ def check_version_parity(
     pkg_version = unique[0]
     if not _SEMVER_RE.match(pkg_version):
         return 1, f"INVALID SEMVER: {pkg_version!r}\n"
+
+    drifts = _current_version_drift(repo_root, pkg_version)
+    if drifts:
+        return 1, "VERSION MISMATCH:\n" + "\n".join(drifts) + "\n"
 
     if tag is not None:
         clean_tag = tag.strip()
@@ -270,6 +319,42 @@ def _verify_opencode_plugin_node(plugin_path: Path, project_dir: Path, require_n
     return 0, f"OpenCode v2 Node ESM probe OK (Node {ver_proc.stdout.strip()})."
 
 
+def check_installed_package(repo_root: Path, installed: Path) -> tuple[int, str]:
+    """Compare the installed ags/ package with the checkout, including unmounted core data."""
+    modules = _snapshot_tree(repo_root / "ags", "*.py")
+    core = _snapshot_tree(repo_root / "core")
+    if not modules or not core:
+        return 1, "Missing ags/ modules or core/ source files\n"
+    expected = modules | {f"_core/{name}": data for name, data in core.items()}
+    drifts = _tree_drift("installed ags/", expected, _snapshot_tree(installed))
+    if drifts:
+        return 1, "Wheel source drift:\n" + "\n".join(drifts) + "\n"
+    return 0, f"{len(modules)} modules and {len(core)} core files match source bytes"
+
+
+def check_standalone_cli(cli_py: Path) -> tuple[int, str]:
+    if not cli_py.is_file():
+        return 1, "Standalone .ags/cli.py missing\n"
+    cli_size = cli_py.stat().st_size
+    if cli_size >= _CLI_BUNDLE_LIMIT_BYTES:
+        return 1, f".ags/cli.py exceeds 240 KB budget ({cli_size} bytes)\n"
+    with tempfile.TemporaryDirectory() as td:
+        source_cli = Path(td) / "cli.py"
+        bundle_standalone_cli(source_cli)
+        if cli_py.read_bytes() != source_cli.read_bytes():
+            return 1, "Standalone .ags/cli.py differs from source bundle\n"
+        embedded = runpy.run_path(str(source_cli))["_BUNDLED_MODULES"]
+    # The bundler reads Python as text, so only embedded sources use universal newlines.
+    modules = {
+        path.relative_to(_REPO_ROOT).as_posix(): path.read_text(encoding="utf-8")
+        for path in (_REPO_ROOT / "ags").rglob("*.py") if "__pycache__" not in path.parts
+    }
+    drifts = _tree_drift("Standalone bundle", modules, embedded)
+    if drifts:
+        return 1, "\n".join(drifts) + "\n"
+    return 0, f".ags/cli.py={cli_size}B matches source bundle"
+
+
 def smoke_wheel(target: Path, require_node: bool = False) -> tuple[int, str]:
     """Install built wheel into isolated venv outside repo and verify full multi-harness lifecycle."""
     if target.is_dir():
@@ -300,8 +385,19 @@ def smoke_wheel(target: Path, require_node: bool = False) -> tuple[int, str]:
         if install.returncode != 0:
             return 1, f"Wheel install failed:\n{install.stdout}\n{install.stderr}\n"
 
+        locate = subprocess.run(
+            [str(vpy), "-I", "-X", "utf8", "-c", "from importlib.util import find_spec; print(find_spec('ags').origin)"],
+            cwd=tmp, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+        )
+        installed = Path(locate.stdout.strip()).resolve().parent
+        if locate.returncode or not installed.is_relative_to(venv_dir):
+            return 1, f"Could not locate isolated ags install:\n{locate.stdout}\n{locate.stderr}\n"
+        package_rc, package_msg = check_installed_package(_REPO_ROOT, installed)
+        if package_rc:
+            return package_rc, package_msg
+
         ver = subprocess.run([str(vags), "--version"], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
-        if ver.returncode != 0 or "agents-game-studio" not in ver.stdout:
+        if ver.returncode != 0 or ver.stdout.strip() != f"{PACKAGE_NAME} {__version__}":
             return 1, f"`ags --version` failed:\n{ver.stdout}\n{ver.stderr}\n"
 
         proj = tmp / "smoke-game"
@@ -328,14 +424,14 @@ def smoke_wheel(target: Path, require_node: bool = False) -> tuple[int, str]:
             return 1, f"`ags init` from wheel failed:\n{init_proc.stdout}\n{init_proc.stderr}\n"
 
         cli_py = proj / ".ags" / "cli.py"
-        if not cli_py.is_file():
-            return 1, "Standalone .ags/cli.py missing after init\n"
-        cli_size = cli_py.stat().st_size
-        if cli_size >= _CLI_BUNDLE_LIMIT_BYTES:
-            return 1, f".ags/cli.py exceeds 240 KB budget ({cli_size} bytes)\n"
+        cli_rc, cli_msg = check_standalone_cli(cli_py)
+        if cli_rc:
+            return cli_rc, cli_msg
 
+        # Disable site-packages so a missing embedded module cannot fall back to the wheel.
+        standalone = [str(vpy), "-I", "-S", "-B", str(cli_py)]
         doc_proc = subprocess.run(
-            [str(vpy), "-B", str(cli_py), "doctor", "--json"],
+            [*standalone, "doctor", "--json"],
             cwd=proj,
             env=env,
             capture_output=True,
@@ -353,9 +449,12 @@ def smoke_wheel(target: Path, require_node: bool = False) -> tuple[int, str]:
         expected_harnesses = {"codex", "antigravity", "opencode", "claude"}
         if not expected_harnesses.issubset(enabled):
             return 1, f"Missing enabled harnesses: expected {sorted(expected_harnesses)}, got {sorted(enabled)}\n"
+        hooks = next((c for c in doc_data.get("checks", []) if c.get("name") == "hook_execution"), {})
+        if hooks.get("status") != "PASS" or not expected_harnesses.issubset(hooks.get("tested") or []):
+            return 1, f"Incomplete standalone harness hook checks: {hooks}\n"
 
         verify_proc = subprocess.run(
-            [str(vpy), "-B", str(cli_py), "verify", "--fast", "--no-receipt"],
+            [*standalone, "verify", "--fast", "--no-receipt"],
             cwd=proj,
             env=env,
             capture_output=True,
@@ -394,6 +493,9 @@ def smoke_wheel(target: Path, require_node: bool = False) -> tuple[int, str]:
             return 1, f"`ags sync` failed:\n{sync_proc.stdout}\n{sync_proc.stderr}\n"
         if marker not in agents_md.read_text(encoding="utf-8"):
             return 1, "`ags sync` overwrote local edit in AGENTS.md\n"
+        cli_rc, cli_msg = check_standalone_cli(cli_py)
+        if cli_rc:
+            return cli_rc, cli_msg
 
         node_rc, node_msg = _verify_opencode_plugin_node(
             proj / ".opencode" / "plugins" / "ags-hooks.ts",
@@ -403,7 +505,7 @@ def smoke_wheel(target: Path, require_node: bool = False) -> tuple[int, str]:
         if node_rc != 0:
             return 1, node_msg
 
-    return 0, f"Wheel smoke OK ({wheel_path.name}, .ags/cli.py={cli_size}B, 4 harnesses). {node_msg}\n"
+    return 0, f"Wheel smoke OK ({wheel_path.name}, {package_msg}, {cli_msg}, 4 harnesses). {node_msg}\n"
 
 
 def write_sha256sums(dist_dir: Path) -> tuple[int, str]:
