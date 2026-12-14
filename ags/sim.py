@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import random
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -499,82 +500,110 @@ def _sim_idle_curve(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
 
 
 def _sim_graph_solver(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], str, list[str]]:
-    raw_nodes = [str(n) for n in (spec.get("nodes") or ["start", "hub", "boss"])]
-    edges = spec.get("edges") or [
-        {"from": "start", "to": "hub", "requires": [], "grants": ["key_a"]},
-        {"from": "hub", "to": "start", "requires": []},
-        {"from": "hub", "to": "boss", "requires": ["key_a"]},
-    ]
+    state_cap = 100_000
+    max_states = spec.get("max_states", state_cap)
+    if type(max_states) is not int or not 1 <= max_states <= state_cap:
+        raise ValueError(f"max_states must be an integer between 1 and {state_cap}")
+
+    raw_nodes = [str(n) for n in (spec.get("nodes") or [])]
+    edges = spec.get("edges") or []
+    if not any(k in spec for k in ("nodes", "edges", "start", "goals", "node_grants")):
+        raw_nodes = ["start", "hub", "boss"]
+        edges = [
+            {"from": "start", "to": "hub", "grants": ["key_a"]},
+            {"from": "hub", "to": "start"},
+            {"from": "hub", "to": "boss", "requires": ["key_a"]},
+        ]
     start = str(spec.get("start") or (raw_nodes[0] if raw_nodes else "start"))
-    goals = [str(g) for g in (spec.get("goals") or ([raw_nodes[-1]] if raw_nodes else []))]
+    goals = [str(g) for g in (spec.get("goals") or [raw_nodes[-1] if raw_nodes else "boss"])]
     init_flags = frozenset(str(f) for f in (spec.get("initial_flags") or []))
 
     all_nodes: set[str] = set(raw_nodes) | {start} | set(goals)
     node_grants: dict[str, set[str]] = {}
-    for nd in spec.get("node_grants", {}).items() if isinstance(spec.get("node_grants"), dict) else []:
-        node_grants[str(nd[0])] = {str(x) for x in (nd[1] or [])}
+    if isinstance(spec.get("node_grants"), dict):
+        for node, grants in spec["node_grants"].items():
+            node_grants[str(node)] = {str(x) for x in (grants or [])}
 
-    adj: dict[str, list[dict[str, Any]]] = {n: [] for n in all_nodes}
-    for e in edges:
+    adj: dict[str, list[tuple[int, str, set[str], set[str]]]] = {}
+    for index, e in enumerate(edges):
         u = str(e.get("from", ""))
         v = str(e.get("to", ""))
         if not u or not v:
             continue
         all_nodes.update((u, v))
-        adj.setdefault(u, []).append(
-            {
-                "to": v,
-                "requires": {str(r) for r in (e.get("requires") or [])},
-                "grants": {str(g) for g in (e.get("grants") or [])},
-            }
-        )
-        adj.setdefault(v, [])
+        requires = {str(r) for r in (e.get("requires") or [])}
+        grants = {str(g) for g in (e.get("grants") or [])} | node_grants.get(v, set())
+        adj.setdefault(u, []).append((index, v, requires, grants))
 
-    # Monotonic progression fixed-point solver + state-space BFS for irreversible softlocks
-    flags = set(init_flags) | node_grants.get(start, set())
-    visited_nodes: set[str] = {start}
-    changed = True
-    while changed:
-        changed = False
-        for u in list(visited_nodes):
-            for edge in adj.get(u, []):
-                if edge["requires"].issubset(flags):
-                    v = edge["to"]
-                    if v not in visited_nodes:
-                        visited_nodes.add(v)
-                        changed = True
-                    new_flags = edge["grants"] | node_grants.get(v, set())
-                    if not new_flags.issubset(flags):
-                        flags |= new_flags
-                        changed = True
+    # First arrivals give shortest witnesses. Keep every incoming transition for the reverse search.
+    State = tuple[str, frozenset[str]]
+    initial = (start, init_flags | node_grants.get(start, set()))
+    parents: dict[State, tuple[State, int] | None] = {initial: None}
+    incoming: dict[State, list[State]] = {initial: []}
+    queue = deque([initial])
+    limited = False
+    while queue and not limited:
+        state = queue.popleft()
+        node, flags = state
+        for index, target, requires, grants in adj.get(node, []):
+            if not requires.issubset(flags):
+                continue
+            nxt = (target, flags | grants)
+            if nxt not in parents:
+                if len(parents) == max_states:
+                    limited = True
+                    break
+                parents[nxt] = (state, index)
+                incoming[nxt] = []
+                queue.append(nxt)
+            incoming[nxt].append(state)
 
-    unreachable = sorted(all_nodes - visited_nodes)
-    unreached_goals = [g for g in goals if g not in visited_nodes]
+    def path_to(state: State) -> tuple[list[str], list[int]]:
+        nodes = [state[0]]
+        indices = []
+        while (parent := parents[state]) is not None:
+            state, index = parent
+            nodes.append(state[0])
+            indices.append(index)
+        return nodes[::-1], indices[::-1]
 
-    # Check dead-end / point-of-no-return softlocks: reachable node `u` that cannot reach ANY goal under acquired flags
-    def _can_reach_goal_or_hub(origin: str, active_flags: set[str]) -> bool:
-        if origin in goals:
-            return True
-        seen = {origin}
-        queue = [origin]
+    visited_nodes = {node for node, _ in parents}
+    goal_set = set(goals)
+    goal_states = [state for state in parents if state[0] in goal_set]
+    goal_paths: dict[str, list[str]] = {}
+    goal_edge_paths: dict[str, list[int]] = {}
+    for state in goal_states:
+        goal = state[0]
+        if goal not in goal_paths:
+            goal_paths[goal], goal_edge_paths[goal] = path_to(state)
+
+    unreached_goals = [g for g in goals if g not in goal_paths]
+    unreachable = None
+    softlocks = None
+    softlock_witness = None
+    if not limited:
+        # A reachable state is safe if any continuation, including future grants, reaches a goal.
+        safe = set(goal_states)
+        queue = deque(goal_states)
         while queue:
-            cur = queue.pop(0)
-            if cur in goals:
-                return True
-            for edge in adj.get(cur, []):
-                nxt = edge["to"]
-                if nxt not in seen and edge["requires"].issubset(active_flags):
-                    seen.add(nxt)
-                    queue.append(nxt)
-        return False
-
-    softlocks = sorted(
-        u for u in visited_nodes if goals and u not in goals and not _can_reach_goal_or_hub(u, flags)
-    )
+            for prev in incoming[queue.popleft()]:
+                if prev not in safe:
+                    safe.add(prev)
+                    queue.append(prev)
+        unreachable = sorted(all_nodes - visited_nodes)
+        trapped = [state for state in parents if state not in safe]
+        softlocks = sorted({node for node, _ in trapped})
+        if trapped:
+            node, flags = trapped[0]
+            path, indices = path_to(trapped[0])
+            softlock_witness = {"node": node, "flags": sorted(flags), "path": path, "edge_indices": indices}
 
     warnings: list[str] = []
     verdict = "PASS"
-    if unreached_goals or softlocks:
+    if limited:
+        verdict = "FAIL"
+        warnings.append(f"graph search inconclusive (LIMIT_REACHED) after {max_states} states")
+    elif unreached_goals or softlocks:
         verdict = "FAIL"
         if unreached_goals:
             warnings.append(f"unreachable goals: {', '.join(unreached_goals)}")
@@ -585,15 +614,22 @@ def _sim_graph_solver(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any],
         warnings.append(f"unreachable optional nodes: {', '.join(unreachable)}")
 
     metrics = {
+        "search_status": "LIMIT_REACHED" if limited else "COMPLETE",
+        "states_visited": len(parents),
+        "max_states": max_states,
         "total_nodes": len(all_nodes),
         "reachable_nodes": sorted(visited_nodes),
         "unreachable_nodes": unreachable,
         "goals": goals,
+        "goal_paths": goal_paths,
+        "goal_edge_paths": goal_edge_paths,
         "unreached_goals": unreached_goals,
         "softlock_nodes": softlocks,
-        "acquired_flags": sorted(flags),
+        "softlock_witness": softlock_witness,
+        "acquired_flags": sorted(max(parents, key=lambda state: len(state[1]))[1]),
         "histogram": [
-            f"Reachable: {len(visited_nodes)}/{len(all_nodes)} nodes | Softlocks: {len(softlocks)} | Unreached goals: {len(unreached_goals)}"
+            f"Reachable: {len(visited_nodes)}/{len(all_nodes)} nodes | States: {len(parents)}/{max_states}"
+            f" | Softlocks: {len(softlocks) if softlocks is not None else 'unknown'} | Unreached goals: {len(unreached_goals)}"
         ],
     }
     return metrics, verdict, warnings

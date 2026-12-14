@@ -144,6 +144,7 @@ class TestSimulationLab(unittest.TestCase):
         )
         self.assertEqual(valid_graph["verdict"], "PASS")
         self.assertEqual(valid_graph["metrics"]["softlock_nodes"], [])
+        self.assertEqual(valid_graph["metrics"]["goal_paths"]["boss"], ["start", "shrine", "start", "gate", "boss"])
 
         # 2) Irreversible 1-way pit trap -> FAIL with softlock node reported
         trap_graph = run_simulation(
@@ -161,6 +162,159 @@ class TestSimulationLab(unittest.TestCase):
         )
         self.assertEqual(trap_graph["verdict"], "FAIL")
         self.assertIn("pit_trap", trap_graph["metrics"]["softlock_nodes"])
+
+    def test_graph_solver_cannot_combine_keys_from_one_way_forks(self) -> None:
+        spec = {
+            "nodes": ["start", "red", "blue", "gate", "boss"],
+            "node_grants": {"blue": ["blue_key"]},
+            "edges": [
+                {"from": "start", "to": "red", "grants": ["red_key"]},
+                {"from": "start", "to": "blue"},
+                {"from": "red", "to": "gate"},
+                {"from": "blue", "to": "gate"},
+                {"from": "gate", "to": "boss", "requires": ["red_key", "blue_key"]},
+            ],
+        }
+        result = run_simulation("graph-solver", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        metrics = result["metrics"]
+        self.assertEqual(metrics["reachable_nodes"], ["blue", "gate", "red", "start"])
+        self.assertEqual(metrics["unreached_goals"], ["boss"])
+        self.assertEqual(metrics["goal_paths"], {})
+        self.assertIn(metrics["acquired_flags"], (["red_key"], ["blue_key"]))
+
+    def test_graph_solver_irreversible_pit_locks_only_the_keyless_arrival(self) -> None:
+        spec = {
+            "nodes": ["start", "shrine", "pit", "boss"],
+            "edges": [
+                {"from": "start", "to": "shrine", "grants": ["rope"]},
+                {"from": "shrine", "to": "pit"},
+                {"from": "start", "to": "pit"},
+                {"from": "pit", "to": "pit"},
+                {"from": "pit", "to": "boss", "requires": ["rope"]},
+            ],
+        }
+        result = run_simulation("graph-solver", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        metrics = result["metrics"]
+        self.assertEqual(metrics["goal_paths"], {"boss": ["start", "shrine", "pit", "boss"]})
+        self.assertEqual(metrics["softlock_nodes"], ["pit"])
+        self.assertEqual(metrics["softlock_witness"]["node"], "pit")
+        self.assertEqual(metrics["softlock_witness"]["flags"], [])
+        self.assertEqual(metrics["softlock_witness"]["path"], ["start", "pit"])
+
+    def test_graph_solver_parallel_edges_identify_the_safe_and_trapped_paths(self) -> None:
+        spec = {
+            "start": "s", "goals": ["g"],
+            "edges": [
+                {"from": "s", "to": "gate"},
+                {"from": "s", "to": "gate", "grants": ["key"]},
+                {"from": "gate", "to": "g", "requires": ["key"]},
+            ],
+        }
+        result = run_simulation("graph-solver", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        metrics = result["metrics"]
+        self.assertEqual(metrics["unreachable_nodes"], [])
+        self.assertEqual(metrics["goal_edge_paths"], {"g": [1, 2]})
+        self.assertEqual(metrics["softlock_witness"]["edge_indices"], [0])
+
+    def test_graph_solver_shared_key_allows_both_branches_to_reach_each_goal(self) -> None:
+        spec = {
+            "nodes": ["start", "a", "b", "gate", "east", "west"],
+            "goals": ["east", "west"],
+            "initial_flags": ["ticket"],
+            "node_grants": {"start": ["map"], "b": ["key"]},
+            "edges": [
+                {"from": "start", "to": "a", "requires": ["ticket"], "grants": ["key"]},
+                {"from": "start", "to": "b", "requires": ["map"]},
+                {"from": "a", "to": "gate"},
+                {"from": "b", "to": "gate"},
+                {"from": "gate", "to": "east", "requires": ["key"]},
+                {"from": "gate", "to": "west", "requires": ["key"]},
+            ],
+            "max_states": 6,
+        }
+        result = run_simulation("graph-solver", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertEqual(result["metrics"]["goal_paths"], {
+            "east": ["start", "a", "gate", "east"],
+            "west": ["start", "a", "gate", "west"],
+        })
+        self.assertEqual(result["metrics"]["softlock_nodes"], [])
+        self.assertEqual(result["metrics"]["acquired_flags"], ["key", "map", "ticket"])
+
+    def test_graph_solver_empty_edges_do_not_invent_a_route(self) -> None:
+        for spec in ({"nodes": ["start", "hub", "boss"], "edges": []}, {"nodes": ["start", "hub", "boss"]}):
+            with self.subTest(spec=spec):
+                result = run_simulation("graph-solver", spec, write_receipt=False)
+                self.assertEqual(result["verdict"], "FAIL")
+                self.assertEqual(result["metrics"]["unreachable_nodes"], ["boss", "hub"])
+
+    def test_graph_solver_rejects_invalid_state_budget(self) -> None:
+        for limit in (0, -1, 100_001, 1.5, True, None):
+            with self.subTest(limit=limit), self.assertRaisesRegex(ValueError, "max_states"):
+                run_simulation("graph-solver", {"max_states": limit}, write_receipt=False)
+
+    def test_graph_solver_state_limit_counts_return_visits_without_claiming_dead_ends(self) -> None:
+        spec = {
+            "nodes": ["start", "crypt", "boss"],
+            "edges": [
+                {"from": "start", "to": "crypt", "grants": ["dash"]},
+                {"from": "crypt", "to": "start"},
+                {"from": "start", "to": "boss", "requires": ["dash"]},
+            ],
+            "max_states": 3,
+        }
+        result = run_simulation("graph-solver", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        metrics = result["metrics"]
+        self.assertEqual(metrics["search_status"], "LIMIT_REACHED")
+        self.assertEqual(metrics["states_visited"], 3)
+        self.assertEqual(metrics["max_states"], 3)
+        self.assertIsNone(metrics["unreachable_nodes"])
+        self.assertIsNone(metrics["softlock_nodes"])
+        self.assertIn("inconclusive", format_sim_markdown(result))
+
+    def test_graph_solver_cli_and_mcp_agree_even_if_limit_follows_goal(self) -> None:
+        for flags, limit, verdict, status in [
+            ([], 3, "FAIL", "COMPLETE"),
+            (["rope"], 3, "PASS", "COMPLETE"),
+            (["rope"], 2, "FAIL", "LIMIT_REACHED"),
+        ]:
+            with self.subTest(flags=flags, limit=limit):
+                spec = {
+                    "nodes": ["start", "pit", "boss"], "initial_flags": flags, "max_states": limit,
+                    "edges": [
+                        {"from": "start", "to": "boss"},
+                        {"from": "start", "to": "pit"},
+                        {"from": "pit", "to": "boss", "requires": ["rope"]},
+                    ],
+                }
+                command = [sys.executable, "-B", "-m", "ags"]
+                cli = subprocess.run(
+                    [*command, "simulate", "graph-solver", "--json", "--no-receipt", "--params", json.dumps(spec)],
+                    cwd=ROOT, capture_output=True, timeout=20,
+                )
+                args = {"engine": "graph-solver", "spec": spec, "write_receipt": False}
+                request = {
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": "ags_simulate", "arguments": args},
+                }
+                mcp = subprocess.run(
+                    [*command, "mcp"], cwd=ROOT, capture_output=True, timeout=20,
+                    input=json.dumps(request).encode() + b"\n", check=True,
+                )
+                response = json.loads(mcp.stdout)["result"]
+                self.assertEqual(cli.returncode, int(verdict == "FAIL"), cli.stderr)
+                self.assertEqual(response["isError"], verdict == "FAIL")
+                receipt = json.loads(cli.stdout)
+                self.assertEqual(receipt["verdict"], verdict)
+                self.assertEqual(receipt["metrics"]["search_status"], status)
+                self.assertEqual(receipt["metrics"]["goal_paths"], {"boss": ["start", "boss"]})
+                payload = json.loads(response["content"][0]["text"])
+                for field in ("input_hash", "verdict", "metrics", "warnings"):
+                    self.assertEqual(receipt[field], payload[field])
 
     def test_throughput_bottleneck_and_spec_file_loader(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
