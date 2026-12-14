@@ -7,12 +7,13 @@ import hashlib
 import json
 import math
 import random
+import uuid
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ags.config import find_project_root, load_yaml
+from ags.config import find_project_root, parse_yaml_with_diagnostics
 
 SIM_ENGINES: tuple[str, ...] = (
     "economy",
@@ -797,14 +798,19 @@ def load_sim_spec(input_path: Path | str | None = None, inline_params: str | Non
         raw = p.read_text(encoding="utf-8-sig")
         if p.suffix.lower() == ".json":
             loaded = json.loads(raw)
-            if isinstance(loaded, dict):
-                spec.update(loaded)
         else:
-            spec.update(load_yaml(p).data)
+            parsed = parse_yaml_with_diagnostics(raw)
+            if parsed.errors:
+                raise ValueError("; ".join(parsed.errors))
+            loaded = parsed.data
+        if not isinstance(loaded, dict):
+            raise ValueError("Simulation input must be an object")
+        spec.update(loaded)
     if inline_params:
         loaded_inline = json.loads(inline_params)
-        if isinstance(loaded_inline, dict):
-            spec.update(loaded_inline)
+        if not isinstance(loaded_inline, dict):
+            raise ValueError("Simulation params must be an object")
+        spec.update(loaded_inline)
     return spec
 
 
@@ -833,21 +839,45 @@ def _has_sim_input(engine: str, spec: dict[str, Any], metrics: dict[str, Any]) -
     )
 
 
+def _sim_input_hash(engine: str, seed: int, spec: dict[str, Any]) -> str:
+    canonical = json.dumps({"engine": engine, "seed": seed, "spec": spec}, sort_keys=True, allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _save_sim_receipt(root: Path, receipt: dict[str, Any]) -> None:
+    from ags.init_cmd import _atomic_write_bytes
+
+    state = root / ".ags/state"
+    folder = state / "simulations" / receipt["engine"]
+    data = (json.dumps(receipt, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    latest = {"run_id": receipt["run_id"], "sha256": hashlib.sha256(data).hexdigest()}
+    _atomic_write_bytes(folder / receipt["run_id"] / "receipt.json", data)
+    _atomic_write_bytes(folder / "latest.json", json.dumps(latest).encode("utf-8"))
+    _atomic_write_bytes(state / "sim-receipt.json", data)
+
+
 def run_simulation(
     engine: str,
     spec: dict[str, Any] | None = None,
     seed: int = 42,
     root: Path | None = None,
     write_receipt: bool = True,
+    *,
+    source_spec: Path | str | None = None,
+    overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Execute one deterministic simulation engine and optionally write `.ags/state/sim-receipt.json`."""
+    """Run a model and optionally archive its receipt and update the latest-run views."""
     eng = engine.strip().lower()
     if eng not in SIM_ENGINES:
         raise ValueError(f"Unknown simulation engine '{engine}'. Expected one of: {', '.join(SIM_ENGINES)}")
 
-    clean_spec = dict(spec or {})
-    canonical_input = json.dumps({"engine": eng, "seed": seed, "spec": clean_spec}, sort_keys=True)
-    input_hash = hashlib.sha256(canonical_input.encode("utf-8")).hexdigest()
+    proj_root = find_project_root(root)
+    source = "inline"
+    if source_spec is not None:
+        path = (proj_root / source_spec).absolute()
+        source = path.relative_to(proj_root).as_posix() if path.is_relative_to(proj_root) else path.as_posix()
+    clean_spec = {**(spec or {}), **(overrides or {})}
+    input_hash = _sim_input_hash(eng, seed, clean_spec)
 
     runners = {
         "economy": _sim_economy,
@@ -864,22 +894,24 @@ def run_simulation(
         verdict = "NOT_ASSESSED"
 
     receipt: dict[str, Any] = {
+        "run_id": uuid.uuid4().hex,
         "engine": eng,
         "seed": seed,
         "input_hash": input_hash,
+        "source_spec": source,
+        "params": (overrides or {}) if source_spec is not None else clean_spec,
         "sample_input": sample_input,
         "verdict": verdict,
         "warnings": warnings,
         "metrics": metrics,
         "timestamp": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if source_spec is not None and overrides:
+        receipt["source_hash"] = _sim_input_hash(eng, seed, spec or {})
 
     if write_receipt:
-        proj_root = find_project_root(root)
         if (proj_root / "project.yaml").is_file() or (proj_root / ".ags").is_dir() or root is not None:
-            out_path = proj_root / ".ags" / "state" / "sim-receipt.json"
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+            _save_sim_receipt(proj_root, receipt)
 
     return receipt
 
