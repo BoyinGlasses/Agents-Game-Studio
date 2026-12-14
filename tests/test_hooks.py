@@ -347,7 +347,7 @@ class TestHooksUnified(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(json.loads(out)["decision"], "deny")
 
-            # 5) Explicit non-placeholder NOT VERIFIED rationale -> allowed with notice
+            # 5) A named gap may cover a missing verification, never a stale or failed receipt.
             rationale_payload = json.dumps({
                 "tool_name": "Write",
                 "tool_input": {
@@ -356,8 +356,18 @@ class TestHooksUnified(unittest.TestCase):
                 },
             })
             rc, out, err = run_hook_cli("claude", "story_gate", rationale_payload, root=root)
+            self.assertEqual(rc, 2)
+            self.assertIn("stale", err)
+            (root / ".ags/state/receipt.json").unlink()
+            rc, out, err = run_hook_cli("claude", "story_gate", rationale_payload, root=root)
             self.assertEqual(rc, 0, err)
             self.assertIn("NOT VERIFIED", out)
+
+            story.write_text("Status: In Progress\n## Completion Notes\nNOT VERIFIED: design-only spike\n", encoding="utf-8")
+            removed = json.loads(rationale_payload)
+            removed["tool_input"]["content"] = "Status: Complete\n## Completion Notes\n"
+            rc, _, _ = run_hook_cli("claude", "PreToolUse", json.dumps(removed), root=root)
+            self.assertEqual(rc, 2)
 
             # 6) EPIC.md is not treated as a story file, and production/ updates do not stale tree_hash
             with mock.patch("ags.checks.shutil.which", return_value=None):
@@ -559,6 +569,12 @@ class TestHooksUnified(unittest.TestCase):
             rc, _, err = run_hook_cli("claude", "PreToolUse", close_payload, root=root)
             self.assertEqual(rc, 2)
             self.assertIn("STATIC_ONLY", err)
+
+            story.write_text("Status: In Progress\n## Completion Notes\nSTATIC_ONLY: CI has no Godot binary\n", encoding="utf-8")
+            rc, out, err = run_hook_cli("claude", "PreToolUse", close_payload, root=root)
+            self.assertEqual(rc, 0, err)
+            self.assertIn("STATIC_ONLY", out)
+            story.write_text("# Story S-01\nStatus: In Progress\n", encoding="utf-8")
 
             # Upgrading receipt to FULL (e.g., commands.test passed) allows Status: Complete
             (root / "project.yaml").write_text(
