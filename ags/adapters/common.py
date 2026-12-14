@@ -736,18 +736,34 @@ def assemble_common(
     sync_only: bool = False,
     force: bool = False,
     preserved_out: list[str] | None = None,
+    *,
+    defer_config: bool = False,
 ) -> list[RoleSpec]:
     """Assemble engine- and genre-filtered AGS files into `target_dir` non-destructively."""
     validate_core_dir(core_dir)
-    py_dest = target_dir / "project.yaml"
-    if sync_only and py_dest.is_file():
-        _project_mapping(py_dest.read_bytes().decode("utf-8"))
-    target_dir.mkdir(parents=True, exist_ok=True)
     norm_genres: list[str] = []
     for g in genres or []:
         ng = normalize_genre(g)
         if ng and ng not in norm_genres:
             norm_genres.append(ng)
+
+    py_dest = target_dir / "project.yaml"
+    if sync_only and py_dest.is_file():
+        original = py_dest.read_bytes().decode("utf-8")
+        if defer_config:
+            # run_sync owns explicit edits and rollback, but validation must precede mounting.
+            _project_mapping(original)
+        else:
+            updated = update_project_yaml(original, engine, norm_genres if genres is not None else None, explicit_mcp)
+            if updated != original:
+                py_dest.write_bytes(updated.encode("utf-8"))
+    else:
+        rendered = _render_project_yaml(
+            core_dir, engine, rigor=rigor, project_name=project_name,
+            genres=norm_genres or None, explicit_mcp=explicit_mcp,
+        )
+        target_dir.mkdir(parents=True, exist_ok=True)
+        py_dest.write_text(rendered, encoding="utf-8")
 
     prev_manifest = _read_manifest(target_dir)
     prev_managed: dict[str, str] = {
@@ -767,19 +783,6 @@ def assemble_common(
             preserved,
             sync_only,
             force,
-        )
-
-    if not sync_only or not py_dest.is_file():
-        py_dest.write_text(
-            _render_project_yaml(
-                core_dir,
-                engine,
-                rigor=rigor,
-                project_name=project_name,
-                genres=norm_genres or None,
-                explicit_mcp=explicit_mcp,
-            ),
-            encoding="utf-8",
         )
 
     gi_dest = target_dir / ".gitignore"
