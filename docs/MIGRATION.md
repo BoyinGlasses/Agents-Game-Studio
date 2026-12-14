@@ -8,6 +8,7 @@ Your game design documents (`design/`), architecture (`docs/architecture/`), epi
 ## Upgrading AGS 4.0.x to 4.1.0 (`schema_version: 3`)
 
 No schema migration is needed. Run `python -m pip install -e .` in the AGS 4.1.0 checkout.
+Building and running the new `.ags/cli.py` requires Python 3.10+ with `bz2` support. Check with `python -c "import bz2"` before syncing.
 Switch to the game repository root. Use the installed `ags` for both syncs. The first sync replaces the bundled 4.0.x `.ags/cli.py`.
 
 - If a local `core/` makes discovery ambiguous, use `ags sync . --core /path/to/Agents-Game-Studio/core` for the first sync. Point it at the 4.1.0 checkout.
@@ -40,7 +41,7 @@ ags check migrate-v3 --dry-run
 # 2. Apply project.yaml upgrade (writes commented creative.dimension so 3D repos are never mis-set to 2d)
 ags check migrate-v3
 
-# 3. Non-destructively sync AGS v4 skills (26), roles (13 core + engine + 38 lenses), gates (38), rules (22), templates (46), and zlib+base85 .ags/cli.py (< 240 KB)
+# 3. Non-destructively sync AGS v4 skills (26), roles (13 core + engine + 38 lenses), gates (38), rules (22), templates (46), and bz2+Base85 .ags/cli.py (< 240 KB)
 ags sync .
 ```
 
