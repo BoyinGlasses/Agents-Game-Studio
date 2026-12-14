@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from ags.config import preflight
-from ags.sim import run_simulation
+from ags.sim import load_sim_spec, run_simulation
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -146,6 +146,36 @@ class TestSimulationReceipts(unittest.TestCase):
         self.assertEqual(pf["sim_receipt"]["verdict"], "INVALID")
         self.assertEqual(pf["simulations"]["unmet"], ["combat-ttk"])
 
+    def test_invalid_source_preserves_verified_run_identity_after_another_engine(self) -> None:
+        self.project.write_text("genres: [shooter]\n", encoding="utf-8")
+        source = self.root / "combat.json"
+        source.write_text(json.dumps(SPECS["combat-ttk"]), encoding="utf-8")
+        combat = self.cli("simulate", "combat-ttk", "--input", str(source), "--seed", "0")
+        run_simulation("economy", SPECS["economy"], root=self.root)
+        source.write_text("{", encoding="utf-8")
+        gate = self.summary()
+        self.assertEqual(gate["unmet"], ["combat-ttk"])
+        info = gate["by_engine"]["combat-ttk"]
+        self.assertEqual(info["verdict"], "INVALID")
+        for key in ("run_id", "engine", "seed", "input_hash", "source_spec", "sample_input"):
+            self.assertEqual(info.get(key), combat[key])
+
+    def test_yaml_rejects_unconsumed_sequence_instead_of_using_default_drops(self) -> None:
+        source = self.root / "odds.yaml"
+        for weight in (1, 0):
+            source.write_text(f"base_rate: 0.02\ndrops:\n- id: coin\n  weight: {weight}\n", encoding="utf-8")
+            with self.subTest(weight=weight), self.assertRaisesRegex(ValueError, "line 3"):
+                load_sim_spec(source)
+
+    def test_yaml_accepts_only_one_document_with_optional_markers(self) -> None:
+        source = self.root / "odds.yaml"
+        text = "base_rate: 0.02\ntrials: 100\n"
+        source.write_text("# odds\n---\n" + text + "...\n# end\n", encoding="utf-8")
+        self.assertEqual(load_sim_spec(source), SPECS["odds"])
+        source.write_text("---\n" + text + "---\nbase_rate: 0.5\n...\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_sim_spec(source)
+
     def test_latest_sample_failure_and_concerns_cannot_reuse_an_earlier_pass(self) -> None:
         for engine in ("graph-solver", "throughput"):
             run_simulation(engine, SPECS[engine], root=self.root)
@@ -184,3 +214,26 @@ class TestSimulationReceipts(unittest.TestCase):
         latest = self.state / "sim-receipt.json"
         latest.write_text('{"engine":"combat-ttk","verdict":"NOT_ASSESSED","sample_input":true}', encoding="utf-8")
         self.assertEqual(self.summary()["unmet"], ["combat-ttk"])
+
+    def test_legacy_failure_invalidates_an_archived_pass_until_that_engine_reruns(self) -> None:
+        self.project.write_text("genres: [shooter]\n", encoding="utf-8")
+        self.cli("simulate", "combat-ttk", "--params", json.dumps(SPECS["combat-ttk"]))
+        latest = self.state / "sim-receipt.json"
+        latest.write_text('{"engine":"combat-ttk","verdict":"FAIL","sample_input":false}', encoding="utf-8")
+        self.assertEqual(self.summary()["by_engine"]["combat-ttk"]["verdict"], "INVALID")
+        for engine in ("economy", "odds"):
+            run_simulation(engine, SPECS[engine], root=self.root)
+            gate = self.summary()
+            self.assertEqual(gate["by_engine"]["combat-ttk"]["verdict"], "INVALID")
+            self.assertEqual(gate["unmet"], ["combat-ttk"])
+            self.assertEqual(gate["verdict"], "NOT_ASSESSED")
+        run_simulation("combat-ttk", SPECS["combat-ttk"], root=self.root)
+        self.assertEqual(self.summary()["verdict"], "PASS")
+
+    def test_legacy_pass_cannot_downgrade_a_verified_failure(self) -> None:
+        run_simulation("graph-solver", {"nodes": ["a", "b"]}, root=self.root)
+        latest = self.state / "sim-receipt.json"
+        latest.write_text('{"engine":"graph-solver","verdict":"PASS"}', encoding="utf-8")
+        self.assertEqual(self.summary()["verdict"], "FAIL")
+        run_simulation("throughput", SPECS["throughput"], root=self.root)
+        self.assertEqual(self.summary()["verdict"], "FAIL")
