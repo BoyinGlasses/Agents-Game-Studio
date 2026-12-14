@@ -16,7 +16,7 @@ from ags import __version__
 from ags._media_codecs import encode_png_rgba
 from ags.bridge import bridge_install, bridge_probe, bridge_status
 from ags.mcp import handle_mcp_request
-from ags.sim import BigDouble, format_sim_markdown, load_sim_spec, run_simulation
+from ags.sim import SIM_ENGINES, BigDouble, format_sim_markdown, load_sim_spec, run_simulation
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +42,36 @@ class TestSimulationLab(unittest.TestCase):
         self.assertAlmostEqual(huge_int.mantissa, 1.0, places=5)
         with self.assertRaises(ValueError):
             BigDouble.from_number(float("inf"))
+
+    def test_default_simulations_are_samples_even_in_saved_receipts(self) -> None:
+        incomplete = {
+            "economy": {"days": 1, "cohorts": []},
+            "combat-ttk": {"attackers": [{"base_damage": 10}]},
+            "odds": {"trials": 100},
+            "idle-curve": {"levels": 10},
+            "graph-solver": {"max_states": 50},
+            "throughput": {"targets": {"gear": 1}},
+        }
+        placeholders = {
+            "economy": {"cohorts": [{"name": "player"}]},
+            "combat-ttk": {"attackers": [{}], "defenders": [{}]},
+            "odds": {"deck_size": 0, "successes_in_deck": 5, "hand_size": 3, "drops": []},
+            "idle-curve": {"max_wall_seconds": 1200},
+            "graph-solver": {"initial_flags": ["key"]},
+            "throughput": {"external_supply": {"iron_ore": 60}, "recipes": [], "targets": {"gear": 10}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 2\n", encoding="utf-8")
+            for engine in SIM_ENGINES:
+                for spec in ({}, incomplete[engine], placeholders[engine]):
+                    with self.subTest(engine=engine, spec=spec):
+                        result = run_simulation(engine, spec, root=root)
+                        self.assertEqual(result["verdict"], "NOT_ASSESSED")
+                        self.assertIs(result["sample_input"], True)
+                        self.assertIn("sample input", format_sim_markdown(result).lower())
+                        saved = json.loads((root / ".ags/state/sim-receipt.json").read_text(encoding="utf-8"))
+                        self.assertEqual(saved, result)
 
     def test_economy_seed_determinism_and_hyperinflation_alert(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -86,6 +116,21 @@ class TestSimulationLab(unittest.TestCase):
         )
         self.assertEqual(balanced["verdict"], "PASS")
         self.assertGreater(balanced["metrics"]["matrix"][0]["ehp"], 250.0)
+
+    def test_combat_flat_reduction_precedes_critical_hit_expectation(self) -> None:
+        spec = {
+            "attackers": [{"base_damage": 10, "attack_rate": 1, "crit_chance": 0.5, "crit_mult": 2}],
+            "defenders": [{"hp": 10, "flat_dr": 15}],
+        }
+        result = run_simulation("combat-ttk", spec, write_receipt=False)
+        pair = result["metrics"]["matrix"][0]
+        self.assertEqual(pair["effective_dps"], 2.5)
+        self.assertEqual((pair["mitigated_normal_hit"], pair["mitigated_crit_hit"]), (0, 5))
+        self.assertEqual(pair["mitigated_hit"], 2.5)
+        self.assertEqual((pair["hits_to_kill"], pair["ttk_seconds"]), (4, 3))
+        self.assertEqual(result["metrics"]["ttk_model"], "mean_damage_per_hit")
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertIs(result["sample_input"], False)
 
     def test_odds_hypergeometric_and_markov_gacha_soft_pity_fifty_fifty(self) -> None:
         res = run_simulation(
@@ -315,6 +360,122 @@ class TestSimulationLab(unittest.TestCase):
                 payload = json.loads(response["content"][0]["text"])
                 for field in ("input_hash", "verdict", "metrics", "warnings"):
                     self.assertEqual(receipt[field], payload[field])
+
+    def test_throughput_conserves_shared_ore_and_intermediates(self) -> None:
+        recipes = [
+            {"id": "plate", "inputs": {"ore": 1}, "outputs": {"plate": 1}},
+            {"id": "gear", "inputs": {"ore": 1, "plate": 1}, "outputs": {"gear": 1}},
+            {"id": "kit", "inputs": {"gear": 1}, "outputs": {"kit": 1}},
+        ]
+        # Leaving 15 plates and shipping 24 kits requires 15 + 2 * 24 = 63 ore/min.
+        spec = {"external_supply": {"ore": 60}, "targets": {"plate": 15, "kit": 24}, "recipes": recipes}
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "CONCERNS")
+        metrics = result["metrics"]
+        self.assertTrue(metrics["converged"])
+        self.assertEqual(metrics["resource_deficits"], {})
+        made, used, net = (metrics[key] for key in ("produced_per_min", "consumed_per_min", "net_items_per_min"))
+        self.assertAlmostEqual(used["ore"], 60)
+        self.assertLessEqual(used["ore"], 60)
+        self.assertLessEqual(used["gear"], made["gear"])
+        self.assertAlmostEqual(made["gear"], used["gear"])
+        self.assertAlmostEqual(made["plate"] - used["plate"], net["plate"])
+        self.assertAlmostEqual(net["plate"] + 2 * net["kit"], 60)
+        short = metrics["target_deficits"]
+        self.assertAlmostEqual(short.get("plate", 0) + 2 * short.get("kit", 0), 3)
+
+        spec.update(recipes=recipes[::-1], targets={"plate": 14, "kit": 22})
+        feasible = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(feasible["verdict"], "PASS")
+        self.assertEqual(feasible["metrics"]["net_items_per_min"], net)
+
+    def test_throughput_unsettled_recycling_cannot_pass_even_when_target_is_met(self) -> None:
+        spec = {
+            "external_supply": {"catalyst": 0.0001}, "targets": {"part": 0.0001},
+            "recipes": [{"inputs": {"catalyst": 1}, "outputs": {"catalyst": 1, "part": 1}}],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        self.assertFalse(result["metrics"]["converged"])
+        self.assertGreater(result["metrics"]["max_change_per_min"], 0)
+        self.assertEqual(result["metrics"]["target_deficits"], {})
+        self.assertIn("converge", format_sim_markdown(result))
+
+    def test_throughput_settles_roundoff_across_consecutive_intermediates(self) -> None:
+        spec = {
+            "external_supply": {"ore": 7}, "targets": {"kit": 1},
+            "recipes": [
+                {"inputs": {"ore": 1}, "outputs": {"plate": 1}},
+                {"inputs": {"ore": 1, "plate": 2}, "outputs": {"gear": 1}},
+                {"inputs": {"gear": 1}, "outputs": {"box": 1}},
+                {"inputs": {"box": 1}, "outputs": {"kit": 1}},
+            ],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "PASS")
+        metrics = result["metrics"]
+        self.assertTrue(metrics["converged"])
+        for item in ("plate", "gear", "box"):
+            self.assertLessEqual(metrics["consumed_per_min"][item], metrics["produced_per_min"][item])
+
+    def test_throughput_checks_shortfalls_before_display_rounding(self) -> None:
+        spec = {
+            "external_supply": {"ore": 0.9999}, "targets": {"plate": 1},
+            "recipes": [{"inputs": {"ore": 1}, "outputs": {"plate": 1}}],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "CONCERNS")
+        self.assertAlmostEqual(result["metrics"]["target_deficits"]["plate"], 0.0001)
+
+        spec["external_supply"]["ore"] = 10**15
+        spec["targets"]["plate"] = 10**15 + 1
+        spec["recipes"][0]["machines"] = 10**15
+        large = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(large["verdict"], "CONCERNS")
+        self.assertEqual(large["metrics"]["target_deficits"], {"plate": 1})
+
+    def test_throughput_proportional_split_stays_within_supply(self) -> None:
+        for supply, count in ((3, 5), (1, 6)):
+            with self.subTest(supply=supply, count=count):
+                spec = {
+                    "external_supply": {"ore": supply}, "targets": {"plate": supply},
+                    "recipes": [{"inputs": {"ore": 1}, "outputs": {"plate": 1}}] * count,
+                }
+                result = run_simulation("throughput", spec, write_receipt=False)
+                self.assertEqual(result["verdict"], "PASS")
+                self.assertLessEqual(result["metrics"]["consumed_per_min"]["ore"], supply)
+                for recipe in result["metrics"]["recipes"]:
+                    self.assertAlmostEqual(recipe["crafts_per_min"], supply / count)
+
+    def test_throughput_reports_overdraw_but_keeps_feasible_rates_on_iteration_limit(self) -> None:
+        # A slow feedback loop leaves less ore for plates each round. Prior plate output is too high.
+        spec = {
+            "external_supply": {"ore": 60, "catalyst": 0.0001}, "targets": {"kit": 1},
+            "recipes": [
+                {"inputs": {"catalyst": 1, "ore": 1}, "outputs": {"catalyst": 1}},
+                {"inputs": {"ore": 1}, "outputs": {"plate": 1}},
+                {"inputs": {"plate": 1}, "outputs": {"kit": 1}},
+            ],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        metrics = result["metrics"]
+        self.assertFalse(metrics["converged"])
+        self.assertGreater(metrics["resource_deficits"]["plate"], 0)
+        self.assertLessEqual(metrics["consumed_per_min"]["plate"], metrics["produced_per_min"]["plate"])
+
+    def test_throughput_empty_supply_is_zero_and_invalid_quantities_are_rejected(self) -> None:
+        spec = {
+            "external_supply": {}, "targets": {"plate": 5},
+            "recipes": [{"inputs": {"iron_ore": 1}, "outputs": {"plate": 1}}],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "CONCERNS")
+        self.assertEqual(result["metrics"]["target_deficits"], {"plate": 5})
+        for qty in (-1, float("nan"), float("inf")):
+            with self.subTest(qty=qty), self.assertRaises(ValueError):
+                spec["recipes"][0]["inputs"]["iron_ore"] = qty
+                run_simulation("throughput", spec, write_receipt=False)
 
     def test_throughput_bottleneck_and_spec_file_loader(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

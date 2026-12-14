@@ -272,14 +272,16 @@ def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         mul_b = float(atk.get("mult_bonus", 1.0))
         cc = min(1.0, max(0.0, float(atk.get("crit_chance", 0.0))))
         cm = max(1.0, float(atk.get("crit_mult", 1.5)))
-        raw_hit = base * add_b * mul_b * (1.0 + cc * (cm - 1.0))
+        raw_hit = base * add_b * mul_b
 
         for dfn in defenders:
             hp = max(1.0, float(dfn.get("hp", 100.0)))
             armor = float(dfn.get("armor", 0.0))
             flat_dr = float(dfn.get("flat_dr", 0.0))
             mitigation = armor_k / (armor_k + max(0.0, armor)) if armor >= 0 else (2.0 - armor_k / (armor_k - armor))
-            mitigated_hit = max(0.0, raw_hit * mitigation - flat_dr)
+            normal_hit = max(0.0, raw_hit * mitigation - flat_dr)
+            crit_hit = max(0.0, raw_hit * cm * mitigation - flat_dr)
+            mitigated_hit = normal_hit + cc * (crit_hit - normal_hit)
             ehp = round(hp / max(1e-6, mitigation), 2)
             if mitigated_hit <= 0.0:
                 hits = None
@@ -302,6 +304,8 @@ def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
                 {
                     "attacker": str(atk.get("id", "atk")),
                     "defender": str(dfn.get("id", "def")),
+                    "mitigated_normal_hit": round(normal_hit, 2),
+                    "mitigated_crit_hit": round(crit_hit, 2),
                     "mitigated_hit": round(mitigated_hit, 2),
                     "effective_dps": dps,
                     "ehp": ehp,
@@ -316,7 +320,7 @@ def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         f"{m['attacker']}->{m['defender']}: {_ascii_bar(float(m['ttk_seconds'] or 0.0), peak_ttk)} {m['ttk_seconds']}s ({m['hits_to_kill']} hits)"
         for m in matrix[:10]
     ]
-    return {"pair_count": len(matrix), "matrix": matrix, "histogram": hist}, verdict, warnings
+    return {"pair_count": len(matrix), "matrix": matrix, "ttk_model": "mean_damage_per_hit", "histogram": hist}, verdict, warnings
 
 
 def _hypergeom_pmf(N: int, K: int, n: int, k: int) -> float:
@@ -640,45 +644,50 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         {"id": "smelt_iron", "inputs": {"iron_ore": 1}, "outputs": {"iron_plate": 1}, "craft_time_sec": 2.0, "machines": 2},
         {"id": "craft_gear", "inputs": {"iron_plate": 2}, "outputs": {"gear": 1}, "craft_time_sec": 1.0, "machines": 1},
     ]
-    supply = {str(k): float(v) for k, v in (spec.get("external_supply") or {"iron_ore": 60.0}).items()}
-    targets = {str(k): float(v) for k, v in (spec.get("targets") or {"gear": 30.0}).items()}
 
-    prod_cap: dict[str, float] = dict(supply)
-    cons_cap: dict[str, float] = {}
-    recipe_stats: list[dict[str, Any]] = []
+    def quantities(values: dict[str, Any]) -> dict[str, float]:
+        rates = {str(k): float(v) for k, v in values.items()}
+        if any(not math.isfinite(v) or v < 0 for v in rates.values()):
+            raise ValueError("Throughput quantities must be finite and non-negative")
+        return rates
+
+    supply = quantities(spec.get("external_supply", {"iron_ore": 60.0}) or {})
+    targets = quantities(spec.get("targets", {"gear": 30.0}) or {})
+    parsed_recipes = []
+    for rec in recipes:
+        rid = str(rec.get("id", "recipe"))
+        ctime = float(rec.get("craft_time_sec", 1.0))
+        machines = float(rec.get("machines", 1.0))
+        if not math.isfinite(ctime) or ctime <= 0 or not math.isfinite(machines) or machines < 0:
+            raise ValueError(f"Invalid craft time or machine count for recipe '{rid}'")
+        inputs = quantities(rec.get("inputs") or {})
+        outputs = quantities(rec.get("outputs") or {})
+        capacity = 60.0 / ctime * machines
+        if not math.isfinite(capacity):
+            raise ValueError(f"Non-finite capacity for recipe '{rid}'")
+        parsed_recipes.append((rid, capacity, inputs, outputs))
 
     # Iterative mass-conserving flow solver across multi-pass DAG steps and shared inputs
     produced: dict[str, float] = {}
-    pool: dict[str, float] = dict(supply)
-    for _ in range(max(2, len(recipes) + 2)):
+    converged = False
+    iteration_limit = len(recipes) + 256
+    for iteration in range(1, iteration_limit + 1):
         pool = dict(supply)
         for item, qty in produced.items():
             pool[item] = pool.get(item, 0.0) + qty
 
-        parsed_recipes: list[tuple[str, float, dict[str, float], dict[str, float], float, str | None]] = []
+        plans = []
         eff_demand: dict[str, float] = {}
-        for rec in recipes:
-            rid = str(rec.get("id", "recipe"))
-            ctime = max(0.001, float(rec.get("craft_time_sec", 1.0)))
-            machines = max(0.0, float(rec.get("machines", 1.0)))
-            max_crafts = (60.0 / ctime) * machines
-            inputs = {str(k): float(v) for k, v in (rec.get("inputs") or {}).items()}
-            outputs = {str(k): float(v) for k, v in (rec.get("outputs") or {}).items()}
-
-            solo_throttle = 1.0
-            solo_starved: str | None = None
+        for rid, capacity, inputs, outputs in parsed_recipes:
+            crafts = capacity
+            starved_by = None
             for item, qty in inputs.items():
-                req = qty * max_crafts
-                if req > 0:
-                    ratio = min(1.0, pool.get(item, 0.0) / req)
-                    if ratio < solo_throttle:
-                        solo_throttle = ratio
-                        solo_starved = item
-            capped_crafts = max_crafts * solo_throttle
+                if qty > 0 and pool.get(item, 0.0) / qty < crafts:
+                    crafts = pool.get(item, 0.0) / qty
+                    starved_by = item
             for item, qty in inputs.items():
-                if qty > 0 and capped_crafts > 0:
-                    eff_demand[item] = eff_demand.get(item, 0.0) + qty * capped_crafts
-            parsed_recipes.append((rid, max_crafts, inputs, outputs, solo_throttle, solo_starved))
+                eff_demand[item] = eff_demand.get(item, 0.0) + qty * crafts
+            plans.append((rid, capacity, inputs, outputs, crafts, starved_by))
 
         item_share = {
             item: min(1.0, pool.get(item, 0.0) / req_total)
@@ -687,60 +696,75 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         }
 
         next_produced: dict[str, float] = {}
-        recipe_stats = []
-        cons_cap = {}
-        for rid, max_crafts, inputs, outputs, solo_throttle, solo_starved in parsed_recipes:
-            throttle = solo_throttle
-            starved_by = solo_starved
+        consumed: dict[str, float] = {}
+        stats = []
+        for rid, capacity, inputs, outputs, crafts, starved_by in plans:
+            share = 1.0
             for item, qty in inputs.items():
-                if qty * max_crafts > 0:
-                    contended_ratio = solo_throttle * item_share.get(item, 1.0)
-                    if contended_ratio + 1e-9 < throttle:
-                        throttle = contended_ratio
-                        starved_by = item
-                    elif item_share.get(item, 1.0) < 1.0 - 1e-9 and starved_by is None:
-                        throttle = contended_ratio
-                        starved_by = item
-
-            actual_crafts = max_crafts * throttle
+                if qty > 0 and item_share.get(item, 1.0) < share:
+                    share = item_share[item]
+                    starved_by = item
+            actual_crafts = crafts * share
+            # A rounded proportional share can overspend the last fraction of an input.
             for item, qty in inputs.items():
-                used = qty * actual_crafts
-                cons_cap[item] = cons_cap.get(item, 0.0) + used
+                spent = consumed.get(item, 0.0)
+                available = pool.get(item, 0.0)
+                if spent + qty * actual_crafts > available:
+                    actual_crafts = math.nextafter((available - spent) / qty, 0.0)
+            for item, qty in inputs.items():
+                consumed[item] = consumed.get(item, 0.0) + qty * actual_crafts
             for item, qty in outputs.items():
-                made = qty * actual_crafts
-                next_produced[item] = next_produced.get(item, 0.0) + made
+                next_produced[item] = next_produced.get(item, 0.0) + qty * actual_crafts
 
-            recipe_stats.append(
+            stats.append(
                 {
                     "id": rid,
-                    "utilization": round(throttle, 4),
-                    "crafts_per_min": round(actual_crafts, 2),
+                    "utilization": round(actual_crafts / capacity, 4) if capacity else 0.0,
+                    "crafts_per_min": actual_crafts,
                     "starved_by": starved_by,
                 }
             )
-        produced = next_produced
 
-    final_pool = dict(supply)
-    for item, qty in produced.items():
-        final_pool[item] = final_pool.get(item, 0.0) + qty
-    prod_cap = {
-        k: round(max(0.0, final_pool.get(k, 0.0) - cons_cap.get(k, 0.0)), 3)
-        for k in sorted(set(final_pool) | set(cons_cap))
-    }
+        # The prior pool sets demand. Only this iteration's output can cover its consumption.
+        net = {}
+        for item in sorted(supply.keys() | next_produced.keys() | consumed.keys()):
+            available = supply.get(item, 0.0) + next_produced.get(item, 0.0)
+            used = consumed.get(item, 0.0)
+            if not math.isfinite(available) or not math.isfinite(used):
+                raise ValueError(f"Non-finite throughput for '{item}'")
+            net[item] = available - used
+        resource_deficits = {item: -rate for item, rate in net.items() if rate < 0}
+        max_change = max((abs(v - produced.get(k, 0.0)) for k, v in next_produced.items()), default=0.0)
+        if not resource_deficits:
+            # The first plan spends only external supply and is always feasible.
+            feasible = net, next_produced, consumed, stats
+        if all(math.isclose(v, produced.get(k, 0.0), rel_tol=1e-14) for k, v in next_produced.items()):
+            if not resource_deficits:
+                converged = True
+                break
+            # Alternating roundoff can overdraw different intermediates on consecutive passes.
+            produced = {k: min(v, produced.get(k, 0.0)) for k, v in next_produced.items()}
+        else:
+            produced = next_produced
 
+    net, produced, consumed, recipe_stats = feasible
     deficits: dict[str, float] = {}
     for item, goal_rate in targets.items():
-        net = prod_cap.get(item, 0.0)
-        if net + 1e-6 < goal_rate:
-            deficits[item] = round(goal_rate - net, 3)
+        rate = net.get(item, 0.0)
+        # Allow summation roundoff without hiding whole units at large scales.
+        if goal_rate - rate > min(1e-12, 4 * math.ulp(goal_rate)):
+            deficits[item] = goal_rate - rate
 
     bottlenecks = [r["id"] for r in recipe_stats if r["starved_by"] is not None]
     warnings: list[str] = []
-    verdict = "PASS"
-    if deficits:
-        verdict = "CONCERNS"
-        for item, short in deficits.items():
-            warnings.append(f"target '{item}' short by {short}/min (net={prod_cap.get(item, 0.0)}/min, target={targets[item]}/min)")
+    verdict = "CONCERNS" if deficits else "PASS"
+    if not converged:
+        verdict = "FAIL"
+        warnings.append(f"Throughput did not converge after {iteration} iterations (change={max_change:g}/min). Showing last feasible rates.")
+    for item, short in resource_deficits.items():
+        warnings.append(f"Final iteration consumed {short:g}/min more '{item}' than available")
+    for item, short in deficits.items():
+        warnings.append(f"target '{item}' short by {short:g}/min (net={net.get(item, 0.0):g}/min, target={targets[item]:g}/min)")
 
     hist = [
         f"{r['id']}: {_ascii_bar(r['utilization'], 1.0)} util={r['utilization']*100:.0f}%"
@@ -748,8 +772,13 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         for r in recipe_stats
     ]
     metrics = {
-        "net_items_per_min": prod_cap,
-        "consumed_per_min": {k: round(v, 3) for k, v in cons_cap.items()},
+        "converged": converged,
+        "iterations": iteration,
+        "max_change_per_min": max_change,
+        "resource_deficits": resource_deficits,
+        "net_items_per_min": net,
+        "produced_per_min": produced,
+        "consumed_per_min": consumed,
         "recipes": recipe_stats,
         "bottlenecks": bottlenecks,
         "target_deficits": deficits,
@@ -779,6 +808,31 @@ def load_sim_spec(input_path: Path | str | None = None, inline_params: str | Non
     return spec
 
 
+def _has_sim_input(engine: str, spec: dict[str, Any], metrics: dict[str, Any]) -> bool:
+    """Distinguish authored model data from settings that only tune the built-in demo."""
+    if engine == "economy":
+        return bool(spec.get("cohorts")) and all(
+            key in cohort or key in spec for cohort in spec["cohorts"] for key in ("daily_faucet", "daily_sink")
+        )
+    if engine == "combat-ttk":
+        return all(
+            spec.get(group) and all(key in row for row in spec[group])
+            for group, key in (("attackers", "base_damage"), ("defenders", "hp"))
+        )
+    if engine == "odds":
+        deck = {"deck_size", "successes_in_deck", "hand_size"} <= spec.keys() and "hypergeometric" in metrics
+        loot = bool(spec.get("drops")) and all("weight" in drop for drop in spec["drops"])
+        return "base_rate" in spec or deck or loot
+    if engine == "idle-curve":
+        return {"base_cost", "cost_growth"} <= spec.keys() or {"base_production", "production_growth"} <= spec.keys()
+    if engine == "graph-solver":
+        return bool(spec.get("nodes") or spec.get("edges") or (spec.get("start") and spec.get("goals")))
+    return (
+        isinstance(spec.get("external_supply"), dict) and bool(spec.get("targets"))
+        and bool(spec.get("recipes")) and all(row.get("outputs") for row in spec["recipes"])
+    )
+
+
 def run_simulation(
     engine: str,
     spec: dict[str, Any] | None = None,
@@ -804,11 +858,16 @@ def run_simulation(
         "throughput": _sim_throughput,
     }
     metrics, verdict, warnings = runners[eng](clean_spec, seed)
+    sample_input = not _has_sim_input(eng, clean_spec, metrics)
+    if sample_input:
+        warnings.insert(0, "Sample input only. Supply a concrete GDD spec for production evidence.")
+        verdict = "NOT_ASSESSED"
 
     receipt: dict[str, Any] = {
         "engine": eng,
         "seed": seed,
         "input_hash": input_hash,
+        "sample_input": sample_input,
         "verdict": verdict,
         "warnings": warnings,
         "metrics": metrics,
