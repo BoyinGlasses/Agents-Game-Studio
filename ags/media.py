@@ -9,15 +9,14 @@ import math
 import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
 from ags._media_codecs import (
     LSTAR_LUT, SRGB_TO_LIN, aggregate_dir_checks, analyze_wav_metrics, check_contact_sheet_png,
-    check_pbr_data_map, check_turntable_png, compute_frame_stats, count_bright_halo_pixels,
+    check_ogg_audio, check_pbr_data_map, check_turntable_png, compute_frame_stats, count_bright_halo_pixels,
     decode_png_rgba, delta_e76, detect_sprite_grid, extract_gltf_summary, fast_file_digest,
-    hex_to_lab, iter_dir_files, read_png_dimensions, rgb_to_lab, strip_font_comments,
+    hex_to_lab, iter_dir_files, media_verdict, read_png_dimensions, rgb_to_lab, strip_font_comments,
 )
 from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
@@ -373,30 +372,11 @@ def check_audio(target: str | Path | None = None, root: Path | None = None, loop
         return aggregate_dir_checks("audio", tpath, checks, {"failed": sum(c["status"] == "FAIL" for c in checks), "warned": sum(c["status"] == "WARN" for c in checks)})
     if not tpath.is_file():
         return {"kind": "audio", "target": str(target), "status": "FAIL", "metrics": {}, "issues": [f"File not found: {target}"]}
-    sb, _ = (style_bible, True) if style_bible is not None else load_style_bible(root or tpath.parent)
-    raw = tpath.read_bytes()
     if tpath.suffix.lower() == ".ogg":
-        issues: list[str] = []
-        if len(raw) < 64 or raw[:4] != b"OggS":
-            issues.append("Invalid OggS container header")
-        elif b"\x01vorbis" not in raw[:128] and b"OpusHead" not in raw[:128]:
-            issues.append("Missing Vorbis/Opus ID header in OGG stream")
-        metrics: dict[str, Any] = {"ogg_container_verified": not issues, "bytes": len(raw)}
-        ffp = shutil.which("ffprobe")
-        if not issues and ffp:
-            try:
-                pr = subprocess.run([ffp, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,duration:format=duration", "-of", "json", str(tpath)], capture_output=True, text=True, timeout=5, check=False)
-                if pr.returncode == 0 and pr.stdout.strip():
-                    pdata = json.loads(pr.stdout)
-                    st = (pdata.get("streams") or [{}])[0]
-                    if st.get("sample_rate"): metrics["sample_rate_hz"] = int(st["sample_rate"])
-                    dur_s = st.get("duration") or (pdata.get("format") or {}).get("duration")
-                    if dur_s and str(dur_s) != "N/A": metrics["duration_ms"] = round(float(dur_s) * 1000.0, 2)
-            except Exception:
-                pass
-        return {"kind": "audio", "target": str(tpath).replace("\\", "/"), "status": "FAIL" if issues else "PASS", "metrics": metrics, "issues": issues}
+        return check_ogg_audio(tpath)
+    sb, _ = (style_bible, True) if style_bible is not None else load_style_bible(root or tpath.parent)
     try:
-        m = analyze_wav_metrics(raw)
+        m = analyze_wav_metrics(tpath.read_bytes())
     except Exception as exc:
         return {"kind": "audio", "target": str(tpath), "status": "FAIL", "metrics": {}, "issues": [str(exc)]}
     issues, warns = [], []
@@ -596,13 +576,14 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
             elif ext in SHADER_EXTS:
                 checks.append(check_shader_text(rel, fp.read_text(encoding="utf-8-sig", errors="replace")))
 
-    verdict = "NOT_ASSESSED" if not checks else ("FAIL" if any(c["status"] == "FAIL" for c in checks) else ("WARN" if any(c["status"] == "WARN" for c in checks) else "PASS"))
+    verdict = media_verdict(checks)
     try:
         from ags.media_workshop import detect_workshop_tools
 
         tools = detect_workshop_tools()["available"]
     except Exception:
         tools = {"pillow": False, "imagemagick": False, "ffmpeg": bool(shutil.which("ffmpeg")), "blender": bool(shutil.which("blender"))}
+    tools["ffprobe"] = bool(shutil.which("ffprobe"))
 
     receipt: dict[str, Any] = {
         "schema_version": 1, "scope": "project",

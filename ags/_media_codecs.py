@@ -10,7 +10,9 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
 import zlib
 from pathlib import Path
@@ -591,27 +593,92 @@ def analyze_wav_metrics(raw: bytes) -> dict[str, Any]:
     n = len(arr)
     if n == 0:
         raise ValueError("Empty WAV data chunk")
+    if n % channels:
+        raise ValueError("Incomplete WAV frame")
     peak = max(abs((max(arr) + bias) * scale), abs((min(arr) + bias) * scale))
     dc = ((sum(arr) / n) + bias) * scale
-    step = max(1, n // 60000)
-    sub = arr[::step] if step > 1 else arr
-    rms = math.sqrt(sum(((v + bias) * scale) ** 2 for v in sub) / len(sub))
+    # Average energy across every frame and channel so a stride cannot skip a channel or lock onto a zero crossing.
+    centered = (v + bias for v in arr) if bias else arr
+    rms = math.sqrt(sum(v * v for v in centered) / n) * scale
     peak_dbfs = 20.0 * math.log10(peak) if peak > 1e-9 else -120.0
     rms_dbfs = 20.0 * math.log10(rms) if rms > 1e-9 else -120.0
-    dur_ms = (n / channels) * 1000.0 / sample_rate
+    dur_ms = (n // channels) * 1000.0 / sample_rate
     thresh = 0.005 / scale
     first_active = next((i for i, v in enumerate(arr) if abs(v + bias) >= thresh), n)
-    lead_ms = (first_active / channels) * 1000.0 / sample_rate
-    seam_delta = (
-        max(abs(((arr[c] + bias) - (arr[n - channels + c] + bias)) * scale) for c in range(channels))
-        if n >= channels
-        else 0.0
-    )
+    lead_ms = (first_active // channels) * 1000.0 / sample_rate
+    seam_delta = max(abs((arr[c] - arr[n - channels + c]) * scale) for c in range(channels))
     return {
         "format_tag": fmt_tag, "bits": bits, "channels": channels, "sample_rate_hz": sample_rate,
         "duration_ms": round(dur_ms, 2), "peak_dbfs": round(peak_dbfs, 2), "rms_dbfs": round(rms_dbfs, 2),
         "dc_offset": dc, "leading_silence_ms": round(lead_ms, 2), "loop_seam_delta": round(seam_delta, 4),
     }
+
+
+def _ogg_probe_metrics(output: str) -> dict[str, Any]:
+    data = json.loads(output)
+    streams = data.get("streams") if isinstance(data, dict) else None
+    if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
+        raise ValueError("no audio stream")
+    stream = streams[0]
+    rate = int(stream.get("sample_rate") or 0)
+    if rate <= 0:
+        raise ValueError("invalid audio sample rate")
+    metrics = {"sample_rate_hz": rate}
+    duration = stream.get("duration")
+    if duration in (None, "N/A") and isinstance(data.get("format"), dict):
+        duration = data["format"].get("duration")
+    if duration not in (None, "N/A"):
+        ms = float(duration) * 1000.0
+        if not math.isfinite(ms) or ms < 0:
+            raise ValueError("invalid audio duration")
+        metrics["duration_ms"] = round(ms, 2)
+    return metrics
+
+
+def check_ogg_audio(tpath: Path) -> dict[str, Any]:
+    """Report OGG header recognition, stream metadata and audio decode separately."""
+    with tpath.open("rb") as source:
+        header = source.read(128)
+    issues = []
+    if len(header) < 64 or not header.startswith(b"OggS"):
+        issues.append("Invalid OggS container header")
+    elif b"\x01vorbis" not in header and b"OpusHead" not in header:
+        issues.append("Missing Vorbis/Opus ID header in OGG stream")
+    metrics = {
+        "bytes": tpath.stat().st_size, "ogg_header_recognized": not issues, "ogg_container_verified": False,
+        "probe_status": "NOT_ASSESSED", "decode_status": "NOT_ASSESSED",
+    }
+    result = {"kind": "audio", "target": tpath.as_posix(), "status": "FAIL", "metrics": metrics, "issues": issues}
+    if issues:
+        return result
+
+    path = str(tpath.resolve())
+    probe = ["-select_streams", "a:0", "-show_entries", "stream=sample_rate,duration:format=duration", "-of", "json", path]
+    decode = ["-nostdin", "-xerror", "-abort_on", "empty_output", "-i", path, "-map", "0:a:0", "-f", "null", "-"]
+    for tool, key, args, timeout in (("ffprobe", "probe_status", probe, 5), ("ffmpeg", "decode_status", decode, 30)):
+        executable = shutil.which(tool)
+        if not executable:
+            if tool == "ffmpeg":
+                issues.append("OGG decode not assessed (ffmpeg unavailable)")
+            continue
+        try:
+            proc = subprocess.run([executable, "-v", "error", *args], capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
+            if proc.returncode or proc.stderr.strip():
+                raise ValueError(proc.stderr.strip() or f"exit {proc.returncode}")
+            if tool == "ffprobe":
+                metrics.update(_ogg_probe_metrics(proc.stdout))
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            issues.append(f"OGG validation not assessed ({tool}: {exc})")
+            result["status"] = "NOT_ASSESSED"
+            return result
+        except (ValueError, TypeError, OverflowError) as exc:
+            metrics[key] = "FAIL"
+            issues.append(f"OGG {tool} failed: {exc}")
+            return result
+        metrics[key] = "PASS"
+        metrics["ogg_container_verified"] = True
+    result["status"] = metrics["decode_status"]
+    return result
 
 
 def turntable_quadrant_occupancy(fpath: Path) -> list[float]:
@@ -932,8 +999,13 @@ def iter_dir_files(tpath: Path, exts: frozenset[str], skip_dirs: frozenset[str])
     return found
 
 
+def media_verdict(checks: list[dict[str, Any]]) -> str:
+    statuses = {c["status"] for c in checks}
+    return next((s for s in ("FAIL", "NOT_ASSESSED", "WARN", "PASS") if s in statuses), "NOT_ASSESSED")
+
+
 def aggregate_dir_checks(kind: str, tpath: Path, checks: list[dict[str, Any]], extra_metrics: dict[str, int] | None = None) -> dict[str, Any]:
     """Aggregate per-file check dicts for directory/project sweeps into a consistent result shape."""
-    status = "NOT_ASSESSED" if not checks else ("FAIL" if any(c["status"] == "FAIL" for c in checks) else ("WARN" if any(c["status"] == "WARN" for c in checks) else "PASS"))
+    status = media_verdict(checks)
     issues = [msg if str(c["target"]) in msg else f"{c['target']}: {msg}" for c in checks for msg in c.get("issues", [])]
     return {"kind": kind, "target": str(tpath).replace("\\", "/"), "status": status, "metrics": {"checked": len(checks), **(extra_metrics or {})}, "issues": issues, "checks": checks}
