@@ -7,6 +7,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from uuid import UUID
 
 from ags._media_codecs import encode_png_rgba
 from ags.checks import verify_project
@@ -18,7 +20,7 @@ from ags.media_workshop import synth_sfx
 def review_record(story_id, receipt, media=None, *, gate="VC-VISUAL-QA", play=False):
     timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     record = {
-        "schema_version": 1, "story_id": story_id, "run_id": receipt["timestamp"],
+        "schema_version": 1, "story_id": story_id, "run_id": receipt.get("run_id", receipt["timestamp"]),
         "tree_hash": receipt["tree_hash"], "author_id": "dev-1",
         "evidence_hash": media["media_hash"] if media else receipt["tree_hash"],
         "reviews": [{
@@ -100,7 +102,9 @@ class StoryReviewTests(unittest.TestCase):
     def test_prose_duplicate_or_conflicting_decisions_cannot_approve(self):
         record = self.record()
         valid = "Story Review: " + json.dumps(record)
-        self.assertFalse(self.proposed(valid + "\nCode Review: No concerns").blocked)
+        for note in ("No concerns", "No findings", "No changes required"):
+            with self.subTest(note=note):
+                self.assertFalse(self.proposed(valid + "\nCode Review: " + note).blocked)
         legacy = f"VC-VISUAL-QA: APPROVE ({self.media['media_hash'][:8]})"
         record["reviews"].append(dict(record["reviews"][0], verdict="REJECT"))
         for notes in (
@@ -109,6 +113,10 @@ class StoryReviewTests(unittest.TestCase):
             valid + "\n- **VC-VISUAL-QA**: `NOT ASSESSED`", valid + "\n- **Accepted By Game Maker**: No",
             valid + "\n## Sign-Off\nLF-LOOKDEV-JUICE: CONCERNS", valid + "\nVerdict: BLOCKED",
             valid + "\nGame-maker Play: N/A", valid + "\nGame-maker Play: NOT VERIFIED",
+            valid + "\n- **Game-maker Play**: [Pending]", valid + "\nAccepted By Game Maker: [No]",
+            valid + "\nReview: [REJECT]", valid + "\nVC-VISUAL-QA: `[REJECT]`",
+            valid + "\nReviewer: [REJECT]", valid + "\nReviewer Decision: [REJECT]", valid + "\nGame-maker: [Pending]",
+            valid + "\nGame-maker Play: [N/A]", valid + "\nCode Review: [APPROVE] / [REJECT]",
             valid + "\nReview: REJECT", valid + "\nVC-VISUAL-QA: APPROVE / REJECT",
             valid + "\n## Sign-Off\n" + valid.replace("APPROVE", "REJECT"),
             "```\n" + valid + "\n```", "<!--\n" + valid + "\n-->",
@@ -117,6 +125,14 @@ class StoryReviewTests(unittest.TestCase):
         ):
             with self.subTest(notes=notes[-60:]):
                 self.assertTrue(self.proposed(notes).blocked)
+
+    def test_shorter_nested_fence_cannot_expose_a_review_example(self):
+        valid = "Story Review: " + json.dumps(self.record())
+        for char in ("`", "~"):
+            with self.subTest(char=char):
+                example = f"{char * 4}markdown\n{char * 3}text\n{valid}\n{char * 3}\n{char * 4}\n"
+                self.assertTrue(self.proposed(example).blocked)
+                self.assertFalse(self.proposed(example + valid).blocked)
 
     def test_markdown_status_and_verdict_only_edits_recheck_completion(self):
         record = "Story Review: " + json.dumps(self.record())
@@ -170,6 +186,36 @@ class StoryReviewTests(unittest.TestCase):
         self.story.write_text(header.replace("Technical", "Mixed"), encoding="utf-8")
         self.assertTrue(self.proposed(text, header).blocked)
 
+    def test_earlier_handoff_downgrade_conflicts_with_latest_matching_approval(self):
+        active = self.root / "production/session-state/active.md"
+        active.parent.mkdir(parents=True)
+        for story_id in (self.story_id, "production/epics/jump.md"):
+            with self.subTest(story=story_id):
+                approval = (
+                    f"## Approval Extract\nStory: {story_id}\n**Story Approval**: 2026-12-15\n"
+                    "Scope: jump\nOut of Scope: dash\nAcceptance criteria:\n- Jump clears ledge\n"
+                    "Handoff Class: Mixed\nVerification Method: playtest\nPending decision: None\n"
+                )
+                technical = approval.replace("Mixed", "Technical")
+                other = technical.replace(story_id, "production/stories/other.md")
+                notes = f"## Notes\nStory: {story_id}\nHandoff Class: Technical\n"
+                active.write_text(technical + approval + other + notes, encoding="utf-8")
+                story = self.root / story_id
+                story.parent.mkdir(parents=True, exist_ok=True)
+                record = review_record(story_id, self.receipt, gate="LP-CODE-REVIEW")
+                header = self.header.replace("UI", "Logic").replace("Player-facing", "Technical")
+                body = header + "Story Review: " + json.dumps(record)
+                edit = {"tool_name": "Edit", "tool_input": {
+                    "file_path": story_id, "old_string": "In Progress", "new_string": "Complete"}}
+                for event in ("PreToolUse", "PostToolUse"):
+                    story.write_text(body if event == "PreToolUse" else body.replace("In Progress", "Complete"), encoding="utf-8")
+                    result = evaluate_hook("claude", event, edit, root=self.root)[0]
+                    self.assertTrue(result.blocked, result.message)
+                    self.assertIn("story approval drift", result.message)
+                active.write_text(approval + technical + other.replace("Technical", "Mixed")
+                                  + notes.replace("Technical", "Mixed"), encoding="utf-8")
+                self.assertFalse(evaluate_hook("claude", "PostToolUse", edit, root=self.root)[0].blocked)
+
     def test_player_facing_audio_needs_two_approvals_and_an_audio_check(self):
         header = self.header.replace("UI", "Audio")
         self.story.write_text(header, encoding="utf-8")
@@ -194,11 +240,55 @@ class StoryReviewTests(unittest.TestCase):
                 negative["reviews"][i]["verdict"] = "NOT ASSESSED"
                 self.assertTrue(self.proposed("Story Review: " + json.dumps(negative), header).blocked)
 
+    def test_silencing_or_removing_checked_audio_under_evidence_stales_review(self):
+        header = self.header.replace("UI", "Audio").replace("Player-facing", "Technical")
+        self.story.write_text(header, encoding="utf-8")
+        audio = self.png.with_name("hover.wav")
+        synth_sfx("ui_hover", audio, root=self.root)
+        media = check_media_all(self.root)
+        record = review_record(self.story_id, self.receipt, media, gate="AU-SOUND-BIBLE")
+        reviewed = "Story Review: " + json.dumps(record)
+        self.assertFalse(self.proposed(reviewed, header).blocked)
+        wav = audio.read_bytes()
+        audio.write_bytes(wav[:44] + bytes(len(wav) - 44))
+        for change in ("silenced", "removed"):
+            with self.subTest(change=change):
+                if change == "removed":
+                    audio.unlink()
+                result = self.proposed(reviewed, header)
+                self.assertTrue(result.blocked, result.message)
+                self.assertIn("media_hash is stale", result.message)
+
+    def test_same_second_verification_requires_a_new_review_run_id(self):
+        with patch("ags.checks._dt") as clock:
+            clock.datetime.now.return_value = dt.datetime.now(dt.timezone.utc)
+            first = verify_project(self.root, fast=True)
+            record = review_record(self.story_id, first, self.media, play=True)
+            self.assertFalse(self.proposed("Story Review: " + json.dumps(record)).blocked)
+            second = verify_project(self.root, fast=True)
+        self.assertEqual(first["timestamp"], second["timestamp"])
+        self.assertTrue(self.proposed("Story Review: " + json.dumps(record)).blocked)
+        self.assertNotEqual(first["run_id"], second["run_id"])
+        self.assertEqual(UUID(second["run_id"]).version, 4)
+        record["run_id"] = second["timestamp"]
+        self.assertTrue(self.proposed("Story Review: " + json.dumps(record)).blocked)
+        record["run_id"] = second["run_id"]
+        self.assertFalse(self.proposed("Story Review: " + json.dumps(record)).blocked)
+
+    def test_timestamp_binds_only_legacy_receipts_without_run_id(self):
+        legacy = self.receipt.copy()
+        legacy.pop("run_id", None)
+        reviewed = "Story Review: " + json.dumps(review_record(self.story_id, legacy, self.media, play=True))
+        for change in ({}, {"run_id": ""}, {"run_id": None}, {"timestamp": "2000-01-01T00:00:00Z"}):
+            with self.subTest(change=change):
+                (self.root / ".ags/state/receipt.json").write_text(json.dumps(legacy | change), encoding="utf-8")
+                self.assertEqual(self.proposed(reviewed).blocked, bool(change))
+
     def test_replaced_or_stale_receipts_and_removed_waivers_do_not_count(self):
         approved = "Story Review: " + json.dumps(self.record())
         state = self.root / ".ags/state"
         for name, original, change in (
-            ("receipt.json", self.receipt, {"timestamp": "2000-01-01T00:00:00Z"}),
+            ("receipt.json", self.receipt, {"timestamp": "2999-01-01T00:00:00Z"}),
             ("receipt.json", self.receipt, {"invalidated": True}),
             ("receipt.json", self.receipt, {"checks": [{"status": "FAIL"}]}),
             ("receipt.json", self.receipt, {"verification_tier": "FULL"}),
@@ -267,6 +357,11 @@ class StoryReviewTests(unittest.TestCase):
         content = self.header.replace("In Progress", "Complete") + text
         payload = {"tool_name": "Write", "tool_input": {"file_path": self.story_id, "content": content}}
         self.assertTrue(evaluate_hook("claude", "PostToolUse", payload, root=self.root)[0].blocked)
+        edit = {"tool_name": "Edit", "tool_input": {
+            "file_path": self.story_id, "old_string": "In Progress", "new_string": "Complete"}}
+        result = evaluate_hook("claude", "PostToolUse", edit, root=self.root)[0]
+        self.assertTrue(result.blocked, result.message)
+        self.assertIn("missing saved story", result.message)
 
     def test_pre_write_uses_proposal_and_post_write_reads_disk_across_harnesses(self):
         old, new = "Status: In Progress", "Status: Complete"
