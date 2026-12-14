@@ -19,21 +19,21 @@ Simultaneously evaluates all system GDDs for cross-system contradictions (Phase 
      ```bash
      python .ags/cli.py check review-scope
      ```
-     If `PRIOR_REVIEW: NONE`, fall back to `full`. Otherwise scope strictly to `CHANGED` + `DEPS` files listed by the script.
+     If `PRIOR_REVIEW: NONE`, fall back to `full`. Otherwise review the existing `CHANGED` files and both ends of every `DEPS` edge. This includes unchanged consumers that reference a changed GDD. Keep removed or renamed paths as evidence for Phase 2c. The timestamp fallback cannot recover old paths, so use `full` if a rename or deletion lacks Git history.
 2. **Phase 1b — Registry Pre-Load**: Read `design/registry/entities.yaml`. If populated, use as baseline for Phase 2; if empty/absent, note recommendation to run `ags-design-review consistency`.
 3. **Phase 1c — L1/L2 Section Load**:
    - Read `design/gdd/game-concept.md`, `design/gdd/game-pillars.md` (if present), and `design/gdd/systems-index.md`.
-   - From each in-scope system GDD, extract ONLY the sections consumed downstream (`## (Dependencies|Detailed Rules|Detailed Design|Formulas|Tuning Knobs|Acceptance Criteria|Player Fantasy)` — accept either `Detailed Rules` or `Detailed Design`). Escalate to full read for a GDD ONLY if a section cross-references outside material or matches zero template sections.
+   - From each in-scope system GDD, extract ONLY the sections consumed downstream (`## (Dependencies|Cross-References|Detailed Rules|Detailed Design|Formulas|Tuning Knobs|Acceptance Criteria|Player Fantasy)` — accept either `Detailed Rules` or `Detailed Design`). Include the full reference table with its column headers. Escalate to full read for a GDD ONLY if a section cross-references outside material or matches zero template sections.
    - If `<2` readable GDDs exist, emit **`NOT ASSESSED`** (cross-review requires >=2 GDDs).
 
 ## Parallel Execution (Phase 2 & Phase 3)
 
-When running both passes, spawn two `game-designer` subagents **in parallel** — pasting the extracted GDD content slices directly into each prompt (NEVER passing just file paths, and passing only Phase 2's slice `[Dependencies, Detailed Design/Rules, Formulas, Tuning Knobs, Acceptance Criteria]` to Phase 2 and Phase 3's slice `[Player Fantasy, progression/reward structure, game pillars]` to Phase 3), plus `design/registry/entities.yaml` contents, `engine.name`/`engine.version`, and `docs/engine-reference/<engine>/VERSION.md`.
+When running both passes, spawn two `game-designer` subagents **in parallel** — pasting the extracted GDD content slices directly into each prompt (NEVER passing just file paths, and passing only Phase 2's slice `[Dependencies, Cross-References, Detailed Design/Rules, Formulas, Tuning Knobs, Acceptance Criteria]` to Phase 2 and Phase 3's slice `[Player Fantasy, progression/reward structure, game pillars]` to Phase 3), plus `design/registry/entities.yaml` contents, `engine.name`/`engine.version`, and `docs/engine-reference/<engine>/VERSION.md`. Include the `since-last-review` scope output in Phase 2 when available.
 
 ### Phase 2: Cross-GDD Consistency (2a-2f)
 - **2a Dependency Bidirectionality**: Flag asymmetric `Depends On` vs `Depended on by` declarations.
 - **2b Rule Contradictions**: Compare floor/ceiling rules, resource ownership, death/state transitions, sync/async timing, stacking rules.
-- **2c Stale References**: Start from each GDD's `## Cross-References` table (`Target GDD`, `Specific Element Referenced`, `Nature` — report absent/template-only tables explicitly rather than treating them as zero dependencies), THEN scan prose across all GDDs for references to removed/changed mechanics.
+- **2c Stale References** — Check each `## Cross-References` row against the `Target GDD`, `Specific Element Referenced` and `Nature`. Trace changed values back to every consumer. Flag stale filenames and renamed or removed elements with the affected rows. Report absent or template-only tables explicitly. Then scan GDD prose for undeclared references to changed mechanics.
 - **2d Data & Tuning Knob Ownership**: Flag duplicate ownership of the same multiplier or resource.
 - **2e Formula Compatibility**: Verify upstream formula output ranges fall within downstream formula input expectations (`CONCERNS` on mismatch).
 - **2f Acceptance Criteria Cross-Check**: Flag mutually unsatisfiable ACs across GDDs.
@@ -60,7 +60,7 @@ When running both passes, spawn two `game-designer` subagents **in parallel** �
   - `<2` readable GDDs.
   - Any parallel review phase returned empty/no artifact (check artifact on disk before reading transcript; resume unmet contract before marking `BLOCKED`/`NOT ASSESSED` per error recovery protocol).
   - Design pillars undefined (pillar-drift uncheckable).
-  - In-scope GDD is headings-only / all `[To be designed]` placeholders.
+  - An in-scope GDD contains only headings, template examples or placeholders. Check `PLACEHOLDER` details from `python .ags/cli.py check gdd` before counting sections.
 - **Confirm write to `design/gdd/gdd-cross-review-[YYYY-MM-DD].md`**: MUST use **ISO 8601 `YYYY-MM-DD`** filename so `python .ags/cli.py check review-scope` chronological sorting works reliably.
 - **Confirm systems-index update**: Set flagged GDDs' `Status` to exact string **`Needs Revision`** (no parentheticals).
 - **Append `production/session-state/active.md`** (`## Session Extract — ags-design-review review-all [date]`) + dynamic closing prompt (`ags-design-review` quick fixes / flagged GDDs, next `ags-gdd`, `ags-architect`, or `ags-gate`).
