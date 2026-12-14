@@ -508,20 +508,61 @@ def _receipt_evidence(root: Path, path: Path, text: str, *, current_only: bool =
     return "PRESENT", ""
 
 
+def _smoke_tests_passed(report: str) -> bool:
+    results = "\n".join(
+        line for line in report.splitlines()
+        if re.search(r"\b(?:AUTOMATED|TESTS?|SUITE|RUNNER|CI JOB|PASSED)\b", line)
+        and not re.search(r"\b(?:BATCH|MANUAL|COVERAGE)\b", line)
+    )
+    # Read fractions first so the denominator in '0/12 passed' cannot count as a pass.
+    counts = re.findall(r"(?<!/)\b(\d+)(?:[ \t]*/[ \t]*| OF )(\d+)\b", results)
+    if counts:
+        return all(passed == total and not total.startswith("0") for passed, total in counts)
+    return bool(re.search(r"\b(?:[1-9]\d* (?:TESTS )?PASSED|PASSED[:|= \t\"']+[1-9]\d*)\b", results))
+
+
+def _same_build_ci(report: str) -> bool:
+    build = re.search(r"\bBUILD(?: ID)?[ \t]*[:|][ \t]*([^\s|]+)", report)
+    job = re.search(r"\bCI JOB[ \t]*[:|][ \t]*[^\s|\[]", report)
+    if not build or not job:
+        return False
+    ci = re.split(r"(?m)^[- #>|\t]*(?:BATCH|MANUAL|COVERAGE|VERDICT)\b", report[job.start():], maxsplit=1)[0]
+    if re.search(r"\b(?:UNVERIFIED|NOT (?:THE )?SAME|NO LOGS?)\b", ci):
+        return False
+    if not re.search(r"\.(?:LOG|XML|TRX|TXT|JSON|HTML)\b|<TEST-RUN\b|HTTPS?://", ci):
+        return False
+    return bool(re.search(rf"\b(?:SAME[ -]BUILD|BUILD(?: ID)?[ #:=-]+{re.escape(build[1])})\b", ci))
+
+
 def _smoke_evidence(root: Path, text: str) -> tuple[str, str]:
     """A claimed pass cannot override a failed batch or an unrun required check."""
     report = text.upper().replace("_", " ")
-    report = re.sub(r"\b(?:(?:0|NO) (?:FAIL(?:ED|URES?)?|SKIPPED)|(?:FAIL(?:ED|URES?)?|SKIPPED)[: ]+0)\b", "", report)
+    # Only discard completed zero counters, never a verdict like 'FAIL: 0 of 5 restored'.
+    counter = r"(?:FAIL(?:ED|URES?)?|SKIPPED)"
+    report = re.sub(rf"\b(?:0|NO) {counter}\b|\b{counter}[ \t]*=[ \t]*[\"']0[\"']", "", report)
+    report = re.sub(
+        r"(?m)(^-?|[,;(]|\b(?:PASSED|TOTAL)[:| \t]+\d+\b)"
+        rf"(?:[ |\t]*{counter}[:| \t]+0(?=[ \t]*(?:$|[,;|)]|{counter}\b)))+",
+        r"\1", report,
+    )
     if re.search(
         r"\b(?:FAIL(?! STATE)(?:ED|URES?)?|BLOCKED|TIMED OUT|EXIT(?: CODE)?[: ]+124|"
-        r"(?:LOST|CORRUPTED) (?:SAVE|PROGRESS|DATA)|(?:SAVE(?:/LOAD)?|PROGRESS|DATA)[: |]+(?:LOST|CORRUPTED|LOSS))\b",
+        r"(?<!NO )(?:(?:LOST|CORRUPTED) (?:SAVE|PROGRESS|DATA)|"
+        r"(?:SAVE(?:/LOAD)?|PROGRESS|DATA)[: |]+(?:LOST|CORRUPTED|LOSS)))\b",
         report,
     ):
         return "FAIL", "failed smoke check"
     if re.search(r"\bSTALE\b", report):
         return "STALE", "stale smoke evidence"
+    if "NOT RUN" in report and _same_build_ci(report):
+        # Only the local automated run can be replaced. Preserve manual and platform gaps.
+        report = re.sub(
+            r"(?m)^[- #>|\t]*(?:(?:(?:LOCAL|AUTOMATED|TESTS?|RUNNER|RUN|SUITE|\(LOCAL\))[ \t:|—-]+)+NOT RUN\b|"
+            r"NOT RUN\b.*?\b(?:LOCAL(?:LY)?|RUNNER|BINARY)\b).*?(?=\bCI JOB\b|$)", "", report,
+        )
     if re.search(
-        r"\bRUNNER\b.*\b(?:MISSING|UNAVAILABLE|NOT CONFIGURED|NOT STARTED)\b|\b(?:MISSING|NO) (?:TEST )?RUNNER\b",
+        r"\b(?:RUNNER|CI JOB)\b.*\b(?:N/A|NONE|MISSING|UNAVAILABLE|NOT CONFIGURED|NOT STARTED)\b|"
+        r"\b(?:MISSING|NO) (?:TEST )?RUNNER\b",
         report,
     ):
         return "NOT_ASSESSED", "missing test runner"
@@ -535,10 +576,12 @@ def _smoke_evidence(root: Path, text: str) -> tuple[str, str]:
     for field in ("BUILD(?: ID)?", "PLATFORM", "ENVIRONMENT", "(?:RUNNER|CI JOB)"):
         if not re.search(rf"\b{field}[ \t]*[:|][ \t]*[^\s|\[]", report):
             return "NOT_ASSESSED", "missing build, platform, environment or runner"
-    if not re.search(r"\b(?:([1-9]\d*)[ \t]*/[ \t]*\1|[1-9]\d* (?:TESTS )?PASSED|PASSED[: ]+[1-9]\d*)\b", report):
+    if not _smoke_tests_passed(report):
         return "NOT_ASSESSED", "missing runner or test count"
-    measured = re.sub(r"\[[^\n\]]*\]|\b(?:TARGET|ESTIMATED?|BUDGET)[: ]+\d+(?:\.\d+)?\s*(?:FPS|MS)\b", "", report)
-    if not re.search(r"\b(?:PERFORMANCE|FRAME TIME|FPS)\b.*\b\d+(?:\.\d+)?[ \t]*(?:FPS|MS)\b", measured):
+    metric = r"\b\d+(?:\.\d+)?[ \t]*(?:FPS|MS)\b"
+    qualifier = r"\b(?:TARGET|ESTIMATED?|BUDGET)\b"
+    measured = re.sub(rf"\[[^\n\]]*\]|{qualifier}[:= \t]+{metric}|{metric}[ (\t-]*{qualifier}", "", report)
+    if not re.search(rf"\b(?:PERFORMANCE|FRAME TIME|FPS)\b.*{metric}", measured):
         return "NOT_ASSESSED", "unmeasured performance"
     if not all(re.search(rf"\b{batch}\b.*\bPASS\b", report) for batch in ("BATCH 1", "BATCH 2")):
         return "NOT_ASSESSED", "unconfirmed manual batches"
@@ -600,7 +643,7 @@ def _artifact_content(root: Path, path: Path, pattern: re.Pattern[str] | None, e
             return "NOT_ASSESSED", "unassessed artifact"
         _, body = parse_frontmatter(plain)
         body = re.sub(r"(?im)^[ \t-]*(?:#.*|\[?(?:TODO|TBD|To be designed|placeholder)\]?(?::.*)?[ \t]*$)", "", body)
-        if not re.search(r"\w", body):
+        if not re.search(r"\w", body) or re.match(r"\s*# (?:Story \[NNN\]|ADR-\[NNNN\]):", plain):
             return "NOT_ASSESSED", "empty or placeholder content"
     if pattern and not pattern.search(text):
         return "PATTERN_MISS", "missing marker"
@@ -631,7 +674,9 @@ def _evaluate_artifact(root: Path, art: dict[str, Any] | None) -> tuple[str, str
         details = {"reason": "MANUAL CHECK NEEDED"}
         if art.get("note"):
             details["note"] = str(art["note"])
-        if art.get("scope") and not _match_files(root, art["scope"]):
+        if art.get("scope") and not any(
+            _artifact_content(root, path, None, "")[0] != "NOT_ASSESSED" for path in _match_files(root, art["scope"])
+        ):
             details.update(reason="no stories in scope", scope=art["scope"])
         return "NO_CHECK", "none", details
 
@@ -656,6 +701,9 @@ def _evaluate_artifact(root: Path, art: dict[str, Any] | None) -> tuple[str, str
             status, reason = _artifact_content(root, receipt, None, "smoke" if files else "")
             if status == "FAIL" or (not files and status != "PRESENT"):
                 return status, "glob", details | {"reason": reason, "source": ".ags/state/receipt.json"}
+    elif Path(details["glob"]).name in ("architecture-review-*.md", "gdd-cross-review-*.md"):
+        dated = [p for p in files if re.match(r"(?:architecture-review|gdd-cross-review)-\d{4}-\d{2}-\d{2}\b", p.name)]
+        files = dated[-1:] or files
     if not files:
         return "ABSENT", "glob", details
 

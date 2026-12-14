@@ -58,6 +58,26 @@ class TestArtifactEvidence(unittest.TestCase):
         self.assertIn("count=2", row)
         self.assertIn("min=3", row)
 
+    def test_untouched_templates_do_not_count_as_stories_or_decisions(self) -> None:
+        story = "production/epics/town/story-001-jump.md"
+        adr = "docs/architecture/adr-0003-physics.md"
+        for name, dest in (("story.md", story), ("architecture-decision-record.md", adr)):
+            mounted = f".ags/templates/{name}"
+            self.write(mounted, (REPO / "core/templates" / name).read_text(encoding="utf-8"))
+            self.write(dest, (self.root / mounted).read_text(encoding="utf-8"))
+        self.write("docs/architecture/adr-0001.md", "Use a fixed timestep.")
+        self.write("docs/architecture/adr-0002.md", "Queue input events.")
+        with self.subTest(template="story"):
+            self.assertIn("status=NOT_ASSESSED", self.row("pre-production", "create-stories"))
+        with self.subTest(template="scope"):
+            self.assertIn("no stories in scope", self.row("production", "story-readiness"))
+        with self.subTest(template="adr"):
+            self.assertIn("status=SHORT count=2", self.row("technical-setup", "architecture-decision"))
+        self.write(story, "# Story 001: Jump\nStatus: Ready")
+        self.write(adr, "# ADR-0003: Physics\nUse swept collisions.")
+        self.assertIn("status=PRESENT", self.row("pre-production", "create-stories"))
+        self.assertIn("status=PRESENT count=3", self.row("technical-setup", "architecture-decision"))
+
     def test_artifact_verdict_and_unreadable_content(self) -> None:
         path = "docs/architecture/architecture-review-2026-12-01.md"
         for text, status in (("**Verdict**: `NOT ASSESSED`", "NOT_ASSESSED"), ("Verdict: FAIL", "FAIL"),
@@ -67,6 +87,16 @@ class TestArtifactEvidence(unittest.TestCase):
                 self.assertIn(f"status={status}", self.row("technical-setup", "architecture-review"))
         (self.root / path).write_bytes(b"\xff\xfe")
         self.assertIn("status=NOT_ASSESSED", self.row("technical-setup", "architecture-review"))
+
+    def test_latest_dated_review_supersedes_earlier_verdicts(self) -> None:
+        for phase, step, prefix in (("technical-setup", "architecture-review", "docs/architecture/architecture-review"),
+                                    ("systems-design", "review-all-gdds", "design/gdd/gdd-cross-review")):
+            for old, new, status in (("PASS", "NOT ASSESSED", "NOT_ASSESSED"), ("FAIL", "PASS", "PRESENT"),
+                                     ("PASS", "FAIL", "FAIL")):
+                with self.subTest(step=step, old=old, new=new):
+                    self.write(f"{prefix}-2026-12-01.md", f"Verdict: {new}")
+                    self.write(f"{prefix}-2026-11-30.md", f"Verdict: {old}")
+                    self.assertIn(f"status={status}", self.row(phase, step))
 
     def test_invalid_pattern_or_minimum_cannot_grant_presence(self) -> None:
         for rule in ('pattern: "["', 'min_count: "many"', 'min_count: 0'):
@@ -192,6 +222,53 @@ class TestArtifactEvidence(unittest.TestCase):
                 self.write(SMOKE, self.smoke_report() + f"Runner: missing\n{failure}")
                 self.assertIn("status=FAIL", self.row("production", "smoke-check"))
 
+    def test_smoke_distinguishes_integrity_failures_from_zero_counters(self) -> None:
+        for detail, status in (("Data integrity: FAIL: 0 of 5 coins restored", "FAIL"),
+                               ("| Save/load | FAIL | 0 |", "FAIL"), ("Save/load: FAIL: 0", "FAIL"),
+                               ("| Batch 1 | FAIL | 0 |", "FAIL"),
+                               ("Save/load: PASS - no data loss", "PRESENT"),
+                               ("Save/load: FAIL - no data loss", "FAIL"),
+                               ("| Failed | 0 |\n| Skipped | 0 |", "PRESENT"), ("| Failed | 1 |", "FAIL"),
+                               ('<test-run passed="12" failed="0" skipped="0"/>', "PRESENT"),
+                               ('<test-run passed="11" failed="1" skipped="0"/>', "FAIL"),
+                               ('<test-run passed="11" failed="0" skipped="1"/>', "NOT_ASSESSED")):
+            with self.subTest(detail=detail):
+                self.write(SMOKE, self.smoke_report() + detail)
+                self.assertIn(f"status={status}", self.row("production", "smoke-check"))
+
+    def test_smoke_requires_automated_counts(self) -> None:
+        for result, status in (("Automated tests: 0/12 passed", "NOT_ASSESSED"),
+                               ("Automated tests: 0 of 12 passed", "NOT_ASSESSED"),
+                               ("Automated tests: 11 / 12 passed", "NOT_ASSESSED"),
+                               ("Automated tests: PASS 0/0\nManual: PASS 3/3", "NOT_ASSESSED"),
+                               ("Batch 1: PASS 3/3", "NOT_ASSESSED"), ("Automated tests: 12 passed", "PRESENT"),
+                               ('<test-run passed="12" failed="0" skipped="0"/>', "PRESENT"),
+                               ("| Passed | 12 | Failed | 0 | Skipped | 0 |", "PRESENT"),
+                               ("| Passed | 12 |\n| Failed | 0 |", "PRESENT")):
+            with self.subTest(result=result):
+                self.write(SMOKE, self.smoke_report().replace("Automated tests: PASS 12/12", result))
+                self.assertIn(f"status={status}", self.row("polish", "smoke-check"))
+
+    def test_smoke_only_verified_same_build_ci_can_cover_local_not_run(self) -> None:
+        local = "Local runner: NOT RUN — missing binary\n"
+        job = "CI Job: editor-tests #819 (verified same build, see ci.log)"
+        for evidence, status in ((job, "PRESENT"), (job.replace("verified same build", "build 42"), "PRESENT"),
+                                 ("CI Job: editor-tests #819\nBuild: 42\nResults: ci.log", "PRESENT"),
+                                 (job.replace("verified same build", "build 41"), "NOT_ASSESSED"),
+                                 (job.replace("verified same build", "not the same build"), "NOT_ASSESSED"),
+                                 (job.replace("see ci.log", "no log available"), "NOT_ASSESSED"),
+                                 (job.replace("see ci.log", "results: PASS"), "NOT_ASSESSED"),
+                                 (job.replace(", see ci.log", ""), "NOT_ASSESSED"),
+                                 (job + "\nLocal platform checks: NOT RUN", "NOT_ASSESSED"),
+                                 (job + "\nBatch 2: NOT RUN", "NOT_ASSESSED"),
+                                 (job + "\nBatch 2: FAIL", "FAIL")):
+            with self.subTest(evidence=evidence):
+                self.write(SMOKE, self.smoke_report().replace("Runner: node --test (see run.log)", local + evidence))
+                self.assertIn(f"status={status}", self.row("production", "smoke-check"))
+        report = self.smoke_report().replace("Runner: node --test (see run.log)", job)
+        self.write(SMOKE, report.replace("Automated tests:", "Automated tests (local): NOT RUN — runner missing\nCI tests:"))
+        self.assertIn("status=PRESENT", self.row("polish", "smoke-check"))
+
     def test_smoke_does_not_hide_a_failed_verification_of_the_same_build(self) -> None:
         receipt = verify_project(self.root, fast=True)
         self.write(SMOKE, self.smoke_report())
@@ -211,11 +288,15 @@ class TestArtifactEvidence(unittest.TestCase):
     def test_smoke_report_requires_execution_and_measured_performance_on_current_build(self) -> None:
         report = self.smoke_report()
         for old, new in (("60 FPS", "[16.67ms]"), ("60 FPS", "target 60 FPS"), ("60 FPS", "estimated 60 FPS"),
+                         ("60 FPS", "60 FPS (target only)"), ("60 FPS", "16.67ms (estimate only)"),
+                         ("Runner: node --test", "Runner: N/A"), ("Runner: node --test", "CI Job: unavailable"),
                          ("Save/load: PASS", "Save/load: N/A"), ("12/12", "0/0"), ("12/12", "11/12"),
                          ("Build ID: 42", ""), ("Environment: staging", ""), ("Platform: PC", ""), (report, "Verdict: PASS")):
             with self.subTest(old=old, new=new):
                 self.write(SMOKE, report.replace(old, new))
                 self.assertIn("status=NOT_ASSESSED", self.row("polish", "smoke-check"))
+        self.write(SMOKE, report.replace("60 FPS", "target 60 FPS, measured 16.67ms"))
+        self.assertIn("status=PRESENT", self.row("polish", "smoke-check"))
         self.write(SMOKE, report + "Fail: 0\n0 skipped\nCoverage: MISSING advisory test\nReached the fail state as expected.")
         for phase in ("production", "polish"):
             row = self.row(phase, "smoke-check")
