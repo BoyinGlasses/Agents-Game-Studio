@@ -1141,14 +1141,31 @@ def review_scope(root: Path | None = None) -> CheckResult:
 _STATE_MARKERS = ("<!-- STATUS -->", "<!-- /STATUS -->", "<!-- CHECKPOINT -->", "<!-- /CHECKPOINT -->")
 
 
+def _is_legacy_approval_card(texts: list[str], start: int) -> bool:
+    """An unmarked card needs its own scope and closing pending decision."""
+    has_scope = False
+    for index in range(start + 1, len(texts)):
+        text = texts[index]
+        if text.startswith("pending decision:"):
+            return has_scope
+        if text == "---" or text.startswith(("story:", "story path:", "<!--")) or re.match(r"^#{1,2}\s", text):
+            break
+        if text.startswith("scope:"):
+            has_scope = True
+        elif text and not has_scope and not text.startswith(("story approval:", "approval extract:", "approval date:")):
+            break
+    return False
+
+
 def _split_session_notes(lines: list[str]) -> tuple[list[str], list[str]]:
     """Retain legacy approval sections, ags-dev cards and later pending decisions in order."""
     approvals = []
     notes = []
     card_level = 0
     end_marker = ""
-    for line in lines:
-        text = line.strip().lower().replace("**", "").removeprefix("- ")
+    texts = [line.strip().lower().replace("**", "").removeprefix("- ") for line in lines]
+    for index, line in enumerate(lines):
+        text = texts[index]
         if re.fullmatch(r"<!-- /?(?:story[ _-])?approval(?:[ _-]extract)? -->", text):
             if text == end_marker:
                 end_marker = ""
@@ -1166,8 +1183,9 @@ def _split_session_notes(lines: list[str]) -> tuple[list[str], list[str]]:
             card_level = len(heading[1])
         elif text == "---" or (heading and len(heading[1]) <= card_level):
             card_level = 0
-        elif text.startswith(("story:", "story path:")) or (approvals and text.startswith("scope:")):
-            card_level = card_level or 2
+        elif not card_level and text.startswith(("story:", "story path:", "story approval:", "approval extract:")):
+            if _is_legacy_approval_card(texts, index):
+                card_level = 2
         if card_level or text.startswith(("story approval:", "approval extract:", "pending decision:")):
             approvals.append(line)
         else:
