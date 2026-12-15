@@ -682,6 +682,57 @@ class TestSmokeArtifactTruth(unittest.TestCase):
         self.write("src/game.js", "exports.restore = value => 0;\n")
         self.assertEqual(self.status("smoke"), "STALE")
 
+    def test_commit_only_smoke_dirty_check_matches_tree_hash_exclusions(self) -> None:
+        git = shutil.which("git")
+        if not git:
+            self.skipTest("git is required for commit-bound smoke evidence")
+        self.write("src/game.js", "exports.restore = value => value;\n")
+        self.write("Game.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n")
+        for args in (("init", "-q"), ("add", "project.yaml", ".ags", "src", "Game.csproj")):
+            result = subprocess.run([git, *args], cwd=self.root, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        result = subprocess.run(
+            [git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Fixture"],
+            cwd=self.root, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        head = subprocess.check_output([git, "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        report = self.smoke_report(commit=head, tree_hash=False)
+
+        # Untracked/modified tree-excluded files (even without .gitignore) keep commit-only smoke PRESENT.
+        self.write("production/qa/smoke-2026-12-15.md", report)
+        self.write(".ags/state/tmp-note.txt", "runtime state\n")
+        self.write("docs/tech-debt-register.md", "# Tech Debt\n")
+        self.write("src/__pycache__/game.cpython-312.pyc", "bytecode")
+        self.write("build/output.bin", "build artifact")
+        self.write("test-results/junit.xml", '<testsuite name="smoke" tests="1"/>\n')
+        assets = json.dumps({
+            "project": {"restore": {"projectPath": str((self.root / "Game.csproj").resolve())}},
+            "targets": {},
+            "libraries": {},
+        })
+        self.write("obj/project.assets.json", assets)
+        (self.root / "bin" / "Debug" / "net8.0").mkdir(parents=True, exist_ok=True)
+        (self.root / "bin" / "Debug" / "net8.0" / "Game.dll").write_bytes(b"MZ\x90\x00")
+        self.assertEqual(self.status("smoke"), "PRESENT")
+
+        # Non-JUnit XML, authored files near SDK outputs, and spaced source paths mark worktree STALE.
+        for dirty_rel, content in (
+            ("test-results/fixture.xml", "<config/>\n"),
+            ("bin/authored.txt", "custom\n"),
+            ("src/my scene.js", "exports.ok = true;\n"),
+        ):
+            with self.subTest(dirty_rel=dirty_rel):
+                self.write(dirty_rel, content)
+                self.assertEqual(self.status("smoke"), "STALE")
+                (self.root / dirty_rel).unlink()
+                self.assertEqual(self.status("smoke"), "PRESENT")
+
+        # Renaming a verified source file into excluded production/ removes it from the tree -> STALE.
+        mv = subprocess.run([git, "mv", "src/game.js", "production/moved.js"], cwd=self.root, capture_output=True, check=False)
+        self.assertEqual(mv.returncode, 0, mv.stderr.decode(errors="replace"))
+        self.assertEqual(self.status("smoke"), "STALE")
+
     def test_smoke_heading_reports_data_integrity_failure(self) -> None:
         report = self.smoke_report() + "\n## Batch 3 — Data integrity FAIL\nCloud sync erased local data.\n"
         self.write("production/qa/smoke-2026-12-15.md", report)
