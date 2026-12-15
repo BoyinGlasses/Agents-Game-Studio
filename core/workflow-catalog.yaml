@@ -10,7 +10,9 @@
 #   scope: files needed for a manual check. An empty story scope cannot establish readiness.
 #   evidence: inspect the latest smoke-YYYY-MM-DD.md or a structured receipt for FAIL, STALE and NOT_ASSESSED.
 #   Smoke needs candidate identity (commit or tree_hash), build, platform, environment, runner and positive
-#   test counts, both manual batches, save/load, measured performance and a verdict. Verify logs at the gate.
+#   test counts, both manual batches, save/load, measured performance and a verdict. Commit-only evidence
+#   also requires a clean candidate worktree. Failures in prose or headings, status-first tables, runner
+#   TIMEOUT/CRASHED text, pending platform checks and placeholder performance remain blocking or unassessed.
 #   PRESENT records a qualifying match only. The command observes artifacts and never approves a gate.
 #
 # required: true  -> required for phase gate progression

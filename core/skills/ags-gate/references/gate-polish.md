@@ -31,6 +31,8 @@ Check the dated report's build ID, commit, platform, and environment against the
 2. **`NOT ASSESSED`** if required execution is unverified, a required manual or platform result is incomplete, or performance is unmeasured. Preserve upstream `NOT ASSESSED` and request the missing evidence.
 3. Accept **`PASS`** or **`PASS WITH WARNINGS`** only when the suite and every required smoke item passed with evidence. Warnings may cover only advisory `MISSING` story coverage. Evaluate required story tests separately under the active tier.
 
+Failure text remains authoritative in explanatory verdicts, headings, status-first tables, and runner fields. Pending platform checks and placeholder or unmeasured performance remain `NOT ASSESSED`; commit-only evidence requires a clean candidate worktree.
+
 ## Workflow Tier Reductions
 
 Baseline above is **`full`**:
