@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ags.adapters.common import bundle_standalone_cli
 from ags.checks import artifact_check, compute_tree_hash, verify_project
@@ -410,17 +411,26 @@ class TestArtifactEvidence(unittest.TestCase):
         self.write("src/game.js", "save()")
         self.assertIn("status=STALE", self.row("production", "smoke-check"))
 
-    @unittest.skipUnless(shutil.which("git"), "Git is needed for commit-bound reports")
     def test_smoke_report_commit_must_match_head(self) -> None:
         # A detached HEAD lets git rev-parse read a candidate without creating a commit.
         (self.root / ".git/objects").mkdir(parents=True)
         (self.root / ".git/refs").mkdir()
         self.write(".git/HEAD", "abc1234" + "0" * 33 + "\n")
-        report = self.smoke_report().replace(f"Tree hash: {compute_tree_hash(self.root)}\n", "")
-        self.write(SMOKE, report)
-        self.assertIn("status=PRESENT", self.row("polish", "smoke-check"))
-        self.write(".git/HEAD", "1" * 40 + "\n")
-        self.assertIn("status=STALE", self.row("polish", "smoke-check"))
+        report = self.smoke_report()
+        commit_only = report.replace(f"Tree hash: {compute_tree_hash(self.root)}\n", "")
+        with patch.dict("os.environ", PATH=""):
+            self.write(SMOKE, commit_only)
+            row = self.row("polish", "smoke-check")
+            self.assertIn("status=NOT_ASSESSED", row)
+            self.assertIn("unverified candidate commit", row)
+            self.write(SMOKE, report)
+            self.assertIn("status=PRESENT", self.row("polish", "smoke-check"))
+
+        if shutil.which("git"):
+            self.write(SMOKE, commit_only)
+            self.assertIn("status=PRESENT", self.row("polish", "smoke-check"))
+            self.write(".git/HEAD", "1" * 40 + "\n")
+            self.assertIn("status=STALE", self.row("polish", "smoke-check"))
 
     def test_cli_observes_all_seven_phases_without_writing(self) -> None:
         catalog = load_yaml(CATALOG)
