@@ -513,11 +513,14 @@ def _receipt_evidence(root: Path, path: Path, text: str, *, current_only: bool =
 
 _SMOKE_SUITES = {"AUTOMATED TESTS", "TESTS", "TEST SUITE", "SUITE", "CI TESTS", "CI RESULTS", "AUTOMATED TESTS (LOCAL)"}
 _SMOKE_COUNTERS = {"TOTAL", "PASSED", "FAILED", "FAIL", "FAILURE", "FAILURES", "SKIPPED"}
+_SMOKE_RUNNERS = {"RUNNER", "SUITE RUNNER", "CI JOB"}
+_SMOKE_MANUAL = {"SAVE/LOAD", "BATCH 1", "BATCH 2", "BATCH 3", "PLATFORM CHECKS"}
+_SMOKE_PERFORMANCE = {"PERFORMANCE", "FRAME TIME", "FPS"}
 _SMOKE_LABELS = {
     "BUILD ID": "BUILD", "CI BUILD ID": "CI BUILD", "OVERALL VERDICT": "VERDICT", "LOCAL RUNNER": "RUNNER",
     "SAVE LOAD": "SAVE/LOAD", "SAVE-LOAD": "SAVE/LOAD", "DATA INTEGRITY": "SAVE/LOAD", "FAILED TESTS": "FAILED",
 }
-_SMOKE_MISSING = re.compile(r"^[\[<]|\b(?:N/A|NONE|MISSING|UNAVAILABLE|NOT CONFIGURED|NOT STARTED|TBD|TODO)\b", re.I)
+_SMOKE_MISSING = re.compile(r"^[\[<]|\b(?:N/A|NONE|MISSING|UNAVAILABLE|NOT CONFIGURED|NOT INSTALLED|NOT STARTED|PENDING|PLACEHOLDER|TBD|TODO)\b", re.I)
 
 
 def _smoke_table(rows: list[list[str]]) -> Iterator[tuple[str, str]]:
@@ -555,9 +558,7 @@ def _smoke_table(rows: list[list[str]]) -> Iterator[tuple[str, str]]:
             elif label in ("BUILD", "CI BUILD", "PLATFORM", "ENVIRONMENT", "TREE HASH", "COMMIT", "LOG", "RESULTS"):
                 yield label, value
             elif label == "RUNNER":
-                yield "TABLE", value
-                if not value or _SMOKE_MISSING.search(value):
-                    yield "TABLE", "INCOMPLETE"
+                yield "SUITE RUNNER", value
             elif not label:
                 yield "TABLE", value
         count = counts.get("PASSED", 0)
@@ -653,7 +654,8 @@ def _smoke_records(text: str) -> Iterator[tuple[str, str]]:
         name = _SMOKE_LABELS.get(name, name)
         if name == "SECTION":
             scope = _SMOKE_LABELS.get(value, value)
-            if re.search(r"\b(?:FAIL(?:ED|URE)?|BLOCKED|TIMED? ?OUT|CRASHED|NOT[ _]ASSESSED|NOT RUN)\s*$", value, re.I):
+            # A bare label such as "Failed tests" sets scope. Other titles can carry outcomes anywhere.
+            if value not in _SMOKE_LABELS:
                 yield name, value
             continue
         if name in _SMOKE_COUNTERS:
@@ -702,7 +704,7 @@ def _runner_matches_build(fields: dict[str, list[str]], needs_ci: bool) -> bool:
 
 
 def _measured_performance(value: str) -> bool:
-    if re.search(r"\b(?:PLACEHOLDER|UNMEASURED|NO MEASUREMENT|NOT MEASURED|NO CAPTURE)\b", value, re.I):
+    if _SMOKE_MISSING.search(value) or re.search(r"\b(?:UNMEASURED|NO MEASUREMENT|NOT MEASURED|NO CAPTURE)\b", value, re.I):
         return False
     for observation in re.split(r"[,;|]", value.upper()):
         if re.search(r"\b(?:TARGET|ESTIMATED?|BUDGET|GOAL)\b|[<>\[\]]", observation):
@@ -714,6 +716,13 @@ def _measured_performance(value: str) -> bool:
 
 def _smoke_result(key: str, value: str) -> str:
     """Classify a single observation. A failure takes priority over missing evidence."""
+    if key == "SECTION":
+        # Use a heading's context for contradictions without counting the heading as a completed check.
+        for label in _SMOKE_MANUAL | _SMOKE_RUNNERS | _SMOKE_PERFORMANCE | _SMOKE_LABELS.keys():
+            if value.startswith(label + " "):
+                key = _SMOKE_LABELS.get(label, label)
+                value = value[len(label):].lstrip(" —–-")
+                break
     # Only discard completed zero counters, never a verdict like 'FAIL: 0 of 5 restored'.
     if key in _SMOKE_COUNTERS and value.isascii() and value.isdecimal():
         if key in ("TOTAL", "PASSED"):
@@ -725,14 +734,16 @@ def _smoke_result(key: str, value: str) -> str:
         return "NOT_ASSESSED"
     if key in ("EXIT", "EXIT CODE") and value.isdecimal():
         return "FAIL" if value.strip("0") else ""
+    if key in _SMOKE_RUNNERS:
+        # Only the wrapper is command syntax. Keep the command's reported outcome in the scan.
+        value = re.sub(r"^TIMEOUT\s+\d+(?:\.\d+)?[SMHD]?\s+(?=\S)", "", value)
     result = f"{key}: {value}"
     result = re.sub(r"\b(?:0+|NO) (?:TESTS? )?(?:FAILED|FAILURES?|SKIPPED)(?=\s*(?:[,;|.)]|$))", "", result)
-    runner_timeout_command = key in ("RUNNER", "TABLE") and re.match(r"timeout\s+\d+\s+\S", value, re.I)
-    if not runner_timeout_command and re.search(r"\b(?:(?<!-)FAIL(?! STATE)(?:ED|URES?)?|BLOCKED|TIMED? ?OUT|CRASHED|EXIT(?: CODE)?[: ]+124|"
+    if re.search(r"\b(?:(?<!-)FAIL(?! STATE)(?:ED|URES?)?|BLOCKED|(?<!-)TIMED? ?OUT|CRASHED|EXIT(?: CODE)?[: ]+124|"
                  r"NOT PASS(?:ED)?|(?<!NO )(?:(?:LOST|CORRUPTED) (?:SAVE|PROGRESS|DATA)|"
                  r"(?:SAVE(?:/LOAD)?|PROGRESS|DATA)[: |]+(?:LOST|CORRUPTED|LOSS)))\b", result):
         return "FAIL"
-    if key in ("SAVE/LOAD", "BATCH 1", "BATCH 2", "BATCH 3", "PLATFORM CHECKS"):
+    if key in _SMOKE_MANUAL:
         for passed, total in re.findall(r"\b(\d+)\s*(?:/|OF)\s*(\d+)\b", value):
             if passed != total or not total.strip("0"):
                 if key == "SAVE/LOAD" and "RESTORED" in value and total.strip("0"):
@@ -740,11 +751,9 @@ def _smoke_result(key: str, value: str) -> str:
                 return "NOT_ASSESSED"
         if key != "SAVE/LOAD" and (_SMOKE_MISSING.search(value) or re.match(r"0 (?:TESTS? )?PASSED\b", value)):
             return "NOT_ASSESSED"
-        if key == "PLATFORM CHECKS" and not re.match(r"PASS\b", value, re.I):
-            return "NOT_ASSESSED"
     if re.search(r"\bSTALE\b", result):
         return "STALE"
-    if key == "TABLE" and value in ("TIMEOUT", "ERROR", "CRASHED"):
+    if key in ("TABLE", "SUITE RUNNER", "RUNNER") and value in ("TIMEOUT", "ERROR", "CRASHED"):
         return "FAIL"
     if key in ("RUNNER STATUS", "EXIT", "EXIT CODE"):
         if re.search(r"\b(?:TIMEOUT|ERROR|CRASHED)\b", value):
@@ -754,6 +763,10 @@ def _smoke_result(key: str, value: str) -> str:
     # Only the local automated run can be replaced. Preserve manual and platform gaps.
     if key in ("RUNNER", "AUTOMATED TESTS", "AUTOMATED TESTS (LOCAL)") and value.startswith("NOT RUN"):
         return "NOT_RUN"
+    if key in _SMOKE_RUNNERS and (not value or _SMOKE_MISSING.search(value) or re.search(r"\bNOT\s", value)):
+        return "NOT_ASSESSED"
+    if key in _SMOKE_PERFORMANCE and (_SMOKE_MISSING.search(value) or re.search(r"\bNO (?:MEASUREMENT|CAPTURE)\b", value)):
+        return "NOT_ASSESSED"
     if re.search(r"\b(?:NOT (?:ASSESSED|VERIFIED|RUN|CHECKED|MEASURED|CONFIRMED)|STATIC ONLY|QUICK|"
                  r"UNMEASURED|SKIPPED|INCOMPLETE|UNKNOWN|UNCONFIRMED|(?:MISSING|NO) (?:TEST )?RUNNER)\b", result):
         return "NOT_ASSESSED"
@@ -793,23 +806,21 @@ def _smoke_evidence(root: Path, text: str) -> tuple[str, str]:
     passed = fields.get("PASSED", [])
     if not passed or not passed[0].isdecimal() or len(set(passed + fields.get("TOTAL", []))) != 1:
         return "NOT_ASSESSED", "missing or incomplete test count"
-    if not any(_measured_performance(v) for key in ("PERFORMANCE", "FRAME TIME", "FPS") for v in fields.get(key, [])):
+    if not any(_measured_performance(v) for key in _SMOKE_PERFORMANCE for v in fields.get(key, [])):
         return "NOT_ASSESSED", "unmeasured performance"
-    for key in ("VERDICT", "BATCH 1", "BATCH 2", "SAVE/LOAD"):
-        for value in fields.get(key, [""]):
+
+    requested_platform = any(re.search(r"--platform(?:\s+|=)(?:pc|console|mobile|all)\b", value, re.I)
+                             for value in fields.get("MODE", []))
+    if requested_platform and not fields.get("PLATFORM CHECKS"):
+        return "NOT_ASSESSED", "missing platform checks"
+    # Save/load and measurements can document Batch 3 without a separate summary.
+    for key in ("VERDICT", "BATCH 1", "BATCH 2", "SAVE/LOAD", "BATCH 3", "PLATFORM CHECKS"):
+        for value in fields.get(key, [] if key in ("BATCH 3", "PLATFORM CHECKS") else [""]):
             if key == "SAVE/LOAD" and re.match(r"N/A\b", value, re.I):
                 if re.search(r"\b(?:UNIMPLEMENTED|NOT IMPLEMENTED)\b", value, re.I) and "OUT OF SCOPE" in value.upper():
                     continue
             if not re.match(r"PASS\b", value, re.I):
                 return "NOT_ASSESSED", f"unconfirmed {key.lower()}"
-
-    requested_platform = any(re.search(r"--platform(?:\s+|=)(?:pc|console|mobile|all)\b", value, re.I)
-                             for value in fields.get("MODE", []))
-    platform_checks = fields.get("PLATFORM CHECKS", [])
-    if requested_platform and not platform_checks:
-        return "NOT_ASSESSED", "missing platform checks"
-    if platform_checks and any(not re.match(r"PASS\b", value, re.I) for value in platform_checks):
-        return "NOT_ASSESSED", "unconfirmed platform checks"
 
     tree = fields.get("TREE HASH", [""])[0]
     if tree and tree.lower() != compute_tree_hash(root):

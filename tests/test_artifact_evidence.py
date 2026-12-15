@@ -278,6 +278,19 @@ class TestArtifactEvidence(unittest.TestCase):
                 self.write(SMOKE, self.smoke_report() + detail)
                 self.assertIn(f"status={status}", self.row("production", "smoke-check"))
 
+    def test_smoke_preserves_outcomes_across_sections_and_repeated_fields(self) -> None:
+        for detail, status in (
+            ("## Batch 3 — Data integrity & performance\nBatch 3: PASS", "PRESENT"),
+            ("## Failed tests\n0 failed, 0 skipped", "PRESENT"),
+            ("## Batch 3 — Data integrity FAILED during reload\nBatch 3: PENDING", "FAIL"),
+            ("Batch 3: PENDING\n## Save/load — FAILED after restart", "FAIL"),
+            ("Batch 3: PASS\n| Batch 3 | awaiting review |", "NOT_ASSESSED"),
+            ("Frame time: TODO (16.67 ms)\nPerformance: 60 FPS", "NOT_ASSESSED"),
+        ):
+            with self.subTest(detail=detail):
+                self.write(SMOKE, self.smoke_report() + detail)
+                self.assertIn(f"status={status}", self.row("polish", "smoke-check"))
+
     def test_smoke_requires_positive_manual_results(self) -> None:
         for result, status in (("DID NOT PASS (0/5 restored)", "FAIL"), ("did not pass", "FAIL"),
                                ("PASS (0/5 restored)", "FAIL"),
@@ -358,6 +371,9 @@ class TestArtifactEvidence(unittest.TestCase):
             ("Status", "| Unit | 12 | 0 | PASS |\n| Integration | 3 | 0 | NOT RUN |", "NOT_ASSESSED"),
             ("Result", "| Unit | 12 | 0 | FAIL |\n| Integration | 3 | 0 | PASS |", "FAIL"),
             ("Runner", "| Unit | 12 | 0 | timeout 900 node --test |", "PRESENT"),
+            ("Runner", "| Unit | 12 | 0 | timeout 60 node --test --fail-fast (exit code 124) |", "FAIL"),
+            ("Runner", "| Unit | 12 | 0 | timeout 60 node --test (CRASHED) |", "FAIL"),
+            ("Runner", "| Unit | 12 | 0 | node not available |", "NOT_ASSESSED"),
             ("Log", "| Unit | 12 | 0 | error.log |", "PRESENT"),
             ("Runner", "| Unit | 12 | 0 | TIMEOUT |", "FAIL"),
             ("Runner", "| Unit | 12 | 0 | missing |", "NOT_ASSESSED"),
