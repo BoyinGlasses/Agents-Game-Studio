@@ -192,6 +192,9 @@ _GIT_ADD_SEGMENT_RE = re.compile(
 )
 _RECEIPT_FILE_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:media-|sim-|perf-)?receipt\.json\b", re.I)
 _SESSION_FILES_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:session-rules-seen\.json|hook-sessions\.sqlite3)\b", re.I)
+_SIM_ARCHIVE_REF_RE = re.compile(r"\.ags/state/simulations(?:/|\b)", re.I)
+_IN_STATE_SIM_REF_RE = re.compile(r"(?<![A-Za-z0-9_.-])simulations(?:/|\b)", re.I)
+_SIM_LOCK_FILE_RE = re.compile(r"(?<![A-Za-z0-9_.-])sim-receipt\.lock\b", re.I)
 _DESTRUCTIVE_VERBS = r"(?:rm(?:\s+-[A-Za-z]+)*|rmdir|rd|remove-item|ri|del|erase|mv|move-item|mi|ren|rename-item|rni)"
 _STATE_DIR_TAIL = r"(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]|/\.{1,2}(?:/|\s|[\"'`;|&]|$)|/[^\s;&|]*[*?\[{])"
 _STATE_DIR_WIPE_RE = re.compile(
@@ -766,6 +769,20 @@ def _is_protected_state_dir(vdir: str) -> bool:
     )
 
 
+def _is_simulations_state_dir(vdir: str | None) -> bool:
+    """Return True if normalized virtual directory is `.ags/state/simulations` or inside it."""
+    if not vdir:
+        return False
+    norm = posixpath.normpath(vdir.replace("\\", "/").strip() or ".")
+    p = norm.rstrip("/").lower()
+    return (
+        p == ".ags/state/simulations"
+        or p.endswith("/.ags/state/simulations")
+        or "/.ags/state/simulations/" in p
+        or p.startswith(".ags/state/simulations/")
+    )
+
+
 def _resolve_vdir(vdir: str, target: str) -> str:
     t = target.replace("\\", "/").strip()
     if t.startswith("/") or _DRIVE_ABS_RE.match(t):
@@ -923,7 +940,7 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
         _INLINE_EVAL_RE.search(norm) or _INLINE_EVAL_RE.search(deobf) or _INLINE_EVAL_RE.search(deobf_no_bs)
     ) and any(
         rx.search(cand)
-        for rx in (_RECEIPT_FILE_RE, _SESSION_FILES_RE, _STATE_DIR_REF_RE)
+        for rx in (_RECEIPT_FILE_RE, _SESSION_FILES_RE, _STATE_DIR_REF_RE, _SIM_LOCK_FILE_RE)
         for cand in (deobf, deobf_no_bs)
     ):
         return (
@@ -942,11 +959,15 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
     old_s: tuple[str | None, bool] | None = None
     prot_s = False
     fail_s = False
+    in_sim_s = False
+    sim_fail_s = False
     vdir_b: str | None = "."
     stack_b: list[tuple[str | None, bool]] = []
     old_b: tuple[str | None, bool] | None = None
     prot_b = False
     fail_b = False
+    in_sim_b = False
+    sim_fail_b = False
     group_depth = 0
     for seg_raw, sep_before, sep_after in seg_triples:
         seg = seg_raw.replace("\\", "/")
@@ -956,16 +977,26 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
         in_group = group_depth > 0 or s_unq.startswith(("(", "{"))
         seg_deobf = _deobfuscate_shell(seg).strip()
         seg_no_bs = _deobfuscate_shell(seg_bs).strip()
+        prev_sim_s, prev_sim_b = in_sim_s, in_sim_b
         vdir_s, stack_s, old_s, prot_s, fail_s, is_cd_s = _step_virtual_dir(
             vdir_s, stack_s, old_s, prot_s, fail_s, seg, sep_before=sep_before, sep_after=sep_after, in_group=in_group
         )
         vdir_b, stack_b, old_b, prot_b, fail_b, is_cd_b = _step_virtual_dir(
             vdir_b, stack_b, old_b, prot_b, fail_b, seg_bs, sep_before=sep_before, sep_after=sep_after, in_group=in_group
         )
+        in_sim_s = _is_simulations_state_dir(vdir_s) or (prev_sim_s and prot_s and vdir_s is None)
+        in_sim_b = _is_simulations_state_dir(vdir_b) or (prev_sim_b and prot_b and vdir_b is None)
+        if sim_fail_s and sep_before != "&&":
+            in_sim_s = True
+        if sim_fail_b and sep_before != "&&":
+            in_sim_b = True
+        sim_fail_s = sim_fail_s or (prev_sim_s and not in_sim_s)
+        sim_fail_b = sim_fail_b or (prev_sim_b and not in_sim_b)
         group_depth = max(
             0, group_depth + s_unq.count("(") - s_unq.count(")") + s_unq.count("{") - s_unq.count("}")
         )
         in_state_dir = prot_s or prot_b
+        in_sim_dir = in_sim_s or in_sim_b
         if (is_cd_s or is_cd_b) and not _SEGMENT_UNSAFE_RE.search(seg):
             continue
         if in_state_dir and (
@@ -974,6 +1005,21 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
             return (
                 "BLOCKED: Wildcard or directory deletion inside `.ags/state` is prohibited. "
                 "Use explicit collaborative commands (e.g., `rm .ags/state/hotfix.lock`) for non-receipt locks."
+            )
+        if (
+            in_sim_dir
+            or _SIM_ARCHIVE_REF_RE.search(seg_deobf)
+            or _SIM_ARCHIVE_REF_RE.search(seg_no_bs)
+            or (in_state_dir and (_IN_STATE_SIM_REF_RE.search(seg_deobf) or _IN_STATE_SIM_REF_RE.search(seg_no_bs)))
+        ) and not _is_readonly_protected_segment(seg):
+            return (
+                "BLOCKED: Direct shell modification or deletion of `.ags/state/simulations/` is prohibited. "
+                "Run `python .ags/cli.py simulate` to update simulation receipts."
+            )
+        if (_SIM_LOCK_FILE_RE.search(seg_deobf) or _SIM_LOCK_FILE_RE.search(seg_no_bs)) and not _is_readonly_protected_segment(seg):
+            return (
+                "BLOCKED: Direct shell modification or deletion of `.ags/state/sim-receipt.lock` is prohibited. "
+                "Run `python .ags/cli.py simulate` to manage simulation receipts."
             )
         if (_RECEIPT_FILE_RE.search(seg_deobf) or _RECEIPT_FILE_RE.search(seg_no_bs)) and not _is_readonly_protected_segment(seg):
             return (

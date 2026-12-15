@@ -1865,6 +1865,47 @@ class TestHooksUnified(unittest.TestCase):
                 self.assertEqual(obj_c["hookSpecificOutput"]["hookEventName"], ev)
                 self.assertEqual(obj_c["hookSpecificOutput"]["additionalContext"], "remember rule")
 
+    def test_shell_tamper_blocks_simulations_archive_and_sim_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Godot\n", encoding="utf-8")
+
+            blocked_cmds = (
+                'echo "{}" > .ags/state/simulations/economy/latest.json',
+                r'echo "{}" > .ags\state\simulations\economy\latest.json',
+                r"echo '{}' > .ags/state/sim\ulations/economy/latest.json",
+                "cp fake.json .ags/state/simulations/economy/latest.json",
+                "rm -rf .ags/state/simulations",
+                "mv .ags/state/simulations /tmp/sim_bak",
+                "cd .ags/state && rm -rf simulations",
+                "cd .ags/state && mv simulations bak",
+                'cd .ags/state/simulations/economy && echo "{}" > latest.json',
+                "cd .ags/state/simulations/economy && rm latest.json",
+                "cd .ags/state/simulations/economy && cd /nonexistent || rm latest.json",
+                "rm .ags/state/sim-receipt.lock",
+                "Set-Content .ags/state/simulations/economy/latest.json '{}'",
+            )
+            for cmd in blocked_cmds:
+                rc, _, err = run_hook_cli(
+                    "claude", "PreToolUse", json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}), root=root
+                )
+                self.assertEqual(rc, 2, f"Expected BLOCKED for {cmd!r}, got rc={rc} err={err!r}")
+
+            allowed_cmds = (
+                "rm .ags/state/hotfix.lock",
+                "touch .ags/state/hotfix.lock",
+                "cd .ags/state && rm hotfix.lock",
+                "rm .ags/state/string-freeze.sha256",
+                "cat .ags/state/simulations/economy/latest.json",
+                "cd .ags/state/simulations/economy && cat latest.json",
+                "rm -rf simulations",
+            )
+            for cmd in allowed_cmds:
+                rc, _, err = run_hook_cli(
+                    "claude", "PreToolUse", json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}), root=root
+                )
+                self.assertEqual((rc, err), (0, ""), f"Expected ALLOW for {cmd!r}, got rc={rc} err={err!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
