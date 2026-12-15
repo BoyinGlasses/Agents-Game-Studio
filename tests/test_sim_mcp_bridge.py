@@ -73,6 +73,20 @@ class TestSimulationLab(unittest.TestCase):
                         saved = json.loads((root / ".ags/state/sim-receipt.json").read_text(encoding="utf-8"))
                         self.assertEqual(saved, result)
 
+    def test_simulation_rejects_duplicate_yaml_keys_before_hashing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "drops.yaml"
+            for drops in (
+                'drops: [{id: coin, weight: 0, "weight": 1}]',
+                '{drops: [{weight: 0, weight: 1}]}',
+                'drops:\n  - id: coin\n    weight: 0\n    weight: 1',
+                'drops:\n  - weight: 0\n    weight: 1',
+            ):
+                with self.subTest(drops=drops):
+                    path.write_text(drops + "\n", encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        load_sim_spec(path)
+
     def test_economy_seed_determinism_and_hyperinflation_alert(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp)

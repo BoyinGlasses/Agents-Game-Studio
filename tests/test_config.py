@@ -400,6 +400,23 @@ class TestConfigResolution(unittest.TestCase):
             self.assertEqual(summary["missing"], ["odds", "combat-ttk"])
             self.assertEqual(summary["verdict"], "NOT_ASSESSED")
 
+    def test_gate_rejects_partially_parsed_simulation_requirements(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("genres: [shooter]\n", encoding="utf-8")
+            cartridge = root / ".ags/genres/shooter.md"
+            cartridge.parent.mkdir(parents=True)
+            for fields in (
+                "required_simulations:\n  - combat-ttk\n\t- economy",
+                "required_simulations: [combat-ttk]\n- economy",
+                "required_simulations: [economy]\nrequired_simulations: [combat-ttk]",
+            ):
+                with self.subTest(fields=fields):
+                    cartridge.write_text(f"---\nslug: shooter\n{fields}\n---\n", encoding="utf-8")
+                    summary = preflight("ags-gate", root=root)["simulations"]
+                    self.assertEqual(summary["unresolved_genres"], ["shooter"])
+                    self.assertEqual(summary["verdict"], "NOT_ASSESSED")
+
     def test_gate_cannot_pass_unresolved_cartridges_or_a_lone_legacy_receipt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

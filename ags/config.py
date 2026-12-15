@@ -499,14 +499,14 @@ def resolve_genres(data: dict[str, Any]) -> tuple[list[str], list[str]]:
     return canonical, invalid
 
 
-def _parse_scalar(raw: str, key: str | None = None) -> Any:
+def _parse_scalar(raw: str, key: str | None = None, errors: list[str] | None = None) -> Any:
     cleaned = _strip_inline_comment(raw).strip()
     if not cleaned:
         return None
     if cleaned[0] == "[" and cleaned.endswith("]"):
-        return _parse_inline_list(cleaned)
+        return _parse_inline_list(cleaned, errors)
     if cleaned[0] == "{" and cleaned.endswith("}"):
-        return _parse_inline_map(cleaned)
+        return _parse_inline_map(cleaned, errors)
 
     text, quoted = _unquote(cleaned)
     if quoted:
@@ -574,14 +574,14 @@ def _split_top_level(inner: str, sep: str = ",") -> list[str]:
     return parts
 
 
-def _parse_inline_list(raw: str) -> list[Any]:
+def _parse_inline_list(raw: str, errors: list[str] | None = None) -> list[Any]:
     inner = raw.strip()[1:-1].strip()
     if not inner:
         return []
-    return [_parse_scalar(part) for part in _split_top_level(inner) if part != ""]
+    return [_parse_scalar(part, errors=errors) for part in _split_top_level(inner) if part != ""]
 
 
-def _parse_inline_map(raw: str) -> dict[str, Any]:
+def _parse_inline_map(raw: str, errors: list[str] | None = None) -> dict[str, Any]:
     inner = raw.strip()[1:-1].strip()
     if not inner:
         return {}
@@ -596,7 +596,9 @@ def _parse_inline_map(raw: str) -> dict[str, Any]:
             continue
         key, _ = _unquote(k_raw.strip())
         if key:
-            result[key] = _parse_scalar(v, key=key)
+            if errors is not None and key in result:
+                errors.append(f"duplicate YAML key {key!r} in inline mapping")
+            result[key] = _parse_scalar(v, key=key, errors=errors)
     return result
 
 
@@ -704,10 +706,12 @@ def _parse_sequence(
                     syn_err = _check_scalar_syntax(lineno, val_raw)
                     if syn_err:
                         errors.append(syn_err)
-                item_map[key] = _parse_scalar(val_raw, key=key)
+                item_map[key] = _parse_scalar(val_raw, key=key, errors=errors)
                 idx += 1
             if idx < n and lines[idx][1] > ind and not (lines[idx][2] == "-" or lines[idx][2].startswith("- ")):
                 extra, idx = _parse_mapping(lines, idx, lines[idx][1], raw_lines, errors)
+                if errors is not None and key in extra:
+                    errors.append(f"line {lineno}: duplicate YAML key {key!r} in sequence item")
                 item_map.update(extra)
             items.append(item_map)
         else:
@@ -715,7 +719,7 @@ def _parse_sequence(
                 syn_err = _check_scalar_syntax(lineno, after_dash)
                 if syn_err:
                     errors.append(syn_err)
-            items.append(_parse_scalar(after_dash))
+            items.append(_parse_scalar(after_dash, errors=errors))
             idx += 1
     return items, idx
 
@@ -792,6 +796,8 @@ def _parse_mapping(
             idx += 1
             continue
         key = _unquote(kv[0].strip())[0]
+        if errors is not None and key in mapping:
+            errors.append(f"line {lineno}: duplicate YAML key {key!r}")
         val_raw = kv[1].strip()
         val_nc = _strip_inline_comment(val_raw).strip()
         if _BLOCK_SCALAR_RE.match(val_nc):
@@ -831,7 +837,7 @@ def _parse_mapping(
                 syn_err = _check_scalar_syntax(lineno, val_raw)
                 if syn_err:
                     errors.append(syn_err)
-            parsed_val = _parse_scalar(val_raw, key=key)
+            parsed_val = _parse_scalar(val_raw, key=key, errors=errors)
             mapping[key] = parsed_val
             last_scalar_key = key if isinstance(parsed_val, str) else None
             idx += 1
@@ -861,9 +867,13 @@ def parse_yaml_with_diagnostics(text: str) -> YamlDiagnostics:
         if syn_err:
             diag.errors.append(syn_err)
         if first_text.startswith("{") and first_text.endswith("}"):
-            diag.data = _parse_inline_map(first_text)
+            diag.data = _parse_inline_map(first_text, diag.errors)
+        if len(lines) > 1:
+            diag.errors.append(f"line {lines[1][0]}: unparsed YAML after inline collection")
         return diag
-    parsed, _ = _parse_block(lines, 0, first_indent, raw_lines, diag.errors)
+    parsed, end = _parse_block(lines, 0, first_indent, raw_lines, diag.errors)
+    if end < len(lines):
+        diag.errors.append(f"line {lines[end][0]}: unparsed YAML input; indent list items under their key")
     if isinstance(parsed, dict):
         diag.data = parsed
     return diag
@@ -883,7 +893,7 @@ def load_yaml(path: Path) -> YamlDiagnostics:
     return parse_yaml_with_diagnostics(content)
 
 
-def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
+def parse_frontmatter(text: str, *, strict: bool = False) -> tuple[dict[str, Any], str]:
     """Extract YAML frontmatter from a markdown document, returning (meta, body)."""
     clean = text.lstrip("\ufeff")
     lines = clean.splitlines()
@@ -898,7 +908,10 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         return {}, clean
     fm_text = "\n".join(lines[1:end_idx])
     body = "\n".join(lines[end_idx + 1 :]).lstrip("\r\n")
-    return parse_yaml(fm_text), body
+    parsed = parse_yaml_with_diagnostics(fm_text)
+    if strict and parsed.errors:
+        raise ValueError("; ".join(parsed.errors))
+    return parsed.data, body
 
 
 def get_nested(data: dict[str, Any], dotted_path: str) -> Any:

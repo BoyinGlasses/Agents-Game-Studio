@@ -926,7 +926,7 @@ def _required_simulations(root: Path, genres: list[str]) -> tuple[list[str], lis
                 from ags.init_cmd import find_core_dir
 
                 path = find_core_dir() / "genres" / path.name
-            meta, _ = parse_frontmatter(path.read_text(encoding="utf-8-sig"))
+            meta, _ = parse_frontmatter(path.read_text(encoding="utf-8-sig"), strict=True)
             engines = meta.get("required_simulations")
             if meta.get("slug", genre) != genre or not isinstance(engines, list) or not engines:
                 raise ValueError("Invalid simulation requirements")
