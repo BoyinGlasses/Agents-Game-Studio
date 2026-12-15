@@ -25,7 +25,7 @@ class TestGddReview(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.gdds = self.root / "design" / "gdd"
         self.gdds.mkdir(parents=True)
 
