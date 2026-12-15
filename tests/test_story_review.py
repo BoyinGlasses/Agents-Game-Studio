@@ -145,6 +145,71 @@ class StoryReviewTests(unittest.TestCase):
         self.assertTrue(evaluate_hook("claude", "PreToolUse", edit, root=self.root)[0].blocked)
         self.assertFalse(evaluate_hook("claude", "PostToolUse", edit, root=self.root)[0].blocked)
 
+    def test_visible_markdown_decisions_on_proposed_and_saved_stories(self):
+        review = "Story Review: " + json.dumps(self.record()) + "\n## Completion Notes\n"
+        clean = "- **Code Review**: `No blocking findings`"
+        reject = "- **VC-VISUAL-QA**:\n  `REJECT`"
+        edit = {"tool_name": "Edit", "tool_input": {
+            "file_path": self.story_id, "old_string": "Status: In Progress", "new_string": "Status: Complete"}}
+        for notes, blocked in (
+            (reject, True), ("- **Game-maker Play**:\n  `Pending`", True),
+            ("* **Game-maker Play:**\r\n  [N/A]", True), ("Reviewer Decision:\n  **CONCERNS**", True),
+            ("- **Status**:\n  `In Progress`", True), ("Verdict:\n  [APPROVE] / [REJECT]", True),
+            (clean, False), (clean + ".", False), ("- **Code Review:**\n  `No blocking findings.`", False),
+            (clean + " / REJECT", True), (clean + "\n" + reject, True),
+            (f"<!--\n{reject}\n-->\n~~~md\n{reject}\n~~~", False),
+        ):
+            for event in ("PreToolUse", "PostToolUse"):
+                with self.subTest(notes=notes, event=event):
+                    header = self.header if event == "PreToolUse" else self.header.replace("In Progress", "Complete")
+                    self.story.write_text(header + review + notes, encoding="utf-8", newline="")
+                    result = evaluate_hook("claude", event, edit, root=self.root)[0]
+                    self.assertEqual(result.blocked, blocked, result.message)
+        self.assertTrue(self.proposed(clean).blocked)
+
+    def test_wrapped_handoff_matches_approval_and_still_requires_play(self):
+        active = self.root / "production/session-state/active.md"
+        active.parent.mkdir(parents=True)
+        card = f"## Approval Extract\nStory: {self.story_id}\n- **Handoff Class**:\n  `Player-facing`\n"
+        active.write_text(card, encoding="utf-8")
+        header = self.header.replace("Handoff Class: Player-facing", "- **Handoff Class:**\n  `Player-facing`")
+        self.story.write_text(header, encoding="utf-8")
+        reviewed = "Story Review: " + json.dumps(self.record())
+        result = self.proposed(reviewed, header)
+        self.assertFalse(result.blocked, result.message)
+        no_play = review_record(self.story_id, self.receipt, self.media)
+        self.assertTrue(self.proposed("Story Review: " + json.dumps(no_play), header).blocked)
+        active.write_text(card.replace("Player-facing", "Mixed"), encoding="utf-8")
+        self.assertIn("approval drift", self.proposed(reviewed, header).message)
+
+    def test_wrapped_saved_type_retains_visual_gate_on_reclassification(self):
+        header = self.header.replace("UI", "Logic").replace("Player-facing", "Technical")
+        reviewed = "Story Review: " + json.dumps(review_record(self.story_id, self.receipt, gate="LP-CODE-REVIEW"))
+        for field in (
+            "- **Type**:\n  `UI`", "* **Story Type:**\n  **UI** (HUD)", "- **Type:** **UI**",
+            "Handoff Class:\nType:\n  UI", "Type:\nType:\n  UI",
+        ):
+            with self.subTest(field=field):
+                self.story.write_text(header.replace("Type: Logic", field), encoding="utf-8")
+                result = self.proposed(reviewed, header)
+                self.assertTrue(result.blocked, result.message)
+                self.assertIn("branch=visual_ui_player", result.message)
+                self.assertIn("evidence_hash", result.message)
+
+    def test_full_rigor_requires_visible_active_status(self):
+        self.config.write_text("schema_version: 3\nengine:\n  name: Web\nmodes:\n  rigor: full\n", encoding="utf-8")
+        edit = {"tool_name": "Write", "tool_input": {"file_path": "src/hud.js", "content": "export const score = 0;"}}
+        wrapped = "- **Status**:\n  `In Progress`"
+        for text, blocked in (
+            (wrapped, False), ("- **Status:**\r\n  **In Progress**", False),
+            ("Status: Ready\n<!--\nStatus: In Progress\n-->", True), ("```md\nStatus: In Progress\n```", True),
+            ("Status:\n~~~md\nReady\n~~~\nIn Progress", True), ("Status: Complete\n" + wrapped, True),
+        ):
+            with self.subTest(text=text):
+                self.story.write_text(text, encoding="utf-8", newline="")
+                result = evaluate_hook("claude", "PreToolUse", edit, root=self.root)[0]
+                self.assertEqual(result.blocked, blocked, result.message)
+
     def test_human_play_and_acceptance_are_distinct_from_independent_review(self):
         for handoff in ("Player-facing", "Mixed"):
             header = self.header.replace("Player-facing", handoff)
