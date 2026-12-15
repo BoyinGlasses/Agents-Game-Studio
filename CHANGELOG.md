@@ -5,6 +5,17 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.3.0] — 2026-12-15
+
+**Agents Game Studio v4.3.0** introduces explicit active-set role routing across all nine team domains and isolates hook reminders and writer edit-path reservations per session.
+
+### Added & Changed
+
+- **Routing roster & active-set contract (`ags/roles.py`, `ags/config.py`, `core/skills/ags-team/{SKILL,CONTRACT}.md`)**: `resolve_skill_roles` resolves planned roles before mount checks and returns `primary`, `consult`, `required_review`, `phase_panel`, `engine`, `lenses`, `missing`, `roster` (`requested`, `active`, `skipped`, `required_review`), and `protocol`. Separates advisory consultations, required reviewers, primary writers, workflow phase panels, and engine language specialists (`engine.language`, `specialists.*`), keeps missing or invalid role mounts visible as `NOT ASSESSED` instead of silently shrinking voting panels, routes target paths separately from project roots in `ags preflight` and MCP `ags_preflight`, evaluates named project stories for sign-off requirements, distinguishes `platform.online` / `platform.player_data` from `platform.multiplayer` in release routing, and aligns `ags-team` playbooks across all nine domains with verbatim `Active set` / `Not spawned` / `Skipped checks` disclosure.
+- **Session-scoped reminders & writer path ownership (`ags/hooks.py`, `ags/adapters/opencode.py`, `core/rules/agent-memory.md`)**: Scopes rule and persona reminder deduplication per project, harness, and session in `.ags/state/hook-sessions.sqlite3` (falling back to `.ags/state/session-rules-seen.json` when no session ID is supplied), preserves `session_id`, `task_id`, `story_id`, and `edited_paths` (including camelCase/ID spellings) across hook payloads via `HookScope`, reserves edit batches transactionally (`BEGIN IMMEDIATE`) in `PreToolUse` while rejecting conflicting writers across harnesses, retains claims across compaction and interrupted `Stop` (`"interrupted": true`) until the exact owner releases on `Stop`, extends shell tamper protection to `.ags/state/hook-sessions.sqlite3`, forwards session/task metadata across both OpenCode v1 (`server`) and v2 (`setup`) plugin APIs with `deferRules: true` delivery in `tool.execute.after`, and documents writer handoff and interruption recovery in `core/rules/agent-memory.md`.
+
+---
+
 ## [4.2.1] — 2026-12-15
 
 **Agents Game Studio v4.2.1** hardens media audio and viewport evidence validation, stages 3D workshop exports safely from the current source, and improves engine bridge, MCP, and doctor error fidelity.

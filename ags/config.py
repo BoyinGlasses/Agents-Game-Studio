@@ -267,7 +267,9 @@ ENUMS: dict[str, tuple[str, ...]] = {
     "creative.dimension": ("2d", "2.5d", "3d"),
     "creative.strict_visual_gate": ("true", "false"),
     "features.session_state": ("on", "off"),
+    "platform.multiplayer": ("true", "false"),
     "platform.online": ("true", "false"),
+    "platform.player_data": ("true", "false"),
     "workflow_overrides.edge_cases": ("true", "false"),
     "workflow_overrides.tuning_knobs": ("true", "false"),
     "workflow_overrides.art_bible_strict": ("true", "false"),
@@ -1240,6 +1242,9 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
         ("modes.story_granularity", "story_granularity"),
         ("qa.level", "qa.level"),
         ("team.size", "team.size"),
+        ("platform.multiplayer", "platform.multiplayer"),
+        ("platform.online", "platform.online"),
+        ("platform.player_data", "platform.player_data"),
         ("project.stage", "project.stage"),
         ("performance.enforce", "performance.enforce"),
     ]
@@ -1305,7 +1310,7 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
     if net_top and validate_enum_value("network.topology", net_top) is None:
         values["network.topology"] = net_top
         sources["network.topology"] = "project.yaml"
-    elif get_yaml_key(base_diag.data, "platform.online") == "true":
+    elif values["platform.online"] == "true":
         values["network.topology"] = "dedicated-server"
         sources["network.topology"] = "platform.online"
     else:
@@ -1411,6 +1416,7 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
     code_root, code_root_src = resolve_code_root(proj_root, base_diag.data, local_diag.data)
     engine_info = {
         "name": get_yaml_key(base_diag.data, "engine.name"),
+        "language": get_yaml_key(base_diag.data, "engine.language"),
         "version": get_yaml_key(base_diag.data, "engine.version"),
         "rendering": get_yaml_key(base_diag.data, "engine.rendering"),
         "physics": get_yaml_key(base_diag.data, "engine.physics"),
@@ -1454,21 +1460,48 @@ def resolve_config(root: Path | None = None, system: str | None = None) -> dict[
         "creative": creative_info,
         "system_overrides": system_overrides,
         "engine": engine_info,
+        "specialists": {key: get_yaml_key(base_diag.data, f"specialists.{key}") for key in ("code", "shader", "ui")},
         "notes": notes,
     }
 
 
+def _preflight_story(root: Path, skill: str, target: str | None) -> tuple[str, str]:
+    """Read only the named story, using the same paths and fields as the story gate."""
+    if not target or ".md" not in target.lower() or skill not in ("ags-dev", "ags-verify", "ags-qa", "ags-team"):
+        return "", ""
+    from ags.hooks import _STORY_PATH_RE, _extract_story_meta
+
+    raw = re.sub(r"^(?:implement|readiness|story|evidence|code-review|qa|qa-plan)[\s:]+", "", target, flags=re.I)
+    if len(raw) >= 2 and raw[0] in ("'", '"') and raw[-1] == raw[0]:
+        raw = raw[1:-1]
+    resolved_root = root.resolve()
+    raw_path = Path(raw.replace("\\", "/"))
+    try:
+        if ".." in raw_path.parts:
+            return "", ""
+        path = (raw_path.parent.resolve() / raw_path.name) if raw_path.is_absolute() else (resolved_root / raw_path)
+        if not _STORY_PATH_RE.search(path.relative_to(resolved_root).as_posix()):
+            return "", ""
+        story = path.resolve(strict=True)
+        if _STORY_PATH_RE.search(story.relative_to(resolved_root).as_posix()) and story.is_file():
+            return _extract_story_meta(story.read_text(encoding="utf-8-sig", errors="replace"))
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return "", ""
+
+
 def preflight(skill: str, target: str | None = None, root: Path | None = None) -> dict[str, Any]:
     """Build deterministic O(1) preflight JSON payload for a skill invocation."""
-    system: str | None = None
-    proj_root: Path | None = Path(root).resolve() if root is not None else None
-    if target:
-        cand = Path(target)
-        if proj_root is None and (cand.is_dir() or "/" in target or "\\" in target):
-            proj_root = cand.resolve()
-        else:
-            system = target
-    resolved_root = find_project_root(proj_root)
+    resolved_root = find_project_root(root)
+    role_target = target
+    # Keep the legacy positional project directory, including paths with spaces.
+    if root is None and target and (directory := Path(target)).is_dir():
+        project = find_project_root(directory)
+        if project != resolved_root or directory.resolve() == resolved_root:
+            resolved_root, role_target = project, None
+    system = re.sub(
+        r"(?<!\S)--review(?:=|\s+)(solo|lean|full)(?!\S)", "", role_target or "", count=1, flags=re.I
+    ).strip() or None
     cfg = resolve_config(resolved_root, system=system)
 
     active_path = resolved_root / "production" / "session-state" / "active.md"
@@ -1528,14 +1561,32 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
         "workshop_tools": workshop_tools,
     }
 
-    from ags.roles import resolve_skill_roles
+    from ags.roles import normalize_skill_name, resolve_skill_roles
 
+    values = cfg["values"]
+    story_type, handoff_class = _preflight_story(resolved_root, normalize_skill_name(skill), system)
+    networked = values["network.topology"] != "offline"
+    multiplayer = values["platform.multiplayer"] == "true"
+    if values["platform.multiplayer"] is None:
+        # A topology synthesized from platform.online alone does not establish multiplayer.
+        multiplayer = networked and cfg["sources"]["network.topology"] == "project.yaml"
     roles_info = resolve_skill_roles(
         resolved_root,
         skill,
-        target=system,
+        target=role_target,
         engine=cfg["engine"].get("name"),
-        review_mode=cfg["values"].get("review_mode"),
+        review_mode=values["review_mode"],
+        workflow=cfg["effective_workflow"],
+        team_size=values["team.size"],
+        language=cfg["engine"]["language"],
+        story_type=story_type,
+        handoff_class=handoff_class,
+        qa_level=values["qa.level"],
+        strict_visual_gate=creative_cfg["strict_visual_gate_effective"],
+        specialists=cfg["specialists"],
+        multiplayer=multiplayer,
+        online=values["platform.online"] == "true" or networked,
+        player_data=values["platform.player_data"] == "true",
     )
 
     return {

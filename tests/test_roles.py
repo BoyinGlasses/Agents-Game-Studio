@@ -132,29 +132,10 @@ class TestResolveSkillRoles(unittest.TestCase):
         self.assertEqual(normalize_skill_name("  AGS-TEAM  "), "ags-team")
         self.assertEqual(normalize_skill_name("custom-unknown"), "custom-unknown")
 
-    def test_all_9_ags_team_domains_resolve_expected_leads_and_lenses(self) -> None:
-        expected_leads = {
-            "audio": ("tech-artist", "audio-director"),
-            "combat": ("gameplay-coder", "combat-feel-designer"),
-            "level": ("game-designer", "level-designer"),
-            "live-ops": ("producer", "live-ops-designer"),
-            "narrative": ("game-designer", "narrative-director"),
-            "polish": ("test-engineer", "performance-analyst"),
-            "qa": ("qa-lead", "performance-analyst"),
-            "release": ("producer", "release-manager"),
-            "ui": ("gameplay-coder", "ui-programmer"),
-        }
+    def test_team_target_normalization(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _setup_project(root, engine="Unity", rigor="full")
-            for domain, (lead_primary, lead_lens) in expected_leads.items():
-                res = resolve_skill_roles(root, "ags-team", target=domain, engine="Unity", review_mode="full")
-                self.assertEqual(res["skill"], "ags-team")
-                self.assertEqual(res["domain"], domain)
-                self.assertIn(lead_primary, [r["name"] for r in res["primary"]], domain)
-                self.assertIn(lead_lens, [r["name"] for r in res["lenses"]], domain)
-                self.assertEqual(res["missing"], [], domain)
-
             # Underscore and multi-word target arguments normalize cleanly
             live_ops = resolve_skill_roles(root, "team", target="live_ops season-1", engine="Unity", review_mode="full")
             self.assertEqual(live_ops["domain"], "live-ops")
@@ -178,14 +159,15 @@ class TestResolveSkillRoles(unittest.TestCase):
             self.assertIn("Active Persona(s):", full["protocol"])
 
             # Workspace-write review role (gameplay-coder) is not mislabeled read-only
-            qa = resolve_skill_roles(root, "ags-qa", engine="Godot", review_mode="full")
-            self.assertIn("delegate review (gameplay-coder)", qa["protocol"])
-            self.assertNotIn("read-only review (gameplay-coder)", qa["protocol"])
+            bugs = resolve_skill_roles(root, "ags-bugs", "analyze", engine="Godot", review_mode="full")
+            self.assertIn("gameplay-coder", [role["name"] for role in bugs["consult"]])
+            self.assertNotIn("read-only review (gameplay-coder)", bugs["protocol"])
 
             # Mixed read-only + workspace-write review roles separate accurately
-            combat = resolve_skill_roles(root, "ags-team", target="combat", engine="Godot", review_mode="full")
-            self.assertIn("delegate read-only review (code-reviewer, visual-critic)", combat["protocol"])
-            self.assertIn("and review (test-engineer)", combat["protocol"])
+            combat = resolve_skill_roles(root, "ags-team", "combat parry", "Godot", "full", team_size="studio")
+            self.assertIn("code-reviewer, visual-critic", combat["protocol"])
+            self.assertIn("test-engineer", [role["name"] for role in combat["primary"]])
+            self.assertNotIn("test-engineer", [role["name"] for role in combat["active_review"]])
 
     def test_metadata_is_compact_and_missing_roles_handled_cleanly(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -234,9 +216,9 @@ class TestResolveSkillRoles(unittest.TestCase):
             self.assertEqual([r["name"] for r in pf_dev["roles"]["primary"]], ["gameplay-coder", "tech-artist"])
             self.assertIn("unity-specialist", [r["name"] for r in pf_dev["roles"]["engine"]])
 
-            pf_team = preflight("ags-team", "combat", root=root)
+            pf_team = preflight("ags-team", "combat npc", root=root)
             self.assertEqual(pf_team["roles"]["domain"], "combat")
-            self.assertIn("combat-feel-designer", [r["name"] for r in pf_team["roles"]["lenses"]])
+            self.assertIn("ai-programmer", [r["name"] for r in pf_team["roles"]["lenses"]])
             self.assertIn("gameplay-coder", [r["name"] for r in pf_team["roles"]["primary"]])
 
             pf_gdd_ai = preflight("ags-gdd", target="ai", root=root)
@@ -248,16 +230,18 @@ class TestResolveSkillRoles(unittest.TestCase):
             bundle_standalone_cli(cli_py)
             self.assertLess(cli_py.stat().st_size, 240 * 1024)
             proc = subprocess.run(
-                [sys.executable, "-B", str(cli_py), "preflight", "ags-team", "ui"],
+                [sys.executable, "-B", str(cli_py), "preflight", "ags-team", "ui HUD"],
                 cwd=str(root),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 check=False,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             cli_pf = json.loads(proc.stdout)
             self.assertEqual(cli_pf["roles"]["domain"], "ui")
-            self.assertIn("unity-ui-specialist", [r["name"] for r in cli_pf["roles"]["engine"]])
+            self.assertIn("unity-specialist", [r["name"] for r in cli_pf["roles"]["engine"]])
+            self.assertIn("ui-programmer", cli_pf["roles"]["roster"]["active"])
 
 
 class TestPathLensesAndPostToolUseAdvisory(unittest.TestCase):

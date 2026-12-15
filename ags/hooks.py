@@ -9,8 +9,10 @@ import json
 import posixpath
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -189,7 +191,7 @@ _GIT_ADD_SEGMENT_RE = re.compile(
     r"(?:^|[;&|]\s*)git(?:\s+(?:-[A-Za-z]\s+\S+|--[a-z-]+=\S+))*\s+add\s+([^;&|\n]+)"
 )
 _RECEIPT_FILE_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:media-|sim-|perf-)?receipt\.json\b", re.I)
-_SESSION_RULES_SEEN_RE = re.compile(r"(?<![A-Za-z0-9_.-])session-rules-seen\.json\b", re.I)
+_SESSION_FILES_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:session-rules-seen\.json|hook-sessions\.sqlite3)\b", re.I)
 _DESTRUCTIVE_VERBS = r"(?:rm(?:\s+-[A-Za-z]+)*|rmdir|rd|remove-item|ri|del|erase|mv|move-item|mi|ren|rename-item|rni)"
 _STATE_DIR_TAIL = r"(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]|/\.{1,2}(?:/|\s|[\"'`;|&]|$)|/[^\s;&|]*[*?\[{])"
 _STATE_DIR_WIPE_RE = re.compile(
@@ -228,6 +230,19 @@ _FORCE_GENERATED_ADD_RE = re.compile(
 )
 
 
+@dataclass(frozen=True)
+class HookScope:
+    harness: str
+    session_id: str
+    task_id: str
+    story_id: str
+    edited_paths: tuple[str, ...]
+
+    @property
+    def session(self) -> tuple[str, str] | None:
+        return (self.harness, self.session_id) if self.session_id else None
+
+
 @dataclass
 class HookOutcome:
     """Internal result of evaluating a unified hook."""
@@ -236,9 +251,12 @@ class HookOutcome:
     error_feedback: bool = False
     message: str = ""
     noop: bool = False
+    scope: HookScope | None = None
 
 
 _DELETED_FILE_SENTINEL = "\x00__AGS_DELETED_FILE__\x00"
+_DECLARED_PATH_SENTINEL = "\x00__AGS_DECLARED_PATH__\x00"
+_SESSION_DB = ".ags/state/hook-sessions.sqlite3"
 
 
 def _norm_path(path: str) -> str:
@@ -276,7 +294,7 @@ def _extract_tool_and_input(payload: dict[str, Any]) -> tuple[str, dict[str, Any
     if isinstance(tool_call, dict):
         tname = str(tool_call.get("name") or "")
         args = tool_call.get("args")
-        return _unwrap_mcp_meta_call(tname, args if isinstance(args, dict) else {})
+        return tname, args if isinstance(args, dict) else {}
     tname = str(
         payload.get("tool_name")
         or payload.get("toolName")
@@ -291,7 +309,7 @@ def _extract_tool_and_input(payload: dict[str, Any]) -> tuple[str, dict[str, Any
     )
     if not isinstance(tinput, dict):
         tinput = {}
-    return _unwrap_mcp_meta_call(tname, tinput)
+    return tname, tinput
 
 
 def _extract_cwd(payload: dict[str, Any]) -> str | None:
@@ -653,7 +671,7 @@ def _git_branch(root: Path) -> str:
 # 5 Unified Hooks
 # ---------------------------------------------------------------------------
 
-def hook_session_start(root: Path) -> HookOutcome:
+def hook_session_start(root: Path, scope: HookScope | None = None) -> HookOutcome:
     """O(1) <=12-line Dynamic Compass reading project.yaml + active.md."""
     cfg = resolve_config(root)
     vals = cfg["values"]
@@ -690,6 +708,9 @@ def hook_session_start(root: Path) -> HookOutcome:
     if cfg["notes"]:
         lines.append(f"Config Note: {'; '.join(cfg['notes'][:2])}")
 
+    if scope and (resume := _writer_state(root, scope, "SessionStart")).message:
+        lines.append(resume.message)
+
     active_path = root / "production" / "session-state" / "active.md"
     if session_state_enabled(root) and active_path.is_file():
         status_lines, cp_lines, total_lines = _extract_checkpoint_lines(active_path)
@@ -703,7 +724,7 @@ def hook_session_start(root: Path) -> HookOutcome:
 
     if len(lines) > 12:
         lines = lines[:11] + ["... (read production/session-state/active.md for full checkpoint)"]
-    return HookOutcome(message="\n".join(lines))
+    return HookOutcome(message="\n".join(lines), scope=scope)
 
 
 def _is_readonly_protected_segment(segment: str) -> bool:
@@ -902,7 +923,7 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
         _INLINE_EVAL_RE.search(norm) or _INLINE_EVAL_RE.search(deobf) or _INLINE_EVAL_RE.search(deobf_no_bs)
     ) and any(
         rx.search(cand)
-        for rx in (_RECEIPT_FILE_RE, _SESSION_RULES_SEEN_RE, _STATE_DIR_REF_RE)
+        for rx in (_RECEIPT_FILE_RE, _SESSION_FILES_RE, _STATE_DIR_REF_RE)
         for cand in (deobf, deobf_no_bs)
     ):
         return (
@@ -960,8 +981,8 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
                 "(receipt.json, media-receipt.json, sim-receipt.json, perf-receipt.json) is prohibited. "
                 "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
             )
-        if (_SESSION_RULES_SEEN_RE.search(seg_deobf) or _SESSION_RULES_SEEN_RE.search(seg_no_bs)) and not _is_readonly_protected_segment(seg):
-            return "BLOCKED: Direct shell modification of `.ags/state/session-rules-seen.json` is prohibited."
+        if (_SESSION_FILES_RE.search(seg_deobf) or _SESSION_FILES_RE.search(seg_no_bs)) and not _is_readonly_protected_segment(seg):
+            return "BLOCKED: Direct shell modification of AGS session state is prohibited."
     return None
 
 
@@ -1284,7 +1305,7 @@ def _simulate_patched_text(disk_text: str, proposed_text: str, tool_input: dict[
     return None
 
 
-def _has_active_story_or_hotfix(root: Path) -> bool:
+def _has_active_story_or_hotfix(root: Path, story_id: str = "") -> bool:
     if (root / ".ags" / "state" / "hotfix.lock").is_file():
         return True
     prod_dir = root / "production"
@@ -1292,7 +1313,7 @@ def _has_active_story_or_hotfix(root: Path) -> bool:
         return False
     for md in prod_dir.rglob("*.md"):
         rel = _norm_path(str(md.relative_to(root)))
-        if not _STORY_PATH_RE.search(rel):
+        if (story_id and rel != story_id) or not _STORY_PATH_RE.search(rel):
             continue
         try:
             txt = md.read_text(encoding="utf-8-sig", errors="replace")
@@ -1313,10 +1334,63 @@ def _is_exempt_code_path(rel: str) -> bool:
     return False
 
 
-def _collect_unseen_rule_reminders(root: Path, rel_paths: list[str]) -> list[str]:
-    rules_dir = root / ".ags" / "rules"
-    if not rules_dir.is_dir() or not rel_paths:
+def _session_db(root: Path) -> sqlite3.Connection:
+    path = root / _SESSION_DB
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return sqlite3.connect(path)
+
+
+def _writer_state(root: Path, scope: HookScope, event: str) -> HookOutcome:
+    """Reserve the whole edit batch, recover this session's claims, or release an exact owner."""
+    if not scope.session or not (scope.task_id or scope.story_id or event == "SessionStart"):
+        return HookOutcome()
+    if event != "PreToolUse" and not (root / _SESSION_DB).exists():
+        return HookOutcome()
+    owner = (*scope.session, scope.task_id, scope.story_id)
+    try:
+        with closing(_session_db(root)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS writers (harness, session_id, task_id, story_id, path TEXT PRIMARY KEY)")
+            if event == "SessionStart":
+                rows = db.execute(
+                    "SELECT task_id, story_id, path FROM writers WHERE harness=? AND session_id=? "
+                    "AND (?='' OR task_id=?) AND (?='' OR story_id=?) ORDER BY task_id, path LIMIT 4",
+                    (*scope.session, scope.task_id, scope.task_id, scope.story_id, scope.story_id),
+                ).fetchall()
+                if rows:
+                    return HookOutcome(message="Resume writer (task, story, path): " + json.dumps(rows[:3]) + (" ..." if len(rows) > 3 else ""))
+            elif event == "Stop":
+                db.execute("DELETE FROM writers WHERE harness=? AND session_id=? AND task_id=? AND story_id=?", owner)
+            else:
+                resolved_root = root.resolve()
+                paths = {Path(p) for p in scope.edited_paths}
+                if not paths or any(p == Path(".") or not (resolved_root / p).resolve().is_relative_to(resolved_root) for p in paths):
+                    raise ValueError("scoped writes require project-relative edit paths")
+                # Serialize the overlap check and reservation across separate hook processes.
+                db.execute("BEGIN IMMEDIATE")
+                for row in db.execute("SELECT harness, session_id, task_id, story_id, path FROM writers"):
+                    if row[:4] != owner and (Path(row[4]) in paths or (scope.task_id and row[2] == scope.task_id)):
+                        raise ValueError(f"writer conflict at {row[4]!r} with {row[0]} session {row[1]!r}, "
+                                         f"task {row[2]!r}, story {row[3]!r}. Resume or release that owner first.")
+                db.executemany("INSERT OR IGNORE INTO writers VALUES (?,?,?,?,?)", ((*owner, p) for p in scope.edited_paths))
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        return HookOutcome(blocked=True, error_feedback=True, message=f"BLOCKED by task ownership: {exc}")
+    return HookOutcome()
+
+
+def _unseen(root: Path, session: tuple[str, str] | None, keys: list[str]) -> list[str]:
+    if not keys:
         return []
+    if session:
+        try:
+            with closing(_session_db(root)) as db, db:
+                db.execute("CREATE TABLE IF NOT EXISTS seen (harness, session_id, name, PRIMARY KEY(harness, session_id, name))")
+                return [key for key in keys if db.execute(
+                    "INSERT OR IGNORE INTO seen VALUES (?,?,?)", (*session, key)
+                ).rowcount]
+        except (OSError, sqlite3.Error):
+            return keys  # Reminders are advisory even if scratch state is unavailable.
+
+    # Hooks without a session ID share the original cross-harness JSON list.
     seen_path = root / ".ags" / "state" / "session-rules-seen.json"
     seen: set[str] = set()
     if seen_path.is_file():
@@ -1327,66 +1401,54 @@ def _collect_unseen_rule_reminders(root: Path, rel_paths: list[str]) -> list[str
         except (OSError, ValueError):
             seen = set()
 
-    newly_matched: list[str] = []
+    new = [key for key in keys if key not in seen]
+    if new:
+        try:
+            seen_path.parent.mkdir(parents=True, exist_ok=True)
+            seen_path.write_text(json.dumps(sorted(seen.union(new))) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+    return new
+
+
+def _collect_unseen_rule_reminders(root: Path, rel_paths: list[str], session: tuple[str, str] | None) -> list[str]:
+    rules_dir = root / ".ags" / "rules"
+    if not rules_dir.is_dir() or not rel_paths:
+        return []
+    matched: list[str] = []
     for rfile in sorted(rules_dir.glob("*.md")):
-        if rfile.name in seen:
-            continue
         meta, _ = parse_frontmatter(rfile.read_text(encoding="utf-8-sig", errors="replace"))
         globs = meta.get("paths") or []
         if not isinstance(globs, list):
             continue
         for rel in rel_paths:
             if any(fnmatch.fnmatch(rel, str(g)) or fnmatch.fnmatch(rel, str(g).replace("**/", "")) for g in globs):
-                newly_matched.append(rfile.name)
-                seen.add(rfile.name)
+                matched.append(rfile.name)
                 break
-
-    if newly_matched:
-        seen_path.parent.mkdir(parents=True, exist_ok=True)
-        seen_path.write_text(json.dumps(sorted(seen)) + "\n", encoding="utf-8")
-        return [f"AGS Rule Reminder: consult `.ags/rules/{r}` for edited paths." for r in newly_matched]
-    return []
+    return [f"AGS Rule Reminder: consult `.ags/rules/{r}` for edited paths." for r in _unseen(root, session, matched)]
 
 
 def _collect_unseen_persona_hints(
     root: Path,
     rel_paths: list[str],
     engine: str | None = None,
+    session: tuple[str, str] | None = None,
 ) -> list[str]:
-    """Emit advisory-only `[AGS Persona]` lens hints deduped via `.ags/state/session-rules-seen.json`."""
+    """Emit advisory-only `[AGS Persona]` lens hints once per session."""
     if not rel_paths or not (root / ".ags" / "roles").is_dir():
         return []
     suggested = suggest_lenses_for_paths(root, rel_paths, engine=engine)
     if not suggested:
         return []
 
-    seen_path = root / ".ags" / "state" / "session-rules-seen.json"
-    seen: set[str] = set()
-    if seen_path.is_file():
-        try:
-            loaded = json.loads(seen_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, list):
-                seen = {str(x) for x in loaded}
-        except (OSError, ValueError):
-            seen = set()
-
+    new = _unseen(root, session, [f"persona:{entry['name']}" for entry in suggested])
     by_domain: dict[str, list[dict[str, Any]]] = {}
     for entry in suggested:
         key = f"persona:{entry['name']}"
-        if key in seen:
+        if key not in new:
             continue
-        seen.add(key)
         dom = str(entry.get("domain") or "domain")
         by_domain.setdefault(dom, []).append(entry)
-
-    if not by_domain:
-        return []
-
-    try:
-        seen_path.parent.mkdir(parents=True, exist_ok=True)
-        seen_path.write_text(json.dumps(sorted(seen)) + "\n", encoding="utf-8")
-    except OSError:
-        pass
 
     hints: list[str] = []
     for dom, entries in by_domain.items():
@@ -1405,6 +1467,7 @@ def hook_pre_edit(
     edits: list[tuple[str, str]],
     tool_input: dict[str, Any] | None = None,
     harness: str | None = None,
+    scope: HookScope | None = None,
 ) -> HookOutcome:
     """Block `.ags/state/**` edits/deletes, gate Story Status: Complete, guard code_root, and validate syntax."""
     for raw_path, _proposed in edits:
@@ -1447,7 +1510,7 @@ def hook_pre_edit(
         if code_root and (rel == code_root or rel.startswith(f"{code_root}/")) and not _is_exempt_code_path(rel):
             if rigor in ("full", "standard"):
                 if not checked_story_lock:
-                    has_active_story = _has_active_story_or_hotfix(root)
+                    has_active_story = _has_active_story_or_hotfix(root, scope.story_id if scope else "")
                     checked_story_lock = True
                 if not has_active_story:
                     if rigor == "full":
@@ -1461,7 +1524,7 @@ def hook_pre_edit(
                         )
                     warnings.append(f"ADVISORY: editing code_root ({rel}) without an In Progress story")
 
-        if proposed_text == _DELETED_FILE_SENTINEL:
+        if proposed_text in (_DELETED_FILE_SENTINEL, _DECLARED_PATH_SENTINEL):
             continue
 
         ext = Path(rel).suffix.lower()
@@ -1503,9 +1566,14 @@ def hook_pre_edit(
         combined = "\n".join(errors + warnings)
         return HookOutcome(blocked=True, error_feedback=True, message=combined)
 
+    if scope:
+        claim = _writer_state(root, scope, "PreToolUse")
+        if claim.blocked:
+            return claim
+
     if harness in ("codex", "opencode"):
         non_story_rels = [r for r in rel_list if not _STORY_PATH_RE.search(r)]
-        warnings.extend(_collect_unseen_rule_reminders(root, non_story_rels))
+        warnings.extend(_collect_unseen_rule_reminders(root, non_story_rels, scope.session if scope else None))
 
     msgs = [m for m in (gate_out.message, *warnings) if m]
     if msgs:
@@ -1513,7 +1581,7 @@ def hook_pre_edit(
     return HookOutcome()
 
 
-def hook_post_edit(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
+def hook_post_edit(root: Path, edits: list[tuple[str, str]], session: tuple[str, str] | None = None) -> HookOutcome:
     """Run engine-aware static checks on edited files, warn on skill modifications, and emit deduped lens advisories."""
     warnings: list[str] = []
     errors: list[str] = []
@@ -1547,7 +1615,7 @@ def hook_post_edit(root: Path, edits: list[tuple[str, str]]) -> HookOutcome:
     if edited_rels and (root / ".ags" / "roles").is_dir():
         cfg = resolve_config(root)
         warnings.extend(
-            _collect_unseen_persona_hints(root, edited_rels, engine=cfg["engine"].get("name"))
+            _collect_unseen_persona_hints(root, edited_rels, engine=cfg["engine"].get("name"), session=session)
         )
 
     if warnings:
@@ -1965,7 +2033,10 @@ def hook_story_gate(
 ) -> HookOutcome:
     """Validate proposals before writes and saved stories for path-only calls or post-write events."""
     if pre_write is None:
-        pre_write = any(text for _, text in edits) or bool(_EDIT_PAYLOAD_KEYS.intersection(tool_input or {}))
+        pre_write = (
+            any(text for _, text in edits if text != _DECLARED_PATH_SENTINEL)
+            or bool(_EDIT_PAYLOAD_KEYS.intersection(tool_input or {}))
+        )
     cfg = resolve_config(root)
     strict_tier = cfg["values"].get("rigor") == "full" or cfg["testing_strict"].get("logic") == "true"
     strict_visual = bool((cfg.get("creative") or {}).get("strict_visual_gate_effective"))
@@ -1974,7 +2045,7 @@ def hook_story_gate(
     batch_dirties_media = _batch_mutates_media_hash(root, edits) if (pre_write and len(edits) > 1) else False
 
     for raw_path, proposed_text in edits:
-        if proposed_text == _DELETED_FILE_SENTINEL:
+        if proposed_text == _DELETED_FILE_SENTINEL or (pre_write and proposed_text == _DECLARED_PATH_SENTINEL):
             continue
         rel = _rel_path_for_root(root, raw_path)
         story_path = _STORY_PATH_RE.search(rel)
@@ -2120,38 +2191,43 @@ def _render_compact_summary(state_path: Path) -> str:
     return "\n".join(lines)
 
 
-def hook_checkpoint_sync(root: Path, event_name: str, payload: dict[str, Any]) -> HookOutcome:
+def hook_checkpoint_sync(root: Path, event_name: str, payload: dict[str, Any], scope: HookScope | None = None) -> HookOutcome:
     """Handle PreCompact, PostCompact, Stop, and checkpoint_sync."""
-    if not session_state_enabled(root):
-        return HookOutcome()
-
-    log_dir = root / "production" / "session-logs"
-    state_path = root / "production" / "session-state" / "active.md"
     ev = event_name.lower()
     if ev == "checkpoint_sync":
         inner = str(payload.get("hook_event_name") or payload.get("hookEventName") or "").lower()
         if inner in ("precompact", "pre_compact", "postcompact", "post_compact", "stop"):
             ev = inner
 
+    if scope and ev == "stop" and not payload.get("interrupted"):
+        release = _writer_state(root, scope, "Stop")
+        if release.blocked:
+            return release
+    if not session_state_enabled(root):
+        return HookOutcome()
+
+    log_dir = root / "production" / "session-logs"
+    state_path = root / "production" / "session-state" / "active.md"
+
+    resume = _writer_state(root, scope, "SessionStart").message if scope and ev != "stop" else ""
     if ev in ("precompact", "pre_compact"):
         summary = _render_compact_summary(state_path)
         log_dir.mkdir(parents=True, exist_ok=True)
         stamp = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with (log_dir / "compaction-log.txt").open("a", encoding="utf-8") as fh:
             fh.write(f"Context compaction occurred at {stamp}.\n")
-        return HookOutcome(message=summary)
+        return HookOutcome(message="\n".join(filter(None, (summary, resume))))
 
     if ev in ("postcompact", "post_compact"):
+        summary = ""
         if state_path.is_file():
             total = len(state_path.read_text(encoding="utf-8-sig", errors="replace").splitlines())
-            return HookOutcome(
-                message=f"Context restored. Read production/session-state/active.md ({total} lines) to resume."
-            )
-        return HookOutcome()
+            summary = f"Context restored. Read production/session-state/active.md ({total} lines) to resume."
+        return HookOutcome(message="\n".join(filter(None, (summary, resume))))
 
     _archive_active_state(log_dir, state_path)
     if ev == "checkpoint_sync":
-        return HookOutcome(message=_render_compact_summary(state_path))
+        return HookOutcome(message="\n".join(filter(None, (_render_compact_summary(state_path), resume))))
     return HookOutcome()
 
 
@@ -2194,6 +2270,7 @@ def _is_edit_tool_call(
     edits: list[tuple[str, str]],
     cmds: list[str],
     tool_input: dict[str, Any] | None = None,
+    declared: bool = False,
 ) -> bool:
     """Return True when tool call represents a file-edit invocation rather than a read-only native/MCP query."""
     is_edit_tool = (
@@ -2203,7 +2280,7 @@ def _is_edit_tool_call(
     )
     if is_edit_tool:
         return True
-    if not edits:
+    if not edits and not declared:
         return False
     is_readonly = (
         t_low in _READONLY_TOOL_NAMES
@@ -2213,11 +2290,20 @@ def _is_edit_tool_call(
         any(k in tool_input for k in _EDIT_PAYLOAD_KEYS)
         or any(isinstance(tool_input.get(k), str) and tool_input[k].strip() for k in _MOVE_PAYLOAD_KEYS)
     )
-    if has_edit_payload and not is_readonly:
+    if (has_edit_payload or declared) and not is_readonly:
         return True
     if cmds or is_readonly or t_low.startswith("mcp_") or t_low in ("call_mcp_tool", "mcp_call_tool"):
         return False
     return not t_low
+
+
+def _hook_id(name: str, *sources: dict[str, Any]) -> str:
+    for source in sources:
+        for suffix in ("_id", "Id", "ID"):
+            value = source.get(name + suffix)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return ""
 
 
 def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path | None = None) -> tuple[HookOutcome, str]:
@@ -2231,54 +2317,87 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
         return HookOutcome(noop=True), canon_event
 
     ev_low = event.lower()
-    tool_name, tool_input = _extract_tool_and_input(payload)
+    raw_name, raw_input = _extract_tool_and_input(payload)
+    tool_name, tool_input = _unwrap_mcp_meta_call(raw_name, raw_input)
     t_low = tool_name.lower()
+    call = payload.get("toolCall")
+    sources = [payload, call, raw_input] if isinstance(call, dict) else [payload, raw_input]
+    if tool_input is not raw_input:
+        sources.append(tool_input)
+    ids = tuple(_hook_id(name, *sources) for name in ("session", "task", "story"))
+    edits = []
+    cmds = []
+    has_edits = False
+    declared = [p for src in sources for key in ("edited_paths", "editedPaths", "edit_paths", "editPaths")
+                if isinstance(src.get(key), list) for p in src[key] if isinstance(p, str) and p.strip()]
+    if canon_event in ("PreToolUse", "PostToolUse", "story_gate"):
+        edits = _extract_edits(tool_input, root=proj_root if canon_event != "PostToolUse" else None)
+        cmds = _extract_commands(tool_input)
+        has_edits = canon_event == "story_gate" or _is_edit_tool_call(t_low, edits, cmds, tool_input, bool(declared))
+        if not has_edits:
+            edits = []
+            declared = []
+    scope = None
+    if any(ids) or declared:
+        paths = dict.fromkeys(_rel_path_for_root(proj_root, p) for p, _ in edits)
+        for path in declared:
+            rel = _rel_path_for_root(proj_root, path)
+            if rel not in paths:
+                paths[rel] = None
+                edits.append((rel, _DECLARED_PATH_SENTINEL))
+        scope = HookScope(harness.lower(), *ids, tuple(paths))
+    # The OpenCode plugin can only display advisories in the tool result.
+    defer_rules = harness.lower() == "opencode" and payload.get("deferRules") is True and bool(ids[0])
 
     if ev_low in ("session_start", "sessionstart"):
-        return hook_session_start(proj_root), canon_event
+        return hook_session_start(proj_root, scope), canon_event
 
     if ev_low == "story_gate":
-        edits = _extract_edits(tool_input, root=proj_root)
-        return hook_story_gate(proj_root, edits, tool_input=tool_input), canon_event
+        result = hook_story_gate(proj_root, edits, tool_input=tool_input)
+        result.scope = scope
+        return result, canon_event
 
     if ev_low in ("pre_command", "pretooluse"):
-        edits = _extract_edits(tool_input, root=proj_root)
-        cmds = _extract_commands(tool_input)
-        has_edits = _is_edit_tool_call(t_low, edits, cmds, tool_input)
-        edit_out = (
-            hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input, harness=harness.lower())
-            if has_edits
-            else HookOutcome()
-        )
         cmd_outs = [hook_pre_command(proj_root, c) for c in cmds]
         blocked_cmd = next((co for co in cmd_outs if co.blocked), None)
+        edit_out = (
+            hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input,
+                          harness=None if defer_rules else harness.lower(), scope=scope)
+            if has_edits and not (scope and blocked_cmd)
+            else HookOutcome()
+        )
         if edit_out.blocked or blocked_cmd is not None:
             msgs = [m for m in (edit_out.message, *(co.message for co in cmd_outs if co.blocked)) if m]
             return HookOutcome(
                 blocked=True,
                 error_feedback=edit_out.error_feedback or (blocked_cmd.error_feedback if blocked_cmd else False),
                 message="\n".join(msgs),
+                scope=scope,
             ), canon_event
         msgs = [m for m in (edit_out.message, *(co.message for co in cmd_outs)) if m]
-        return HookOutcome(message="\n".join(msgs)), canon_event
+        return HookOutcome(message="\n".join(msgs), scope=scope), canon_event
 
     if ev_low in ("post_edit", "posttooluse"):
-        edits = _extract_edits(tool_input)
-        cmds = _extract_commands(tool_input)
-        if not _is_edit_tool_call(t_low, edits, cmds, tool_input):
-            return HookOutcome(), canon_event
-        edit_out = hook_post_edit(proj_root, edits)
+        if not has_edits:
+            return HookOutcome(scope=scope), canon_event
+        edit_out = hook_post_edit(proj_root, edits, session=scope.session if scope else None)
         gate_out = hook_story_gate(proj_root, edits, pre_write=False)
         if gate_out.blocked:
             msgs = [m for m in (gate_out.message, edit_out.message) if m]
-            return HookOutcome(blocked=True, error_feedback=True, message="\n".join(msgs)), canon_event
+            return HookOutcome(blocked=True, error_feedback=True, message="\n".join(msgs), scope=scope), canon_event
         if edit_out.blocked:
+            edit_out.scope = scope
             return edit_out, canon_event
         msgs = [m for m in (edit_out.message, gate_out.message) if m]
-        return HookOutcome(message="\n".join(msgs)), canon_event
+        if defer_rules and scope:
+            rels = [p for p in scope.edited_paths if not _STORY_PATH_RE.search(p)]
+            msgs.extend(_collect_unseen_rule_reminders(proj_root, rels, scope.session))
+        return HookOutcome(message="\n".join(msgs), scope=scope), canon_event
 
     if ev_low in ("checkpoint_sync", "precompact", "postcompact", "stop"):
-        return hook_checkpoint_sync(proj_root, event, payload), canon_event
+        result = hook_checkpoint_sync(proj_root, event, payload, scope)
+        result.scope = scope
+        return result, canon_event
 
     return HookOutcome(noop=True), canon_event
 

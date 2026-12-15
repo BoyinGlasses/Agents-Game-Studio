@@ -74,38 +74,48 @@ function runAgsHook(event: string, payload: Record<string, any>): Record<string,
 export const AgsHooksPlugin = async ({ directory }: { directory: string }) => {
   const dir = directory || process.cwd();
   const childSessions = new Set<string>();
+  const scope = (input: any) => ({
+    directory: dir,
+    sessionID: input?.sessionID ?? input?.sessionId ?? input?.session_id,
+    taskID: input?.taskID ?? input?.taskId ?? input?.task_id,
+    storyID: input?.storyID ?? input?.storyId ?? input?.story_id,
+    editedPaths: input?.editedPaths ?? input?.edited_paths ?? input?.editPaths ?? input?.edit_paths,
+    interrupted: input?.interrupted,
+  });
   return {
     event: async ({ event }: any) => {
       const etype = event?.type;
       const parentId = event?.properties?.info?.parentID ?? event?.data?.parentID;
-      const sid = event?.properties?.info?.id ?? event?.properties?.sessionID ?? event?.data?.sessionID;
+      const meta = scope(event?.properties ?? event?.data ?? event);
+      const sid = event?.properties?.info?.id ?? meta.sessionID ?? event?.data?.sessionID;
+      meta.sessionID = sid;
       if (etype === "session.created") {
         if (parentId && sid) childSessions.add(String(sid));
-        if (!parentId) runAgsHook("SessionStart", { directory: dir });
+        if (!parentId) runAgsHook("SessionStart", meta);
       } else if (etype === "session.idle") {
-        if (!sid || !childSessions.has(String(sid))) runAgsHook("Stop", { directory: dir });
+        if (!sid || !childSessions.has(String(sid)) || meta.taskID || meta.storyID) runAgsHook("Stop", meta);
       }
     },
-    "experimental.chat.system.transform": async (_input: any, output: any) => {
+    "experimental.chat.system.transform": async (input: any, output: any) => {
       if (!Array.isArray(output?.system)) return;
-      const res = runAgsHook("SessionStart", { directory: dir });
+      const res = runAgsHook("SessionStart", scope(input));
       if (res.additionalContext && !output.system.some((s: any) => String(s?.text ?? s).includes("[AGS Compass]"))) {
         output.system.push(res.additionalContext);
       }
     },
     "tool.execute.before": async (input: any, output: any) => {
-      const res = runAgsHook("PreToolUse", { directory: dir, tool: input?.tool, input: output?.args ?? input });
+      const res = runAgsHook("PreToolUse", { ...scope(input), tool: input?.tool, input: output?.args ?? input, deferRules: true });
       if (res.blocked) throw new Error(res.reason || "Blocked by AGS pre-tool hook");
     },
     "tool.execute.after": async (input: any, output: any) => {
-      const res = runAgsHook("PostToolUse", { directory: dir, tool: input?.tool, input: input?.args ?? output?.args ?? input });
+      const res = runAgsHook("PostToolUse", { ...scope(input), tool: input?.tool, input: input?.input ?? input?.args ?? output?.args ?? input, deferRules: true });
       const msg = res.blocked ? res.reason : res.additionalContext;
       if (msg && output && typeof output.output === "string") {
         output.output = `${output.output}\n\n[AGS PostToolUse]\n${msg}`;
       }
     },
-    "experimental.session.compacting": async (_input: any, output: any) => {
-      const res = runAgsHook("PreCompact", { directory: dir });
+    "experimental.session.compacting": async (input: any, output: any) => {
+      const res = runAgsHook("PreCompact", scope(input));
       if (res.additionalContext && Array.isArray(output?.context)) output.context.push(res.additionalContext);
     },
   };
@@ -130,12 +140,12 @@ export default {
         if (!Array.isArray(event?.system)) return;
         if (event.system.some((s: any) => String(s?.text ?? s).includes("[AGS Compass]"))) return;
         const system: string[] = [];
-        await hooks["experimental.chat.system.transform"]({}, { system });
+        await hooks["experimental.chat.system.transform"](event, { system });
         for (const text of system) event.system.push({ type: "text", text });
       });
       await ctx.session.hook("compaction", async (event: any) => {
         const context: string[] = [];
-        await hooks["experimental.session.compacting"]({}, { context });
+        await hooks["experimental.session.compacting"](event, { context });
         for (const text of context) {
           if (Array.isArray(event?.context)) {
             if (!event.context.some((c: any) => String(c?.text ?? c) === text)) event.context.push(text);
@@ -147,10 +157,7 @@ export default {
     }
     if (ctx?.tool?.hook) {
       await ctx.tool.hook("execute.before", async (event: any) => {
-        await hooks["tool.execute.before"](
-          { tool: event?.tool, sessionID: event?.sessionID, callID: event?.id },
-          { args: event?.input ?? event?.args ?? event },
-        );
+        await hooks["tool.execute.before"](event, { args: event?.input ?? event?.args ?? event });
       });
       await ctx.tool.hook("execute.after", async (event: any) => {
         if (event?.status === "error") return;
@@ -161,10 +168,7 @@ export default {
               ? event.output
               : "";
         const out = { output: currentOutput, args: event?.input ?? event?.args };
-        await hooks["tool.execute.after"](
-          { tool: event?.tool, args: event?.input ?? event?.args ?? event },
-          out,
-        );
+        await hooks["tool.execute.after"](event, out);
         if (out.output !== currentOutput) {
           const advisory = out.output.slice(currentOutput.length).trim();
           if (event?.result && typeof event.result === "object") {
