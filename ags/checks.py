@@ -14,6 +14,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -520,43 +521,76 @@ _SMOKE_LABELS = {
 _SMOKE_MISSING = re.compile(r"^[\[<]|\b(?:N/A|NONE|MISSING|UNAVAILABLE|NOT CONFIGURED|NOT STARTED|TBD|TODO)\b", re.I)
 
 
+def _smoke_table(rows: list[list[str]]) -> Iterator[tuple[str, str]]:
+    """Check each suite before comparing the combined run with reported totals."""
+    columns = rows[0]
+    if len(set(columns)) != len(columns):
+        yield "TABLE", "INCOMPLETE"
+    passed = 0
+    totals = []
+    for cells in rows[1:]:
+        if len(cells) != len(columns) or not cells[0]:
+            yield "TABLE", "INCOMPLETE"
+        counts = {}
+        for label, value in zip_longest(columns[1:], cells[1:], fillvalue=""):
+            if label in _SMOKE_COUNTERS and not re.fullmatch(r"[0-9]{1,20}", value):
+                yield "TABLE", "INCOMPLETE"
+                yield "TABLE", value
+            elif label in ("PASSED", "TOTAL"):
+                counts[label] = int(value)
+            elif label in _SMOKE_COUNTERS or label in ("EXIT", "EXIT CODE"):
+                yield label, value
+            elif label in ("RESULT", "STATUS", "RUNNER STATUS", "OUTCOME"):
+                yield "RUNNER STATUS", value
+            else:
+                if label == "RUNNER" and (not value or _SMOKE_MISSING.search(value)):
+                    yield "TABLE", "INCOMPLETE"
+                yield "TABLE", value
+        count = counts.get("PASSED", 0)
+        if not count or counts.get("TOTAL", count) != count:
+            yield "TABLE", "INCOMPLETE"
+        elif cells[0].upper() == "TOTAL":
+            totals.append(str(count))
+        else:
+            passed += count
+    # Keep suite counts local. Only the combined run can corroborate a separate summary.
+    yield "SECTION", columns[0]
+    yield "PASSED", str(passed)
+    for total in totals:
+        yield "TOTAL", total
+
+
 def _smoke_fields(text: str) -> Iterator[tuple[str, str]]:
     """Read Markdown fields and test-run counters without losing their source."""
-    columns: list[str] = []
-    for raw in text.splitlines():
+    table: list[list[str]] = []
+    for raw in text.splitlines() + [""]:
         line = raw.strip().lstrip("- >\t")
+        if "|" in line and (table or line.startswith("|") or line.partition("|")[0].strip().upper() in _SMOKE_SUITES):
+            cells = [cell.strip() for cell in line.removeprefix("|").removesuffix("|").split("|")]
+            if all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+                continue
+            labels = [cell.upper().replace("_", " ") for cell in cells]
+            if "PASSED" in labels and "FAILED" in labels and labels[0] not in _SMOKE_COUNTERS:
+                if table:
+                    yield from _smoke_table(table)
+                table = [labels]
+            elif table:
+                table.append(cells)
+            elif labels[0] in _SMOKE_COUNTERS and len(cells) % 2 == 0:
+                yield from zip(labels[::2], cells[1::2])
+            else:
+                yield labels[0], " | ".join(cells[1:])
+            continue
+        if table:
+            yield from _smoke_table(table)
+            table = []
         if not line:
-            columns = []
             continue
         if line.startswith("#"):
             line = line.lstrip("# ")
             if ":" not in line:
-                columns = []
                 yield "SECTION", line.upper()
                 continue
-        if line.startswith("|"):
-            cells = [cell.strip() for cell in line.strip("|").split("|")]
-            if all(re.fullmatch(r":?-+:?", cell) for cell in cells):
-                continue
-            labels = [cell.upper() for cell in cells]
-            if "PASSED" in labels and "FAILED" in labels and labels[0] not in _SMOKE_COUNTERS:
-                columns = labels
-                yield "SECTION", columns[0]
-                continue
-            if columns:
-                if len(cells) != len(columns) or len(set(columns)) != len(columns):
-                    yield "TABLE", "INCOMPLETE"
-                for label, value in zip(columns, cells):
-                    if label in _SMOKE_COUNTERS:
-                        yield label, value
-                continue
-            if cells[0].upper() in _SMOKE_COUNTERS and len(cells) % 2 == 0:
-                for label, value in zip(cells[::2], cells[1::2]):
-                    yield label.upper(), value
-                continue
-            yield cells[0].upper(), " | ".join(cells[1:])
-            continue
-        columns = []
         if line.startswith("<test-run"):
             try:
                 run = ET.fromstring(line)
@@ -618,8 +652,6 @@ def _smoke_records(text: str) -> Iterator[tuple[str, str]]:
                 name = scope
             elif scope in ("RUNNER", "CI JOB"):
                 name = "AUTOMATED TESTS"
-            elif re.fullmatch(r"(?:0|NO) (?:TESTS? )?(?:FAILED|FAILURES?|SKIPPED)", value, re.I):
-                continue
         yield name, value
 
 
@@ -674,7 +706,10 @@ def _smoke_result(key: str, value: str) -> str:
         return "NOT_ASSESSED" if key == "SKIPPED" else "FAIL"
     if key in _SMOKE_COUNTERS and key != "FAIL" and (not value or _SMOKE_MISSING.search(value)):
         return "NOT_ASSESSED"
+    if key in ("EXIT", "EXIT CODE") and value.isdecimal():
+        return "FAIL" if value.strip("0") else ""
     result = f"{key}: {value}"
+    result = re.sub(r"\b(?:0+|NO) (?:TESTS? )?(?:FAILED|FAILURES?|SKIPPED)(?=\s*(?:[,;|.)]|$))", "", result)
     if re.search(r"\b(?:(?<!-)FAIL(?! STATE)(?:ED|URES?)?|BLOCKED|TIMED OUT|EXIT(?: CODE)?[: ]+124|"
                  r"NOT PASS(?:ED)?|(?<!NO )(?:(?:LOST|CORRUPTED) (?:SAVE|PROGRESS|DATA)|"
                  r"(?:SAVE(?:/LOAD)?|PROGRESS|DATA)[: |]+(?:LOST|CORRUPTED|LOSS)))\b", result):
@@ -689,6 +724,13 @@ def _smoke_result(key: str, value: str) -> str:
             return "NOT_ASSESSED"
     if re.search(r"\bSTALE\b", result):
         return "STALE"
+    if key == "TABLE" and value in ("TIMEOUT", "ERROR", "CRASHED"):
+        return "FAIL"
+    if key in ("RUNNER STATUS", "EXIT", "EXIT CODE"):
+        if re.search(r"\b(?:TIMEOUT|ERROR|CRASHED)\b", value):
+            return "FAIL"
+        if key != "RUNNER STATUS" or not re.match(r"(?:PASS(?:ED)?|OK|SUCCESS(?:FUL)?|COMPLETED?)\b", value):
+            return "NOT_ASSESSED"
     # Only the local automated run can be replaced. Preserve manual and platform gaps.
     if key in ("RUNNER", "AUTOMATED TESTS", "AUTOMATED TESTS (LOCAL)") and value.startswith("NOT RUN"):
         return "NOT_RUN"
@@ -797,7 +839,8 @@ def _artifact_content(root: Path, path: Path, pattern: re.Pattern[str] | None, e
         # Bundled CLIs can run without a templates directory. Check the unfilled title fields directly.
         title = body.strip().partition("\n")[0].strip()
         placeholder = re.match(r"# (?:Story \[NNN\]:|ADR-\[NNNN\]:|Sprint \[N\]|"
-                               r"[^:]+: \[(?:Working Title|Game Title|Project Name|System Name|Concept Name)\]$)", title)
+                               r"[^:]+: \[(?:Working Title|Game Title|Project Name|System Name|Concept Name|"
+                               r"Screen / Flow Name|Game Name)\]$)", title)
         body = re.sub(r"(?im)^[ \t-]*(?:#.*|\[?(?:TODO|TBD|To be designed|placeholder)\]?(?::.*)?[ \t]*$)", "", body)
         if not re.search(r"\w", body) or placeholder:
             return "NOT_ASSESSED", "empty or placeholder content"

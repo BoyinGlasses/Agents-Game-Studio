@@ -90,6 +90,9 @@ class TestArtifactEvidence(unittest.TestCase):
             ("sprint-plan", "production/sprints/sprint-001.md", "sprint-plan"),
             ("prototype-report", "prototypes/demo-concept/REPORT.md", "core-loop-prototype"),
             ("vertical-slice-report", "prototypes/demo-vertical-slice/REPORT.md", "vertical-slice"),
+            ("ux-spec", "design/ux/menu.md", "ux-design"),
+            ("hud-design", "design/ux/hud.md", "ux-design"),
+            ("ux-spec", "design/ux/pause.md", "ux-design"),
         )
         for name, path, _ in templates:
             self.write(path, (REPO / f"core/templates/{name}.md").read_text(encoding="utf-8"))
@@ -102,11 +105,16 @@ class TestArtifactEvidence(unittest.TestCase):
             output = subprocess.check_output(
                 [sys.executable, "-I", "-B", str(cli), "check", "artifacts"], cwd=self.root, text=True,
             )
-            for name, _, step in templates:
-                with self.subTest(installed=installed, template=name):
+            for step in sorted({step for _, _, step in templates}):
+                with self.subTest(installed=installed, step=step):
                     self.assertRegex(output, rf"STEP: {step} .*status=NOT_ASSESSED")
         self.write("design/art/art-bible.md", "# Art Bible: Starfall\nUse ochre shadows and teal highlights.")
         self.assertIn("status=PRESENT", self.row("concept", "art-bible"))
+        self.write("design/ux/menu.md", "# UX Specification: Main Menu\nSelect a save slot.")
+        self.write("design/ux/hud.md", "# HUD Design: Starfall\nShow energy above the clock.")
+        self.assertIn("status=SHORT count=2", self.row("pre-production", "ux-design"))
+        self.write("design/ux/pause.md", "# UX Specification: Pause\nReturn focus to Resume.")
+        self.assertIn("status=PRESENT count=3", self.row("pre-production", "ux-design"))
 
     def test_artifact_verdict_and_unreadable_content(self) -> None:
         path = "docs/architecture/architecture-review-2026-12-01.md"
@@ -280,6 +288,15 @@ class TestArtifactEvidence(unittest.TestCase):
                 self.write(SMOKE, self.smoke_report().replace("Save/load: PASS", f"Save/load: {result}"))
                 self.assertIn(f"status={status}", self.row("production", "smoke-check"))
 
+    def test_smoke_manual_zero_counters_do_not_clear_failures(self) -> None:
+        for result, status in (("PASS (4/4, 0 failed)", "PRESENT"), ("PASS (4/4, 0 failed, 0 skipped)", "PRESENT"),
+                               ("PASS (4/4, 10 failed)", "FAIL"), ("PASS (4/4, 1 skipped)", "NOT_ASSESSED"),
+                               ("PASS (3/4, 0 failed)", "NOT_ASSESSED"), ("FAIL: 0 of 5 restored", "FAIL"),
+                               ("FAIL (4/4, 0 failed)", "FAIL")):
+            with self.subTest(result=result):
+                self.write(SMOKE, self.smoke_report().replace("Batch 1: PASS", f"Batch 1: {result}"))
+                self.assertIn(f"status={status}", self.row("production", "smoke-check"))
+
     def test_smoke_requires_automated_counts(self) -> None:
         for result, status in (("Automated tests: 0/12 passed", "NOT_ASSESSED"),
                                ("Automated tests: 0 of 12 passed", "NOT_ASSESSED"),
@@ -319,6 +336,72 @@ class TestArtifactEvidence(unittest.TestCase):
             with self.subTest(result=result):
                 self.write(SMOKE, self.smoke_report().replace("Automated tests: PASS 12/12", result))
                 self.assertIn(f"status={status}", self.row("polish", "smoke-check"))
+
+    def test_smoke_preserves_runner_outcomes_in_suite_tables(self) -> None:
+        header = "| Suite | Passed | Failed | Exit code |\n|---|---|---|---|\n"
+        unit = "| Unit | 12 | 0 | 0 |"
+        timeout = "| Unit | 12 | 0 | 124 |"
+        integration = "| Integration | 3 | 0 | 0 |"
+        for column, rows, status in (
+            ("Exit code", unit, "PRESENT"), ("Exit code", timeout, "FAIL"),
+            ("Exit code", "| Error handling | 12 | 0 | 0 |", "PRESENT"),
+            ("Exit code", "| Unit | 12 | 0 | 1 |", "FAIL"),
+            ("Exit code", unit + " FAIL |", "FAIL"),
+            ("Exit code", unit + "\n" + integration, "PRESENT"),
+            ("Exit code", timeout + "\n" + integration, "FAIL"),
+            ("Exit code", integration + "\n" + timeout, "FAIL"),
+            ("Exit code", unit + "\n| Integration | 3 | 0 | N/A |", "NOT_ASSESSED"),
+            ("Exit code", "| Unit | 12 | 0 | N/A |", "NOT_ASSESSED"),
+            ("Status", "| Unit | 12 | 0 | PASS |", "PRESENT"),
+            ("Status", "| Unit | 12 | 0 | PENDING |", "NOT_ASSESSED"),
+            ("Status", "| Unit | 12 | 0 | NOT RUN |", "NOT_ASSESSED"),
+            ("Status", "| Unit | 12 | 0 | PASS |\n| Integration | 3 | 0 | NOT RUN |", "NOT_ASSESSED"),
+            ("Result", "| Unit | 12 | 0 | FAIL |\n| Integration | 3 | 0 | PASS |", "FAIL"),
+            ("Runner", "| Unit | 12 | 0 | timeout 900 node --test |", "PRESENT"),
+            ("Log", "| Unit | 12 | 0 | error.log |", "PRESENT"),
+            ("Runner", "| Unit | 12 | 0 | TIMEOUT |", "FAIL"),
+            ("Runner", "| Unit | 12 | 0 | missing |", "NOT_ASSESSED"),
+            ("Runner status", "| Unit | 12 | 0 | node: TIMEOUT |", "FAIL"),
+            ("Runner status", "| Unit | 12 | 0 | TIMED OUT |", "FAIL"),
+        ):
+            with self.subTest(column=column, rows=rows):
+                table = header.replace("Exit code", column) + rows
+                self.write(SMOKE, self.smoke_report().replace("Automated tests: PASS 12/12", table))
+                self.assertIn(f"status={status}", self.row("production", "smoke-check"))
+        report = self.smoke_report().replace("Runner: node --test (see run.log)", "| Runner | node --test (see run.log) |")
+        self.write(SMOKE, report.replace("Automated tests: PASS 12/12", header + unit))
+        self.assertIn("status=PRESENT", self.row("production", "smoke-check"))
+        for row, status in ((unit, "PRESENT"), (timeout, "FAIL")):
+            with self.subTest(outer_pipes=False, row=row):
+                table = "\n".join(line.strip("| ") for line in (header + row).splitlines())
+                self.write(SMOKE, self.smoke_report().replace("Automated tests: PASS 12/12", table))
+                self.assertIn(f"status={status}", self.row("production", "smoke-check"))
+
+    def test_smoke_checks_each_suite_and_combined_totals(self) -> None:
+        header = "| Suite | Passed | Failed | Skipped | Total |\n|---|---|---|---|---|\n"
+        unit = "| Unit | 12 | 0 | 0 | 12 |\n"
+        integration = "| Integration | 3 | 0 | 0 | 3 |"
+        for rows, status in (
+            (unit + integration, "PRESENT"), (unit + integration + "\n| Total | 15 | 0 | 0 | 15 |", "PRESENT"),
+            (unit + integration + "\nTotal: 15", "PRESENT"), (unit + integration + "\nTotal: 12", "NOT_ASSESSED"),
+            (unit + integration + "\n| Total | 12 | 0 | 0 | 12 |", "NOT_ASSESSED"),
+            (unit.replace("0 | 12", "0 | 13") + "| Integration | 3 | 0 | 0 | 2 |", "NOT_ASSESSED"),
+            (unit + "| Integration | 0 | 0 | 0 | 0 |", "NOT_ASSESSED"),
+            (unit + "| Integration | 3 | 0 | 1 | 4 |", "NOT_ASSESSED"),
+            (unit + "| Integration | 3 | 0 | 0 |", "NOT_ASSESSED"),
+            (unit + "| Integration | 3 | 0 | 0 | N/A |", "NOT_ASSESSED"),
+            (unit + "| Integration | FAIL | 0 | 0 | 3 |", "FAIL"),
+            (unit + "| Integration | 3 | ? | 0 | 3 |", "NOT_ASSESSED"),
+            (unit + "| Integration | 3 | 1 | 0 | 4 |", "FAIL"),
+            ("| Unit | 12 | 0 |\n| Integration | 3 | 1 | 0 | 4 |", "FAIL"),
+        ):
+            with self.subTest(rows=rows):
+                self.write(SMOKE, self.smoke_report().replace("Automated tests: PASS 12/12", header + rows))
+                self.assertIn(f"status={status}", self.row("polish", "smoke-check"))
+        count = "9" * 5000
+        table = header + f"| Unit | {count} | 0 | 0 | {count} |"
+        self.write(SMOKE, self.smoke_report().replace("Automated tests: PASS 12/12", table))
+        self.assertIn("status=NOT_ASSESSED", self.row("polish", "smoke-check"))
 
     def test_smoke_ci_must_identify_the_exact_candidate_and_its_own_result(self) -> None:
         for local in ("", "Local runner: NOT RUN — missing binary\n"):
