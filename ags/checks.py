@@ -1358,9 +1358,9 @@ def project_coherence(root: Path | None = None) -> CheckResult:
                 match("commands.build names an export preset and export_presets.cfg exists")
             else:
                 diff(f"commands.build is '{build_cmd}' but there is no export_presets.cfg.")
-        runner_m = re.search(r"([A-Za-z0-9_/.-]+\.(?:gd|cs|py|sh))", test_cmd)
+        runner_m = re.search(r"(?:res://)?([A-Za-z0-9_/.-]+\.(?:gd|cs|py|sh))", test_cmd)
         if runner_m:
-            runner = runner_m.group(1)
+            runner = runner_m.group(1).lstrip("/")
             if (proj_root / runner).is_file():
                 match(f"commands.test runner exists ({runner})")
             else:

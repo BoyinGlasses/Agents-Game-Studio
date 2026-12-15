@@ -1672,6 +1672,21 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
         self.assertIsNotNone(_validate_toml_fallback("[project]\nmissing_equals\n"))
         self.assertIsNotNone(_validate_toml_fallback('[project]\nx = "unclosed\n'))
 
+    def test_project_coherence_strips_godot_res_prefix_for_test_runner(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                'schema_version: 3\nengine:\n  name: Godot\n  version: "4.4"\n'
+                'commands:\n  test: "godot --headless -s res://tests/run.gd"\n',
+                encoding="utf-8",
+            )
+            (root / "project.godot").write_text('config_version=5\nconfig/features=PackedStringArray("4.4")\n', encoding="utf-8")
+            (root / "tests").mkdir()
+            (root / "tests" / "run.gd").write_text("extends SceneTree\n", encoding="utf-8")
+            res = project_coherence(root=root)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("commands.test runner exists (tests/run.gd)", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
