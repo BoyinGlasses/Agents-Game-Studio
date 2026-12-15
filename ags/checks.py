@@ -515,7 +515,7 @@ _SMOKE_SUITES = {"AUTOMATED TESTS", "TESTS", "TEST SUITE", "SUITE", "CI TESTS", 
 _SMOKE_COUNTERS = {"TOTAL", "PASSED", "FAILED", "FAIL", "FAILURE", "FAILURES", "SKIPPED"}
 _SMOKE_LABELS = {
     "BUILD ID": "BUILD", "CI BUILD ID": "CI BUILD", "OVERALL VERDICT": "VERDICT", "LOCAL RUNNER": "RUNNER",
-    "SAVE LOAD": "SAVE/LOAD", "SAVE-LOAD": "SAVE/LOAD", "DATA INTEGRITY": "SAVE/LOAD",
+    "SAVE LOAD": "SAVE/LOAD", "SAVE-LOAD": "SAVE/LOAD", "DATA INTEGRITY": "SAVE/LOAD", "FAILED TESTS": "FAILED",
 }
 _SMOKE_MISSING = re.compile(r"^[\[<]|\b(?:N/A|NONE|MISSING|UNAVAILABLE|NOT CONFIGURED|NOT STARTED|TBD|TODO)\b", re.I)
 
@@ -525,13 +525,24 @@ def _smoke_table(rows: list[list[str]]) -> Iterator[tuple[str, str]]:
     columns = rows[0]
     if len(set(columns)) != len(columns):
         yield "TABLE", "INCOMPLETE"
+    status_columns = {"STATUS", "RESULT", "RUNNER STATUS", "OUTCOME"}
+    suite_columns = {"SUITE", "TEST SUITE", "NAME", "GROUP"}
+    suite_index = next((i for i, column in enumerate(columns) if column in suite_columns), None)
+    if suite_index is None:
+        suite_index = next((i for i, column in enumerate(columns) if column not in _SMOKE_COUNTERS | status_columns | {
+            "BUILD", "BUILD ID", "CI BUILD", "CI BUILD ID", "PLATFORM", "ENVIRONMENT", "TREE HASH", "COMMIT",
+            "RUNNER", "LOG", "RESULTS",
+        }), 0)
     passed = 0
     totals = []
     for cells in rows[1:]:
-        if len(cells) != len(columns) or not cells[0]:
+        if len(cells) != len(columns) or not cells or not cells[0]:
             yield "TABLE", "INCOMPLETE"
         counts = {}
-        for label, value in zip_longest(columns[1:], cells[1:], fillvalue=""):
+        for index, (label, value) in enumerate(zip_longest(columns, cells, fillvalue="")):
+            if index == suite_index:
+                continue
+            label = _SMOKE_LABELS.get(label, label)
             if label in _SMOKE_COUNTERS and not re.fullmatch(r"[0-9]{1,20}", value):
                 yield "TABLE", "INCOMPLETE"
                 yield "TABLE", value
@@ -539,16 +550,20 @@ def _smoke_table(rows: list[list[str]]) -> Iterator[tuple[str, str]]:
                 counts[label] = int(value)
             elif label in _SMOKE_COUNTERS or label in ("EXIT", "EXIT CODE"):
                 yield label, value
-            elif label in ("RESULT", "STATUS", "RUNNER STATUS", "OUTCOME"):
+            elif label in status_columns:
                 yield "RUNNER STATUS", value
-            else:
-                if label == "RUNNER" and (not value or _SMOKE_MISSING.search(value)):
+            elif label in ("BUILD", "CI BUILD", "PLATFORM", "ENVIRONMENT", "TREE HASH", "COMMIT", "LOG", "RESULTS"):
+                yield label, value
+            elif label == "RUNNER":
+                yield "TABLE", value
+                if not value or _SMOKE_MISSING.search(value):
                     yield "TABLE", "INCOMPLETE"
+            elif not label:
                 yield "TABLE", value
         count = counts.get("PASSED", 0)
         if not count or counts.get("TOTAL", count) != count:
             yield "TABLE", "INCOMPLETE"
-        elif cells[0].upper() == "TOTAL":
+        elif suite_index < len(cells) and cells[suite_index].upper() == "TOTAL":
             totals.append(str(count))
         else:
             passed += count
@@ -564,7 +579,8 @@ def _smoke_fields(text: str) -> Iterator[tuple[str, str]]:
     table: list[list[str]] = []
     for raw in text.splitlines() + [""]:
         line = raw.strip().lstrip("- >\t")
-        if "|" in line and (table or line.startswith("|") or line.partition("|")[0].strip().upper() in _SMOKE_SUITES):
+        if "|" in line and (table or line.startswith("|") or line.partition("|")[0].strip().upper() in _SMOKE_SUITES
+                             or {cell.strip().upper().replace("_", " ") for cell in line.split("|")} >= {"PASSED", "FAILED"}):
             cells = [cell.strip() for cell in line.removeprefix("|").removesuffix("|").split("|")]
             if all(re.fullmatch(r":?-+:?", cell) for cell in cells):
                 continue
@@ -637,6 +653,8 @@ def _smoke_records(text: str) -> Iterator[tuple[str, str]]:
         name = _SMOKE_LABELS.get(name, name)
         if name == "SECTION":
             scope = _SMOKE_LABELS.get(value, value)
+            if re.search(r"\b(?:FAIL(?:ED|URE)?|BLOCKED|TIMED? ?OUT|CRASHED|NOT[ _]ASSESSED|NOT RUN)\s*$", value, re.I):
+                yield name, value
             continue
         if name in _SMOKE_COUNTERS:
             if name not in ("TOTAL", "PASSED") or scope in _SMOKE_SUITES or scope in ("RUNNER", "CI JOB"):
@@ -684,7 +702,7 @@ def _runner_matches_build(fields: dict[str, list[str]], needs_ci: bool) -> bool:
 
 
 def _measured_performance(value: str) -> bool:
-    if "NO MEASUREMENT" in value.upper():
+    if re.search(r"\b(?:PLACEHOLDER|UNMEASURED|NO MEASUREMENT|NOT MEASURED|NO CAPTURE)\b", value, re.I):
         return False
     for observation in re.split(r"[,;|]", value.upper()):
         if re.search(r"\b(?:TARGET|ESTIMATED?|BUDGET|GOAL)\b|[<>\[\]]", observation):
@@ -709,7 +727,8 @@ def _smoke_result(key: str, value: str) -> str:
         return "FAIL" if value.strip("0") else ""
     result = f"{key}: {value}"
     result = re.sub(r"\b(?:0+|NO) (?:TESTS? )?(?:FAILED|FAILURES?|SKIPPED)(?=\s*(?:[,;|.)]|$))", "", result)
-    if re.search(r"\b(?:(?<!-)FAIL(?! STATE)(?:ED|URES?)?|BLOCKED|TIMED OUT|EXIT(?: CODE)?[: ]+124|"
+    runner_timeout_command = key in ("RUNNER", "TABLE") and re.match(r"timeout\s+\d+\s+\S", value, re.I)
+    if not runner_timeout_command and re.search(r"\b(?:(?<!-)FAIL(?! STATE)(?:ED|URES?)?|BLOCKED|TIMED? ?OUT|CRASHED|EXIT(?: CODE)?[: ]+124|"
                  r"NOT PASS(?:ED)?|(?<!NO )(?:(?:LOST|CORRUPTED) (?:SAVE|PROGRESS|DATA)|"
                  r"(?:SAVE(?:/LOAD)?|PROGRESS|DATA)[: |]+(?:LOST|CORRUPTED|LOSS)))\b", result):
         return "FAIL"
@@ -720,6 +739,8 @@ def _smoke_result(key: str, value: str) -> str:
                     return "FAIL"
                 return "NOT_ASSESSED"
         if key != "SAVE/LOAD" and (_SMOKE_MISSING.search(value) or re.match(r"0 (?:TESTS? )?PASSED\b", value)):
+            return "NOT_ASSESSED"
+        if key == "PLATFORM CHECKS" and not re.match(r"PASS\b", value, re.I):
             return "NOT_ASSESSED"
     if re.search(r"\bSTALE\b", result):
         return "STALE"
@@ -762,7 +783,7 @@ def _smoke_evidence(root: Path, text: str) -> tuple[str, str]:
         return "NOT_ASSESSED", "incomplete smoke run"
     for key in ("BUILD", "PLATFORM", "ENVIRONMENT", "RUNNER", "CI JOB", "TREE HASH", "COMMIT"):
         values = fields.get(key, [])
-        if len(values) > 1 or (not values and key in ("BUILD", "PLATFORM", "ENVIRONMENT")):
+        if len(set(values)) > 1 or (not values and key in ("BUILD", "PLATFORM", "ENVIRONMENT")):
             return "NOT_ASSESSED", "missing or ambiguous candidate or runner"
         if values and (not re.search(r"\w", values[0]) or _SMOKE_MISSING.search(values[0])):
             return "NOT_ASSESSED", "missing candidate or runner"
@@ -782,6 +803,14 @@ def _smoke_evidence(root: Path, text: str) -> tuple[str, str]:
             if not re.match(r"PASS\b", value, re.I):
                 return "NOT_ASSESSED", f"unconfirmed {key.lower()}"
 
+    requested_platform = any(re.search(r"--platform(?:\s+|=)(?:pc|console|mobile|all)\b", value, re.I)
+                             for value in fields.get("MODE", []))
+    platform_checks = fields.get("PLATFORM CHECKS", [])
+    if requested_platform and not platform_checks:
+        return "NOT_ASSESSED", "missing platform checks"
+    if platform_checks and any(not re.match(r"PASS\b", value, re.I) for value in platform_checks):
+        return "NOT_ASSESSED", "unconfirmed platform checks"
+
     tree = fields.get("TREE HASH", [""])[0]
     if tree and tree.lower() != compute_tree_hash(root):
         return "STALE", "tree_hash mismatch"
@@ -797,6 +826,22 @@ def _smoke_evidence(root: Path, text: str) -> tuple[str, str]:
             return "NOT_ASSESSED", "cannot read candidate commit"
         if not head.stdout.upper().startswith(commit.upper().encode()):
             return "STALE", "commit mismatch"
+        if not tree and ((root / ".git").is_file() or (root / ".git" / "index").is_file()):
+            try:
+                status = _run_cmd(["git", "status", "--porcelain", "--untracked-files=all"], root)
+            except (OSError, subprocess.TimeoutExpired):
+                return "NOT_ASSESSED", "cannot verify candidate worktree"
+            if status.returncode:
+                return "NOT_ASSESSED", "cannot verify candidate worktree"
+            changed = []
+            for line in status.stdout.decode("utf-8", errors="replace").splitlines():
+                path = line[3:].replace("\\", "/")
+                if " -> " in path:
+                    path = path.split(" -> ", 1)[1]
+                if not any(path.startswith(prefix) for prefix in _HASH_EXCLUDE_PREFIXES):
+                    changed.append(path)
+            if changed:
+                return "STALE", "candidate worktree is dirty"
     elif not tree:
         return "NOT_ASSESSED", "unverified candidate commit"
     return "PRESENT", ""
@@ -825,7 +870,7 @@ def _artifact_content(root: Path, path: Path, pattern: re.Pattern[str] | None, e
         plain = text.replace("*", "").replace("`", "")
         outcomes = re.findall(
             r"(?m)^[- >|#\t]*(?:(?:OVERALL +)?(?:VERDICT|STATUS)\s*[:|]\s*)?"
-            r"(FAIL(?:ED)?|BLOCKED|STALE|NOT[ _](?:ASSESSED|RUN|VERIFIED))(?=\s*$|\s*[:|(.—-])",
+            r"(FAIL(?! STATE)(?:ED)?|BLOCKED|STALE|NOT[ _](?:ASSESSED|RUN|VERIFIED))(?=\s|[:|(.—-]|$)",
             plain.upper(),
         )
         if any(v in ("FAIL", "FAILED", "BLOCKED") for v in outcomes):

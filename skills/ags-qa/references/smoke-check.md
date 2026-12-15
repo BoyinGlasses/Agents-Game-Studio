@@ -98,6 +98,8 @@ Generate the report with `Environment` (including `[DIFFERS]`), `Checklist sourc
 3. **`PASS WITH WARNINGS`** — The suite and every required smoke check passed with evidence. Only advisory `MISSING` story coverage remains.
 4. **`PASS`** — The same checks passed with evidence and no `MISSING` entries remain.
 
+Failure text remains authoritative when it appears in a heading, explanatory verdict, status-first table, or runner field. A platform run needs completed platform checks, and placeholder, target, estimated, or unmeasured performance does not count as a measurement. Commit-only evidence also needs a clean candidate worktree.
+
 ---
 
 ## Phase 6: Write & Gate
