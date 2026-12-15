@@ -104,14 +104,48 @@ def _check_hook_registration(root: Path, harness: str) -> str | None:
     return None
 
 
+_TOML_NUM_RE = re.compile(r"^[+-]?\d(?:_?\d)*(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?$")
+
+
+def _parse_toml_value_fallback(raw: str, split_fn: Any) -> Any:
+    """Parse common TOML scalars, arrays, and inline tables for Python 3.10 fallback."""
+    v = raw.strip()
+    if len(v) >= 2 and v[0] == "'" and v[-1] == "'":
+        return v[1:-1]
+    if v.startswith("[") and v.endswith("]"):
+        inner = v[1:-1].strip()
+        return [_parse_toml_value_fallback(p, split_fn) for p in split_fn(inner) if p.strip()] if inner else []
+    if v.startswith("{") and v.endswith("}"):
+        inner = v[1:-1].strip()
+        tbl: dict[str, Any] = {}
+        if inner:
+            for part in split_fn(inner):
+                p = part.strip()
+                if not p:
+                    continue
+                if "=" not in p:
+                    raise ValueError(f"Invalid TOML inline table entry: {p!r}")
+                ek, _, ev = p.partition("=")
+                tbl[ek.strip().strip('"').strip("'")] = _parse_toml_value_fallback(ev, split_fn)
+        return tbl
+    if _TOML_NUM_RE.match(v):
+        cleaned = v.replace("_", "")
+        return float(cleaned) if any(c in cleaned for c in ".eE") else int(cleaned)
+    return json.loads(v)
+
+
 def _parse_toml_mcp_section_fallback(text: str) -> dict[str, Any] | None:
     """Minimal Python 3.10 TOML parser for `[mcp_servers.ags-studio]` when tomllib is absent."""
-    from ags.config import _split_top_level, _strip_inline_comment
-    from ags.init_cmd import _parse_simple_toml_sections
+    from ags.config import _split_top_level
+    from ags.init_cmd import _parse_simple_toml_sections, _strip_toml_comment
 
     sections = _parse_simple_toml_sections(text)
     raw_lines = next(
-        (sections[k] for k in ("mcp_servers.ags-studio", 'mcp_servers."ags-studio"', "mcp_servers.'ags-studio'") if k in sections),
+        (
+            lines
+            for hdr, lines in sections.items()
+            if hdr and tuple(p.strip().strip('"').strip("'") for p in hdr.split(".")) == ("mcp_servers", "ags-studio")
+        ),
         None,
     )
     if raw_lines is None:
@@ -119,7 +153,7 @@ def _parse_toml_mcp_section_fallback(text: str) -> dict[str, Any] | None:
     entry: dict[str, Any] = {}
     buf = ""
     for line in raw_lines:
-        clean = _strip_inline_comment(line).strip()
+        clean = _strip_toml_comment(line).strip()
         if not clean:
             continue
         buf = f"{buf} {clean}".strip() if buf else clean
@@ -139,9 +173,9 @@ def _parse_toml_mcp_section_fallback(text: str) -> dict[str, Any] | None:
                 continue
             if ch in ('"', "'"):
                 quote = ch
-            elif ch == "[":
+            elif ch in ("[", "{"):
                 depth += 1
-            elif ch == "]":
+            elif ch in ("]", "}"):
                 depth -= 1
         if depth > 0:
             continue
@@ -151,21 +185,9 @@ def _parse_toml_mcp_section_fallback(text: str) -> dict[str, Any] | None:
         key, _, val = buf.partition("=")
         buf = ""
         k = key.strip().strip('"').strip("'")
-        v = val.strip()
-        if len(v) >= 2 and v[0] == "'" and v[-1] == "'":
-            entry[k] = v[1:-1]
-        elif v.startswith("[") and v.endswith("]"):
-            inner = v[1:-1].strip()
-            items: list[Any] = []
-            if inner:
-                for part in _split_top_level(inner):
-                    p = part.strip()
-                    if not p:
-                        continue
-                    items.append(p[1:-1] if (len(p) >= 2 and p[0] == "'" and p[-1] == "'") else json.loads(p))
-            entry[k] = items
-        else:
-            entry[k] = json.loads(v)
+        entry[k] = _parse_toml_value_fallback(val, _split_top_level)
+    if buf.strip():
+        raise ValueError("Unterminated TOML value in [mcp_servers.ags-studio]")
     return entry
 
 
