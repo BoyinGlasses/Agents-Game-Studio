@@ -620,8 +620,8 @@ class TestSmokeArtifactTruth(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def status(self, step: str) -> str:
-        result = artifact_check("qa", self.root)
+    def status(self, step: str, phase: str = "qa") -> str:
+        result = artifact_check(phase, self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
         row = next(line for line in result.stdout.splitlines() if line.startswith(f"  STEP: {step} "))
         return row.split(" status=", 1)[1].split(maxsplit=1)[0]
@@ -686,6 +686,26 @@ class TestSmokeArtifactTruth(unittest.TestCase):
         report = self.smoke_report() + "\n## Batch 3 — Data integrity FAIL\nCloud sync erased local data.\n"
         self.write("production/qa/smoke-2026-12-15.md", report)
         self.assertEqual(self.status("smoke"), "FAIL")
+
+    def test_smoke_observations_override_pass_in_both_catalog_phases(self) -> None:
+        catalog = Path(__file__).resolve().parents[1] / "core" / "workflow-catalog.yaml"
+        self.write(".ags/workflow-catalog.yaml", catalog.read_text(encoding="utf-8"))
+        baseline = self.smoke_report()
+        runner = "Runner: node --test (see runner.log)"
+        unity = "Runner: timeout 900 Unity.exe -runTests"
+        for report, expected in (
+            (baseline, "PRESENT"),
+            (baseline + "## Save/load FAILED (0/5 restored)\n", "FAIL"),
+            (baseline.replace(runner, unity), "PRESENT"),
+            (baseline.replace(runner, unity + " (TIMED OUT)"), "FAIL"),
+            (baseline.replace(runner, "Runner: not installed"), "NOT_ASSESSED"),
+            (baseline.replace("Performance: 60 FPS in town (profiler)", "Performance: TBD (60 FPS)"), "NOT_ASSESSED"),
+            (baseline + "Batch 3: PENDING\n", "NOT_ASSESSED"),
+        ):
+            self.write("production/qa/smoke-2026-12-15.md", report)
+            for phase in ("production", "polish"):
+                with self.subTest(phase=phase, report=report):
+                    self.assertEqual(self.status("smoke-check", phase), expected)
 
     def test_smoke_runner_failure_platform_pending_and_placeholder_performance(self) -> None:
         cases = (
