@@ -159,7 +159,7 @@ Run quantitative balance and reachability checks from JSON/YAML specs or CLI fla
 ```bash
 python .ags/cli.py simulate economy --seed 42 --input design/balance/economy.yaml
 python .ags/cli.py simulate combat-ttk --input design/balance/weapons.json
-python .ags/cli.py simulate odds --params '{"mode":"gacha","base_rate":0.006,"soft_pity":74,"hard_pity":90}'
+python .ags/cli.py simulate odds --params '{"mode":"gacha","base_rate":0.006,"soft_pity_start":74,"hard_pity":90}'
 python .ags/cli.py simulate idle-curve --params '{"base_cost":"1e12","cost_growth":1.15,"levels":500}'
 python .ags/cli.py simulate graph-solver --input design/levels/world-graph.json
 python .ags/cli.py simulate throughput --input design/balance/factory-recipes.json

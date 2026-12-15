@@ -153,3 +153,52 @@ class TestSimulationBoundaries(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     run_simulation(engine, spec, write_receipt=False)
                 self.assertIsInstance(_has_sim_input(engine, spec, {}), bool)
+
+    def test_soft_pity_alias_and_unsuppressed_economy_and_ttk_warnings(self) -> None:
+        r_alias = run_simulation("odds", {"base_rate": 0.006, "soft_pity": 50, "hard_pity": 90}, write_receipt=False)
+        r_canon = run_simulation("odds", {"base_rate": 0.006, "soft_pity_start": 50, "hard_pity": 90}, write_receipt=False)
+        self.assertEqual(r_alias["metrics"]["gacha_markov"], r_canon["metrics"]["gacha_markov"])
+        self.assertEqual(r_alias["metrics"]["gacha_markov"]["soft_pity_start"], 50)
+
+        # Economy: sink_ratio, moderate inflation_rate (elif), and gini warnings all emitted together
+        econ = run_simulation(
+            "economy",
+            {
+                "days": 10,
+                "initial_balance": 100.0,
+                "min_sink_ratio": 0.80,
+                "max_inflation_rate": 150.0,
+                "max_gini": 0.20,
+                "cohorts": [
+                    {"name": "poor", "count": 50, "initial_balance": 0.0, "daily_faucet": 1.0, "daily_sink": 1.0, "jitter": 0.0},
+                    {"name": "whale", "count": 5, "initial_balance": 100.0, "daily_faucet": 2000.0, "daily_sink": 0.0, "jitter": 0.0},
+                ],
+            },
+            write_receipt=False,
+        )
+        self.assertEqual(econ["verdict"], "CONCERNS", econ)
+        joined = " | ".join(econ["warnings"])
+        self.assertIn("sink_coverage_ratio", joined)
+        self.assertIn("> max_inflation_rate", joined)
+        self.assertIn("gini_index", joined)
+
+        # Combat TTK: zero-damage FAIL does not suppress subsequent one-shot or sponge warnings
+        ttk = run_simulation(
+            "combat-ttk",
+            {
+                "min_ttk_sec": 1.0,
+                "max_ttk_sec": 10.0,
+                "attackers": [
+                    {"id": "peashooter", "base_damage": 1.0, "attack_rate": 1.0},
+                    {"id": "nuke", "base_damage": 500.0, "attack_rate": 1.0},
+                    {"id": "poke", "base_damage": 10.0, "attack_rate": 1.0},
+                ],
+                "defenders": [{"id": "tank", "hp": 200.0, "armor": 0.0, "flat_dr": 5.0}],
+            },
+            write_receipt=False,
+        )
+        self.assertEqual(ttk["verdict"], "FAIL", ttk)
+        ttk_warn = " | ".join(ttk["warnings"])
+        self.assertIn("zero damage", ttk_warn)
+        self.assertIn("one-shot outlier", ttk_warn)
+        self.assertIn("sponge outlier", ttk_warn)
