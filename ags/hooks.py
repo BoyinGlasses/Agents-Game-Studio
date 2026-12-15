@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ags._media_codecs import media_verdict
 from ags.checks import _is_tree_excluded_path, _verification_capabilities, compute_tree_hash, validate_file_content
 from ags.config import (
     find_project_root,
@@ -2063,7 +2064,7 @@ def _story_media(
     checks = data.get("checks")
     if (not isinstance(checks, list)
             or any(not isinstance(c, dict) or c.get("status") not in ("PASS", "WARN", "NOT_ASSESSED") for c in checks)
-            or (not checks or any(c["status"] == "NOT_ASSESSED" for c in checks)) != (verdict == "NOT_ASSESSED")):
+            or media_verdict(checks) != verdict):
         raise ValueError("missing or contradictory media checks")
 
     required: list[tuple[str, ...]] = []
