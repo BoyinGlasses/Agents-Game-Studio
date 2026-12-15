@@ -1793,6 +1793,30 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertTrue(any("Arial" in iss for iss in res["issues"]), res)
             self.assertFalse(any("ignored.css" in iss for iss in res["issues"]), res)
 
+    def test_check_sprite_fails_cleanly_on_missing_corrupt_or_transparent_anchor(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            spr = root / "spr_hero.png"
+            buf = _make_rgba_canvas(32, 32, (0, 0, 0, 0))
+            _fill_rect(buf, 32, 8, 6, 24, 30, (200, 120, 80, 255))
+            spr.write_bytes(encode_png_rgba(32, 32, buf))
+
+            r_missing = check_sprite(spr, root=root, anchor=root / "does_not_exist.png")
+            self.assertEqual(r_missing["status"], "FAIL", r_missing)
+            self.assertTrue(any("Anchor file not found" in i for i in r_missing["issues"]))
+
+            corrupt_anc = root / "corrupt_anchor.png"
+            corrupt_anc.write_bytes(b"not a png at all")
+            r_corrupt = check_sprite(spr, root=root, anchor=corrupt_anc)
+            self.assertEqual(r_corrupt["status"], "FAIL", r_corrupt)
+            self.assertTrue(any("Anchor PNG decode failed" in i for i in r_corrupt["issues"]))
+
+            empty_anc = root / "empty_anchor.png"
+            empty_anc.write_bytes(encode_png_rgba(32, 32, _make_rgba_canvas(32, 32, (0, 0, 0, 0))))
+            r_empty = check_sprite(spr, root=root, anchor=empty_anc)
+            self.assertEqual(r_empty["status"], "FAIL", r_empty)
+            self.assertTrue(any("fully transparent" in i for i in r_empty["issues"]))
+
 
 if __name__ == "__main__":
     unittest.main()

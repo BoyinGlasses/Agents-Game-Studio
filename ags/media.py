@@ -17,7 +17,8 @@ from ags._media_codecs import (
     LSTAR_LUT, SRGB_TO_LIN, aggregate_dir_checks, analyze_wav_metrics, check_contact_sheet_png,
     check_ogg_audio, check_pbr_data_map, check_turntable_png, compute_frame_stats, count_bright_halo_pixels,
     decode_png_rgba, delta_e76, detect_sprite_grid, extract_gltf_summary, fast_file_digest,
-    hex_to_lab, iter_dir_files, media_verdict, read_png_dimensions, rgb_to_lab, strip_font_comments,
+    hex_to_lab, iter_dir_files, load_anchor_frame_stats, media_verdict, read_png_dimensions, rgb_to_lab,
+    strip_font_comments,
 )
 from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
@@ -187,12 +188,11 @@ def check_sprite(
         return {"kind": "sprite", "target": str(tpath), "status": "FAIL", "metrics": {"frames": 0}, "issues": ["All frames are fully transparent"]}
 
     geom_ref = color_ref = frames[0][1]
-    ap = (Path(root) / anchor if (root and not Path(anchor).is_absolute() and (Path(root) / anchor).is_file()) else Path(anchor)) if anchor else None
-    if ap and ap.is_file():
-        aw, ah, argba, _ = decode_png_rgba(ap, force_stdlib=force_stdlib)
-        ast = compute_frame_stats(argba, aw, 0, 0, aw, ah, pal_labs, max_de)
-        if not ast["empty"]:
-            color_ref = ast
+    if anchor:
+        anc_ref, anc_err = load_anchor_frame_stats(anchor, root, pal_labs, max_de, force_stdlib)
+        if anc_err or anc_ref is None:
+            return {"kind": "sprite", "target": str(tpath).replace("\\", "/"), "status": "FAIL", "metrics": {}, "issues": [anc_err or "Invalid anchor"]}
+        color_ref = anc_ref
 
     max_seen_drift = max_seen_scale = 0.0
     is_emissive = "_emissive" in tpath.stem.lower()
