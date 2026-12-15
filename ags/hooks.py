@@ -1361,8 +1361,9 @@ def _writer_state(root: Path, scope: HookScope, event: str) -> HookOutcome:
             elif event == "Stop":
                 db.execute("DELETE FROM writers WHERE harness=? AND session_id=? AND task_id=? AND story_id=?", owner)
             else:
+                resolved_root = root.resolve()
                 paths = {Path(p) for p in scope.edited_paths}
-                if not paths or any(p == Path(".") or not (root / p).resolve().is_relative_to(root) for p in paths):
+                if not paths or any(p == Path(".") or not (resolved_root / p).resolve().is_relative_to(resolved_root) for p in paths):
                     raise ValueError("scoped writes require project-relative edit paths")
                 # Serialize the overlap check and reservation across separate hook processes.
                 db.execute("BEGIN IMMEDIATE")
