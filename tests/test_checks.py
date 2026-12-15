@@ -1626,6 +1626,34 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertIn("L10N_FREEZE_INVALID", out)
             self.assertIn("locale 'de' missing 1 key(s): quit", out)
 
+    def test_validate_love2d_catches_oserror_timeout_and_uses_utf8(self) -> None:
+        from ags.validators import validate_love2d_defold
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lua = root / "main.lua"
+            lua.write_text("function love.update(dt)\nend\n", encoding="utf-8")
+
+            seen_kw: list[dict] = []
+
+            def _ok_run(cmd, **kw):
+                seen_kw.append(kw)
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch("ags.validators.subprocess.run", side_effect=_ok_run):
+                chks = validate_love2d_defold(root, [lua], which_fn=lambda _: "luac")
+            self.assertEqual({c["name"]: c for c in chks}["love2d_luac_check"]["status"], "PASS")
+            self.assertEqual(seen_kw[0].get("encoding"), "utf-8")
+            self.assertEqual(seen_kw[0].get("errors"), "replace")
+
+            for exc in (OSError("bad binary"), subprocess.TimeoutExpired("luac", 10)):
+                with self.subTest(exc=type(exc).__name__):
+                    with mock.patch("ags.validators.subprocess.run", side_effect=exc):
+                        chks_err = validate_love2d_defold(root, [lua], which_fn=lambda _: "luac")
+                    luac_chk = {c["name"]: c for c in chks_err}["love2d_luac_check"]
+                    self.assertEqual(luac_chk["status"], "FAIL")
+                    self.assertTrue(luac_chk["errors"])
+
 
 if __name__ == "__main__":
     unittest.main()

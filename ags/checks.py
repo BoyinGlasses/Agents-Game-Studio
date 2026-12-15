@@ -2806,7 +2806,7 @@ def verify_project(
     elif engine in ("love2d", "defold", "love2d-defold"):
         try:
             checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
-        except subprocess.TimeoutExpired as exc:
+        except (OSError, subprocess.TimeoutExpired) as exc:
             checks.append({"name": "love2d_luac_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
     elif engine == "gamemaker":
         checks.extend(validate_gamemaker(proj_root, project_files))
