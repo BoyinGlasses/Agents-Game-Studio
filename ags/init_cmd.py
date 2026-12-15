@@ -25,7 +25,7 @@ from ags.adapters.common import (
 from ags.adapters.opencode import apply_opencode
 from ags.config import GENRE_CHOICES, get_yaml_key, normalize_genre, parse_frontmatter, resolve_genres
 from ags.doctor import _detect_enabled_harnesses
-from ags.roles import CORE_ROLES
+from ags.roles import CORE_ROLES, _ENGINE_DOMAIN_SPECIALISTS, _ENGINE_GENERALISTS
 
 _ADAPTERS = {
     "codex": apply_codex,
@@ -722,15 +722,22 @@ def run_sync(
     if core_path is None:
         # Offline fallback: verify already-mounted cartridges satisfy engine + genres
         mounted_roles = load_roles_from_mounted(target_path)
-        mounted = {role.name for role in mounted_roles if role.body}
-        expected = {Path(rel).stem for rel in prev_managed if rel.startswith(".ags/roles/")}
         # Preserved edits from old packs stay in the manifest but must not reactivate their agents.
         pack = ENGINE_PACK_MAP[eng]
+        expected = {Path(rel).stem for rel in prev_managed if rel.startswith(".ags/roles/")}
+        # The manifest tracks ownership, so an active role with a preexisting override may be absent.
+        for registry in (_ENGINE_GENERALISTS, *_ENGINE_DOMAIN_SPECIALISTS.values()):
+            for engine_name, names in registry.items():
+                if ENGINE_PACK_MAP[engine_name] == pack:
+                    expected.update(names)
+                else:
+                    expected.difference_update(names)
         roles = [
             role for role in mounted_roles
             if role.category != "engine"
             or (eng != "none" and ENGINE_PACK_MAP.get(str(role.meta.get("engine", "")).lower()) == pack)
         ]
+        mounted = {role.name for role in roles if role.body}
         required = [target_path / ".ags" / "genres" / f"{g}.md" for g in selected_genres]
         required.extend(target_path / ".ags" / "rules" / Path(rel).name for rel in prev_managed if rel.startswith(".ags/rules/"))
         if eng != "none":
