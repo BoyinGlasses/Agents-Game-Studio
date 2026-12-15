@@ -458,7 +458,7 @@ class TestAdaptersInit(unittest.TestCase):
                     before = {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
                     proc = subprocess.run(
                         [sys.executable, "-B", ".ags/cli.py", "sync", ".", "--force"],
-                        cwd=project, env=env, capture_output=True, text=True, timeout=60,
+                        cwd=project, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60,
                     )
                     self.assertEqual(proc.returncode, 2, proc.stdout)
                     self.assertIn("--core", proc.stderr)
