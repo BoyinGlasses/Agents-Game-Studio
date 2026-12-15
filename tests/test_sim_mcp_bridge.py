@@ -438,6 +438,42 @@ class TestSimulationLab(unittest.TestCase):
         for item in ("plate", "gear", "box"):
             self.assertLessEqual(metrics["consumed_per_min"][item], metrics["produced_per_min"][item])
 
+    def test_throughput_preserves_decimal_products_before_subtraction(self) -> None:
+        for supply, target, expected, deficits in (
+            (8.3, 0.5, 0.5, {}),
+            (7.8, 1e-16, 0, {"ore": 1e-16}),
+            (8.3, 0.5000000000000001, 0.5, {"ore": 1e-16}),
+        ):
+            with self.subTest(supply=supply, target=target):
+                spec = {
+                    "external_supply": {"ore": supply}, "targets": {"ore": target},
+                    "recipes": [{"inputs": {"ore": 2.6}, "outputs": {"part": 1}, "craft_time_sec": 20}],
+                }
+                result = run_simulation("throughput", spec, write_receipt=False)
+                metrics = result["metrics"]
+                self.assertEqual(result["verdict"], "CONCERNS" if deficits else "PASS")
+                self.assertEqual(metrics["net_items_per_min"]["ore"], expected)
+                self.assertEqual(metrics["target_deficits"], deficits)
+                self.assertEqual(metrics["consumed_per_min"]["ore"], 7.8)
+                self.assertEqual(metrics["recipes"][0]["crafts_per_min"], 3)
+                self.assertEqual(metrics["bottlenecks"], [])
+
+    def test_throughput_shares_decimal_output_without_a_phantom_surplus(self) -> None:
+        spec = {
+            "external_supply": {}, "targets": {"ore": 1e-16, "part": 3},
+            "recipes": [
+                {"outputs": {"ore": 2.6}, "craft_time_sec": 20},
+                {"inputs": {"ore": 2.6}, "outputs": {"part": 1}},
+                {"inputs": {"ore": 2.6}, "outputs": {"part": 1}},
+            ],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        metrics = result["metrics"]
+        self.assertEqual(metrics["produced_per_min"]["ore"], 7.8)
+        self.assertEqual(metrics["net_items_per_min"], {"ore": 0, "part": 3})
+        self.assertEqual(metrics["target_deficits"], {"ore": 1e-16})
+        self.assertEqual(result["verdict"], "CONCERNS")
+
     def test_throughput_checks_shortfalls_before_display_rounding(self) -> None:
         spec = {
             "external_supply": {"ore": 0.9999}, "targets": {"plate": 1},

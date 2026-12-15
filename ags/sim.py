@@ -8,6 +8,7 @@ import json
 import math
 import random
 import re
+import sys
 import uuid
 from collections import deque
 from dataclasses import dataclass
@@ -661,25 +662,29 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         {"id": "craft_gear", "inputs": {"iron_plate": 2}, "outputs": {"gear": 1}, "craft_time_sec": 1.0, "machines": 1},
     ]
 
-    def quantities(values: dict[str, Any]) -> dict[str, float]:
-        rates = {str(k): float(v) for k, v in values.items()}
-        if any(not math.isfinite(v) or v < 0 for v in rates.values()):
+    def quantity(value: int | float | str) -> Fraction:
+        number = float(value)
+        if not math.isfinite(number) or number < 0:
             raise ValueError("Throughput quantities must be finite and non-negative")
-        return rates
+        return _fraction(value) if number else Fraction(0)
+
+    def quantities(values: dict[str, Any]) -> dict[str, Fraction]:
+        return {str(k): quantity(v) for k, v in values.items()}
 
     supply = quantities(spec.get("external_supply", {"iron_ore": 60.0}) or {})
     targets = quantities(spec.get("targets", {"gear": 30.0}) or {})
     parsed_recipes = []
     for rec in recipes:
         rid = str(rec.get("id", "recipe"))
-        ctime = float(rec.get("craft_time_sec", 1.0))
-        machines = float(rec.get("machines", 1.0))
-        if not math.isfinite(ctime) or ctime <= 0 or not math.isfinite(machines) or machines < 0:
-            raise ValueError(f"Invalid craft time or machine count for recipe '{rid}'")
+        try:
+            ctime = quantity(rec.get("craft_time_sec", 1))
+            machines = quantity(rec.get("machines", 1))
+            capacity = 60 * machines / ctime
+        except (ValueError, ZeroDivisionError) as exc:
+            raise ValueError(f"Invalid craft time or machine count for recipe '{rid}'") from exc
         inputs = quantities(rec.get("inputs") or {})
         outputs = quantities(rec.get("outputs") or {})
-        capacity = 60.0 / ctime * machines
-        if not math.isfinite(capacity):
+        if capacity > sys.float_info.max:
             raise ValueError(f"Non-finite capacity for recipe '{rid}'")
         parsed_recipes.append((rid, capacity, inputs, outputs))
 
@@ -687,13 +692,15 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
     order = sorted(range(len(recipes)), key=lambda i: json.dumps(recipes[i], sort_keys=True))
 
     # Iterative mass-conserving flow solver across multi-pass DAG steps and shared inputs
-    produced: dict[str, float] = {}
+    produced: dict[str, Fraction] = {}
     converged = False
     iteration_limit = len(recipes) + 256
+    # Bound denominator growth in feedback loops while retaining even subnormal decimal inputs.
+    max_denominator = 10**324
     for iteration in range(1, iteration_limit + 1):
         pool = dict(supply)
         for item, qty in produced.items():
-            pool[item] = pool.get(item, 0.0) + qty
+            pool[item] = pool.get(item, 0) + qty
 
         pending = []
         for i in order:
@@ -701,48 +708,43 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
             crafts = capacity
             starved_by = None
             for item, qty in inputs.items():
-                if qty > 0 and pool.get(item, 0.0) / qty < crafts:
-                    crafts = pool.get(item, 0.0) / qty
+                if qty > 0 and pool.get(item, 0) < qty * crafts:
+                    crafts = pool.get(item, 0) / qty
                     starved_by = item
             pending.append((i, crafts, starved_by))
 
-        next_produced: dict[str, float] = {}
-        consumed: dict[str, float] = {}
+        next_produced: dict[str, Fraction] = {}
+        consumed: dict[str, Fraction] = {}
         stats = [{} for _ in recipes]
         while pending:
             # Settle users of the tightest input first. Others can share what they leave behind.
-            demand: dict[str, float] = {}
+            demand: dict[str, Fraction] = {}
             for i, crafts, _ in pending:
                 for item, qty in parsed_recipes[i][2].items():
-                    demand[item] = demand.get(item, 0.0) + qty * crafts
+                    demand[item] = demand.get(item, 0) + qty * crafts
             share, limit = min(
-                (((pool.get(k, 0.0) - consumed.get(k, 0.0)) / req, k) for k, req in demand.items() if req > 0),
-                default=(1.0, None),
+                (((pool.get(k, 0) - consumed.get(k, 0)) / req, k) for k, req in demand.items() if req > 0),
+                default=(1, None),
             )
             deferred = []
             for i, crafts, starved_by in pending:
                 rid, capacity, inputs, outputs = parsed_recipes[i]
-                if share < 1.0:
+                if share < 1:
                     if not inputs.get(limit):
                         deferred.append((i, crafts, starved_by))
                         continue
                     starved_by = limit
-                actual_crafts = crafts * min(1.0, share)
                 # A rounded proportional share can overspend the last fraction of an input.
+                actual_crafts = crafts * min(1, share)
                 for item, qty in inputs.items():
-                    spent = consumed.get(item, 0.0)
-                    available = pool.get(item, 0.0)
-                    if spent + qty * actual_crafts > available:
-                        actual_crafts = math.nextafter((available - spent) / qty, 0.0)
-                for item, qty in inputs.items():
-                    consumed[item] = consumed.get(item, 0.0) + qty * actual_crafts
+                    consumed[item] = consumed.get(item, 0) + qty * actual_crafts
                 for item, qty in outputs.items():
-                    next_produced[item] = next_produced.get(item, 0.0) + qty * actual_crafts
+                    next_produced[item] = next_produced.get(item, 0) + qty * actual_crafts
 
                 stats[i] = {
                     "id": rid,
-                    "utilization": round(actual_crafts / capacity, 4) if capacity else 0.0,
-                    "crafts_per_min": actual_crafts,
+                    "utilization": round(float(actual_crafts / capacity), 4) if capacity else 0.0,
+                    "crafts_per_min": float(actual_crafts),
                     "starved_by": starved_by,
                 }
             pending = deferred
@@ -750,32 +752,31 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         # The prior pool sets demand. Only this iteration's output can cover its consumption.
         net = {}
         for item in sorted(supply.keys() | next_produced.keys() | consumed.keys()):
-            available = supply.get(item, 0.0) + next_produced.get(item, 0.0)
-            used = consumed.get(item, 0.0)
-            if not math.isfinite(available) or not math.isfinite(used):
+            available = supply.get(item, 0) + next_produced.get(item, 0)
+            used = consumed.get(item, 0)
+            if available > sys.float_info.max or used > sys.float_info.max:
                 raise ValueError(f"Non-finite throughput for '{item}'")
-            net[item] = float(_fraction(available) - _fraction(used)) if 0 < used < available else available - used
-        resource_deficits = {item: -rate for item, rate in net.items() if rate < 0}
-        max_change = max((abs(v - produced.get(k, 0.0)) for k, v in next_produced.items()), default=0.0)
+            net[item] = available - used
+        resource_deficits = {item: float(-rate) for item, rate in net.items() if rate < 0}
+        max_change = max((float(abs(v - produced.get(k, 0))) for k, v in next_produced.items()), default=0.0)
         if not resource_deficits:
             # The first plan spends only external supply and is always feasible.
             feasible = net, next_produced, consumed, stats
-        if all(math.isclose(v, produced.get(k, 0.0), rel_tol=1e-14) for k, v in next_produced.items()):
+        if all(math.isclose(v, produced.get(k, 0), rel_tol=1e-14) for k, v in next_produced.items()):
             if not resource_deficits:
                 converged = True
                 break
             # Alternating roundoff can overdraw different intermediates on consecutive passes.
-            produced = {k: min(v, produced.get(k, 0.0)) for k, v in next_produced.items()}
-        else:
-            produced = next_produced
+            next_produced = {k: min(v, produced.get(k, 0)) for k, v in next_produced.items()}
+        produced = {k: v.limit_denominator(max_denominator) for k, v in next_produced.items()}
 
     net, produced, consumed, recipe_stats = feasible
     deficits: dict[str, float] = {}
     for item, goal_rate in targets.items():
-        rate = net.get(item, 0.0)
+        rate = net.get(item, 0)
         # Allow summation roundoff without hiding whole units at large scales.
-        if goal_rate - rate > min(1e-12, 4 * math.ulp(goal_rate)):
-            deficits[item] = goal_rate - rate
+        if goal_rate > rate:
+            deficits[item] = float(goal_rate - rate)
 
     bottlenecks = [r["id"] for r in recipe_stats if r["starved_by"] is not None]
     warnings: list[str] = []
@@ -786,7 +787,9 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
     for item, short in resource_deficits.items():
         warnings.append(f"Final iteration consumed {short:g}/min more '{item}' than available")
     for item, short in deficits.items():
-        warnings.append(f"target '{item}' short by {short:g}/min (net={net.get(item, 0.0):g}/min, target={targets[item]:g}/min)")
+        warnings.append(
+            f"target '{item}' short by {short:g}/min (net={float(net.get(item, 0)):g}/min, target={float(targets[item]):g}/min)"
+        )
 
     hist = [
         f"{r['id']}: {_ascii_bar(r['utilization'], 1.0)} util={r['utilization']*100:.0f}%"
@@ -798,9 +801,9 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         "iterations": iteration,
         "max_change_per_min": max_change,
         "resource_deficits": resource_deficits,
-        "net_items_per_min": net,
-        "produced_per_min": produced,
-        "consumed_per_min": consumed,
+        "net_items_per_min": {k: float(v) for k, v in net.items()},
+        "produced_per_min": {k: float(v) for k, v in produced.items()},
+        "consumed_per_min": {k: float(v) for k, v in consumed.items()},
         "recipes": recipe_stats,
         "bottlenecks": bottlenecks,
         "target_deficits": deficits,
