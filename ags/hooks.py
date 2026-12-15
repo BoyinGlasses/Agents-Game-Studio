@@ -170,7 +170,7 @@ _STORY_PATH_RE = re.compile(
     re.I,
 )
 _STORY_STATUS = r"^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?Status(?:\*\*)?[ \t]*:[ \t`*]*"
-_STATUS_COMPLETE_RE = re.compile(_STORY_STATUS + r"Complete\b", re.I | re.M)
+_STATUS_COMPLETE_RE = re.compile(_STORY_STATUS + r"(?:\r?\n[ \t`*]*)?Complete\b", re.I | re.M)
 _STATUS_IN_PROGRESS_RE = re.compile(_STORY_STATUS + r"In Progress\b", re.I | re.M)
 _RATIONALE_RE = re.compile(
     r"^\s*(?:[-*]\s+)?(?:\*\*)?(?:Verification(?:\*\*)?\s*:\s*)?"
@@ -1663,7 +1663,8 @@ def _visible_story_text(text: str) -> str:
     """Ignore commented instructions and fenced examples when reading decisions."""
     fence = ""
     visible = []
-    for line in re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S).splitlines():
+    lines = iter(text.splitlines())
+    for line in lines:
         stripped = line.strip()
         if fence:
             if stripped.startswith(fence) and not stripped.strip(fence[0]):
@@ -1671,6 +1672,11 @@ def _visible_story_text(text: str) -> str:
         elif opening := re.match(r"`{3,}|~{3,}", stripped):
             fence = opening[0]
         else:
+            while "<!--" in line:
+                before, _, after = line.partition("<!--")
+                if "-->" not in after:
+                    after = next((part for part in lines if "-->" in part), "")
+                line = before + after.partition("-->")[2]
             visible.append(line)
     return "\n".join(visible)
 
@@ -1930,9 +1936,10 @@ def hook_story_gate(
                 continue
             disk_text = disk_path.read_text(encoding="utf-8-sig")
         except FileNotFoundError:
-            if not pre_write and (_STATUS_COMPLETE_RE.search(proposed_text)
-                                  or re.search(r"^[ \t`*]*Complete[ \t`*\r]*$", proposed_text, re.I | re.M)):
-                return HookOutcome(blocked=True, error_feedback=True, message=f"BLOCKED by story_gate: missing saved story {rel}")
+            if not pre_write:
+                visible = _visible_story_text(proposed_text)
+                if _STATUS_COMPLETE_RE.search(visible) or re.search(r"^[ \t`*]*Complete[ \t`*]*$", visible, re.I | re.M):
+                    return HookOutcome(blocked=True, error_feedback=True, message=f"BLOCKED by story_gate: missing saved story {rel}")
             disk_text = ""
         except (OSError, UnicodeError) as exc:
             return HookOutcome(blocked=True, error_feedback=True, message=f"BLOCKED by story_gate: cannot read {rel} ({exc})")

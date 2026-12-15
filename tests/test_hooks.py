@@ -413,6 +413,41 @@ class TestHooksUnified(unittest.TestCase):
             self.assertEqual(json.loads(out)["decision"], "deny")
             self.assertIn("legacy Godot 3", json.loads(out)["reason"])
 
+    def test_story_gate_checks_only_visible_completion_before_and_after_write(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            path = "production/stories/story-hud.md"
+            story = root / path
+            story.parent.mkdir(parents=True)
+            wrapped = "- **Status**:\n  `Complete`\n"
+            for content, expected in (
+                (wrapped, 2),
+                ("- **Status:**\r\n  **Complete**\r\n", 2),
+                ("```html\n<!--\n```\nStatus: Complete\n", 2),
+                ("~~~~html\n<!--\n~~~\n~~~~\nStatus: Complete\n", 2),
+                ("<!--\n```html\n-->\nStatus: Complete\n", 2),
+                ("Status: <!-- template\nvalue -->`Complete`\n", 2),
+                ("```markdown\n" + wrapped + "```\nStatus: In Progress\n", 0),
+                ("<!--\n" + wrapped + "-->\nStatus: In Progress\n", 0),
+                ("<!-- Status: Complete -->\nStatus: In Progress\n", 0),
+            ):
+                payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": content}})
+                for event in ("PreToolUse", "PostToolUse"):
+                    with self.subTest(content=content, event=event):
+                        saved = content.replace("Complete", "In Progress") if event == "PreToolUse" else content
+                        story.write_text(saved, encoding="utf-8", newline="")
+                        rc, _, err = run_hook_cli("claude", event, payload, root=root)
+                        self.assertEqual(rc, expected, err)
+                        if expected == 2:
+                            self.assertIn("missing receipt.json", err)
+                with self.subTest(content=content, event="missing saved file"):
+                    story.unlink()
+                    rc, _, err = run_hook_cli("claude", "PostToolUse", payload, root=root)
+                    self.assertEqual(rc, expected, err)
+                    if expected == 2:
+                        self.assertIn("missing saved story", err)
+
     def test_checkpoint_sync_precompact_stop_dedup_and_off(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
