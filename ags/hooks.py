@@ -1993,11 +1993,14 @@ def _story_media(
         raise ValueError(f"non-waivable media-receipt.json verdict is {verdict}")
     if data.get("scope") != "project" or type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         raise ValueError("media-receipt.json must be a project receipt from `media check all`")
+    if data.get("invalidated") or data.get("media_hash_after", data.get("media_hash")) != data.get("media_hash"):
+        raise ValueError("media-receipt.json was invalidated during scan")
     if data.get("media_hash") != compute_media_hash(root):
         raise ValueError("media-receipt.json media_hash is stale")
     checks = data.get("checks")
-    if (not isinstance(checks, list) or (not checks) != (verdict == "NOT_ASSESSED")
-            or any(not isinstance(c, dict) or c.get("status") not in ("PASS", "WARN") for c in checks)):
+    if (not isinstance(checks, list)
+            or any(not isinstance(c, dict) or c.get("status") not in ("PASS", "WARN", "NOT_ASSESSED") for c in checks)
+            or (not checks or any(c["status"] == "NOT_ASSESSED" for c in checks)) != (verdict == "NOT_ASSESSED")):
         raise ValueError("missing or contradictory media checks")
 
     required: list[tuple[str, ...]] = []
@@ -2010,8 +2013,8 @@ def _story_media(
             raise ValueError(f"invalid {key} in media-receipt.json")
         matches = _find_matching_evidence_pngs(root, rel, evidence, pngs, require_viewport=viewport)
         if matches:
-            if not any(c.get("target") in matches for c in checks):
-                raise ValueError("no matching media check for recorded PNG")
+            if not any(c.get("target") in matches and c.get("status") in ("PASS", "WARN") for c in checks):
+                raise ValueError("no passing media check for recorded PNG")
             required.append(("VC-VISUAL-QA", "LF-LOOKDEV-JUICE") if viewport else ("VC-VISUAL-QA",))
         elif can_waive and _has_rationale(evidence, "WAIVED_VISUAL") and (viewport or not checks):
             waived = "NOT_ASSESSED — zero media" if not checks else "missing viewport screenshot"
@@ -2019,8 +2022,8 @@ def _story_media(
         else:
             raise ValueError(f"missing valid story PNG in {key} ({verdict})")
     if audio:
-        if not any(c.get("kind") == "audio" for c in checks):
-            raise ValueError("AU-SOUND-BIBLE requires an audio check in media-receipt.json")
+        if not any(c.get("kind") == "audio" and c.get("status") in ("PASS", "WARN") for c in checks):
+            raise ValueError("AU-SOUND-BIBLE requires a PASS/WARN audio check in media-receipt.json")
         required.append(("AU-SOUND-BIBLE",))
     return data, required, waived
 
