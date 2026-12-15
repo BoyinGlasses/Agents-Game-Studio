@@ -449,21 +449,25 @@ class TestHooksUnified(unittest.TestCase):
                     if expected == 2:
                         self.assertIn("missing saved story", err)
 
+    def _approved_logic_story(self, root: Path) -> tuple[str, str, str]:
+        (root / "project.yaml").write_text(
+            "schema_version: 3\nproject:\n  stage: Production\nmodes:\n  rigor: standard\n"
+            "creative:\n  strict_visual_gate: true\n", encoding="utf-8",
+        )
+        path = "production/stories/story-hud.md"
+        (root / path).parent.mkdir(parents=True)
+        receipt = verify_project(root, fast=True)
+        self.assertEqual(receipt["verdict"], "PASS")
+        record = review_record(path, receipt, gate="LP-CODE-REVIEW")
+        current = "Status: In Progress\nType: Logic\nHandoff Class: Technical\n## Test Evidence\nStory Type: Logic\n"
+        approved = current.replace("In Progress", "Complete") + "Story Review: " + json.dumps(record)
+        return path, current, approved
+
     def test_story_gate_blocks_conflicting_previous_metadata_on_completion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "project.yaml").write_text(
-                "schema_version: 3\nproject:\n  stage: Production\nmodes:\n  rigor: standard\n"
-                "creative:\n  strict_visual_gate: true\n", encoding="utf-8",
-            )
-            path = "production/stories/story-hud.md"
+            path, current, approved = self._approved_logic_story(root)
             story = root / path
-            story.parent.mkdir(parents=True)
-            receipt = verify_project(root, fast=True)
-            self.assertEqual(receipt["verdict"], "PASS")
-            record = review_record(path, receipt, gate="LP-CODE-REVIEW")
-            current = "Status: In Progress\nType: Logic\nHandoff Class: Technical\n## Test Evidence\nStory Type: Logic\n"
-            approved = current.replace("In Progress", "Complete") + "Story Review: " + json.dumps(record)
             payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": approved}})
             for previous, expected in (
                 (current, 0),
@@ -478,6 +482,29 @@ class TestHooksUnified(unittest.TestCase):
                     self.assertEqual(rc, expected, err)
                     if expected == 2:
                         self.assertIn("conflicting", err)
+
+    def test_story_gate_distinguishes_clean_review_summary_from_negative_decisions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, current, approved = self._approved_logic_story(root)
+            clean = "\nCode Review: No blocking findings"
+            for content, expected in (
+                (approved + clean, 0),
+                (approved + clean + ".\nAccepted By Game Maker: Yes\n", 0),
+                (current.replace("In Progress", "Complete") + clean, 2),
+                (approved + "\nCode Review: No", 2),
+                (approved + "\nCode Review: No approval", 2),
+                (approved + clean + " / REJECT", 2),
+                (approved + clean + "\nVerdict: REJECT", 2),
+                (approved + clean + "\nAccepted By Game Maker: No", 2),
+                (approved.replace("APPROVE", "REJECT") + clean, 2),
+            ):
+                payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": content}})
+                for event in ("PreToolUse", "PostToolUse"):
+                    with self.subTest(content=content[-85:], event=event):
+                        (root / path).write_text(current if event == "PreToolUse" else content, encoding="utf-8")
+                        rc, _, err = run_hook_cli("claude", event, payload, root=root)
+                        self.assertEqual(rc, expected, err)
 
     def test_checkpoint_sync_precompact_stop_dedup_and_off(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

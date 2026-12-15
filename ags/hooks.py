@@ -1728,9 +1728,10 @@ _NEGATIVE_DECISION = re.compile(
     r"Game[- ]maker(?: (?:Play|Acceptance|Decision))?|Accepted By Game[- ]Maker)"
     r"\b[ \t*`\]]*[:—-][ \t*`\[]*(?:APPROVE[ \t*/|,`\[\]]+)?"
     r"(REJECT(?:ED)?|FAIL(?:ED)?|BLOCKED|CONCERNS|NOT[ _]ASSESSED|CHANGES REQUIRED|PENDING|WAIT(?:ING)?|"
-    r"NO(?![ \t]+(?:CONCERNS|ISSUES|BLOCKERS|FINDINGS|CHANGES REQUIRED)\b)|FALSE|DECLINED|"
+    r"NO(?![ \t]+(?:CONCERNS|ISSUES|BLOCKERS|FINDINGS|CHANGES REQUIRED)\b)"
+    r"(?![ \t]+BLOCKING[ \t]+FINDINGS\.?[ \t]*$)|FALSE|DECLINED|"
     r"NOT (?:ACCEPTED|APPROVED|CONFIRMED|PLAYED|VERIFIED|YET)|"
-    r"REQUEST FIXES)\b", re.I,
+    r"REQUEST FIXES)\b", re.I | re.M,
 )
 
 
