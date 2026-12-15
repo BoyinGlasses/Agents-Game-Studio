@@ -925,18 +925,24 @@ def _save_sim_receipt(root: Path, receipt: dict[str, Any]) -> None:
     state.mkdir(parents=True, exist_ok=True)
     with (state / "sim-receipt.lock").open("a+b") as lock:
         _lock_sim_receipts(lock)
+        # A process exit releases the lock. Leave this marker until all three writes succeed.
+        folder.mkdir(parents=True, exist_ok=True)
+        pending = folder / ".pending"
+        pending.touch()
         previous, raw = _read_sim_json(global_path)
         engine = previous.get("engine")
         if engine in SIM_ENGINES and engine != receipt["engine"]:
             # Preserve a legacy writer's conflict before replacing the only copy of its run.
             pointer = state / "simulations" / engine / "latest.json"
             index, _ = _read_sim_json(pointer)
-            if index and index.get("sha256") != hashlib.sha256(raw).hexdigest():
+            if (index and not (pointer.parent / ".pending").exists()
+                    and index.get("sha256") != hashlib.sha256(raw).hexdigest()):
                 index["superseded"] = True
                 _atomic_write_bytes(pointer, json.dumps(index).encode("utf-8"))
         _atomic_write_bytes(folder / receipt["run_id"] / "receipt.json", data)
         _atomic_write_bytes(folder / "latest.json", json.dumps(latest).encode("utf-8"))
         _atomic_write_bytes(global_path, data)
+        pending.unlink()
 
 
 def _required_simulations(root: Path, genres: list[str]) -> tuple[list[str], list[str]]:
@@ -967,6 +973,8 @@ def _sim_receipt_info(root: Path, engine: str) -> tuple[dict[str, Any], bytes | 
     """Read only the indexed run. Never search past a newer incomplete or failing run."""
     folder = root / ".ags/state/simulations" / engine
     latest = folder / "latest.json"
+    if (folder / ".pending").exists():
+        return {"exists": True, "engine": engine, "verdict": "INVALID"}, None
     if not latest.is_file():
         return {"exists": False, "engine": engine, "verdict": "MISSING"}, None
     try:
@@ -1130,7 +1138,10 @@ def run_simulation(
 
     if write_receipt:
         if (proj_root / "project.yaml").is_file() or (proj_root / ".ags").is_dir() or root is not None:
-            _save_sim_receipt(proj_root, receipt)
+            try:
+                _save_sim_receipt(proj_root, receipt)
+            except OSError as exc:
+                raise ValueError(f"Could not publish {eng} receipt: {exc}") from exc
 
     return receipt
 

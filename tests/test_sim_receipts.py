@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import stat
 import subprocess
 import sys
 import tempfile
@@ -214,6 +215,74 @@ class TestSimulationReceipts(unittest.TestCase):
         latest = self.state / "sim-receipt.json"
         latest.write_text('{"engine":"combat-ttk","verdict":"NOT_ASSESSED","sample_input":true}', encoding="utf-8")
         self.assertEqual(self.summary()["unmet"], ["combat-ttk"])
+
+    def test_failed_pointer_write_blocks_the_previous_pass_until_republished(self) -> None:
+        self.project.write_text("genres: [fighting]\n", encoding="utf-8")
+        first = self.cli("simulate", "combat-ttk", "--params", json.dumps(SPECS["combat-ttk"]))
+        self.assertEqual(self.summary()["verdict"], "PASS")
+        folder = self.state / "simulations/combat-ttk"
+        pointer = folder / "latest.json"
+        zero = dict(SPECS["combat-ttk"], attackers=[{"base_damage": 0}])
+        # Root on POSIX can replace read-only files. Enforce the same fault at rename there.
+        driver = """
+import sys
+from pathlib import Path
+from ags.__main__ import main
+def readonly(event, args):
+    if event == 'os.rename' and Path(args[1]).name == 'latest.json':
+        raise PermissionError('Permission denied: latest.json')
+sys.addaudithook(readonly)
+sys.exit(main(sys.argv[1:]))
+"""
+        pointer.chmod(stat.S_IREAD)
+        try:
+            failed = subprocess.run(
+                [sys.executable, "-B", "-c", driver, "simulate", "combat-ttk", "--params", json.dumps(zero),
+                 "--root", str(self.root), "--json"], cwd=ROOT, capture_output=True, timeout=20,
+            )
+            self.assertEqual(json.loads(pointer.read_bytes())["run_id"], first["run_id"])
+            self.assertCountEqual([json.loads(p.read_bytes())["verdict"] for p in folder.glob("*/receipt.json")],
+                                  ["PASS", "FAIL"])
+            gate = self.cli("preflight", "ags-gate")
+            self.assertEqual(gate["simulations"]["unmet"], ["combat-ttk"])
+            self.assertEqual(gate["sim_receipt"]["verdict"], "INVALID")
+            self.assertEqual(failed.returncode, 2, failed.stderr)
+            self.assertIn(b"ags simulate error:", failed.stderr)
+            self.assertIn(b"latest.json", failed.stderr)
+            self.assertNotIn(b"Traceback", failed.stderr)
+        finally:
+            pointer.chmod(stat.S_IREAD | stat.S_IWRITE)
+        run_simulation("economy", SPECS["economy"], root=self.root)
+        self.assertEqual(self.summary()["unmet"], ["combat-ttk"])
+        run_simulation("combat-ttk", SPECS["combat-ttk"], root=self.root)
+        self.assertEqual(self.summary()["verdict"], "PASS")
+
+    def test_process_exit_during_publication_invalidates_only_the_affected_engine(self) -> None:
+        self.project.write_text("genres: [shooter]\n", encoding="utf-8")
+        driver = """
+import os, sys
+from pathlib import Path
+from ags.__main__ import main
+def interrupt(event, args):
+    if event == 'os.rename' and Path(args[1]).name == sys.argv[1]:
+        os._exit(77)
+sys.addaudithook(interrupt)
+sys.exit(main(sys.argv[2:]))
+"""
+        for dest in ("receipt.json", "latest.json", "sim-receipt.json"):
+            with self.subTest(dest=dest):
+                for engine in ("combat-ttk", "economy"):
+                    run_simulation(engine, SPECS[engine], root=self.root)
+                self.assertEqual(self.summary()["verdict"], "PASS")
+                stopped = subprocess.run(
+                    [sys.executable, "-B", "-c", driver, dest, "simulate", "combat-ttk", "--params",
+                     json.dumps(SPECS["combat-ttk"]), "--root", str(self.root)], cwd=ROOT, timeout=20,
+                )
+                self.assertEqual(stopped.returncode, 77)
+                gate = self.summary()
+                self.assertEqual(gate["unmet"], ["combat-ttk"])
+                self.assertEqual(gate["by_engine"]["economy"]["verdict"], "PASS")
+                self.assertEqual(self.summary(), gate)
 
     def test_legacy_failure_invalidates_an_archived_pass_until_that_engine_reruns(self) -> None:
         self.project.write_text("genres: [shooter]\n", encoding="utf-8")
