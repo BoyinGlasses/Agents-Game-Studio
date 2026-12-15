@@ -1611,6 +1611,15 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertIn("media_checked=2", out)
             self.assertNotIn("ASSET_PROVENANCE", out)
 
+            # Truncated data row missing Provenance cell must fail
+            (root / "design" / "assets" / "asset-manifest.md").write_text(
+                "| Asset | Type | Provenance |\n| --- | --- | --- |\n| hero.png | sprite |\n",
+                encoding="utf-8",
+            )
+            rc_trunc, out_trunc = run_check_assets(root=root)
+            self.assertEqual(rc_trunc, 1, out_trunc)
+            self.assertIn("ASSET_PROVENANCE", out_trunc)
+
     def test_check_l10n_empty_string_freeze_and_consistent_base_locale(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1625,6 +1634,14 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual(rc, 1, out)
             self.assertIn("L10N_FREEZE_INVALID", out)
             self.assertIn("locale 'de' missing 1 key(s): quit", out)
+
+            # Active string freeze must still fail if all locale files are removed
+            (loc / "en_US.json").unlink()
+            (loc / "de.json").unlink()
+            freeze.write_text("deadbeef\n", encoding="utf-8")
+            rc_miss, out_miss = run_check_l10n(root=root)
+            self.assertEqual(rc_miss, 1, out_miss)
+            self.assertIn("L10N_FREEZE_BREACH", out_miss)
 
     def test_validate_love2d_catches_oserror_timeout_and_uses_utf8(self) -> None:
         from ags.validators import validate_love2d_defold
