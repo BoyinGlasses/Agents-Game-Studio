@@ -1387,6 +1387,30 @@ class TestAdaptersInit(unittest.TestCase):
             self.assertNotIn("\r", fn("line1\r\nline2"))
             self.assertNotIn("\n", fn("line1\r\nline2"))
 
+    def test_doctor_mcp_command_py310_toml_fallback_handles_comments_single_quotes_multiline(self) -> None:
+        from unittest import mock
+
+        from ags import doctor as _doc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / ".codex" / "config.toml"
+            cfg.parent.mkdir(parents=True)
+            cfg.write_text(
+                '[mcp_servers."ags-studio"]\n'
+                "# literal string and inline comment\n"
+                "command = 'python' # interpreter\n"
+                "args = [\n"
+                "  '.ags/cli.py', # launcher\n"
+                '  "mcp",\n'
+                "]\n"
+                "enabled = true # keep enabled\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(_doc, "tomllib", None):
+                parsed = _doc._mcp_command(root, "codex")
+            self.assertEqual(parsed, (("python", ".ags/cli.py", "mcp"), "."))
+
 
 if __name__ == "__main__":
     unittest.main()

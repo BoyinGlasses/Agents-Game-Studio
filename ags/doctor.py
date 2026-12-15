@@ -104,16 +104,78 @@ def _check_hook_registration(root: Path, harness: str) -> str | None:
     return None
 
 
+def _parse_toml_mcp_section_fallback(text: str) -> dict[str, Any] | None:
+    """Minimal Python 3.10 TOML parser for `[mcp_servers.ags-studio]` when tomllib is absent."""
+    from ags.config import _split_top_level, _strip_inline_comment
+    from ags.init_cmd import _parse_simple_toml_sections
+
+    sections = _parse_simple_toml_sections(text)
+    raw_lines = next(
+        (sections[k] for k in ("mcp_servers.ags-studio", 'mcp_servers."ags-studio"', "mcp_servers.'ags-studio'") if k in sections),
+        None,
+    )
+    if raw_lines is None:
+        return None
+    entry: dict[str, Any] = {}
+    buf = ""
+    for line in raw_lines:
+        clean = _strip_inline_comment(line).strip()
+        if not clean:
+            continue
+        buf = f"{buf} {clean}".strip() if buf else clean
+        quote: str | None = None
+        escaped = False
+        depth = 0
+        for ch in buf:
+            if escaped:
+                escaped = False
+                continue
+            if quote == '"' and ch == "\\":
+                escaped = True
+                continue
+            if quote:
+                if ch == quote:
+                    quote = None
+                continue
+            if ch in ('"', "'"):
+                quote = ch
+            elif ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth -= 1
+        if depth > 0:
+            continue
+        if "=" not in buf:
+            buf = ""
+            continue
+        key, _, val = buf.partition("=")
+        buf = ""
+        k = key.strip().strip('"').strip("'")
+        v = val.strip()
+        if len(v) >= 2 and v[0] == "'" and v[-1] == "'":
+            entry[k] = v[1:-1]
+        elif v.startswith("[") and v.endswith("]"):
+            inner = v[1:-1].strip()
+            items: list[Any] = []
+            if inner:
+                for part in _split_top_level(inner):
+                    p = part.strip()
+                    if not p:
+                        continue
+                    items.append(p[1:-1] if (len(p) >= 2 and p[0] == "'" and p[-1] == "'") else json.loads(p))
+            entry[k] = items
+        else:
+            entry[k] = json.loads(v)
+    return entry
+
+
 def _mcp_command(root: Path, harness: str) -> tuple[tuple[str, ...], str] | None:
     """Read the native registration without executing arbitrary config commands."""
     try:
         if harness == "codex":
             text = (root / ".codex/config.toml").read_text(encoding="utf-8-sig")
             if tomllib is None:
-                from ags.init_cmd import _parse_simple_toml_sections
-
-                lines = _parse_simple_toml_sections(text).get("mcp_servers.ags-studio", [])
-                entry = {key.strip(): json.loads(value) for key, value in (line.split("=", 1) for line in lines)}
+                entry = _parse_toml_mcp_section_fallback(text)
             else:
                 entry = get_nested(tomllib.loads(text), "mcp_servers.ags-studio")
         else:
