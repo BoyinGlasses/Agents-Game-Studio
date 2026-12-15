@@ -7,11 +7,24 @@ import hashlib
 import json
 import math
 import random
+import re
+import sys
+import uuid
+from collections import deque
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
-from ags.config import find_project_root, load_yaml
+from ags.checks import _GDD_PLACEHOLDER_RE
+from ags.config import (
+    _parse_block,
+    _preprocess_lines,
+    _strip_inline_comment,
+    find_project_root,
+    parse_frontmatter,
+    parse_yaml_with_diagnostics,
+)
 
 SIM_ENGINES: tuple[str, ...] = (
     "economy",
@@ -248,8 +261,13 @@ def _sim_economy(spec: dict[str, Any], seed: int) -> tuple[dict[str, Any], str, 
     return metrics, verdict, warnings
 
 
+def _fraction(value: int | float | str) -> Fraction:
+    """Preserve decimal input at zero, cancellation and whole-hit boundaries."""
+    return Fraction(str(value))
+
+
 def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], str, list[str]]:
-    armor_k = max(1.0, float(spec.get("armor_constant", 100.0)))
+    armor_k = max(1, _fraction(spec.get("armor_constant", 100)))
     min_ttk = float(spec.get("min_ttk_sec", 0.5))
     max_ttk = float(spec.get("max_ttk_sec", 60.0))
 
@@ -265,21 +283,23 @@ def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
     verdict = "PASS"
 
     for atk in attackers:
-        base = float(atk.get("base_damage", 10.0))
+        base = _fraction(atk.get("base_damage", 10))
         rate = max(0.01, float(atk.get("attack_rate", 1.0)))
-        add_b = 1.0 + float(atk.get("additive_bonus", 0.0))
-        mul_b = float(atk.get("mult_bonus", 1.0))
-        cc = min(1.0, max(0.0, float(atk.get("crit_chance", 0.0))))
-        cm = max(1.0, float(atk.get("crit_mult", 1.5)))
-        raw_hit = base * add_b * mul_b * (1.0 + cc * (cm - 1.0))
+        add_b = 1 + _fraction(atk.get("additive_bonus", 0))
+        mul_b = _fraction(atk.get("mult_bonus", 1))
+        cc = min(1, max(0, _fraction(atk.get("crit_chance", 0))))
+        cm = max(1, _fraction(atk.get("crit_mult", 1.5)))
+        raw_hit = base * add_b * mul_b
 
         for dfn in defenders:
-            hp = max(1.0, float(dfn.get("hp", 100.0)))
-            armor = float(dfn.get("armor", 0.0))
-            flat_dr = float(dfn.get("flat_dr", 0.0))
-            mitigation = armor_k / (armor_k + max(0.0, armor)) if armor >= 0 else (2.0 - armor_k / (armor_k - armor))
-            mitigated_hit = max(0.0, raw_hit * mitigation - flat_dr)
-            ehp = round(hp / max(1e-6, mitigation), 2)
+            hp = max(1, _fraction(dfn.get("hp", 100)))
+            armor = _fraction(dfn.get("armor", 0))
+            flat_dr = _fraction(dfn.get("flat_dr", 0))
+            mitigation = armor_k / (armor_k + armor) if armor >= 0 else 2 - armor_k / (armor_k - armor)
+            normal_hit = max(0, raw_hit * mitigation - flat_dr)
+            crit_hit = max(0, raw_hit * cm * mitigation - flat_dr)
+            mitigated_hit = normal_hit + cc * (crit_hit - normal_hit)
+            ehp = round(float(hp / max(1e-6, mitigation)), 2)
             if mitigated_hit <= 0.0:
                 hits = None
                 ttk = float("inf")
@@ -301,7 +321,9 @@ def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
                 {
                     "attacker": str(atk.get("id", "atk")),
                     "defender": str(dfn.get("id", "def")),
-                    "mitigated_hit": round(mitigated_hit, 2),
+                    "mitigated_normal_hit": round(float(normal_hit), 2),
+                    "mitigated_crit_hit": round(float(crit_hit), 2),
+                    "mitigated_hit": round(float(mitigated_hit), 2),
                     "effective_dps": dps,
                     "ehp": ehp,
                     "hits_to_kill": hits,
@@ -315,7 +337,7 @@ def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         f"{m['attacker']}->{m['defender']}: {_ascii_bar(float(m['ttk_seconds'] or 0.0), peak_ttk)} {m['ttk_seconds']}s ({m['hits_to_kill']} hits)"
         for m in matrix[:10]
     ]
-    return {"pair_count": len(matrix), "matrix": matrix, "histogram": hist}, verdict, warnings
+    return {"pair_count": len(matrix), "matrix": matrix, "ttk_model": "mean_damage_per_hit", "histogram": hist}, verdict, warnings
 
 
 def _hypergeom_pmf(N: int, K: int, n: int, k: int) -> float:
@@ -499,82 +521,110 @@ def _sim_idle_curve(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
 
 
 def _sim_graph_solver(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], str, list[str]]:
-    raw_nodes = [str(n) for n in (spec.get("nodes") or ["start", "hub", "boss"])]
-    edges = spec.get("edges") or [
-        {"from": "start", "to": "hub", "requires": [], "grants": ["key_a"]},
-        {"from": "hub", "to": "start", "requires": []},
-        {"from": "hub", "to": "boss", "requires": ["key_a"]},
-    ]
+    state_cap = 100_000
+    max_states = spec.get("max_states", state_cap)
+    if type(max_states) is not int or not 1 <= max_states <= state_cap:
+        raise ValueError(f"max_states must be an integer between 1 and {state_cap}")
+
+    raw_nodes = [str(n) for n in (spec.get("nodes") or [])]
+    edges = spec.get("edges") or []
+    if not any(k in spec for k in ("nodes", "edges", "start", "goals", "node_grants")):
+        raw_nodes = ["start", "hub", "boss"]
+        edges = [
+            {"from": "start", "to": "hub", "grants": ["key_a"]},
+            {"from": "hub", "to": "start"},
+            {"from": "hub", "to": "boss", "requires": ["key_a"]},
+        ]
     start = str(spec.get("start") or (raw_nodes[0] if raw_nodes else "start"))
-    goals = [str(g) for g in (spec.get("goals") or ([raw_nodes[-1]] if raw_nodes else []))]
+    goals = [str(g) for g in (spec.get("goals") or [raw_nodes[-1] if raw_nodes else "boss"])]
     init_flags = frozenset(str(f) for f in (spec.get("initial_flags") or []))
 
     all_nodes: set[str] = set(raw_nodes) | {start} | set(goals)
     node_grants: dict[str, set[str]] = {}
-    for nd in spec.get("node_grants", {}).items() if isinstance(spec.get("node_grants"), dict) else []:
-        node_grants[str(nd[0])] = {str(x) for x in (nd[1] or [])}
+    if isinstance(spec.get("node_grants"), dict):
+        for node, grants in spec["node_grants"].items():
+            node_grants[str(node)] = {str(x) for x in (grants or [])}
 
-    adj: dict[str, list[dict[str, Any]]] = {n: [] for n in all_nodes}
-    for e in edges:
+    adj: dict[str, list[tuple[int, str, set[str], set[str]]]] = {}
+    for index, e in enumerate(edges):
         u = str(e.get("from", ""))
         v = str(e.get("to", ""))
         if not u or not v:
             continue
         all_nodes.update((u, v))
-        adj.setdefault(u, []).append(
-            {
-                "to": v,
-                "requires": {str(r) for r in (e.get("requires") or [])},
-                "grants": {str(g) for g in (e.get("grants") or [])},
-            }
-        )
-        adj.setdefault(v, [])
+        requires = {str(r) for r in (e.get("requires") or [])}
+        grants = {str(g) for g in (e.get("grants") or [])} | node_grants.get(v, set())
+        adj.setdefault(u, []).append((index, v, requires, grants))
 
-    # Monotonic progression fixed-point solver + state-space BFS for irreversible softlocks
-    flags = set(init_flags) | node_grants.get(start, set())
-    visited_nodes: set[str] = {start}
-    changed = True
-    while changed:
-        changed = False
-        for u in list(visited_nodes):
-            for edge in adj.get(u, []):
-                if edge["requires"].issubset(flags):
-                    v = edge["to"]
-                    if v not in visited_nodes:
-                        visited_nodes.add(v)
-                        changed = True
-                    new_flags = edge["grants"] | node_grants.get(v, set())
-                    if not new_flags.issubset(flags):
-                        flags |= new_flags
-                        changed = True
+    # First arrivals give shortest witnesses. Keep every incoming transition for the reverse search.
+    State = tuple[str, frozenset[str]]
+    initial = (start, init_flags | node_grants.get(start, set()))
+    parents: dict[State, tuple[State, int] | None] = {initial: None}
+    incoming: dict[State, list[State]] = {initial: []}
+    queue = deque([initial])
+    limited = False
+    while queue and not limited:
+        state = queue.popleft()
+        node, flags = state
+        for index, target, requires, grants in adj.get(node, []):
+            if not requires.issubset(flags):
+                continue
+            nxt = (target, flags | grants)
+            if nxt not in parents:
+                if len(parents) == max_states:
+                    limited = True
+                    break
+                parents[nxt] = (state, index)
+                incoming[nxt] = []
+                queue.append(nxt)
+            incoming[nxt].append(state)
 
-    unreachable = sorted(all_nodes - visited_nodes)
-    unreached_goals = [g for g in goals if g not in visited_nodes]
+    def path_to(state: State) -> tuple[list[str], list[int]]:
+        nodes = [state[0]]
+        indices = []
+        while (parent := parents[state]) is not None:
+            state, index = parent
+            nodes.append(state[0])
+            indices.append(index)
+        return nodes[::-1], indices[::-1]
 
-    # Check dead-end / point-of-no-return softlocks: reachable node `u` that cannot reach ANY goal under acquired flags
-    def _can_reach_goal_or_hub(origin: str, active_flags: set[str]) -> bool:
-        if origin in goals:
-            return True
-        seen = {origin}
-        queue = [origin]
+    visited_nodes = {node for node, _ in parents}
+    goal_set = set(goals)
+    goal_states = [state for state in parents if state[0] in goal_set]
+    goal_paths: dict[str, list[str]] = {}
+    goal_edge_paths: dict[str, list[int]] = {}
+    for state in goal_states:
+        goal = state[0]
+        if goal not in goal_paths:
+            goal_paths[goal], goal_edge_paths[goal] = path_to(state)
+
+    unreached_goals = [g for g in goals if g not in goal_paths]
+    unreachable = None
+    softlocks = None
+    softlock_witness = None
+    if not limited:
+        # A reachable state is safe if any continuation, including future grants, reaches a goal.
+        safe = set(goal_states)
+        queue = deque(goal_states)
         while queue:
-            cur = queue.pop(0)
-            if cur in goals:
-                return True
-            for edge in adj.get(cur, []):
-                nxt = edge["to"]
-                if nxt not in seen and edge["requires"].issubset(active_flags):
-                    seen.add(nxt)
-                    queue.append(nxt)
-        return False
-
-    softlocks = sorted(
-        u for u in visited_nodes if goals and u not in goals and not _can_reach_goal_or_hub(u, flags)
-    )
+            for prev in incoming[queue.popleft()]:
+                if prev not in safe:
+                    safe.add(prev)
+                    queue.append(prev)
+        unreachable = sorted(all_nodes - visited_nodes)
+        trapped = [state for state in parents if state not in safe]
+        softlocks = sorted({node for node, _ in trapped})
+        if trapped:
+            node, flags = trapped[0]
+            path, indices = path_to(trapped[0])
+            softlock_witness = {"node": node, "flags": sorted(flags), "path": path, "edge_indices": indices}
 
     warnings: list[str] = []
     verdict = "PASS"
-    if unreached_goals or softlocks:
+    if limited:
+        verdict = "FAIL"
+        warnings.append(f"graph search inconclusive (LIMIT_REACHED) after {max_states} states")
+    elif unreached_goals or softlocks:
         verdict = "FAIL"
         if unreached_goals:
             warnings.append(f"unreachable goals: {', '.join(unreached_goals)}")
@@ -585,15 +635,22 @@ def _sim_graph_solver(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any],
         warnings.append(f"unreachable optional nodes: {', '.join(unreachable)}")
 
     metrics = {
+        "search_status": "LIMIT_REACHED" if limited else "COMPLETE",
+        "states_visited": len(parents),
+        "max_states": max_states,
         "total_nodes": len(all_nodes),
         "reachable_nodes": sorted(visited_nodes),
         "unreachable_nodes": unreachable,
         "goals": goals,
+        "goal_paths": goal_paths,
+        "goal_edge_paths": goal_edge_paths,
         "unreached_goals": unreached_goals,
         "softlock_nodes": softlocks,
-        "acquired_flags": sorted(flags),
+        "softlock_witness": softlock_witness,
+        "acquired_flags": sorted(max(parents, key=lambda state: len(state[1]))[1]),
         "histogram": [
-            f"Reachable: {len(visited_nodes)}/{len(all_nodes)} nodes | Softlocks: {len(softlocks)} | Unreached goals: {len(unreached_goals)}"
+            f"Reachable: {len(visited_nodes)}/{len(all_nodes)} nodes | States: {len(parents)}/{max_states}"
+            f" | Softlocks: {len(softlocks) if softlocks is not None else 'unknown'} | Unreached goals: {len(unreached_goals)}"
         ],
     }
     return metrics, verdict, warnings
@@ -604,107 +661,165 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         {"id": "smelt_iron", "inputs": {"iron_ore": 1}, "outputs": {"iron_plate": 1}, "craft_time_sec": 2.0, "machines": 2},
         {"id": "craft_gear", "inputs": {"iron_plate": 2}, "outputs": {"gear": 1}, "craft_time_sec": 1.0, "machines": 1},
     ]
-    supply = {str(k): float(v) for k, v in (spec.get("external_supply") or {"iron_ore": 60.0}).items()}
-    targets = {str(k): float(v) for k, v in (spec.get("targets") or {"gear": 30.0}).items()}
 
-    prod_cap: dict[str, float] = dict(supply)
-    cons_cap: dict[str, float] = {}
-    recipe_stats: list[dict[str, Any]] = []
+    def quantity(value: int | float | str) -> Fraction:
+        number = float(value)
+        if not math.isfinite(number) or number < 0:
+            raise ValueError("Throughput quantities must be finite and non-negative")
+        return _fraction(value) if number else Fraction(0)
+
+    def quantities(values: dict[str, Any]) -> dict[str, Fraction]:
+        return {str(k): quantity(v) for k, v in values.items()}
+
+    supply = quantities(spec.get("external_supply", {"iron_ore": 60.0}) or {})
+    targets = quantities(spec.get("targets", {"gear": 30.0}) or {})
+    parsed_recipes = []
+    for rec in recipes:
+        rid = str(rec.get("id", "recipe"))
+        try:
+            ctime = quantity(rec.get("craft_time_sec", 1))
+            machines = quantity(rec.get("machines", 1))
+            capacity = 60 * machines / ctime
+        except (ValueError, ZeroDivisionError) as exc:
+            raise ValueError(f"Invalid craft time or machine count for recipe '{rid}'") from exc
+        inputs = quantities(rec.get("inputs") or {})
+        outputs = quantities(rec.get("outputs") or {})
+        if capacity > sys.float_info.max:
+            raise ValueError(f"Non-finite capacity for recipe '{rid}'")
+        parsed_recipes.append((rid, capacity, inputs, outputs))
+
+    # Use a stable summation order, including when recipe IDs are omitted or repeated.
+    order = sorted(range(len(recipes)), key=lambda i: json.dumps(recipes[i], sort_keys=True))
 
     # Iterative mass-conserving flow solver across multi-pass DAG steps and shared inputs
-    produced: dict[str, float] = {}
-    pool: dict[str, float] = dict(supply)
-    for _ in range(max(2, len(recipes) + 2)):
+    produced: dict[str, Fraction] = {}
+    first_output: dict[str, Fraction] = {}
+    candidate: dict[str, Fraction] | None = None
+    tried_candidate = False
+    last_net: dict[str, Fraction] = {}
+    converged = False
+    iteration_limit = len(recipes) + 256
+    # Bound denominator growth in feedback loops while retaining even subnormal decimal inputs.
+    max_denominator = 10**324
+    for iteration in range(1, iteration_limit + 1):
         pool = dict(supply)
-        for item, qty in produced.items():
-            pool[item] = pool.get(item, 0.0) + qty
+        for item, qty in (candidate if candidate is not None else produced).items():
+            pool[item] = pool.get(item, 0) + qty
 
-        parsed_recipes: list[tuple[str, float, dict[str, float], dict[str, float], float, str | None]] = []
-        eff_demand: dict[str, float] = {}
-        for rec in recipes:
-            rid = str(rec.get("id", "recipe"))
-            ctime = max(0.001, float(rec.get("craft_time_sec", 1.0)))
-            machines = max(0.0, float(rec.get("machines", 1.0)))
-            max_crafts = (60.0 / ctime) * machines
-            inputs = {str(k): float(v) for k, v in (rec.get("inputs") or {}).items()}
-            outputs = {str(k): float(v) for k, v in (rec.get("outputs") or {}).items()}
-
-            solo_throttle = 1.0
-            solo_starved: str | None = None
+        pending = []
+        for i in order:
+            _, capacity, inputs, _ = parsed_recipes[i]
+            crafts = capacity
+            starved_by = None
             for item, qty in inputs.items():
-                req = qty * max_crafts
-                if req > 0:
-                    ratio = min(1.0, pool.get(item, 0.0) / req)
-                    if ratio < solo_throttle:
-                        solo_throttle = ratio
-                        solo_starved = item
-            capped_crafts = max_crafts * solo_throttle
-            for item, qty in inputs.items():
-                if qty > 0 and capped_crafts > 0:
-                    eff_demand[item] = eff_demand.get(item, 0.0) + qty * capped_crafts
-            parsed_recipes.append((rid, max_crafts, inputs, outputs, solo_throttle, solo_starved))
+                if qty > 0 and pool.get(item, 0) < qty * crafts:
+                    crafts = pool.get(item, 0) / qty
+                    starved_by = item
+            pending.append((i, crafts, starved_by))
 
-        item_share = {
-            item: min(1.0, pool.get(item, 0.0) / req_total)
-            for item, req_total in eff_demand.items()
-            if req_total > 0
-        }
+        next_produced: dict[str, Fraction] = {}
+        consumed: dict[str, Fraction] = {}
+        stats = [{} for _ in recipes]
+        while pending:
+            # Settle users of the tightest input first. Others can share what they leave behind.
+            demand: dict[str, Fraction] = {}
+            for i, crafts, _ in pending:
+                for item, qty in parsed_recipes[i][2].items():
+                    demand[item] = demand.get(item, 0) + qty * crafts
+            share, limit = min(
+                (((pool.get(k, 0) - consumed.get(k, 0)) / req, k) for k, req in demand.items() if req > 0),
+                default=(1, None),
+            )
+            deferred = []
+            for i, crafts, starved_by in pending:
+                rid, capacity, inputs, outputs = parsed_recipes[i]
+                if share < 1:
+                    if not inputs.get(limit):
+                        deferred.append((i, crafts, starved_by))
+                        continue
+                    starved_by = limit
+                # A rounded proportional share can overspend the last fraction of an input.
+                actual_crafts = crafts * min(1, share)
+                for item, qty in inputs.items():
+                    consumed[item] = consumed.get(item, 0) + qty * actual_crafts
+                for item, qty in outputs.items():
+                    next_produced[item] = next_produced.get(item, 0) + qty * actual_crafts
 
-        next_produced: dict[str, float] = {}
-        recipe_stats = []
-        cons_cap = {}
-        for rid, max_crafts, inputs, outputs, solo_throttle, solo_starved in parsed_recipes:
-            throttle = solo_throttle
-            starved_by = solo_starved
-            for item, qty in inputs.items():
-                if qty * max_crafts > 0:
-                    contended_ratio = solo_throttle * item_share.get(item, 1.0)
-                    if contended_ratio + 1e-9 < throttle:
-                        throttle = contended_ratio
-                        starved_by = item
-                    elif item_share.get(item, 1.0) < 1.0 - 1e-9 and starved_by is None:
-                        throttle = contended_ratio
-                        starved_by = item
-
-            actual_crafts = max_crafts * throttle
-            for item, qty in inputs.items():
-                used = qty * actual_crafts
-                cons_cap[item] = cons_cap.get(item, 0.0) + used
-            for item, qty in outputs.items():
-                made = qty * actual_crafts
-                next_produced[item] = next_produced.get(item, 0.0) + made
-
-            recipe_stats.append(
-                {
+                stats[i] = {
                     "id": rid,
-                    "utilization": round(throttle, 4),
-                    "crafts_per_min": round(actual_crafts, 2),
+                    "utilization": round(float(actual_crafts / capacity), 4) if capacity else 0.0,
+                    "crafts_per_min": float(actual_crafts),
                     "starved_by": starved_by,
                 }
-            )
-        produced = next_produced
+            pending = deferred
 
-    final_pool = dict(supply)
-    for item, qty in produced.items():
-        final_pool[item] = final_pool.get(item, 0.0) + qty
-    prod_cap = {
-        k: round(max(0.0, final_pool.get(k, 0.0) - cons_cap.get(k, 0.0)), 3)
-        for k in sorted(set(final_pool) | set(cons_cap))
-    }
+        if candidate is not None:
+            if next_produced != candidate:
+                # Resume the unrounded iteration if the allocation disproves the proposed split.
+                candidate = None
+                continue
+            produced = candidate
 
+        # The prior pool sets demand. Only this iteration's output can cover its consumption.
+        net = {}
+        for item in sorted(supply.keys() | next_produced.keys() | consumed.keys()):
+            available = supply.get(item, 0) + next_produced.get(item, 0)
+            used = consumed.get(item, 0)
+            if available > sys.float_info.max or used > sys.float_info.max:
+                raise ValueError(f"Non-finite throughput for '{item}'")
+            net[item] = available - used
+        resource_deficits = {item: float(-rate) for item, rate in net.items() if rate < 0}
+        changes = {k: abs(v - produced.get(k, 0)) for k, v in next_produced.items()}
+        max_change = float(max(changes.values(), default=0))
+        for k, v in next_produced.items():
+            if v:
+                first_output.setdefault(k, v)
+        if not resource_deficits:
+            # The first plan spends only external supply and is always feasible.
+            feasible = net, next_produced, consumed, stats
+        if all(changes[k] * 10**14 <= v for k, v in next_produced.items()):
+            if resource_deficits:
+                # Alternating roundoff can overdraw different intermediates on consecutive passes.
+                next_produced = {k: min(v, produced.get(k, 0)) for k, v in next_produced.items()}
+            # Resolve changes relative to the target gap, which can be far smaller than the rate.
+            elif next_produced == produced or all(
+                abs(net.get(k, 0) - last_net.get(k, 0)) * (1 << sys.float_info.mant_dig) <= abs(goal - net.get(k, 0))
+                for k, goal in targets.items()
+            ):
+                converged = True
+                break
+            elif not tried_candidate and iteration < iteration_limit:
+                # Reconstruct simple ratios, preserving the exact input scale. Verify next pass.
+                tried_candidate = True
+                candidate = dict(next_produced)
+                for k, v in next_produced.items():
+                    if changes[k]:
+                        rate = (v / first_output[k]).limit_denominator() * first_output[k]
+                        if abs(rate - v) <= changes[k] * iteration_limit:
+                            candidate[k] = rate
+        last_net = net
+        produced = {k: v.limit_denominator(max_denominator) for k, v in next_produced.items()}
+
+    net, produced, consumed, recipe_stats = feasible
     deficits: dict[str, float] = {}
     for item, goal_rate in targets.items():
-        net = prod_cap.get(item, 0.0)
-        if net + 1e-6 < goal_rate:
-            deficits[item] = round(goal_rate - net, 3)
+        rate = net.get(item, 0)
+        # Allow summation roundoff without hiding whole units at large scales.
+        if goal_rate > rate:
+            deficits[item] = float(goal_rate - rate)
 
     bottlenecks = [r["id"] for r in recipe_stats if r["starved_by"] is not None]
     warnings: list[str] = []
-    verdict = "PASS"
-    if deficits:
-        verdict = "CONCERNS"
-        for item, short in deficits.items():
-            warnings.append(f"target '{item}' short by {short}/min (net={prod_cap.get(item, 0.0)}/min, target={targets[item]}/min)")
+    verdict = "CONCERNS" if deficits else "PASS"
+    if not converged:
+        verdict = "FAIL"
+        warnings.append(f"Throughput did not converge after {iteration} iterations (change={max_change:g}/min). Showing last feasible rates.")
+    for item, short in resource_deficits.items():
+        warnings.append(f"Final iteration consumed {short:g}/min more '{item}' than available")
+    for item, short in deficits.items():
+        warnings.append(
+            f"target '{item}' short by {short:g}/min (net={float(net.get(item, 0)):g}/min, target={float(targets[item]):g}/min)"
+        )
 
     hist = [
         f"{r['id']}: {_ascii_bar(r['utilization'], 1.0)} util={r['utilization']*100:.0f}%"
@@ -712,8 +827,13 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
         for r in recipe_stats
     ]
     metrics = {
-        "net_items_per_min": prod_cap,
-        "consumed_per_min": {k: round(v, 3) for k, v in cons_cap.items()},
+        "converged": converged,
+        "iterations": iteration,
+        "max_change_per_min": max_change,
+        "resource_deficits": resource_deficits,
+        "net_items_per_min": {k: float(v) for k, v in net.items()},
+        "produced_per_min": {k: float(v) for k, v in produced.items()},
+        "consumed_per_min": {k: float(v) for k, v in consumed.items()},
         "recipes": recipe_stats,
         "bottlenecks": bottlenecks,
         "target_deficits": deficits,
@@ -732,15 +852,262 @@ def load_sim_spec(input_path: Path | str | None = None, inline_params: str | Non
         raw = p.read_text(encoding="utf-8-sig")
         if p.suffix.lower() == ".json":
             loaded = json.loads(raw)
-            if isinstance(loaded, dict):
-                spec.update(loaded)
         else:
-            spec.update(load_yaml(p).data)
+            lines, tabs = _preprocess_lines(raw)
+            if tabs:
+                raise ValueError(f"line {tabs[0]}: YAML forbids tabs for indentation")
+            for pos, marker in ((0, "---"), (-1, "...")):
+                if lines and lines[pos][1] == 0 and _strip_inline_comment(lines[pos][2]) == marker:
+                    lines.pop(pos)
+            errors: list[str] = []
+            inline = _strip_inline_comment(lines[0][2]) if len(lines) == 1 else ""
+            if inline.startswith("{") and inline.endswith("}"):
+                parsed = parse_yaml_with_diagnostics(inline)
+                loaded, errors = parsed.data, parsed.errors
+            else:
+                # The config reader accepts partial mappings. Simulation hashes require the whole document.
+                loaded, end = _parse_block(lines, 0, lines[0][1] if lines else 0, raw.splitlines(), errors)
+                if end < len(lines):
+                    errors.append(f"line {lines[end][0]}: unparsed YAML input; indent list items under their key")
+            if errors:
+                raise ValueError("; ".join(errors))
+        if not isinstance(loaded, dict):
+            raise ValueError("Simulation input must be an object")
+        spec.update(loaded)
     if inline_params:
         loaded_inline = json.loads(inline_params)
-        if isinstance(loaded_inline, dict):
-            spec.update(loaded_inline)
+        if not isinstance(loaded_inline, dict):
+            raise ValueError("Simulation params must be an object")
+        spec.update(loaded_inline)
     return spec
+
+
+def _has_sim_placeholder(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_has_sim_placeholder(k) or _has_sim_placeholder(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_has_sim_placeholder(item) for item in value)
+    # YAML parses [To be designed] as a sequence containing the bare phrase.
+    return isinstance(value, str) and (
+        value.strip().casefold() == "to be designed" or _GDD_PLACEHOLDER_RE.search(value) is not None
+    )
+
+
+def _has_sim_input(engine: str, spec: dict[str, Any], metrics: dict[str, Any]) -> bool:
+    """Distinguish authored model data from settings that only tune the built-in demo."""
+    if engine == "economy":
+        return bool(spec.get("cohorts")) and all(
+            key in cohort or key in spec for cohort in spec["cohorts"] for key in ("daily_faucet", "daily_sink")
+        )
+    if engine == "combat-ttk":
+        return all(
+            spec.get(group) and all(key in row for row in spec[group])
+            for group, key in (("attackers", "base_damage"), ("defenders", "hp"))
+        )
+    if engine == "odds":
+        deck = {"deck_size", "successes_in_deck", "hand_size"} <= spec.keys() and "hypergeometric" in metrics
+        loot = bool(spec.get("drops")) and all("weight" in drop for drop in spec["drops"])
+        return "base_rate" in spec or deck or loot
+    if engine == "idle-curve":
+        return {"base_cost", "cost_growth"} <= spec.keys() or {"base_production", "production_growth"} <= spec.keys()
+    if engine == "graph-solver":
+        return bool(spec.get("nodes") or spec.get("edges") or (spec.get("start") and spec.get("goals")))
+    return (
+        isinstance(spec.get("external_supply"), dict) and bool(spec.get("targets"))
+        and bool(spec.get("recipes")) and all(row.get("outputs") for row in spec["recipes"])
+    )
+
+
+def _sim_input_hash(engine: str, seed: int, spec: dict[str, Any]) -> str:
+    canonical = json.dumps({"engine": engine, "seed": seed, "spec": spec}, sort_keys=True, allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _read_sim_json(path: Path) -> tuple[dict[str, Any], bytes]:
+    try:
+        raw = path.read_bytes()
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            return data, raw
+    except (FileNotFoundError, ValueError, RecursionError):
+        pass
+    return {}, b""
+
+
+def _lock_sim_receipts(lock: BinaryIO) -> None:
+    """Lock a stable file across receipt replacements. Closing it or exiting releases the lock."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(lock, fcntl.LOCK_EX if lock.writable() else fcntl.LOCK_SH)
+
+
+def _save_sim_receipt(root: Path, receipt: dict[str, Any]) -> None:
+    from ags.init_cmd import _atomic_write_bytes
+
+    state = root / ".ags/state"
+    folder = state / "simulations" / receipt["engine"]
+    data = (json.dumps(receipt, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    latest = {"run_id": receipt["run_id"], "sha256": hashlib.sha256(data).hexdigest()}
+    global_path = state / "sim-receipt.json"
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / "sim-receipt.lock").open("a+b") as lock:
+        _lock_sim_receipts(lock)
+        # A process exit releases the lock. Leave this marker until all three writes succeed.
+        folder.mkdir(parents=True, exist_ok=True)
+        pending = folder / ".pending"
+        pending.touch()
+        previous, raw = _read_sim_json(global_path)
+        engine = previous.get("engine")
+        if engine in SIM_ENGINES and engine != receipt["engine"]:
+            # Preserve a legacy writer's conflict before replacing the only copy of its run.
+            pointer = state / "simulations" / engine / "latest.json"
+            index, _ = _read_sim_json(pointer)
+            if (index and not (pointer.parent / ".pending").exists()
+                    and index.get("sha256") != hashlib.sha256(raw).hexdigest()):
+                index["superseded"] = True
+                _atomic_write_bytes(pointer, json.dumps(index).encode("utf-8"))
+        _atomic_write_bytes(folder / receipt["run_id"] / "receipt.json", data)
+        _atomic_write_bytes(folder / "latest.json", json.dumps(latest).encode("utf-8"))
+        _atomic_write_bytes(global_path, data)
+        pending.unlink()
+
+
+def _required_simulations(root: Path, genres: list[str]) -> tuple[list[str], list[str]]:
+    required: list[str] = []
+    unresolved: list[str] = []
+    for genre in genres:
+        path = root / ".ags/genres" / f"{genre}.md"
+        try:
+            if not path.exists():
+                from ags.init_cmd import find_core_dir
+
+                path = find_core_dir() / "genres" / path.name
+            meta, _ = parse_frontmatter(path.read_text(encoding="utf-8-sig"), strict=True)
+            engines = meta.get("required_simulations")
+            if meta.get("slug", genre) != genre or not isinstance(engines, list) or not engines:
+                raise ValueError("Invalid simulation requirements")
+            if any(engine not in SIM_ENGINES for engine in engines):
+                raise ValueError("Unknown simulation engine")
+            for engine in engines:
+                if engine not in required:
+                    required.append(engine)
+        except (OSError, ValueError, RecursionError):
+            unresolved.append(genre)
+    return required, unresolved
+
+
+def _sim_receipt_info(root: Path, engine: str) -> tuple[dict[str, Any], bytes | None]:
+    """Read only the indexed run. Never search past a newer incomplete or failing run."""
+    folder = root / ".ags/state/simulations" / engine
+    latest = folder / "latest.json"
+    if (folder / ".pending").exists():
+        return {"exists": True, "engine": engine, "verdict": "INVALID"}, None
+    if not latest.is_file():
+        return {"exists": False, "engine": engine, "verdict": "MISSING"}, None
+    try:
+        index = json.loads(latest.read_bytes())
+        run_id = index["run_id"]
+        if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+            raise ValueError("Invalid simulation run ID")
+        raw = (folder / run_id / "receipt.json").read_bytes()
+        if hashlib.sha256(raw).hexdigest() != index["sha256"]:
+            raise ValueError("Simulation receipt digest mismatch")
+        run = json.loads(raw)
+        seed, source, params = run["seed"], run["source_spec"], run["params"]
+        if (
+            run["engine"] != engine or run["run_id"] != run_id or type(seed) is not int
+            or not isinstance(source, str) or not source.strip() or not isinstance(params, dict)
+            or not re.fullmatch(r"[0-9a-f]{64}", run["input_hash"])
+            or type(run["sample_input"]) is not bool or not isinstance(run["metrics"], dict) or not run["metrics"]
+            or run["verdict"] not in ("PASS", "CONCERNS", "FAIL", "NOT_ASSESSED")
+        ):
+            raise ValueError("Invalid simulation receipt")
+        fields = ("engine", "run_id", "seed", "input_hash", "source_spec", "sample_input", "verdict")
+        info = {key: run[key] for key in fields}
+        info["exists"] = True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return {"exists": True, "engine": engine, "verdict": "INVALID"}, None
+
+    try:
+        spec = {} if source == "inline" else load_sim_spec(root / source)
+        if source != "inline" and params and _sim_input_hash(engine, seed, spec) != run["source_hash"]:
+            return {**info, "verdict": "STALE"}, raw
+        spec.update(params)
+        if _sim_input_hash(engine, seed, spec) != run["input_hash"]:
+            info["verdict"] = "INVALID" if source == "inline" else "STALE"
+        elif run["sample_input"] or _has_sim_placeholder(spec) or not _has_sim_input(engine, spec, run["metrics"]):
+            info.update(sample_input=True, verdict="NOT_ASSESSED")
+        elif index.get("superseded") and info["verdict"] == "PASS":
+            info["verdict"] = "INVALID"
+    except FileNotFoundError:
+        info["verdict"] = "STALE"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        info["verdict"] = "INVALID"
+    return info, raw
+
+
+def simulation_preflight(root: Path, genres: list[str]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Keep the latest-run view separate from coverage of active genre requirements."""
+    required, unresolved = _required_simulations(root, genres)
+    lock_path = root / ".ags/state/sim-receipt.lock"
+    if not lock_path.is_file():
+        # Keep preflight read-only. Retry under the lock if the first writer started during this read.
+        snapshot = _simulation_snapshot(root, required, unresolved)
+        if not lock_path.is_file():
+            return snapshot
+    with lock_path.open("rb") as lock:
+        _lock_sim_receipts(lock)
+        return _simulation_snapshot(root, required, unresolved)
+
+
+def _simulation_snapshot(
+    root: Path, required: list[str], unresolved: list[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    by_engine = {}
+    latest: dict[str, Any] = {"exists": False, "verdict": None}
+    latest_path = root / ".ags/state/sim-receipt.json"
+    if latest_path.is_file():
+        latest = {"exists": True, "verdict": "INVALID"}
+        try:
+            data, raw = _read_sim_json(latest_path)
+            if data:
+                latest.update({key: data.get(key) for key in ("engine", "seed", "input_hash")})
+            engine = latest.get("engine")
+            if engine in SIM_ENGINES:
+                info, archived = _sim_receipt_info(root, engine)
+                if raw == archived:
+                    latest = info
+                elif info["verdict"] == "PASS":
+                    # A legacy writer may have replaced the latest run without updating the archive.
+                    info = {**info, "verdict": "INVALID"}
+                if engine in required:
+                    by_engine[engine] = info
+        except OSError:
+            pass
+    for engine in required:
+        if engine not in by_engine:
+            by_engine[engine], _ = _sim_receipt_info(root, engine)
+    verdicts = {eng: by_engine[eng]["verdict"] for eng in required}
+    unmet = [eng for eng, verdict in verdicts.items() if verdict != "PASS"]
+    verdict = "NOT_ASSESSED" if not required or unresolved or unmet else "PASS"
+    if "FAIL" in verdicts.values():
+        verdict = "FAIL"
+    elif "CONCERNS" in verdicts.values():
+        verdict = "CONCERNS"
+    return latest, {
+        "required_simulations": required,
+        "unresolved_genres": unresolved,
+        "by_engine": by_engine,
+        "missing": [eng for eng, status in verdicts.items() if status == "MISSING"],
+        "unmet": unmet,
+        "verdict": verdict,
+    }
 
 
 def run_simulation(
@@ -749,15 +1116,24 @@ def run_simulation(
     seed: int = 42,
     root: Path | None = None,
     write_receipt: bool = True,
+    *,
+    source_spec: Path | str | None = None,
+    overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Execute one deterministic simulation engine and optionally write `.ags/state/sim-receipt.json`."""
+    """Run a model and optionally archive its receipt and update the latest-run views."""
     eng = engine.strip().lower()
     if eng not in SIM_ENGINES:
         raise ValueError(f"Unknown simulation engine '{engine}'. Expected one of: {', '.join(SIM_ENGINES)}")
 
-    clean_spec = dict(spec or {})
-    canonical_input = json.dumps({"engine": eng, "seed": seed, "spec": clean_spec}, sort_keys=True)
-    input_hash = hashlib.sha256(canonical_input.encode("utf-8")).hexdigest()
+    proj_root = find_project_root(root)
+    source = "inline"
+    if source_spec is not None:
+        path = proj_root / source_spec
+        source = path.relative_to(proj_root).as_posix() if path.is_relative_to(proj_root) else path.as_posix()
+        if source == "inline":
+            source = "./inline"
+    clean_spec = {**(spec or {}), **(overrides or {})}
+    input_hash = _sim_input_hash(eng, seed, clean_spec)
 
     runners = {
         "economy": _sim_economy,
@@ -767,24 +1143,38 @@ def run_simulation(
         "graph-solver": _sim_graph_solver,
         "throughput": _sim_throughput,
     }
-    metrics, verdict, warnings = runners[eng](clean_spec, seed)
+    sample_input = _has_sim_placeholder(clean_spec)
+    if sample_input:
+        metrics, warnings = {"input_status": "PLACEHOLDER"}, []
+    else:
+        metrics, verdict, warnings = runners[eng](clean_spec, seed)
+        sample_input = not _has_sim_input(eng, clean_spec, metrics)
+    if sample_input:
+        warnings.insert(0, "Sample input only. Supply a concrete GDD spec for production evidence.")
+        verdict = "NOT_ASSESSED"
 
     receipt: dict[str, Any] = {
+        "run_id": uuid.uuid4().hex,
         "engine": eng,
         "seed": seed,
         "input_hash": input_hash,
+        "source_spec": source,
+        "params": (overrides or {}) if source_spec is not None else clean_spec,
+        "sample_input": sample_input,
         "verdict": verdict,
         "warnings": warnings,
         "metrics": metrics,
         "timestamp": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if source_spec is not None and overrides:
+        receipt["source_hash"] = _sim_input_hash(eng, seed, spec or {})
 
     if write_receipt:
-        proj_root = find_project_root(root)
         if (proj_root / "project.yaml").is_file() or (proj_root / ".ags").is_dir() or root is not None:
-            out_path = proj_root / ".ags" / "state" / "sim-receipt.json"
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+            try:
+                _save_sim_receipt(proj_root, receipt)
+            except OSError as exc:
+                raise ValueError(f"Could not publish {eng} receipt: {exc}") from exc
 
     return receipt
 
