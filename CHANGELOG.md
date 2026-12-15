@@ -5,6 +5,18 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.3.1] — 2026-12-15
+
+**Agents Game Studio v4.3.1** aligns story sizing, ADR acceptance, and release workflows, strengthens GDD/genre/engine reference contract checks, and repairs the evaluation catalog and role/skill rubric across all 26 skills and 84 roles.
+
+### Added & Changed
+
+- **Story sizing, ADR acceptance & release paths (`core/skills/ags-plan/references/create-stories.md`, `core/skills/ags-dev/references/story-readiness.md`, `core/skills/ags-architect/references/architecture-decision.md`, `core/skills/ags-team/references/team-release.md`, `core/skills/ags-release/references/day-one-patch.md`, `core/templates/story.md`)**: Aligns type-specific acceptance-criterion minimums across all seven story types at every `story_granularity`, previews eligible versus still-blocked stories before `adr accept` while preserving unresolved independent ADR dependencies, separates staging validation from post-release work with explicit rollback verification, and indexes final `CD-PLAYTEST` verdicts cleanly in `ags-ideate` (`SKILL.md`, `references/prototype.md`, `references/vertical-slice.md`) and `ags-art-ux` (`references/ux-design.md`, `references/ux-review.md`).
+- **GDD content, genre extensions & engine reference parity (`ags/checks.py`, `ags/studio_checks.py`, `core/genres/*.md`, `core/engine-reference/*/VERSION.md`, `core/engine-reference/{godot,unity,unreal}/modules/serialization.md`, `core/templates/game-design-document.md`, `core/skills/ags-design-review/references/review-all-gdds.md`)**: Updates `gdd_structure_check` to require substantive section content beyond empty headings, bracketed prompts, template example rows, or bare `Quick reference` lines across all 12 genre cartridges (31 declared extensions); expands `review_scope` to include both direct dependencies and reverse consumer cross-references (preserving renamed or removed GDD paths via `git diff --no-renames`); keys `VERSION.md` entries by target engine (`Engine Version (<engine>)` / `UNPINNED`) with consistent version-series matching (including Unity `6.x` / `6000.x`) and UTF-8 subprocess decoding in `project_coherence`; and hardens `run_check_save_compat` to require positive integer `save_version` fixtures and adjacent `migrate_vN_to_vN+1` migrators (ignoring commented/string mentions and reporting `tier=STATIC_ONLY` / `Migration and reload: NOT EXECUTED.`).
+- **Eval catalog & role/skill rubric repair (`tests/eval/catalog.yaml`, `tests/eval/quality-rubric.md`, `tests/eval/`, `core/skills/ags-skill-ops/references/skill-test.md`, `tests/test_cohesion.py`, `tests/test_engine_reference.py`, `tests/test_gdd_review.py`)**: Maps all 26 canonical skills and all 84 roles (`13` core, `33` engine, `38` lenses) to explicit, unique role test specs (adding 31 previously unmapped roles and isolating `art-director (lens)`), marks historical `last_*` metadata explicitly as non-evidence rather than stamping unrun passes, updates `quality-rubric.md` for two-key skill frontmatter, lens inheritance, and current verdict rankings, and adds automated contract tests covering eval catalog completeness, GDD content/review-scope rules, and engine/save-compat parity.
+
+---
+
 ## [4.3.0] — 2026-12-15
 
 **Agents Game Studio v4.3.0** introduces explicit active-set role routing across all nine team domains and isolates hook reminders and writer edit-path reservations per session.
