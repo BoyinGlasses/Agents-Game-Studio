@@ -795,7 +795,7 @@ class TestCohesion(unittest.TestCase):
 
     def test_build_check_reports_all_manifest_and_generated_skill_drift_without_repair(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+            root = Path(td).resolve()
             skill = root / "core/skills/ags-start"
             skill.mkdir(parents=True)
             (skill / "SKILL.md").write_bytes(b"Start\n")
@@ -836,7 +836,7 @@ class TestCohesion(unittest.TestCase):
 
     def test_build_check_rejects_empty_source_and_malformed_nested_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+            root = Path(td).resolve()
             skill = root / "core/skills/ags-start/SKILL.md"
             skill.parent.mkdir(parents=True)
             skill.write_bytes(b"Start\n")
