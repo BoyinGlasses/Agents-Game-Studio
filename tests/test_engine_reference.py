@@ -20,7 +20,7 @@ class EngineReferenceTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
 
     def coherence(self, engine: str, version: str, rows: str) -> str:
         (self.root / "project.yaml").write_text(
