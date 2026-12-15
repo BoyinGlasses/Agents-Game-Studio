@@ -1060,7 +1060,7 @@ def load_anchor_frame_stats(
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Resolve and decode an explicit sprite Master Anchor PNG, returning `(stats, error)`."""
     ap_raw = Path(anchor)
-    ap = (Path(root) / ap_raw) if (root and not ap_raw.is_absolute() and (Path(root) / ap_raw).is_file()) else ap_raw
+    ap = (Path(root) / ap_raw) if (root is not None and not ap_raw.is_absolute()) else ap_raw
     if not ap.is_file():
         return None, f"Anchor file not found: {anchor}"
     try:
