@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import runpy
 import shutil
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 from ags import __version__
 from ags.adapters.common import bundle_standalone_cli, collect_ags_sources
+from ags.init_cmd import run_init
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -194,6 +196,21 @@ class TestCICheckHelper(unittest.TestCase):
             rc, msg = ci_check.check_standalone_cli(cli)
             self.assertEqual(rc, 1, msg)
             self.assertIn("ags/build.py", msg)
+
+    def test_standalone_cli_reports_missing_bz2_before_writes_and_at_launch(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            game = Path(td) / "game"
+            cli = Path(td) / "cli.py"
+            bundle_standalone_cli(cli)
+            with patch.dict("sys.modules", {"bz2": None}):
+                with self.assertRaisesRegex(ValueError, "Python .*bz2"):
+                    run_init(game)
+                self.assertFalse(game.exists())
+                with self.assertRaisesRegex(ValueError, "Python .*bz2"):
+                    bundle_standalone_cli(game / ".ags/cli.py")
+                self.assertFalse(game.exists())
+                with self.assertRaisesRegex(SystemExit, "Python .*bz2"):
+                    runpy.run_path(str(cli))
 
     def test_write_sha256sums_hashes_only_release_archives(self) -> None:
         with tempfile.TemporaryDirectory() as td:

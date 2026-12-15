@@ -67,6 +67,12 @@ class TestYamlParser(unittest.TestCase):
                 self.assertEqual(diag.errors, [])
                 self.assertEqual(diag.data, {"schema_version": 3, "project": {"name": "Game #1", "tags": ["build #2"]}})
 
+    def test_commented_root_flow_mapping_reports_duplicates_and_unparsed_lines(self) -> None:
+        raw = '{engine: {name: Web, "name": Godot}}  # local\n# comment\nmodes: {}\n'
+        diag = parse_yaml_with_diagnostics(raw)
+        self.assertIn("duplicate YAML key 'name' in inline mapping", diag.errors)
+        self.assertIn("line 3: unparsed YAML after inline collection", diag.errors)
+
     def test_malformed_root_flow_mapping_keeps_syntax_errors(self) -> None:
         for raw, error in (
             ("{schema_version: 3, engine: {name: Godot}  # missing brace", "unclosed '{'"),
@@ -84,6 +90,21 @@ class TestYamlParser(unittest.TestCase):
         self.assertEqual(diag.tab_lines, [2])
         self.assertTrue(any("TAB" in err for err in diag.errors))
         self.assertNotIn("workflow", diag.data.get("modes") or {})
+
+    def test_inconsistent_block_indentation_has_line_diagnostics(self) -> None:
+        for text, line in (
+            ("key: [one]\n  other: two", 2),
+            ("parent:\n    key: one\n  other: two", 3),
+            ("items:\n  - one\n    - two", 3),
+            ("items:\n  - name: one\n      value: two", 3),
+        ):
+            with self.subTest(text=text):
+                errors = parse_yaml_with_diagnostics(text).errors
+                self.assertRegex("; ".join(errors), rf"line {line}: .*indent")
+        valid = "items:\n  -   name: one\n      values:\n        - two\n  - name: three\n    values: [four]"
+        parsed = parse_yaml_with_diagnostics(valid)
+        self.assertEqual(parsed.errors, [])
+        self.assertEqual(parsed.data["items"], [{"name": "one", "values": ["two"]}, {"name": "three", "values": ["four"]}])
 
     def test_frontmatter_and_multiline_block_scalars(self) -> None:
         md = (
@@ -530,6 +551,64 @@ class TestConfigResolution(unittest.TestCase):
             self.assertEqual(pf["values"]["network.topology"], "dedicated-server")
             self.assertEqual(pf["bridge"]["port"], 7099)
             self.assertEqual(pf["bridge"]["host"], "127.0.0.1")
+
+    def test_gate_uses_only_active_cartridges_and_deduplicates_required_simulations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            genres = root / ".ags/genres"
+            genres.mkdir(parents=True)
+            (root / "project.yaml").write_text("project:\n  genres: [fps, fighter, shooter]\n", encoding="utf-8")
+            (genres / "shooter.md").write_text(
+                "---\nslug: shooter\nrequired_simulations: [odds, combat-ttk]\n---\n", encoding="utf-8",
+            )
+            (genres / "puzzle-imsim.md").write_text("---\nrequired_simulations: [throughput]\n---\n", encoding="utf-8")
+            summary = preflight("ags-gate", root=root)["simulations"]
+            self.assertEqual(summary["required_simulations"], ["odds", "combat-ttk"])
+            self.assertEqual(summary["missing"], ["odds", "combat-ttk"])
+            self.assertEqual(summary["verdict"], "NOT_ASSESSED")
+
+    def test_gate_rejects_partially_parsed_simulation_requirements(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("genres: [shooter]\n", encoding="utf-8")
+            cartridge = root / ".ags/genres/shooter.md"
+            cartridge.parent.mkdir(parents=True)
+            for fields in (
+                "required_simulations:\n  - combat-ttk\n\t- economy",
+                "required_simulations: [combat-ttk]\n- economy",
+                "  required_simulations: [combat-ttk]",
+                "required_simulations: [economy]\nrequired_simulations: [combat-ttk]",
+            ):
+                with self.subTest(fields=fields):
+                    cartridge.write_text(f"---\nslug: shooter\n{fields}\n---\n", encoding="utf-8")
+                    summary = preflight("ags-gate", root=root)["simulations"]
+                    self.assertEqual(summary["unresolved_genres"], ["shooter"])
+                    self.assertEqual(summary["verdict"], "NOT_ASSESSED")
+
+    def test_gate_cannot_pass_unresolved_cartridges_or_a_lone_legacy_receipt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / ".ags/state"
+            state.mkdir(parents=True)
+            (root / "project.yaml").write_text("genres: [fighting]\n", encoding="utf-8")
+            latest = state / "sim-receipt.json"
+            latest.write_text('{"engine":"combat-ttk","verdict":"PASS","seed":0,"input_hash":"old"}', encoding="utf-8")
+            legacy = preflight("ags-gate", root=root)["sim_receipt"]
+            self.assertEqual(legacy["verdict"], "INVALID")
+            self.assertEqual((legacy["engine"], legacy["seed"], legacy["input_hash"]), ("combat-ttk", 0, "old"))
+            for invalid in ('{"engine":"combat-ttk","verdict":"PASS"}', '[]', '{'):
+                with self.subTest(invalid=invalid):
+                    latest.write_text(invalid, encoding="utf-8")
+                    pf = preflight("ags-gate", root=root)
+                    self.assertEqual(pf["sim_receipt"]["verdict"], "INVALID")
+                    self.assertEqual(pf["simulations"]["unmet"], ["combat-ttk"])
+                    self.assertEqual(pf["simulations"]["verdict"], "NOT_ASSESSED")
+            cartridge = root / ".ags/genres/fighting.md"
+            cartridge.parent.mkdir()
+            cartridge.write_text("---\nrequired_simulations: [unknown]\n---\n", encoding="utf-8")
+            summary = preflight("ags-gate", root=root)["simulations"]
+            self.assertEqual(summary["unresolved_genres"], ["fighting"])
+            self.assertEqual(summary["verdict"], "NOT_ASSESSED")
 
     def test_v4_schema_v3_creative_enums_strict_visual_gate_and_preflight(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

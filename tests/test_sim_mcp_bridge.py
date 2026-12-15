@@ -10,13 +10,16 @@ import sys
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 
 from ags import __version__
 from ags._media_codecs import encode_png_rgba
 from ags.bridge import bridge_install, bridge_probe, bridge_status
+from ags.config import preflight
 from ags.mcp import handle_mcp_request
-from ags.sim import BigDouble, format_sim_markdown, load_sim_spec, run_simulation
+from ags.sim import SIM_ENGINES, BigDouble, format_sim_markdown, load_sim_spec, run_simulation
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +45,111 @@ class TestSimulationLab(unittest.TestCase):
         self.assertAlmostEqual(huge_int.mantissa, 1.0, places=5)
         with self.assertRaises(ValueError):
             BigDouble.from_number(float("inf"))
+
+    def test_default_simulations_are_samples_even_in_saved_receipts(self) -> None:
+        incomplete = {
+            "economy": {"days": 1, "cohorts": []},
+            "combat-ttk": {"attackers": [{"base_damage": 10}]},
+            "odds": {"trials": 100},
+            "idle-curve": {"levels": 10},
+            "graph-solver": {"max_states": 50},
+            "throughput": {"targets": {"gear": 1}},
+        }
+        placeholders = {
+            "economy": {"cohorts": [{"name": "player"}]},
+            "combat-ttk": {"attackers": [{}], "defenders": [{}]},
+            "odds": {"deck_size": 0, "successes_in_deck": 5, "hand_size": 3, "drops": []},
+            "idle-curve": {"max_wall_seconds": 1200},
+            "graph-solver": {"initial_flags": ["key"]},
+            "throughput": {"external_supply": {"iron_ore": 60}, "recipes": [], "targets": {"gear": 10}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 2\n", encoding="utf-8")
+            for engine in SIM_ENGINES:
+                for spec in ({}, incomplete[engine], placeholders[engine]):
+                    with self.subTest(engine=engine, spec=spec):
+                        result = run_simulation(engine, spec, root=root)
+                        self.assertEqual(result["verdict"], "NOT_ASSESSED")
+                        self.assertIs(result["sample_input"], True)
+                        self.assertIn("sample input", format_sim_markdown(result).lower())
+                        saved = json.loads((root / ".ags/state/sim-receipt.json").read_text(encoding="utf-8"))
+                        self.assertEqual(saved, result)
+
+    def test_simulation_rejects_duplicate_yaml_keys_before_hashing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "drops.yaml"
+            for drops in (
+                'drops: [{id: coin, weight: 0, "weight": 1}]',
+                '{drops: [{weight: 0, weight: 1}]}',
+                'drops:\n  - id: coin\n    weight: 0\n    weight: 1',
+                'drops:\n  - weight: 0\n    weight: 1',
+            ):
+                with self.subTest(drops=drops):
+                    path.write_text(drops + "\n", encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        load_sim_spec(path)
+
+    def test_multiline_placeholder_cannot_qualify_as_production_input(self) -> None:
+        model = {"attackers": [{"id": "player\nTODO", "base_damage": 10}], "defenders": [{"hp": 50}]}
+        result = run_simulation("combat-ttk", model, write_receipt=False)
+        self.assertTrue(result["sample_input"])
+        self.assertEqual(result["verdict"], "NOT_ASSESSED")
+
+    def test_overlapping_cli_writes_preserve_the_latest_run_for_each_engine(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("genres: [shooter]\n", encoding="utf-8")
+            combat = {"attackers": [{"base_damage": 10}], "defenders": [{"hp": 50}]}
+            economy = {"cohorts": [{"daily_faucet": 10, "daily_sink": 10, "jitter": 0}]}
+            run_simulation("economy", economy, root=root, seed=1)
+            run_simulation("combat-ttk", combat, root=root, seed=1)
+            # Pause the first CLI just before publishing the shared latest-run copy.
+            driver = """
+import sys
+from pathlib import Path
+from ags.__main__ import main
+def pause(event, args):
+    if event == 'os.rename' and Path(args[1]).name == 'sim-receipt.json':
+        print('ready', flush=True)
+        sys.stdin.readline()
+sys.addaudithook(pause)
+sys.exit(main(sys.argv[1:]))
+"""
+            args = ["--root", str(root), "--json", "--seed", "2", "--params"]
+            with ThreadPoolExecutor(max_workers=1) as reader, ExitStack() as children:
+                def start(*command: str) -> subprocess.Popen:
+                    process = children.enter_context(subprocess.Popen(
+                        [sys.executable, "-B", *command], cwd=ROOT,
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                    ))
+                    children.callback(process.kill)  # Reap stalled children before waiting on the reader.
+                    return process
+
+                first = start("-c", driver, "simulate", "combat-ttk", *args, json.dumps(combat))
+                ready = reader.submit(first.stdout.readline).result(timeout=15)
+                self.assertEqual(ready.strip(), "ready")
+                second = start("-m", "ags", "simulate", "economy", *args, json.dumps(economy))
+                snapshot = start("-m", "ags", "preflight", "ags-gate", "--root", str(root), "--json")
+                try:
+                    second.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass  # A serialized writer waits for the first CLI to finish.
+                first_out, _ = first.communicate("resume\n", timeout=15)
+                second_out, _ = second.communicate(timeout=15)
+                snapshot_out, _ = snapshot.communicate(timeout=15)
+                self.assertEqual((first.returncode, second.returncode), (0, 0))
+                self.assertEqual(snapshot.returncode, 0)
+            first_run, second_run = json.loads(first_out), json.loads(second_out)
+            gate = preflight("ags-gate", root=root)
+            summary = gate["simulations"]
+            for run in (first_run, second_run):
+                self.assertEqual(summary["by_engine"][run["engine"]]["run_id"], run["run_id"])
+            self.assertEqual(summary["verdict"], "PASS", summary)
+            self.assertEqual(gate["sim_receipt"]["run_id"], second_run["run_id"])
+            during = json.loads(snapshot_out)
+            self.assertEqual(during["simulations"]["verdict"], "PASS", during["simulations"])
+            self.assertEqual(during["sim_receipt"]["verdict"], "PASS")
 
     def test_economy_seed_determinism_and_hyperinflation_alert(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -86,6 +194,21 @@ class TestSimulationLab(unittest.TestCase):
         )
         self.assertEqual(balanced["verdict"], "PASS")
         self.assertGreater(balanced["metrics"]["matrix"][0]["ehp"], 250.0)
+
+    def test_combat_flat_reduction_precedes_critical_hit_expectation(self) -> None:
+        spec = {
+            "attackers": [{"base_damage": 10, "attack_rate": 1, "crit_chance": 0.5, "crit_mult": 2}],
+            "defenders": [{"hp": 10, "flat_dr": 15}],
+        }
+        result = run_simulation("combat-ttk", spec, write_receipt=False)
+        pair = result["metrics"]["matrix"][0]
+        self.assertEqual(pair["effective_dps"], 2.5)
+        self.assertEqual((pair["mitigated_normal_hit"], pair["mitigated_crit_hit"]), (0, 5))
+        self.assertEqual(pair["mitigated_hit"], 2.5)
+        self.assertEqual((pair["hits_to_kill"], pair["ttk_seconds"]), (4, 3))
+        self.assertEqual(result["metrics"]["ttk_model"], "mean_damage_per_hit")
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertIs(result["sample_input"], False)
 
     def test_odds_hypergeometric_and_markov_gacha_soft_pity_fifty_fifty(self) -> None:
         res = run_simulation(
@@ -144,6 +267,7 @@ class TestSimulationLab(unittest.TestCase):
         )
         self.assertEqual(valid_graph["verdict"], "PASS")
         self.assertEqual(valid_graph["metrics"]["softlock_nodes"], [])
+        self.assertEqual(valid_graph["metrics"]["goal_paths"]["boss"], ["start", "shrine", "start", "gate", "boss"])
 
         # 2) Irreversible 1-way pit trap -> FAIL with softlock node reported
         trap_graph = run_simulation(
@@ -161,6 +285,311 @@ class TestSimulationLab(unittest.TestCase):
         )
         self.assertEqual(trap_graph["verdict"], "FAIL")
         self.assertIn("pit_trap", trap_graph["metrics"]["softlock_nodes"])
+
+    def test_graph_solver_cannot_combine_keys_from_one_way_forks(self) -> None:
+        spec = {
+            "nodes": ["start", "red", "blue", "gate", "boss"],
+            "node_grants": {"blue": ["blue_key"]},
+            "edges": [
+                {"from": "start", "to": "red", "grants": ["red_key"]},
+                {"from": "start", "to": "blue"},
+                {"from": "red", "to": "gate"},
+                {"from": "blue", "to": "gate"},
+                {"from": "gate", "to": "boss", "requires": ["red_key", "blue_key"]},
+            ],
+        }
+        result = run_simulation("graph-solver", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        metrics = result["metrics"]
+        self.assertEqual(metrics["reachable_nodes"], ["blue", "gate", "red", "start"])
+        self.assertEqual(metrics["unreached_goals"], ["boss"])
+        self.assertEqual(metrics["goal_paths"], {})
+        self.assertIn(metrics["acquired_flags"], (["red_key"], ["blue_key"]))
+
+    def test_graph_solver_irreversible_pit_locks_only_the_keyless_arrival(self) -> None:
+        spec = {
+            "nodes": ["start", "shrine", "pit", "boss"],
+            "edges": [
+                {"from": "start", "to": "shrine", "grants": ["rope"]},
+                {"from": "shrine", "to": "pit"},
+                {"from": "start", "to": "pit"},
+                {"from": "pit", "to": "pit"},
+                {"from": "pit", "to": "boss", "requires": ["rope"]},
+            ],
+        }
+        result = run_simulation("graph-solver", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        metrics = result["metrics"]
+        self.assertEqual(metrics["goal_paths"], {"boss": ["start", "shrine", "pit", "boss"]})
+        self.assertEqual(metrics["softlock_nodes"], ["pit"])
+        self.assertEqual(metrics["softlock_witness"]["node"], "pit")
+        self.assertEqual(metrics["softlock_witness"]["flags"], [])
+        self.assertEqual(metrics["softlock_witness"]["path"], ["start", "pit"])
+
+    def test_graph_solver_parallel_edges_identify_the_safe_and_trapped_paths(self) -> None:
+        spec = {
+            "start": "s", "goals": ["g"],
+            "edges": [
+                {"from": "s", "to": "gate"},
+                {"from": "s", "to": "gate", "grants": ["key"]},
+                {"from": "gate", "to": "g", "requires": ["key"]},
+            ],
+        }
+        result = run_simulation("graph-solver", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        metrics = result["metrics"]
+        self.assertEqual(metrics["unreachable_nodes"], [])
+        self.assertEqual(metrics["goal_edge_paths"], {"g": [1, 2]})
+        self.assertEqual(metrics["softlock_witness"]["edge_indices"], [0])
+
+    def test_graph_solver_shared_key_allows_both_branches_to_reach_each_goal(self) -> None:
+        spec = {
+            "nodes": ["start", "a", "b", "gate", "east", "west"],
+            "goals": ["east", "west"],
+            "initial_flags": ["ticket"],
+            "node_grants": {"start": ["map"], "b": ["key"]},
+            "edges": [
+                {"from": "start", "to": "a", "requires": ["ticket"], "grants": ["key"]},
+                {"from": "start", "to": "b", "requires": ["map"]},
+                {"from": "a", "to": "gate"},
+                {"from": "b", "to": "gate"},
+                {"from": "gate", "to": "east", "requires": ["key"]},
+                {"from": "gate", "to": "west", "requires": ["key"]},
+            ],
+            "max_states": 6,
+        }
+        result = run_simulation("graph-solver", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "PASS")
+        self.assertEqual(result["metrics"]["goal_paths"], {
+            "east": ["start", "a", "gate", "east"],
+            "west": ["start", "a", "gate", "west"],
+        })
+        self.assertEqual(result["metrics"]["softlock_nodes"], [])
+        self.assertEqual(result["metrics"]["acquired_flags"], ["key", "map", "ticket"])
+
+    def test_graph_solver_empty_edges_do_not_invent_a_route(self) -> None:
+        for spec in ({"nodes": ["start", "hub", "boss"], "edges": []}, {"nodes": ["start", "hub", "boss"]}):
+            with self.subTest(spec=spec):
+                result = run_simulation("graph-solver", spec, write_receipt=False)
+                self.assertEqual(result["verdict"], "FAIL")
+                self.assertEqual(result["metrics"]["unreachable_nodes"], ["boss", "hub"])
+
+    def test_graph_solver_rejects_invalid_state_budget(self) -> None:
+        for limit in (0, -1, 100_001, 1.5, True, None):
+            with self.subTest(limit=limit), self.assertRaisesRegex(ValueError, "max_states"):
+                run_simulation("graph-solver", {"max_states": limit}, write_receipt=False)
+
+    def test_graph_solver_state_limit_counts_return_visits_without_claiming_dead_ends(self) -> None:
+        spec = {
+            "nodes": ["start", "crypt", "boss"],
+            "edges": [
+                {"from": "start", "to": "crypt", "grants": ["dash"]},
+                {"from": "crypt", "to": "start"},
+                {"from": "start", "to": "boss", "requires": ["dash"]},
+            ],
+            "max_states": 3,
+        }
+        result = run_simulation("graph-solver", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        metrics = result["metrics"]
+        self.assertEqual(metrics["search_status"], "LIMIT_REACHED")
+        self.assertEqual(metrics["states_visited"], 3)
+        self.assertEqual(metrics["max_states"], 3)
+        self.assertIsNone(metrics["unreachable_nodes"])
+        self.assertIsNone(metrics["softlock_nodes"])
+        self.assertIn("inconclusive", format_sim_markdown(result))
+
+    def test_graph_solver_cli_and_mcp_agree_even_if_limit_follows_goal(self) -> None:
+        for flags, limit, verdict, status in [
+            ([], 3, "FAIL", "COMPLETE"),
+            (["rope"], 3, "PASS", "COMPLETE"),
+            (["rope"], 2, "FAIL", "LIMIT_REACHED"),
+        ]:
+            with self.subTest(flags=flags, limit=limit):
+                spec = {
+                    "nodes": ["start", "pit", "boss"], "initial_flags": flags, "max_states": limit,
+                    "edges": [
+                        {"from": "start", "to": "boss"},
+                        {"from": "start", "to": "pit"},
+                        {"from": "pit", "to": "boss", "requires": ["rope"]},
+                    ],
+                }
+                command = [sys.executable, "-B", "-m", "ags"]
+                cli = subprocess.run(
+                    [*command, "simulate", "graph-solver", "--json", "--no-receipt", "--params", json.dumps(spec)],
+                    cwd=ROOT, capture_output=True, timeout=20,
+                )
+                args = {"engine": "graph-solver", "spec": spec, "write_receipt": False}
+                request = {
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": "ags_simulate", "arguments": args},
+                }
+                mcp = subprocess.run(
+                    [*command, "mcp"], cwd=ROOT, capture_output=True, timeout=20,
+                    input=json.dumps(request).encode() + b"\n", check=True,
+                )
+                response = json.loads(mcp.stdout)["result"]
+                self.assertEqual(cli.returncode, int(verdict == "FAIL"), cli.stderr)
+                self.assertEqual(response["isError"], verdict == "FAIL")
+                receipt = json.loads(cli.stdout)
+                self.assertEqual(receipt["verdict"], verdict)
+                self.assertEqual(receipt["metrics"]["search_status"], status)
+                self.assertEqual(receipt["metrics"]["goal_paths"], {"boss": ["start", "boss"]})
+                payload = json.loads(response["content"][0]["text"])
+                for field in ("input_hash", "verdict", "metrics", "warnings"):
+                    self.assertEqual(receipt[field], payload[field])
+
+    def test_throughput_conserves_shared_ore_and_intermediates(self) -> None:
+        recipes = [
+            {"id": "plate", "inputs": {"ore": 1}, "outputs": {"plate": 1}},
+            {"id": "gear", "inputs": {"ore": 1, "plate": 1}, "outputs": {"gear": 1}},
+            {"id": "kit", "inputs": {"gear": 1}, "outputs": {"kit": 1}},
+        ]
+        # Leaving 15 plates and shipping 24 kits requires 15 + 2 * 24 = 63 ore/min.
+        spec = {"external_supply": {"ore": 60}, "targets": {"plate": 15, "kit": 24}, "recipes": recipes}
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "CONCERNS")
+        metrics = result["metrics"]
+        self.assertTrue(metrics["converged"])
+        self.assertEqual(metrics["resource_deficits"], {})
+        made, used, net = (metrics[key] for key in ("produced_per_min", "consumed_per_min", "net_items_per_min"))
+        self.assertAlmostEqual(used["ore"], 60)
+        self.assertLessEqual(used["ore"], 60)
+        self.assertLessEqual(used["gear"], made["gear"])
+        self.assertAlmostEqual(made["gear"], used["gear"])
+        self.assertAlmostEqual(made["plate"] - used["plate"], net["plate"])
+        self.assertAlmostEqual(net["plate"] + 2 * net["kit"], 60)
+        short = metrics["target_deficits"]
+        self.assertAlmostEqual(short.get("plate", 0) + 2 * short.get("kit", 0), 3)
+
+        spec.update(recipes=recipes[::-1], targets={"plate": 14, "kit": 22})
+        feasible = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(feasible["verdict"], "PASS")
+        self.assertEqual(feasible["metrics"]["net_items_per_min"], net)
+
+    def test_throughput_unsettled_recycling_cannot_pass_even_when_target_is_met(self) -> None:
+        spec = {
+            "external_supply": {"catalyst": 0.0001}, "targets": {"part": 0.0001},
+            "recipes": [{"inputs": {"catalyst": 1}, "outputs": {"catalyst": 1, "part": 1}}],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        self.assertFalse(result["metrics"]["converged"])
+        self.assertGreater(result["metrics"]["max_change_per_min"], 0)
+        self.assertEqual(result["metrics"]["target_deficits"], {})
+        self.assertIn("converge", format_sim_markdown(result))
+
+    def test_throughput_settles_roundoff_across_consecutive_intermediates(self) -> None:
+        spec = {
+            "external_supply": {"ore": 7}, "targets": {"kit": 1},
+            "recipes": [
+                {"inputs": {"ore": 1}, "outputs": {"plate": 1}},
+                {"inputs": {"ore": 1, "plate": 2}, "outputs": {"gear": 1}},
+                {"inputs": {"gear": 1}, "outputs": {"box": 1}},
+                {"inputs": {"box": 1}, "outputs": {"kit": 1}},
+            ],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "PASS")
+        metrics = result["metrics"]
+        self.assertTrue(metrics["converged"])
+        for item in ("plate", "gear", "box"):
+            self.assertLessEqual(metrics["consumed_per_min"][item], metrics["produced_per_min"][item])
+
+    def test_throughput_preserves_decimal_products_before_subtraction(self) -> None:
+        for supply, target, expected, deficits in (
+            (8.3, 0.5, 0.5, {}),
+            (7.8, 1e-16, 0, {"ore": 1e-16}),
+            (8.3, 0.5000000000000001, 0.5, {"ore": 1e-16}),
+        ):
+            with self.subTest(supply=supply, target=target):
+                spec = {
+                    "external_supply": {"ore": supply}, "targets": {"ore": target},
+                    "recipes": [{"inputs": {"ore": 2.6}, "outputs": {"part": 1}, "craft_time_sec": 20}],
+                }
+                result = run_simulation("throughput", spec, write_receipt=False)
+                metrics = result["metrics"]
+                self.assertEqual(result["verdict"], "CONCERNS" if deficits else "PASS")
+                self.assertEqual(metrics["net_items_per_min"]["ore"], expected)
+                self.assertEqual(metrics["target_deficits"], deficits)
+                self.assertEqual(metrics["consumed_per_min"]["ore"], 7.8)
+                self.assertEqual(metrics["recipes"][0]["crafts_per_min"], 3)
+                self.assertEqual(metrics["bottlenecks"], [])
+
+    def test_throughput_shares_decimal_output_without_a_phantom_surplus(self) -> None:
+        spec = {
+            "external_supply": {}, "targets": {"ore": 1e-16, "part": 3},
+            "recipes": [
+                {"outputs": {"ore": 2.6}, "craft_time_sec": 20},
+                {"inputs": {"ore": 2.6}, "outputs": {"part": 1}},
+                {"inputs": {"ore": 2.6}, "outputs": {"part": 1}},
+            ],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        metrics = result["metrics"]
+        self.assertEqual(metrics["produced_per_min"]["ore"], 7.8)
+        self.assertEqual(metrics["net_items_per_min"], {"ore": 0, "part": 3})
+        self.assertEqual(metrics["target_deficits"], {"ore": 1e-16})
+        self.assertEqual(result["verdict"], "CONCERNS")
+
+    def test_throughput_checks_shortfalls_before_display_rounding(self) -> None:
+        spec = {
+            "external_supply": {"ore": 0.9999}, "targets": {"plate": 1},
+            "recipes": [{"inputs": {"ore": 1}, "outputs": {"plate": 1}}],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "CONCERNS")
+        self.assertAlmostEqual(result["metrics"]["target_deficits"]["plate"], 0.0001)
+
+        spec["external_supply"]["ore"] = 10**15
+        spec["targets"]["plate"] = 10**15 + 1
+        spec["recipes"][0]["machines"] = 10**15
+        large = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(large["verdict"], "CONCERNS")
+        self.assertEqual(large["metrics"]["target_deficits"], {"plate": 1})
+
+    def test_throughput_proportional_split_stays_within_supply(self) -> None:
+        for supply, count in ((3, 5), (1, 6)):
+            with self.subTest(supply=supply, count=count):
+                spec = {
+                    "external_supply": {"ore": supply}, "targets": {"plate": supply},
+                    "recipes": [{"inputs": {"ore": 1}, "outputs": {"plate": 1}}] * count,
+                }
+                result = run_simulation("throughput", spec, write_receipt=False)
+                self.assertEqual(result["verdict"], "PASS")
+                self.assertLessEqual(result["metrics"]["consumed_per_min"]["ore"], supply)
+                for recipe in result["metrics"]["recipes"]:
+                    self.assertAlmostEqual(recipe["crafts_per_min"], supply / count)
+
+    def test_throughput_reports_overdraw_but_keeps_feasible_rates_on_iteration_limit(self) -> None:
+        # A slow feedback loop leaves less ore for plates each round. Prior plate output is too high.
+        spec = {
+            "external_supply": {"ore": 60, "catalyst": 0.0001}, "targets": {"kit": 1},
+            "recipes": [
+                {"inputs": {"catalyst": 1, "ore": 1}, "outputs": {"catalyst": 1}},
+                {"inputs": {"ore": 1}, "outputs": {"plate": 1}},
+                {"inputs": {"plate": 1}, "outputs": {"kit": 1}},
+            ],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "FAIL")
+        metrics = result["metrics"]
+        self.assertFalse(metrics["converged"])
+        self.assertGreater(metrics["resource_deficits"]["plate"], 0)
+        self.assertLessEqual(metrics["consumed_per_min"]["plate"], metrics["produced_per_min"]["plate"])
+
+    def test_throughput_empty_supply_is_zero_and_invalid_quantities_are_rejected(self) -> None:
+        spec = {
+            "external_supply": {}, "targets": {"plate": 5},
+            "recipes": [{"inputs": {"iron_ore": 1}, "outputs": {"plate": 1}}],
+        }
+        result = run_simulation("throughput", spec, write_receipt=False)
+        self.assertEqual(result["verdict"], "CONCERNS")
+        self.assertEqual(result["metrics"]["target_deficits"], {"plate": 5})
+        for qty in (-1, float("nan"), float("inf")):
+            with self.subTest(qty=qty), self.assertRaises(ValueError):
+                spec["recipes"][0]["inputs"]["iron_ore"] = qty
+                run_simulation("throughput", spec, write_receipt=False)
 
     def test_throughput_bottleneck_and_spec_file_loader(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

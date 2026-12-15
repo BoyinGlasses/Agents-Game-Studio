@@ -81,7 +81,7 @@ Every game session operates as a five-stage deterministic loop that keeps memory
 - `ags/mcp.py` & `ags/bridge.py`: pure-stdlib JSON-RPC 2.0 stdio MCP server (`ags mcp`, 8 tools including `ags_media_check` and `ags_media_process`, enabled by default in `indie`/`studio` rigor or `--mcp`) + opt-in live Engine Bridge (`ags bridge status|probe|install`).
 - `ags/hooks.py`: 5 unified hooks (`SessionStart`, `PreToolUse`, `PostToolUse`, `story_gate`, `Stop`/`PreCompact`) with `.ags/state/**` tamper blocking, 4-branch dual-receipt `story_gate`, context-aware placeholder/font/hitstop scanning, rigor-aware `code_root` lock, and Git-LFS guard.
 - `ags/doctor.py`: validates harness configs, executes hook smoke probes, checks 11 engine CLIs, Git LFS, MCP/bridge readiness, creative workshop tools & bundle size (`< 240 KB`), and skill health.
-- `ags/adapters/{common,codex,antigravity,opencode,claude}.py` + `ags/init_cmd.py`: manifest-tracked non-destructive `ags init` & `ags sync` (`.ags/manifest.json` + offline fallback) and `zlib+base85`-compressed standalone `.ags/cli.py` bundler (`< 240 KB`).
+- `ags/adapters/{common,codex,antigravity,opencode,claude}.py` + `ags/init_cmd.py` handle manifest-tracked, non-destructive `ags init` and `ags sync` (`.ags/manifest.json` + offline fallback). The standalone `.ags/cli.py` bundler uses standard library `bz2` at level 9 and Base85 (`< 240 KB`). Offline sync regenerates the same bytes from the embedded sources.
 - `ags/build.py`: compiles `core/skills/` -> root `skills/`, generates plugin-root `hooks.json`, and checks/syncs `plugin.json`, `.codex-plugin/plugin.json`, and `.agents/plugins/marketplace.json`.
 
 ### 4 Harness Adapters + Universal Standard
