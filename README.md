@@ -237,7 +237,7 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 | `ags bridge <status\|probe\|install> [--action metrics\|scene_tree\|screenshot]` | Inspect or install an opt-in localhost Editor/PlayMode bridge |
 | `ags mcp [--root <dir>]` | Start the JSON-RPC 2.0 stdio MCP server exposing 8 studio tools |
 | `ags doctor [dir] [--json]` | Check harness configs, hook execution, 11 engine CLIs, creative workshop tools, MCP/bridge, and skills |
-| `ags preflight <skill> [target]` | Emit resolved `schema_version: 3` settings, deterministic persona `roles` (`primary`/`review`/`engine`/`lenses`), creative summary, genres, cert targets, and receipt status |
+| `ags preflight <skill> [target]` | Emit resolved `schema_version: 3` settings, deterministic persona `roles` (`primary`/`review`/`active_review`/`engine`/`lenses`/`consult`/`roster`), creative summary, genres, cert targets, and receipt status |
 | `ags hook --harness <h> <event>` | Execute lifecycle hooks for `codex`, `antigravity`, `opencode`, or `claude` |
 | `ags build [--check]` | Maintainer command: compile `core/skills/` -> `skills/` and sync `4.4.0` manifests |
 

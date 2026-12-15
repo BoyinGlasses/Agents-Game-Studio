@@ -5,6 +5,25 @@ Your game design documents (`design/`), architecture (`docs/architecture/`), epi
 
 ---
 
+## Upgrading AGS 4.1.x–4.4.0 to 4.4.1 (`schema_version: 3`)
+
+No schema migration is needed. Upgrade the package (`python -m pip install -e .` or wheel), then run `ags sync .` in your game repository so `.ags/cli.py`, harness adapters, and skill references stay current:
+
+```bash
+ags --version                 # Confirm 4.4.1
+ags sync .                    # Preserves local edits and updates .ags/cli.py + harness adapters
+python .ags/cli.py --version  # Confirm bundled CLI reports 4.4.1
+python .ags/cli.py doctor     # Verify harness configs, MCP, hooks, and skills
+python .ags/cli.py verify     # Refresh schema_version: 2 verification receipt (with run_id)
+```
+
+Key behavioral upgrades across `4.1.1`–`4.4.1`:
+1. **Scoped multi-session hooks & safe rollback (`4.1.1`–`4.2.x`)**: Hook session ownership tracks `(harness, session_id)` cleanly via SQLite, `ags sync` stages off-target with atomic rollback on failure, and offline sync updates `manifest.json` (`mcp_enabled`, `genres`) while pruning unmodified removed stock genres.
+2. **Structured `Story Review:` v1 & `run_id` binding (`4.3.0`–`4.4.1`)**: `ags verify` writes a UUIDv4 `run_id` into `.ags/state/receipt.json` (exposed in `preflight.receipt.run_id`). Checkpoint #2 story closure binds `Story Review: {...}` to that `run_id`, full `tree_hash`/`media_hash`, independent reviewers, and distinct human game-maker play/acceptance. Unrelated `NOT_ASSESSED` project media (such as `.ogg` without `ffmpeg`) no longer blocks visual/UI/asset stories with valid passing story PNGs while still blocking audio stories that lack a passing audio check.
+3. **Hardened media, bridge & simulation receipts (`4.4.0`–`4.4.1`)**: `ags media check all` writes `.ags/state/media-receipt.json` atomically with pre/post `media_hash` invalidation checks; `ags bridge probe` requires identified runtime telemetry for `perf-receipt.json` and `production/qa/evidence/` captures; `ags simulate` archives per-engine receipts under `.ags/state/simulations/` protected from shell tamper.
+
+---
+
 ## Upgrading AGS 4.0.x to 4.1.0 (`schema_version: 3`)
 
 No schema migration is needed. Run `python -m pip install -e .` in the AGS 4.1.0 checkout.
