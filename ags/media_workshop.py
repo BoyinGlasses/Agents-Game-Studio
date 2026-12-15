@@ -270,10 +270,12 @@ def clean_sprite(
             ow, oh, cleaned = clean_sprite_rgba(*rgba.size, bytearray(rgba.tobytes()), gutter=gutter, render_mode=render_mode, pal_entries=parse_palette_entries(sb), max_de=max_de, cell_px=cpx)
             Image.frombytes("RGBA", (ow, oh), bytes(cleaned)).save(dst, "PNG")
         return {"status": "PASS", "operation": "clean-sprite", "tool": "pillow", "path": str(dst).replace("\\", "/"), "width": ow, "height": oh}
-    magick = tools["paths"]["imagemagick"]
-    proc = subprocess.run([str(magick), str(src), "-fuzz", "6%", "-fill", "none", "-draw", "color 0,0 floodfill", "-bordercolor", "none", "-border", str(max(2, int(gutter))), str(dst)], capture_output=True, text=True, timeout=60, check=False)
+    try:
+        proc = subprocess.run([str(tools["paths"]["imagemagick"]), str(src), "-fuzz", "6%", "-fill", "none", "-draw", "color 0,0 floodfill", "-bordercolor", "none", "-border", str(max(2, int(gutter))), str(dst)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"status": "FAIL", "operation": "clean-sprite", "tool": "imagemagick", "error": str(exc)}
     if proc.returncode != 0:
-        return {"status": "FAIL", "operation": "clean-sprite", "tool": "imagemagick", "error": proc.stderr.strip()}
+        return {"status": "FAIL", "operation": "clean-sprite", "tool": "imagemagick", "error": (proc.stderr or proc.stdout).strip()}
     return {"status": "PASS", "operation": "clean-sprite", "tool": "imagemagick", "path": str(dst).replace("\\", "/")}
 
 
@@ -310,9 +312,12 @@ def master_audio(
             fd = f"{loop_fade_ms / 1000.0:.3f}"
             af += f",afade=t=in:d={fd},areverse,afade=t=in:d={fd},areverse"
     dst.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run([str(tools["paths"]["ffmpeg"]), "-y", "-i", str(src), "-af", af, "-ar", "48000", str(dst)], capture_output=True, text=True, timeout=90, check=False)
+    try:
+        proc = subprocess.run([str(tools["paths"]["ffmpeg"]), "-y", "-i", str(src), "-af", af, "-ar", "48000", str(dst)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"status": "FAIL", "operation": "master-audio", "error": str(exc)}
     if proc.returncode != 0:
-        return {"status": "FAIL", "operation": "master-audio", "error": proc.stderr.strip()}
+        return {"status": "FAIL", "operation": "master-audio", "error": (proc.stderr or proc.stdout).strip()}
     return {"status": "PASS", "operation": "master-audio", "kind": eff_kind, "path": str(dst).replace("\\", "/")}
 
 
@@ -418,15 +423,10 @@ def clean_3d(
     max_tris = int(a3.get("env_chunk_max_tris" if category == "env" else f"{category}_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}.get(category, 3000)))
     try:
         with staged_3d_export(src, dst, tt_path, proj_root / "design" / "assets" / "raw", make_lods) as (backup, model, image):
-            script = build_clean_3d_bpy_script(
-                src, model, image, max_tris=max_tris, pivot_rule=str(a3.get("pivot_rule", "bottom_center")), make_lods=make_lods,
-            )
+            script = build_clean_3d_bpy_script(src, model, image, max_tris=max_tris, pivot_rule=str(a3.get("pivot_rule", "bottom_center")), make_lods=make_lods)
             script_path = model.parent / "clean.py"
             script_path.write_text(script, encoding="utf-8")
-            proc = subprocess.run(
-                [str(tools["paths"]["blender"]), "--background", "--python-exit-code", "1", "--python", str(script_path)],
-                capture_output=True, text=True, timeout=180, check=False,
-            )
+            proc = subprocess.run([str(tools["paths"]["blender"]), "--background", "--python-exit-code", "1", "--python", str(script_path)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, check=False)
             if proc.returncode:
                 raise ValueError((proc.stderr or proc.stdout or f"Blender exited with code {proc.returncode}").strip())
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

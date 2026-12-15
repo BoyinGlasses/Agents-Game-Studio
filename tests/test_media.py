@@ -1885,6 +1885,45 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
         mc_tool = next(t for t in MCP_TOOLS if t["name"] == "ags_media_check")
         self.assertEqual(mc_tool["inputSchema"]["properties"]["category"]["enum"], ["hero", "prop", "env"])
 
+    def test_workshop_subprocesses_enforce_utf8_and_catch_oserror_timeout(self) -> None:
+        from ags.media_workshop import clean_sprite, master_audio
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src_png = root / "in.png"
+            src_png.write_bytes(encode_png_rgba(16, 16, _make_rgba_canvas(16, 16, (200, 100, 50, 255))))
+            src_wav = root / "in.wav"
+            _write_wav(src_wav, [0.3 * math.sin(2.0 * math.pi * 440.0 * i / 48000) for i in range(4800)], sr=48000)
+
+            fake_tools_im = {
+                "available": {"pillow": False, "imagemagick": True, "ffmpeg": True, "blender": False},
+                "paths": {"imagemagick": "magick", "ffmpeg": "ffmpeg", "blender": None},
+                "install_hints": {},
+            }
+            for exc in (OSError("spawn failed"), subprocess.TimeoutExpired("tool", 1)):
+                with self.subTest(exc=type(exc).__name__):
+                    with mock.patch("ags.media_workshop.detect_workshop_tools", return_value=fake_tools_im):
+                        with mock.patch("ags.media_workshop.subprocess.run", side_effect=exc):
+                            r_sp = clean_sprite(src_png, root / "out.png", root=root)
+                            r_au = master_audio(src_wav, root / "out.wav", root=root)
+                    self.assertEqual(r_sp["status"], "FAIL")
+                    self.assertEqual(r_au["status"], "FAIL")
+
+            seen_kw: list[dict] = []
+
+            def _capture(cmd, **kw):
+                seen_kw.append(kw)
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch("ags.media_workshop.detect_workshop_tools", return_value=fake_tools_im):
+                with mock.patch("ags.media_workshop.subprocess.run", side_effect=_capture):
+                    self.assertEqual(clean_sprite(src_png, root / "out.png", root=root)["status"], "PASS")
+                    self.assertEqual(master_audio(src_wav, root / "out.wav", root=root)["status"], "PASS")
+            self.assertEqual(len(seen_kw), 2)
+            for kw in seen_kw:
+                self.assertEqual(kw.get("encoding"), "utf-8")
+                self.assertEqual(kw.get("errors"), "replace")
+
 
 if __name__ == "__main__":
     unittest.main()
