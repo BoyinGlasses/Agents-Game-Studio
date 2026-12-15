@@ -13,6 +13,15 @@ class TestGodotSignals(unittest.TestCase):
             'connect("pressed", Callable(self, "_on_pressed"))',
             'button.connect("pressed", _on_pressed, CONNECT_ONE_SHOT)',
             'node.connect(signal_name, Callable(self, METHOD).bind(get_id(a, b), id), flags,)',
+            'node.connect("hit", Callable(self, "_on_%s" % id), (CONNECT_DEFERRED | CONNECT_ONE_SHOT))',
+            'node.connect("hit", on_hit, flags_by_name["hit"])',
+            'node.connect("hit", on_hit, get_flags("hit", (id + 1) % 2))',
+            'node.connect("hit", on_hit, ("%s" % id).to_int())',
+            'node.connect("hit", on_hit, "1".to_int() + flags)',
+            'node.connect("hit", on_hit, "{0}".format([id]).to_int())',
+            'node.connect("hit", Callable(self, "_ON_HIT".to_lower()), " 1 ".strip_edges().to_int())',
+            'node.connect("hit", on_hit, flags + int("%s" % id))',
+            'node.connect("hit", on_hit, CONNECT_ONE_SHOT if prefix + "_" + suffix == name else 0)',
             'log(connect("hit", on_hit, flags), [id])',
             'button.connect("pressed", _on_pressed.bind(1, 2), Object.CONNECT_ONE_SHOT)',
             r'''node.connect('hit', Callable(get_node("UI, #1"), "on_hit").bind({"key": [1, "a\", )"]}), CONNECT_ONE_SHOT)''',
@@ -39,6 +48,26 @@ class TestGodotSignals(unittest.TestCase):
             "GODOT: menu.gd:3: legacy Godot 3 3-arg string connect()",
         ])
 
+    def test_legacy_string_method_expressions(self) -> None:
+        for code in (
+            'node.connect("hit", self, ("_on_hit"))',
+            'node.connect("hit", self, "_on_%s" % id)',
+            "connect(('hit'), self, (( '_on_hit' )))",
+            'node.connect("hit", self, (("_on_%s") % [get_id(a, b)]),)',
+            'node.connect("hit", self, "_on_" + str(id))',
+            'node.connect("hit", self, prefix + ("_hit"))',
+            'node.connect("hit", self, "_on_{id}".format({"id": id}))',
+            'node.connect("hit", self, ("_ON_HIT ").strip_edges().to_lower())',
+            'node.connect("hit", self, "_on_X".replace("X", str(id)))',
+            'node.connect("hit", self, str("_on_", id))',
+            'node.connect("hit", self, String(method))',
+            'node.connect("hit", self, "_on_hit" if enabled else ("_on_miss"))',
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(scan_gdscript_legacy("menu.gd", code), [
+                    "menu.gd:1: legacy Godot 3 3-arg string connect()",
+                ])
+
     def test_legacy_binds_with_nonliteral_signal_or_method(self) -> None:
         for code in (
             'connect("hit", self, METHOD, [id])',
@@ -57,6 +86,11 @@ class TestGodotSignals(unittest.TestCase):
             'connect("hit", self, METHOD)',
             'connect("hit", on_hit,)',
             'connect("hit", self, "on_hit"',
+            'connect("hit", self, ])',
+            'connect("hit", self, "_on_" +)',
+            'connect("hit", self, "_on_%s" %)',
+            'connect("hit", on_hit, "_on_%s" % id == name)',
+            'connect("hit", on_hit, "_on_" + suffix in names)',
             'connect("hit", self, METHOD, [id], flags, extra)',
             'reconnect("hit", self, "on_hit")',
             'reconnect("hit", self, METHOD, [id])',
