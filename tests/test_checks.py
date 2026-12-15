@@ -1687,6 +1687,27 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("commands.test runner exists (tests/run.gd)", res.stdout)
 
+    def test_gdd_structure_check_prefers_explicit_root_over_cwd(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd_dir = Path(tmp) / "cwd_proj"
+            root_dir = Path(tmp) / "target_proj"
+            for d, content in (
+                (cwd_dir, "# Wrong CWD GDD\n\n## Summary\nTODO\n"),
+                (root_dir, "# Right Root GDD\n\n## Summary\nReal combat rules.\n"),
+            ):
+                g = d / "design" / "gdd" / "combat.md"
+                g.parent.mkdir(parents=True)
+                (d / "project.yaml").write_text("schema_version: 3\nmodes:\n  workflow: minimal\n", encoding="utf-8")
+                g.write_text(content, encoding="utf-8")
+            old_cwd = Path.cwd()
+            try:
+                os.chdir(cwd_dir)
+                res = gdd_structure_check(target="design/gdd/combat.md", root=root_dir)
+            finally:
+                os.chdir(old_cwd)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertNotIn("PLACEHOLDER", res.stdout, res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -472,7 +472,10 @@ def gdd_structure_check(target: Path | str | None = None, root: Path | None = No
     if target is not None:
         tpath = Path(target)
         if not tpath.is_absolute():
-            tpath = (Path.cwd() / tpath) if (Path.cwd() / tpath).exists() else (proj_root / tpath)
+            if root is not None:
+                tpath = (proj_root / tpath) if (proj_root / tpath).exists() else (Path.cwd() / tpath)
+            else:
+                tpath = (Path.cwd() / tpath) if (Path.cwd() / tpath).exists() else (proj_root / tpath)
         if tpath.is_file():
             return CheckResult(0, "\n".join(_check_single_gdd(tpath, genre_exts, proj_root, is_cfg, template)) + "\n")
         if not tpath.is_dir():
