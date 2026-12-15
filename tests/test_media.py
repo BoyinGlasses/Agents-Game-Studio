@@ -1817,6 +1817,19 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertEqual(r_empty["status"], "FAIL", r_empty)
             self.assertTrue(any("fully transparent" in i for i in r_empty["issues"]))
 
+            # Relative anchor with explicit root must never fall back to Path.cwd()
+            cwd_dir = root / "other_cwd"
+            (cwd_dir / "anchors").mkdir(parents=True)
+            (cwd_dir / "anchors" / "hero.png").write_bytes(encode_png_rgba(32, 32, buf))
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(cwd_dir)
+                r_cwd_leak = check_sprite(spr, root=root, anchor="anchors/hero.png")
+            finally:
+                os.chdir(old_cwd)
+            self.assertEqual(r_cwd_leak["status"], "FAIL", r_cwd_leak)
+            self.assertTrue(any("Anchor file not found" in i for i in r_cwd_leak["issues"]))
+
     def test_check_media_all_invalidates_on_inflight_mutation_and_writes_atomically(self) -> None:
         from ags import init_cmd as _ic
 
