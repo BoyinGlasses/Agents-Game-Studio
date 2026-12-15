@@ -1371,6 +1371,22 @@ class TestAdaptersInit(unittest.TestCase):
             self.assertNotIn(".ags/genres/shooter.md", manifest["managed_files"])
             self.assertIn(".ags/genres/fighting.md", manifest["managed_files"])
 
+    def test_render_project_yaml_escapes_special_chars_in_project_name(self) -> None:
+        from ags.adapters.claude import _yaml_quote as claude_quote
+        from ags.adapters.opencode import _yaml_quote as opencode_quote
+        from ags.config import parse_yaml_with_diagnostics
+        from ags.init_cmd import run_init
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "escaped_proj"
+            run_init(proj, engine="godot", name='Sky "Forge" \\ DX\r\n2', harnesses=["universal"])
+            diag = parse_yaml_with_diagnostics((proj / "project.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(diag.errors, [], diag.errors)
+            self.assertEqual(diag.data["project"]["name"], 'Sky "Forge" \\ DX  2')
+        for fn in (claude_quote, opencode_quote):
+            self.assertNotIn("\r", fn("line1\r\nline2"))
+            self.assertNotIn("\n", fn("line1\r\nline2"))
+
 
 if __name__ == "__main__":
     unittest.main()

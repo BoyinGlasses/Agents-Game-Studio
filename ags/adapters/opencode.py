@@ -203,7 +203,7 @@ export default {
 
 
 def _yaml_quote(text: str) -> str:
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "").replace("\n", " ") + '"'
 
 
 def apply_opencode(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = False) -> list[Path]:

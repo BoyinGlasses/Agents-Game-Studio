@@ -614,7 +614,13 @@ def _render_project_yaml(
 
     lines = [base_text.rstrip()]
     if project_name:
-        lines.extend(["", "project:", f'  name: "{project_name}"'])
+        escaped = (
+            project_name.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\r", " ")
+            .replace("\n", " ")
+        )
+        lines.extend(["", "project:", f'  name: "{escaped}"'])
     if rigor:
         lines.extend(["", "modes:", f"  rigor: {rigor}"])
     return update_project_yaml("\n".join(lines) + "\n", engine if engine != "none" else None, genres, explicit_mcp)
