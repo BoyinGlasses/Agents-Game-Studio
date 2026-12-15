@@ -764,6 +764,47 @@ class TestAdaptersInit(unittest.TestCase):
             )
             self.assertFalse((studio_proj / ".mcp.json").exists())
 
+    def test_claude_sync_refreshes_generated_mcp_fields_and_keeps_local_options(self) -> None:
+        from ags.init_cmd import run_init, run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            run_init(proj, harnesses="claude", enable_mcp=True)
+            path = proj / ".mcp.json"
+            generated = json.loads(path.read_bytes())["mcpServers"]["ags-studio"]
+            local = {"env": {"AGS_TEAM_MODE": "offline"}, "timeout": 30}
+            servers = {"team": {"command": "node"}, "ags-studio": {"command": "old", "args": ["old.py"], **local}}
+            config = {"mcpServers": servers, "custom": True}
+            path.write_text(json.dumps(config), encoding="utf-8")
+
+            run_sync(proj)
+            merged = path.read_bytes()
+            servers["ags-studio"] = {**generated, **local}
+            self.assertEqual(json.loads(merged), config)
+            run_sync(proj)
+            self.assertEqual(path.read_bytes(), merged)
+
+            run_sync(proj, enable_mcp=False)
+            del servers["ags-studio"]
+            self.assertEqual(json.loads(path.read_bytes()), config)
+
+    def test_claude_sync_preserves_malformed_mcp_entry_unless_forced(self) -> None:
+        from ags.init_cmd import run_init, run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            run_init(proj, harnesses="claude", enable_mcp=True)
+            path = proj / ".mcp.json"
+            expected = json.loads(path.read_bytes())
+            expected["mcpServers"]["team"] = {"command": "node"}
+            malformed = b'{"mcpServers":{"team":{"command":"node"},"ags-studio":null}}\r\n'
+            path.write_bytes(malformed)
+
+            self.assertIn(".mcp.json", run_sync(proj)["preserved_local_edits"])
+            self.assertEqual(path.read_bytes(), malformed)
+            run_sync(proj, force=True)
+            self.assertEqual(json.loads(path.read_bytes()), expected)
+
     def test_antigravity_glob_formatting_and_doctor_rejects_invalid_rule_frontmatter(self) -> None:
         from ags.adapters.antigravity import _format_agy_globs
         from ags.doctor import run_doctor
