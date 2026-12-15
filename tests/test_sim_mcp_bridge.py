@@ -126,7 +126,7 @@ sys.exit(main(sys.argv[1:]))
                 def start(*command: str) -> subprocess.Popen:
                     process = children.enter_context(subprocess.Popen(
                         [sys.executable, "-B", *command], cwd=ROOT,
-                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
                     ))
                     children.callback(process.kill)  # Reap stalled children before waiting on the reader.
                     return process
