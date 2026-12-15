@@ -5,6 +5,31 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.4.1] — 2026-12-16
+
+**Agents Game Studio v4.4.1** is a pre-5.x hardening release resolving edge cases across story closure gates, media QA & atomic receipts, shell tamper protection, simulation input validation, cross-platform UTF-8 subprocess handling, Python 3.10 TOML fallbacks, and offline sync parity.
+
+### Fixed & Hardened
+
+- **Story media gate & receipt parity (`ags/hooks.py`, `ags/config.py`, `ags/doctor.py`, `core/skills/ags-verify/references/story-done.md`)**:
+  - Allows visual/UI/asset stories with passing story PNGs to close when unrelated project media (such as `.ogg` without `ffmpeg`) yields a project-wide `NOT_ASSESSED` verdict, while still blocking audio stories that lack a `PASS`/`WARN` audio check and rejecting forged or invalidated receipts.
+  - Exposes `run_id` in `preflight()["receipt"]`, aligns the `story-done.md` `Story Review:` example to `"<receipt run_id>"`, filters commented/fenced story metadata via `_visible_story_text()` in `_preflight_story()`, and validates `isinstance(..., dict)` for `receipt.json` and `media-receipt.json` across `preflight`, `hook_session_start`, and `run_doctor`.
+- **Shell tamper protection (`ags/hooks.py`)**: Blocks direct shell writes, moves, and `cd`-scoped deletions targeting `.ags/state/simulations/**` and `.ags/state/sim-receipt.lock` while preserving explicit non-receipt lock commands (`hotfix.lock`, `string-freeze.sha256`).
+- **Media QA & workshop hardening (`ags/media.py`, `ags/_media_codecs.py`, `ags/media_workshop.py`, `ags/mcp.py`)**:
+  - Scopes `check_font` `_SKIP_DIRS` filtering to target-relative paths so projects under Windows `Temp/` or macOS `Library/` are scanned instead of skipped.
+  - Adds atomic writes (`_atomic_write_bytes`) and pre/post `compute_media_hash` invalidation checks to `check_media_all`, accepts microsecond `bridge-capture-YYYYMMDD_HHMMSS_ffffff.png` filenames in `check_value`, fails cleanly on missing/corrupt/transparent `--anchor` PNGs in `check_sprite`, normalizes/validates `category` in `check_gltf` (and adds the enum to `MCP_TOOLS`), and keeps `ags/media.py` (`647 <= 650` lines) and `ags/media_workshop.py` (`448 <= 450` lines) within line budgets.
+- **Studio checks, validators & Python 3.10 compatibility (`ags/studio_checks.py`, `ags/validators.py`, `ags/checks.py`, `ags/doctor.py`, `ags/config.py`)**:
+  - Parses Markdown tables individually in `run_check_assets` (validating only `Provenance` tables), deduplicates scanned asset paths case-insensitively on Windows, guards empty `.ags/state/string-freeze.sha256` hashes, and unifies base locale selection in `run_check_l10n`.
+  - Enforces `encoding="utf-8", errors="replace"` across validator and workshop `subprocess.run` calls and catches `(OSError, subprocess.TimeoutExpired)` in `validate_love2d_defold`, `clean_sprite`, and `master_audio`.
+  - Tracks bracket/brace nesting in `_validate_toml_fallback`, hardens Python 3.10 `_mcp_command` TOML fallback parsing, strips Godot `res://` prefixes in `project_coherence`, prefers explicit `root` over `cwd` in `gdd_structure_check`, and fixes doubled `''` apostrophe stepping in `_check_scalar_syntax`.
+- **Simulation lab, MCP, adapters & bridge (`ags/sim.py`, `ags/mcp.py`, `ags/init_cmd.py`, `ags/adapters/*`, `ags/roles.py`, `ags/bridge.py`)**:
+  - Validates list-of-object and mapping inputs across all 6 simulation engines and `_has_sim_input`, supports the `soft_pity` alias alongside `soft_pity_start`, and stops suppressing subsequent warnings in `_sim_economy` and `_sim_combat_ttk`.
+  - Rejects non-integer/negative `Content-Length` headers in stdio MCP with JSON-RPC `-32700` and adds optional `input_file` support to `ags_simulate`.
+  - Passes resolved `rigor` in `run_sync`, updates `manifest.json` (`mcp_enabled`, `genres`) and prunes unmodified removed stock genre files during offline sync, properly escapes `project_name` and `_yaml_quote` control characters, avoids redundant Python spawns in OpenCode's `experimental.chat.system.transform`, honors sessionless OpenCode `deferRules`, uses word-boundary matching for Godot specialist languages, and propagates configured `bridge.port` + Unity backslash escaping in bridge templates.
+- **Documentation & metadata parity (`pyproject.toml`, `ags/build.py`, `plugin.json`, `.codex-plugin/plugin.json`, `README.md`, `docs/MIGRATION.md`, `docs/PARITY-LEDGER.md`, `core/rules/AGENTS.md`)**: Unifies 11-engine / 9-pack descriptions, updates Codex plugin author metadata to `BoyinGlasses`, documents `4.1.1`–`4.4.1` upgrades in `docs/MIGRATION.md`, and synchronizes all 10 release parity files to `4.4.1`.
+
+---
+
 ## [4.4.0] — 2026-12-15
 
 **Agents Game Studio v4.4.0** fixes a live behavioral gate-verdict formatting defect discovered during end-to-end verification and completes the v4.x hardening release series (`v4.1.0` through `v4.4.0`) across all 20 audit groups.
