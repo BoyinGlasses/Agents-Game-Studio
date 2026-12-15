@@ -520,9 +520,9 @@ def bridge_install(root: Path | None = None, engine_override: str | None = None,
         files_to_write.append((py_dir / "ags_bridge.py", _UNREAL_BRIDGE_PY.replace("30010", str(port))))
         notes.append(f"Enable Unreal's built-in RemoteControl plugin (-RCWebControlEnable on 127.0.0.1:{port}).")
     elif eng == "bevy":
-        notes.append("Bevy 0.15+ includes native RemotePlugin (BRP) on 127.0.0.1:15702 — add RemotePlugin::default() + RemoteHttpPlugin::default() in Cargo dev feature; zero custom plugin files required.")
+        notes.append(f"Bevy 0.15+ includes native RemotePlugin (BRP) on 127.0.0.1:{port} — add RemotePlugin::default() + RemoteHttpPlugin::default() in Cargo dev feature; zero custom plugin files required.")
     elif eng == "web":
-        notes.append("Launch Chromium/Playwright with --remote-debugging-port=9222; zero project source files injected.")
+        notes.append(f"Launch Chromium/Playwright with --remote-debugging-port={port}; zero project source files injected.")
     else:
         return {
             "ok": False,
