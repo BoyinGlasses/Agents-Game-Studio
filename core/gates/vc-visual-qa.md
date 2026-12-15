@@ -19,5 +19,5 @@ Core role: `visual-critic` | Lens role: `art-director` / `asset-pipeline-artist`
 
 **Special Handling**:
 - Strictly read-only gate evaluation: never mutate files or self-approve authored assets; start line 1 with `VC-VISUAL-QA: <VERDICT>`.
-- For closure, return the Story Review v1 identity and one `reviews` entry to `ags-verify` as specified in its `references/story-done.md`. Use `gate_id` `VC-VISUAL-QA`, `reviewer_role` `visual-critic`, your own `reviewer_id`, `independent`, `verdict` and UTC `timestamp`. Only an independent `APPROVE` for this run and full evidence hash qualifies. Never supply game-maker acceptance.
+- For closure, return the Story Review v1 identity and one `reviews` entry to `ags-verify` as specified in its `references/story-done.md`. Use `gate_id` `VC-VISUAL-QA`, `reviewer_role` `visual-critic`, your own `reviewer_id`, `independent`, `verdict` and UTC `timestamp`. Only an independent `APPROVE` for this run and full evidence hash qualifies. Never supply game-maker acceptance. For `Technical` stories, `ags-verify` records `Accepted By Game Maker: Yes` in the evidence or completion notes only after the game maker accepts.
 - Never waive a `FAIL` verdict in `.ags/state/media-receipt.json`; emit `NOT ASSESSED` whenever required PNG evidence, `style-bible.yaml`, or `media-receipt.json` is missing or unread.
