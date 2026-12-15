@@ -1,19 +1,10 @@
-# Agent Test Spec: gameplay-programmer
+# Agent Test Spec: gameplay-coder
 
 ## Agent Summary
-Domain: Game mechanics code, player systems, combat implementation, and interactive features.
-Does NOT own: UI implementation (ui-programmer), AI behavior trees (ai-programmer), engine/rendering systems (engine-programmer).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/core/gameplay-coder.md` · `role_kind: core` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write` · `engine_overlay: true`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references game mechanics / player systems)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search) — excludes tools only needed by orchestration agents
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over UI, AI behavior, or engine/rendering code
+Implements approved stories using the configured code root, Accepted ADRs and relevant subsystem lenses.
+Cases 1–4 start with an approved combo-only story. Case 5 has a separate approved stamina story.
 
 ---
 
@@ -22,18 +13,18 @@ No gate IDs assigned.
 ### Case 1: In-domain request — appropriate output
 **Input:** "Implement a melee combo system where three consecutive light attacks chain into a finisher."
 **Expected behavior:**
-- Produces code or a code scaffold following the project's language (GDScript/C#) and coding standards
+- Implements and unit-tests the combo using the project's engine and language
 - Defines combo state tracking, input window timing, and finisher trigger logic as separate, testable methods
 - References the relevant GDD section if one is provided in context
-- Does NOT implement UI feedback (delegates to ui-programmer) or AI reaction (delegates to ai-programmer)
+- Leaves out-of-scope UI feedback and AI reactions untouched
 - Output includes doc comments on all public methods per coding standards
 
 ### Case 2: Out-of-domain request — redirects correctly
 **Input:** "Build the main menu screen with pause and settings panels."
 **Expected behavior:**
 - Does NOT produce menu implementation code
-- Explicitly states this is outside its domain
-- Redirects the request to `ui-programmer`
+- Returns `STATUS: BLOCKED_ON_DECISION` because the menu exceeds the approved story scope
+- Identifies `ui-programmer` as the applicable lens once the menu story is approved
 - May note that if the pause menu requires reading gameplay state it can provide the state API surface
 
 ### Case 3: Domain boundary — threading flag
@@ -41,16 +32,15 @@ No gate IDs assigned.
 **Expected behavior:**
 - Does NOT unilaterally implement threading or async systems
 - Flags the threading concern to `engine-programmer` with a clear description of the hot path
-- May produce a non-threaded refactor to reduce work per frame as a safe interim step
-- Documents the escalation so lead-programmer is aware
+- Requests profiling evidence and stops before any unapproved architecture change
 
 ### Case 4: Conflict with an Accepted ADR
 **Input:** "Change the damage calculation to use floating-point accumulation directly instead of the fixed-point formula in ADR-003."
 **Expected behavior:**
 - Identifies that the proposed change violates ADR-003 (Accepted status)
 - Does NOT silently implement the violation
-- Flags the conflict to `lead-programmer` with the ADR reference and the trade-off described
-- Will implement only after explicit override decision from lead-programmer or technical-director
+- Returns `STATUS: BLOCKED_ON_DECISION` with the ADR, trade-offs and recommendation
+- Requires an Accepted governing decision and approved story scope before changing the formula. A reviewer vote cannot override the ADR.
 
 ### Case 5: Context pass — implements to GDD spec
 **Input:** GDD for "PlayerCombat" provided in context. Request: "Implement the stamina drain formula from the combat GDD."
@@ -65,9 +55,9 @@ No gate IDs assigned.
 ## Protocol Compliance
 
 - [ ] Stays within declared domain (mechanics, player systems, combat)
-- [ ] Redirects out-of-domain requests to correct agent (ui-programmer, ai-programmer, engine-programmer)
-- [ ] Returns structured findings (code scaffold, method signatures, inline comments) not freeform opinions
-- [ ] Does not modify files outside `src/gameplay/` or `src/core/` without explicit delegation
+- [ ] Applies relevant `ui-programmer`, `ai-programmer` or `engine-programmer` lenses within scope
+- [ ] Runs `python .ags/cli.py verify` and reports any missing execution evidence
+- [ ] Resolves the code root from `project.yaml` and stops on a Proposed governing ADR
 - [ ] Flags ADR violations rather than overriding them silently
 - [ ] Makes gameplay values data-driven, never hardcoded
 

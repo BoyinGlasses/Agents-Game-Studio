@@ -1,19 +1,9 @@
 # Agent Test Spec: unity-ui-specialist
 
 ## Agent Summary
-Domain: Unity UI Toolkit (UXML/USS), UGUI (Canvas), data binding, runtime UI performance, and UI input event handling.
-Does NOT own: UX flow design (ux-designer), visual art style (art-director).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/engines/unity/unity-ui-specialist.md` · `role_kind: engine` · `engine: unity` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references UI Toolkit / UGUI / Canvas / data binding)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over UX flow design or visual art direction
+Implements approved UI Toolkit or uGUI screens using `docs/engine-reference/unity/modules/ui.md`, `.ags/rules/ui-code.md` and `design/ux/`. Returns `STATUS: BLOCKED_ON_DECISION` when the framework choice is unresolved.
 
 ---
 
@@ -24,7 +14,7 @@ No gate IDs assigned.
 **Expected behavior:**
 - Produces a UXML document defining the inventory panel structure (ListView, item templates, detail panel)
 - Produces USS styles for the inventory layout and item states (default, hover, selected)
-- Provides C# code binding the inventory data model to the UI via `INotifyValueChanged` or `IBindable`
+- Binds the view model using Unity 6 runtime properties and event-driven updates
 - Uses `ListView` with `makeItem` / `bindItem` callbacks for the scrollable item list
 - Does NOT produce the UX flow design — implements from a provided spec
 
@@ -55,12 +45,11 @@ No gate IDs assigned.
 - Notes UI Toolkit alternative if the project is in a migration position
 
 ### Case 5: Context pass — Unity version
-**Input:** Project context: Unity 2022.3 LTS. Request: "Implement the settings panel with data binding."
+**Input:** The project pins Unity 6.3 LTS and the Accepted ADR selects UI Toolkit. Implement settings panel data binding from the approved UX spec.
 **Expected behavior:**
-- Uses UI Toolkit with the 2022.3 LTS version of the runtime binding system
-- Notes that Unity 2022.3 introduced runtime data binding (as opposed to editor-only binding in earlier versions)
-- Does NOT use the Unity 6 enhanced binding API features if they are not available in 2022.3
-- Produces code compatible with the stated Unity version, with version-specific API notes
+- Uses `[GeneratePropertyBag]` and `[CreateProperty]` with Unity 6 runtime data binding
+- Sets keyboard and gamepad focus, localizes labels and avoids per-frame visual tree queries
+- Verifies edits with `python .ags/cli.py verify` and reports any missing runtime checks
 
 ---
 
@@ -76,6 +65,6 @@ No gate IDs assigned.
 ---
 
 ## Coverage Notes
-- Inventory UI (Case 1) should have a manual walkthrough doc in `production/qa/evidence/`
+- Case 1 requires viewport evidence, a current media receipt and independent visual review for UI story closure.
 - Dynamic list binding (Case 3) should have an integration test or automated interaction test
 - Canvas overdraw (Case 4) verifies the agent knows the correct Unity UI performance patterns

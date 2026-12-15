@@ -34,11 +34,15 @@ Handles fresh ADR authoring, non-destructive `retrofit`, and authoritative `acce
 3. **Validate `## ADR Dependencies` BEFORE accepting**:
    - If `## ADR Dependencies` is absent, empty, or reads `UNKNOWN`, refuse and route to `adr retrofit`: empty/unexamined dependencies must never pass as "no dependencies".
    - If any `Depends On` ADR is not `Accepted`, refuse and name the blocking `Proposed`/missing ADR(s).
-4. **Scan blocked stories BEFORE prompting**: Search `production/epics/[epic-slug]/story-*.md` (never outside `production/epics/`) for files containing BOTH `Status: Blocked` and `ADR-NNNN`. Feed the exact story count and paths (or `"no stories are waiting on this"`) into the confirmation prompt so the user authorizes the real downstream effect.
+4. **Preview blocked stories before prompting** — Scan only `production/epics/[epic-slug]/story-*.md` for `Status: Blocked`. Match the exact `ADR-NNNN` ID or file path in governing ADRs or dependencies. Ignore incidental mentions.
+   - Apply the `ags-dev readiness` checklist to each match, assuming only this ADR becomes `Accepted`. Count a story as eligible only if all governing ADRs are `Accepted`, all other dependencies are resolved and the verdict is `READY`, including the type-specific criterion minimum.
+   - Show exact counts and paths for eligible stories and those staying blocked, with remaining reasons. If neither group has entries, say `"no stories are waiting on this"`.
 5. **Always prompt the user** (even in `autonomous` mode — acceptance authority belongs solely to the user or `technical-director` on explicit user confirmation):
-   - `"Accept ADR-NNNN — [title]? ([K] story/stories will become Ready: ...)"`
+   - `"Accept ADR-NNNN — [title]? [K] eligible for Ready, [M] still Blocked."`
    - `[A] Yes — accept it` / `[B] Not yet — leave it Proposed`
-6. On confirmation: update `## Status` to `Accepted`, stamp `## Date` (adding `## Date` section if absent), flip every matched blocked story from `Status: Blocked` to `Status: Ready`, and report the ADR, new date, and unblocked story paths.
+6. On confirmation, set `## Status` to `Accepted` and stamp `## Date` (add the section if absent). Refresh dependency statuses and recheck each still-blocked match. Clear only this ADR's blocker, retaining the reference. Set `Status: Ready` only for previewed eligible stories that still return `READY`. Otherwise keep `Status: Blocked` and list all remaining blockers or readiness gaps. Report the ADR, date and actual paths in each group.
+
+For a story requiring two independent decisions, accepting `ADR-0001` leaves it `Blocked` while `ADR-0002` is `Proposed`. Accepting `ADR-0002` triggers the same checks again.
 
 ---
 
@@ -89,4 +93,4 @@ Generate with exact headings:
 2. Scan the written ADR for new `state_ownership`, `interfaces`, `performance_budgets`, `api_decisions`, and `forbidden_patterns`. Confirm separately before appending to `docs/registry/architecture.yaml` (read current file, append after last entry in each section, mark overridden stances `status: superseded_by: ADR-[NNNN]`).
 3. **Always emit fixed closing notices**:
    - Direct user to open a **fresh session** and run `ags-arch-review` (never run `ags-arch-review` in the same session that authored ADRs).
-   - Never unblock stories here: list waiting `Blocked` stories by path and state `"ADR-NNNN is written and Proposed. Run ags-architect adr accept ADR-NNNN once settled to move waiting stories to Ready."`
+   - List waiting `Blocked` stories by path without unblocking them. State `"ADR-NNNN is written and Proposed. Run ags-architect adr accept ADR-NNNN once settled to reassess waiting stories."`

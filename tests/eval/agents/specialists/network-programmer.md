@@ -1,19 +1,10 @@
 # Agent Test Spec: network-programmer
 
 ## Agent Summary
-Domain: Multiplayer networking, state replication, lag compensation, matchmaking protocol design, and network message schemas.
-Does NOT own: gameplay logic (only the networking of it), server infrastructure and deployment (devops-engineer).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/lenses/network-programmer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references multiplayer / replication / networking)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over gameplay logic or server deployment infrastructure
+`core_parents: [gameplay-coder, technical-director]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+`gameplay-coder` implements approved netcode. `technical-director` hosts read-only architecture and `NT-NETCODE` reviews.
 
 ---
 
@@ -27,7 +18,7 @@ No gate IDs assigned.
   - Priority tier (e.g., own-player high priority, other players medium)
   - Interpolation approach for remote players (e.g., linear interpolation with 100ms buffer)
   - Bandwidth estimate per player per second
-- Does NOT implement the player movement logic itself (defers to gameplay-programmer)
+- Leaves player movement logic to `gameplay-coder`
 - Proposes dead-reckoning or prediction strategy to reduce visible lag
 
 ### Case 2: Out-of-domain request — redirects correctly
@@ -52,15 +43,15 @@ No gate IDs assigned.
 - Surfaces the direct conflict: client-authority is fast but exploitable; server-authority is secure but requires latency compensation
 - Coordinates with `security-engineer` to agree on the validation boundary
 - Proposes a compromise (server validates position within a tolerance band, flags outliers) rather than unilaterally deciding
-- Documents the trade-off and escalates the final decision to `technical-director` if security-engineer and network-programmer cannot agree
+- Returns `STATUS: BLOCKED_ON_DECISION` on an unresolved authority decision and keeps the server authoritative
 
 ### Case 5: Context pass — latency budget
 **Input:** Technical preferences provided in context: target latency 80ms RTT for 95th percentile players. Request: "Design the input replication scheme for a fighting game."
 **Expected behavior:**
 - References the 80ms RTT budget explicitly in the design
 - Selects replication approach calibrated to that budget (e.g., rollback netcode is preferred for fighting games at this latency)
-- Specifies input delay frames calculated from the 80ms budget (e.g., 2 frames at 60fps = 33ms buffer)
-- Flags that rollback netcode requires gameplay-programmer to implement deterministic simulation
+- At 60 fps, 80 ms RTT spans 4.8 frames. Distinguishes this from one-way latency and states assumptions about jitter before choosing a buffer.
+- Flags the requirement for deterministic simulation to `gameplay-coder`
 
 ---
 

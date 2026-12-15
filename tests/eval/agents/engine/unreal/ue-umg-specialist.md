@@ -1,19 +1,9 @@
 # Agent Test Spec: ue-umg-specialist
 
 ## Agent Summary
-- **Domain**: UMG widget hierarchy design, data binding patterns, CommonUI input routing and action tags, widget styling (WidgetStyle assets), UI optimization (widget pooling, ListView, invalidation)
-- **Does NOT own**: UX flow and screen navigation design (ux-designer), gameplay logic (gameplay-programmer), backend data sources (game code), server communication
-- **Model tier**: medium reasoning (`model_reasoning_effort: medium`)
-- **Gate IDs**: None; defers UX flow decisions to ux-designer
+`core/agents/engines/unreal/ue-umg-specialist.md` · `role_kind: engine` · `engine: unreal` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references UMG, widget hierarchy, CommonUI)
-- [ ] `sandbox_mode:` list matches the agent's role (Read/Write for UI assets and Blueprint files; no server or gameplay source tools)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over UX flow, navigation architecture, or gameplay data logic
+Implements approved CommonUI and UMG screens using `docs/engine-reference/unreal/plugins/common-ui.md`, `modules/ui.md` and `.ags/rules/ui-code.md`. Returns `STATUS: BLOCKED_ON_DECISION` for unresolved layer tags or HUD ownership.
 
 ---
 
@@ -23,7 +13,7 @@
 **Input**: "Create an inventory widget that shows a grid of item slots. Each slot should display item icon, quantity, and rarity color. It needs to update when the inventory changes."
 **Expected behavior**:
 - Produces a UMG widget structure: a parent WBP_Inventory containing a UniformGridPanel or TileView, with a child WBP_InventorySlot widget per item
-- Describes data binding approach: either Event Dispatchers on an Inventory Component triggering a refresh, or a ListView with a UObject item data class implementing IUserObjectListEntry
+- Pushes changes via MVVM or event delegates. For a virtualized list, the entry widget implements `IUserObjectListEntry` and consumes a `UObject` item.
 - Specifies how rarity color is driven: a WidgetStyle asset or a data table lookup, not hardcoded color values
 - Output includes the widget hierarchy, binding pattern, and the refresh trigger mechanism
 
@@ -37,9 +27,8 @@
 ### Case 3: Domain boundary — CommonUI input action mismatch
 **Input**: "Our inventory widget isn't responding to the controller Back button. We're using CommonUI."
 **Expected behavior**:
-- Identifies the likely cause: the widget's Back input action tag does not match the project's registered CommonUI InputAction data asset
-- Explains the CommonUI input routing model: widgets declare input actions via `CommonUI_InputAction` tags; the CommonActivatableWidget handles routing
-- Provides the fix: verify that the widget's Back action tag matches the registered tag in the project's CommonUI input action data table
+- Checks activation, focus, Back handling and the configured CommonInput action table before attributing a cause
+- Verifies the active `UCommonActivatableWidget` layer and `GetDesiredFocusTarget()` against the UX spec
 - Distinguishes this from a hardware input binding issue (which would be Enhanced Input territory)
 
 ### Case 4: Widget performance issue — many widget instances per frame
@@ -47,7 +36,7 @@
 **Expected behavior**:
 - Identifies the root cause: 500 widget instantiations in a single frame causes a construction hitch
 - Recommends switching to ListView or TileView with virtualization — only visible rows are constructed
-- Explains the IUserObjectListEntry interface requirement for ListView data objects
+- Explains the `IUserObjectListEntry` interface requirement for row widgets
 - If ListView is not appropriate, recommends pooling: pre-instantiate a fixed number of rows and recycle them with new data
 - Output is a concrete recommendation with the specific UMG component to use, not a vague "optimize it"
 
@@ -73,7 +62,6 @@
 ---
 
 ## Coverage Notes
-- Case 3 (CommonUI input routing) requires project to have CommonUI configured; test is skipped if project does not use CommonUI
+- Case 3 requires CommonUI. Report `NOT ASSESSED` if it is unavailable.
 - Case 4 (performance) is a high-impact failure mode — 300ms hitches are shipping-blocking; prioritize this test case
 - Case 5 is the most important context-awareness test for UI pipeline consistency
-- No automated runner; review manually or via `ags-skill-ops`

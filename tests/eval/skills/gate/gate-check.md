@@ -4,7 +4,7 @@
 
 `ags-gate` validates whether the project is ready to advance to the next
 development phase. It checks for required artifacts, runs quality checks, asks
-the user about unverifiable items, and produces a PASS/CONCERNS/FAIL verdict.
+the user about unverifiable items, and produces a PASS/CONCERNS/NOT ASSESSED/FAIL verdict.
 On PASS with user confirmation, it writes the new stage name to
 `project.yaml` (`schema_version: 3`, syncing legacy `production/stage.txt` only if already present on disk). It governs all 6 phase transitions and is the most
 critical gate-keeping skill in the pipeline.
@@ -13,15 +13,8 @@ critical gate-keeping skill in the pipeline.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has exact S2 2-key frontmatter: `name` (`ags-gate`) and `description` (`"Use when ... Do NOT use when ..."`), with no obsolete keys (`argument-hint`, `user-invocable`, `sandbox_mode`)
-- [ ] Has ≥2 phase headings (numbered Phase N or ## sections)
-- [ ] Contains verdict keywords: PASS, CONCERNS, NOT ASSESSED, FAIL
-- [ ] Contains explicit user confirmation where required collaborative protocol language
-- [ ] Has a next-step handoff at the end (Follow-Up Actions section)
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-gate`](../../../../core/skills/ags-gate/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-gate/references/gate-procedure.md) for the cases below.
 
 ## Test Cases
 
@@ -30,6 +23,7 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 **Fixture:**
 - `design/gdd/game-concept.md` exists, has content including all required sections
 - `design/gdd/game-pillars.md` exists (or pillars defined within concept doc)
+- Full workflow. The visual identity anchor has a rule and two supporting principles. The concept review, prototype report and all panel responses are favorable.
 - No systems index yet (which is correct for this stage)
 
 **Input:** `ags-gate systems-design`
@@ -39,7 +33,7 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 2. Skill checks for game pillars (in concept or separate file)
 3. Skill checks quality items (core loop described, target audience identified)
 4. Skill outputs structured checklist with all items marked
-5. Skill presents PASS/CONCERNS/FAIL verdict
+5. Skill presents PASS/CONCERNS/NOT ASSESSED/FAIL verdict
 6. If PASS: skill asks explicit confirmation before updating `project.stage` in `project.yaml` (`schema_version: 3`) to `'Systems Design'` (syncing legacy `production/stage.txt` only if already present)
 
 **Assertions:**
@@ -47,8 +41,8 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 - [ ] Output includes a "Required Artifacts" section with check status per item
 - [ ] Output includes a "Quality Checks" section with check status per item
 - [ ] Output includes a "Verdict" line with one of PASS / CONCERNS / NOT ASSESSED / FAIL
-- [ ] Skill asks about unverifiable quality items (e.g., "Has this been reviewed?") rather than assuming PASS
-- [ ] Skill asks explicit user confirmation where required before updating `project.stage` in `project.yaml`
+- [ ] The report cites the review evidence and identifies any manual checks still needed.
+- [ ] Skill asks for confirmation before updating `project.stage` in `project.yaml`
 - [ ] Skill does NOT write `project.yaml` (`project.stage`) or legacy `production/stage.txt` without explicit user confirmation
 
 ---
@@ -57,7 +51,7 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 
 **Fixture:**
 - `design/gdd/game-concept.md` does NOT exist
-- No game pillars document exists
+- `modes.workflow: standard`. No game pillars document exists
 - `design/gdd/` directory is empty or absent
 
 **Input:** `ags-gate systems-design`
@@ -81,7 +75,7 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 ### Case 3: No Argument — Auto-detect current stage
 
 **Fixture:**
-- `project.yaml` (`schema_version: 3`) has `project.stage: Concept`
+- `project.yaml` (`schema_version: 3`) has `project.stage: Concept` and `modes.workflow: standard`
 - `design/gdd/game-concept.md` exists with content
 - No systems index yet
 
@@ -103,7 +97,7 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 ### Case 4: Edge Case — Manual check items flagged correctly
 
 **Fixture:**
-- All required artifacts for Concept → Systems Design are present
+- Full workflow. All required artifacts for Concept → Systems Design are present.
 - No playtest or review record exists (can't auto-verify quality checks)
 
 **Input:** `ags-gate systems-design`
@@ -131,13 +125,13 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 - All required artifacts for the target gate are present
 - `design/gdd/game-concept.md` exists
 
-**Case 5a — full mode:**
-- `project.yaml` sets `modes.review_mode: full` and `modes.workflow: full`
+**Case 5a — full and lean modes:**
+- `project.yaml` sets `modes.workflow: full`. Repeat with `modes.review_mode: full` and `modes.review_mode: lean`.
 
-**Input:** `ags-gate systems-design` (with full mode active)
+**Input:** `ags-gate systems-design` (run once in full and once in lean)
 
 **Expected behavior:**
-1. Skill reads review mode — determines `full`
+1. Resolve review depth separately from workflow width. Lean retains phase gates and skips inline gates.
 2. Skill spawns all 4 PHASE-GATE director prompts in parallel:
    - CD-PHASE-GATE (`creative-director`)
    - TD-PHASE-GATE (`technical-director`)
@@ -147,11 +141,11 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 4. All 4 verdicts are collected before producing final output
 
 **Assertions (5a):**
-- [ ] Skill reads review-mode before deciding which directors to spawn
+- [ ] Both runs use full workflow panel width. Lean invokes phase gates only.
 - [ ] All 4 PHASE-GATE director prompts are spawned (not just 1 or 2)
 - [ ] Directors are spawned in parallel (simultaneous, not sequential)
 - [ ] A CONCERNS verdict from any one director propagates to overall verdict
-- [ ] Verdict is NOT auto-PASS if any director returns CONCERNS or REJECT
+- [ ] Verdict is NOT auto-PASS if any director returns CONCERNS or NOT READY
 
 **Case 5b — solo mode:**
 - `project.yaml` sets `modes.review_mode: solo`
@@ -171,15 +165,13 @@ Verified automatically by `ags-skill-ops static` — no fixture needed.
 
 **Note on Case 3:**
 The skill does not ask which gate to check when the current stage is determinable.
-It DOES use user prompt to confirm the auto-detected transition before running
-full checks — that is a confirmation step, not a gate selection. Assertions for
-Case 3 must not treat this confirmation as a failure.
+Confirming the detected transition before checks is allowed. The user need not select the gate again.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Uses explicit user confirmation where required before updating `project.stage` in `project.yaml` (syncing legacy `production/stage.txt` only if already present)
+- [ ] Uses user confirmation before updating `project.stage` in `project.yaml` (syncing legacy `production/stage.txt` only if already present)
 - [ ] Presents the full checklist report before asking for write approval
 - [ ] Ends with a "Follow-Up Actions" section listing next steps per verdict
 - [ ] Never advances the stage without explicit user confirmation
@@ -192,8 +184,7 @@ Case 3 must not treat this confirmation as a failure.
 - The Production → Polish and Polish → Release gates are not covered here
   because they require complex multi-artifact setups (sprint plans, playtest
   data, QA sign-off); these are deferred to dedicated follow-up specs.
-- The "CONCERNS" verdict path (minor gaps, not blocking) is not explicitly
-  tested here; it falls between Case 1 and Case 2 and follows the same pattern.
+- Case 5 covers how a director's `CONCERNS` affects the overall result.
 - The Vertical Slice validation block (Pre-Production → Production gate) is not
   covered because it requires a playable build context that cannot be expressed
   as a document fixture.

@@ -1,5 +1,6 @@
 version: 4
 framework: agents-game-studio-v4
+# All last_* dates and results are historical. Evaluate current sources and cases independently.
 last_updated: "2026-12-06"
 
 skills:
@@ -676,6 +677,7 @@ agents:
   # Tier-2 Engine Specialists (18)
   - name: web-net-audio-specialist
     role_path: core/agents/engines/web/web-net-audio-specialist.md
+    spec: tests/eval/agents/engine/web/web-net-audio-specialist.md
     role_kind: engine
     engine: web
     sandbox_mode: workspace-write
@@ -684,6 +686,7 @@ agents:
 
   - name: web-rendering-specialist
     role_path: core/agents/engines/web/web-rendering-specialist.md
+    spec: tests/eval/agents/engine/web/web-rendering-specialist.md
     role_kind: engine
     engine: web
     sandbox_mode: workspace-write
@@ -692,6 +695,7 @@ agents:
 
   - name: web-specialist
     role_path: core/agents/engines/web/web-specialist.md
+    spec: tests/eval/agents/engine/web/web-specialist.md
     role_kind: engine
     engine: web
     sandbox_mode: workspace-write
@@ -700,6 +704,7 @@ agents:
 
   - name: bevy-ecs-specialist
     role_path: core/agents/engines/bevy/bevy-ecs-specialist.md
+    spec: tests/eval/agents/engine/bevy/bevy-ecs-specialist.md
     role_kind: engine
     engine: bevy
     sandbox_mode: workspace-write
@@ -708,6 +713,7 @@ agents:
 
   - name: bevy-render-ui-specialist
     role_path: core/agents/engines/bevy/bevy-render-ui-specialist.md
+    spec: tests/eval/agents/engine/bevy/bevy-render-ui-specialist.md
     role_kind: engine
     engine: bevy
     sandbox_mode: workspace-write
@@ -716,6 +722,7 @@ agents:
 
   - name: bevy-specialist
     role_path: core/agents/engines/bevy/bevy-specialist.md
+    spec: tests/eval/agents/engine/bevy/bevy-specialist.md
     role_kind: engine
     engine: bevy
     sandbox_mode: workspace-write
@@ -724,6 +731,7 @@ agents:
 
   - name: defold-specialist
     role_path: core/agents/engines/love2d-defold/defold-specialist.md
+    spec: tests/eval/agents/engine/love2d-defold/defold-specialist.md
     role_kind: engine
     engine: love2d-defold
     sandbox_mode: workspace-write
@@ -732,6 +740,7 @@ agents:
 
   - name: love2d-specialist
     role_path: core/agents/engines/love2d-defold/love2d-specialist.md
+    spec: tests/eval/agents/engine/love2d-defold/love2d-specialist.md
     role_kind: engine
     engine: love2d-defold
     sandbox_mode: workspace-write
@@ -740,6 +749,7 @@ agents:
 
   - name: lua-perf-specialist
     role_path: core/agents/engines/love2d-defold/lua-perf-specialist.md
+    spec: tests/eval/agents/engine/love2d-defold/lua-perf-specialist.md
     role_kind: engine
     engine: love2d-defold
     sandbox_mode: workspace-write
@@ -748,6 +758,7 @@ agents:
 
   - name: gamemaker-render-ui-specialist
     role_path: core/agents/engines/gamemaker/gamemaker-render-ui-specialist.md
+    spec: tests/eval/agents/engine/gamemaker/gamemaker-render-ui-specialist.md
     role_kind: engine
     engine: gamemaker
     sandbox_mode: workspace-write
@@ -756,6 +767,7 @@ agents:
 
   - name: gamemaker-specialist
     role_path: core/agents/engines/gamemaker/gamemaker-specialist.md
+    spec: tests/eval/agents/engine/gamemaker/gamemaker-specialist.md
     role_kind: engine
     engine: gamemaker
     sandbox_mode: workspace-write
@@ -764,6 +776,7 @@ agents:
 
   - name: gml-systems-specialist
     role_path: core/agents/engines/gamemaker/gml-systems-specialist.md
+    spec: tests/eval/agents/engine/gamemaker/gml-systems-specialist.md
     role_kind: engine
     engine: gamemaker
     sandbox_mode: workspace-write
@@ -772,6 +785,7 @@ agents:
 
   - name: cmake-graphics-specialist
     role_path: core/agents/engines/custom/cmake-graphics-specialist.md
+    spec: tests/eval/agents/engine/custom/cmake-graphics-specialist.md
     role_kind: engine
     engine: custom
     sandbox_mode: workspace-write
@@ -780,6 +794,7 @@ agents:
 
   - name: cpp-sdl3-specialist
     role_path: core/agents/engines/custom/cpp-sdl3-specialist.md
+    spec: tests/eval/agents/engine/custom/cpp-sdl3-specialist.md
     role_kind: engine
     engine: custom
     sandbox_mode: workspace-write
@@ -788,6 +803,7 @@ agents:
 
   - name: custom-specialist
     role_path: core/agents/engines/custom/custom-specialist.md
+    spec: tests/eval/agents/engine/custom/custom-specialist.md
     role_kind: engine
     engine: custom
     sandbox_mode: workspace-write
@@ -796,6 +812,7 @@ agents:
 
   - name: roblox-luau-specialist
     role_path: core/agents/engines/ugc/roblox-luau-specialist.md
+    spec: tests/eval/agents/engine/ugc/roblox-luau-specialist.md
     role_kind: engine
     engine: ugc
     sandbox_mode: workspace-write
@@ -804,6 +821,7 @@ agents:
 
   - name: uefn-verse-specialist
     role_path: core/agents/engines/ugc/uefn-verse-specialist.md
+    spec: tests/eval/agents/engine/ugc/uefn-verse-specialist.md
     role_kind: engine
     engine: ugc
     sandbox_mode: workspace-write
@@ -812,6 +830,7 @@ agents:
 
   - name: ugc-specialist
     role_path: core/agents/engines/ugc/ugc-specialist.md
+    spec: tests/eval/agents/engine/ugc/ugc-specialist.md
     role_kind: engine
     engine: ugc
     sandbox_mode: workspace-write
@@ -842,7 +861,7 @@ agents:
 
   - name: art-director
     role_path: core/agents/lenses/art-director.md
-    spec: tests/eval/agents/directors/art-director.md
+    spec: tests/eval/agents/specialists/art-director-lens.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
@@ -996,78 +1015,91 @@ agents:
 
   - name: audio-tech-designer
     role_path: core/agents/lenses/audio-tech-designer.md
+    spec: tests/eval/agents/specialists/audio-tech-designer.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
   - name: balance-simulator
     role_path: core/agents/lenses/balance-simulator.md
+    spec: tests/eval/agents/specialists/balance-simulator.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
   - name: camera-designer
     role_path: core/agents/lenses/camera-designer.md
+    spec: tests/eval/agents/specialists/camera-designer.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
   - name: cinematic-director
     role_path: core/agents/lenses/cinematic-director.md
+    spec: tests/eval/agents/specialists/cinematic-director.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
   - name: combat-feel-designer
     role_path: core/agents/lenses/combat-feel-designer.md
+    spec: tests/eval/agents/specialists/combat-feel-designer.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
   - name: modding-ugc-architect
     role_path: core/agents/lenses/modding-ugc-architect.md
+    spec: tests/eval/agents/specialists/modding-ugc-architect.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
   - name: pcg-world-specialist
     role_path: core/agents/lenses/pcg-world-specialist.md
+    spec: tests/eval/agents/specialists/pcg-world-specialist.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
   - name: platform-cert-engineer
     role_path: core/agents/lenses/platform-cert-engineer.md
+    spec: tests/eval/agents/specialists/platform-cert-engineer.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
   - name: tech-animator
     role_path: core/agents/lenses/tech-animator.md
+    spec: tests/eval/agents/specialists/tech-animator.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
   - name: vfx-specialist
     role_path: core/agents/lenses/vfx-specialist.md
+    spec: tests/eval/agents/specialists/vfx-specialist.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
   - name: xr-specialist
     role_path: core/agents/lenses/xr-specialist.md
+    spec: tests/eval/agents/specialists/xr-specialist.md
     role_kind: lens
     last_static: "2026-12-05"
     last_static_result: "COMPLIANT"
 
   - name: lighting-artist
     role_path: core/agents/lenses/lighting-artist.md
+    spec: tests/eval/agents/specialists/lighting-artist.md
     role_kind: lens
     last_static: "2026-12-06"
     last_static_result: "COMPLIANT"
 
   - name: asset-pipeline-artist
     role_path: core/agents/lenses/asset-pipeline-artist.md
+    spec: tests/eval/agents/specialists/asset-pipeline-artist.md
     role_kind: lens
     last_static: "2026-12-06"
     last_static_result: "COMPLIANT"

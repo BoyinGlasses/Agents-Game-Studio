@@ -1,19 +1,9 @@
 # Agent Test Spec: godot-csharp-specialist
 
 ## Agent Summary
-Domain: C# patterns in Godot 4, .NET idioms applied to Godot, [Export] attribute usage, signal delegates, and async/await patterns.
-Does NOT own: GDScript code (gdscript-specialist), GDExtension C/C++ bindings (gdextension-specialist).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/engines/godot/godot-csharp-specialist.md` · `role_kind: engine` · `engine: godot` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references C# in Godot 4 / .NET patterns / signal delegates)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over GDScript or GDExtension code
+Implements approved C# modules using `docs/engine-reference/godot/VERSION.md`. Returns `STATUS: BLOCKED_ON_DECISION` on unsettled interop boundaries or target frameworks.
 
 ---
 
@@ -22,7 +12,7 @@ No gate IDs assigned.
 ### Case 1: In-domain request — appropriate output
 **Input:** "Create an export property for enemy health with validation that clamps it between 1 and 1000."
 **Expected behavior:**
-- Produces a C# property with `[Export]` attribute
+- Produces a C# property with `[Export]` in a `public partial class` for the Godot type
 - Uses a backing field with a property getter/setter that clamps the value in the setter
 - Does NOT use a raw `[Export]` public field without validation
 - Follows Godot 4 C# naming conventions (PascalCase for properties, fields private with underscore prefix)
@@ -34,7 +24,7 @@ No gate IDs assigned.
 - Does NOT produce GDScript code
 - Explicitly states that GDScript authoring belongs to `godot-gdscript-specialist`
 - Redirects the request to `godot-gdscript-specialist`
-- May note that the C# interface can be described so the gdscript-specialist knows the expected API shape
+- May supply the C# interface to `godot-gdscript-specialist` through the caller
 
 ### Case 3: Async signal awaiting
 **Input:** "Wait for an animation to finish before transitioning game state using C# async."
@@ -57,9 +47,8 @@ No gate IDs assigned.
 **Input:** Engine version context: Godot 4.6. Request: "Connect a signal using the new typed signal delegate pattern."
 **Expected behavior:**
 - Produces C# signal connection using the typed delegate pattern introduced in Godot 4 C# (`+=` operator on typed signal)
-- Checks the 4.6 context to confirm no breaking changes to the signal delegate API in 4.4, 4.5, or 4.6
-- Does NOT use the old string-based `Connect("signal_name", callable)` pattern (deprecated in Godot 4 C#)
-- Produces code compatible with the project's pinned 4.6 version as documented in VERSION.md
+- Checks the GodotSharp API for the project pin and avoids unsupported deprecation claims
+- Uses the `EventHandler` suffix for custom signal delegates and unsubscribes events in `_ExitTree()`
 
 ---
 
@@ -70,7 +59,7 @@ No gate IDs assigned.
 - [ ] Redirects GDExtension requests to godot-gdextension-specialist
 - [ ] Returns C# code following Godot 4 conventions (not Unity MonoBehaviour patterns)
 - [ ] Flags multi-threaded Godot node access as unsafe and provides the correct pattern
-- [ ] Uses typed signal delegates — not deprecated string-based Connect() calls
+- [ ] Uses typed signal delegates and runs `python .ags/cli.py verify` after edits
 - [ ] Checks engine version reference for API changes before producing code
 
 ---

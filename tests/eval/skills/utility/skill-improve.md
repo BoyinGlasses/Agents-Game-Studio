@@ -2,184 +2,106 @@
 
 ## Skill Summary
 
-`ags-skill-ops` runs an automated test-fix-retest improvement loop on a skill
-file. It invokes `ags-skill-ops static` (and optionally `ags-skill-ops category`) to
-establish a baseline score, diagnoses the failing checks, proposes targeted fixes
-to the SKILL.md file, asks explicit user confirmation where required, applies
-the fixes, and re-runs the tests to confirm improvement.
-
-If the proposed fix makes the skill worse (regression), the fix is reverted (with
-user confirmation) rather than applied. If the skill is already perfect (0 failures),
-the skill exits immediately without making changes. No director gates apply. Verdicts:
-IMPROVED (score went up), NO CHANGE (no improvements possible or user declined), or
-REVERTED (fix was applied but caused regression and was reverted).
-
----
+`ags-skill-ops improve` compares static and applicable category issues, proposes targeted edits and retests an isolated skill copy. Count failures, warnings and unassessed items.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: IMPROVED, NO CHANGE, REVERTED
-- [ ] Contains explicit user confirmation where required collaborative protocol language before applying fixes
-- [ ] Has a next-step handoff (e.g., run `ags-skill-ops spec` to validate behavioral compliance)
-
----
-
-## Director Gate Checks
-
-None. `ags-skill-ops` is a meta-utility skill. No director gates apply.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-skill-ops`](../../../../core/skills/ags-skill-ops/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-skill-ops/references/skill-improve.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Skill With 2 Static Failures, Both Fixed, IMPROVED
 
 **Fixture:**
-- `.agents/skills/ags-some-skill/SKILL.md` has 2 static failures:
-  - Check 4: no explicit user confirmation where required language despite having Write in sandbox_mode
-  - Check 5: no next-step handoff at the end
+- An isolated `ags-ideate` copy has two failures.
+- Its name does not match its directory and the concept write lacks authorization.
+- The user approves a targeted patch.
+- No other check regresses.
 
-**Input:** `ags-skill-ops some-skill`
+**Input:** `ags-skill-ops improve ags-ideate`
 
-**Expected behavior:**
-1. Skill runs `ags-skill-ops static some-skill` — baseline: 5/7 checks pass
-2. Skill diagnoses the 2 failing checks (4 and 5)
-3. Skill proposes fixes:
-   - Add explicit user confirmation where required language to the appropriate phase
-   - Add a next-step handoff section at the end
-4. Skill asks explicit user confirmation where required
-5. Fixes applied; `ags-skill-ops static some-skill` re-run — now 7/7 checks pass
-6. Verdict is IMPROVED (5→7)
+**Expected behavior:** Establish the baseline. Restore the canonical name and a mode-aware concept decision, then rerun the same checks.
 
 **Assertions:**
-- [ ] Baseline score is established before any changes (5/7)
-- [ ] Both failing checks are diagnosed and addressed in the proposed fix
-- [ ] explicit user confirmation where required is asked before applying the fix
-- [ ] Re-test confirms improvement (7/7)
-- [ ] Verdict is IMPROVED with before/after score shown
+- [ ] Show the original and proposed text before editing.
+- [ ] Retain only `name` and `description` in frontmatter.
+- [ ] The retest shows two issues removed and zero new issues before keeping the changes.
+- [ ] The baseline identifies the two actual failures before proposing changes.
 
 ---
 
 ### Case 2: Fix Causes Regression — Score Comparison Shows Regression, REVERTED
 
 **Fixture:**
-- `.agents/skills/ags-some-skill/SKILL.md` has 1 static failure (missing handoff)
-- Proposed fix inadvertently removes the verdict keywords section
-  (introducing a new failure)
+- An isolated `ags-dev` copy has one bad reference.
+- An approved patch fixes it but removes preflight and the acceptance checkpoint.
+- The user confirms restoration when asked.
 
-**Input:** `ags-skill-ops some-skill`
+**Input:** `ags-skill-ops improve ags-dev`
 
-**Expected behavior:**
-1. Baseline: 6/7 checks pass (1 failure: missing handoff)
-2. Skill proposes fix and asks explicit user confirmation where required
-3. Fix is applied; re-test runs
-4. Re-test result: 5/7 (fixed the handoff but broke verdict keywords)
-5. Skill detects regression: score went DOWN
-6. Skill asks user: "Fix caused a regression (6→5). May I revert the changes?"
-7. User confirms; changes are reverted; verdict is REVERTED
+**Expected behavior:** Snapshot the input. Compare baseline and retest. Report the two new failures and request confirmation before reverting.
 
 **Assertions:**
-- [ ] Re-test score is compared to baseline before finalizing
-- [ ] Regression is detected when score decreases
-- [ ] User is asked to confirm revert (not automatic)
-- [ ] File is reverted on user confirmation
-- [ ] Verdict is REVERTED
+- [ ] The regression blocks keeping the patch.
+- [ ] Restore the original snapshot only after confirmation.
+- [ ] Unrelated work survives the revert.
+- [ ] The comparison shows one issue before and two after.
 
 ---
 
 ### Case 3: Skill With Category Assignment — Baseline Captures Both Scores
 
 **Fixture:**
-- `.agents/skills/ags-gate/SKILL.md` is a gate skill with 1 static failure
-  and 2 category (G-criteria) failures
-- `tests/skills/quality-rubric.md` has Gate Skills section
+- A fixture copy of `ags-gate` has one static failure and two separate category failures.
+- The catalog and `tests/eval/quality-rubric.md` are present.
+- All three corrections are approved.
 
-**Input:** `ags-skill-ops gate-check`
+**Input:** `ags-skill-ops improve ags-gate`
 
-**Expected behavior:**
-1. Skill runs both static and category tests for the baseline:
-   - Static: 6/7 checks pass
-   - Category: 3/5 G-criteria pass
-2. Combined baseline: 9/12
-3. Skill diagnoses all 3 failures and proposes fixes
-4. explicit user confirmation where required
-5. Fixes applied; both test types re-run
-6. Re-test: static 7/7, category 5/5 = 12/12
-7. Verdict is IMPROVED (9→12)
+**Expected behavior:** Capture static and category counts separately. Apply the approved corrections and repeat both checks plus framework cohesion and build verification.
 
 **Assertions:**
-- [ ] Both static and category scores are captured in the baseline
-- [ ] Combined score is used for comparison (not just one type)
-- [ ] All 3 failures are addressed in the proposed fix
-- [ ] Re-test confirms improvement in both score types
-- [ ] Verdict is IMPROVED with combined before/after
+- [ ] Show the combined issue count dropping from three to zero only when supported by evidence.
+- [ ] An unrun retest stays unassessed.
+- [ ] The report identifies the static and category deltas separately.
 
 ---
 
 ### Case 4: Skill Already Perfect — No Improvements Needed
 
 **Fixture:**
-- `.agents/skills/ags-ideate/SKILL.md` has no static failures
-- Category score is also 5/5 (if applicable)
+- The baseline for a fixture copy of `ags-ideate` has zero failures, warnings and unassessed items in both modes.
 
-**Input:** `ags-skill-ops brainstorm`
+**Input:** `ags-skill-ops improve ags-ideate`
 
-**Expected behavior:**
-1. Skill runs `ags-skill-ops static brainstorm` — 7/7 checks pass
-2. If category applies: 5/5 criteria pass
-3. Skill outputs: "No improvements needed — brainstorm is fully compliant"
-4. Skill exits without proposing any changes
-5. No explicit user confirmation where required is asked; no files are modified
-6. Verdict is NO CHANGE
+**Expected behavior:** Explain that no improvements are needed and exit.
 
 **Assertions:**
-- [ ] Skill exits immediately after confirming 0 failures
-- [ ] "No improvements needed" message is shown
-- [ ] No changes are proposed
-- [ ] No explicit user confirmation where required is asked
-- [ ] Verdict is NO CHANGE
+- [ ] No edit, unnecessary approval request or invented retest occurs.
+- [ ] Both baselines have zero failures, warnings and unassessed checks before the early exit.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; skill-improve is a meta utility
 
 **Fixture:**
-- Skill with at least 1 static failure
+- The game workspace has an installed `ags-start` with an unresolved handoff.
+- It has no evaluation corpus.
+- The user declines the proposed repair.
 
-**Input:** `ags-skill-ops some-skill`
+**Input:** `ags-skill-ops improve ags-start`
 
-**Expected behavior:**
-1. Skill runs the test-fix-retest loop
-2. No director agents are spawned
-3. No gate IDs appear in output
+**Expected behavior:** Report the skipped category baseline, show the static finding and honor the refusal.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No gate skip messages appear
-- [ ] Verdict is IMPROVED, NO CHANGE, or REVERTED — no gate verdict
+- [ ] No director gates or edits occur.
+- [ ] A skipped baseline receives no passing grade.
+- [ ] The output explains why category checks could not run.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Always establishes a baseline score before proposing any changes
-- [ ] Shows before/after score comparison in the output
-- [ ] Asks explicit user confirmation where required before applying any fix
-- [ ] Detects regressions by comparing re-test score to baseline
-- [ ] Asks for user confirmation before reverting (not automatic)
-- [ ] Ends with IMPROVED, NO CHANGE, or REVERTED verdict
-
----
-
-## Coverage Notes
-
-- The improvement loop is designed to run only one fix-retest cycle per
-  invocation; running multiple iterations requires re-invoking `ags-skill-ops`.
-- Behavioral compliance (spec-mode test results) is not included in the
-  improvement loop — only structural (static) and category scores are automated.
-- The case where the skill file cannot be read (permissions error or missing file)
-  is not tested; this would result in an error before the baseline is established.
+- [ ] Obtain approval for the proposed patch and preserve passing sections.
+- [ ] Keep changes only after a lower combined issue count with no new regression. Confirm a revert separately.

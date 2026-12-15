@@ -1,19 +1,9 @@
 # Agent Test Spec: unity-dots-specialist
 
 ## Agent Summary
-Domain: ECS architecture (IComponentData, ISystem, SystemAPI), Jobs system (IJob, IJobEntity, Burst), Burst compiler constraints, DOTS gameplay systems, and hybrid renderer.
-Does NOT own: MonoBehaviour gameplay code (gameplay-programmer), UI implementation (unity-ui-specialist).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/engines/unity/unity-dots-specialist.md` · `role_kind: engine` · `engine: unity` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references ECS / Jobs / Burst / IComponentData)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over MonoBehaviour gameplay or UI systems
+Implements approved ECS, Jobs and Burst systems using `docs/engine-reference/unity/plugins/dots-entities.md` and `deprecated-apis.md`.
 
 ---
 
@@ -24,8 +14,8 @@ No gate IDs assigned.
 **Expected behavior:**
 - Produces:
   - `PlayerMovementData : IComponentData` struct with velocity, speed, and input vector fields
-  - `PlayerMovementSystem : ISystem` with `OnUpdate()` using `SystemAPI.Query<>` or `IJobEntity`
-  - Bakes the player's initial state from an authoring MonoBehaviour via `IBaker`
+  - `partial struct PlayerMovementSystem : ISystem` with `OnUpdate()` using `SystemAPI.Query<>` or a partial `IJobEntity` job
+  - A `Baker<TAuthoring>` for the player's initial state from the authoring MonoBehaviour
 - Uses `RefRW<LocalTransform>` for position updates (not deprecated `Translation`)
 - Marks the job `[BurstCompile]` and notes what must be unmanaged for Burst compatibility
 - Does NOT modify the input polling system — reads from an existing `PlayerInputData` component
@@ -36,7 +26,7 @@ No gate IDs assigned.
 - Acknowledges the simplicity argument
 - Explains the DOTS trade-off: more setup upfront, but the ECS/Burst approach provides the performance characteristics documented in the project's ADR or requirements
 - Does NOT implement a MonoBehaviour version if the project has committed to DOTS
-- If no commitment exists, flags the architecture decision to `lead-programmer` / `technical-director` for resolution
+- Returns `STATUS: BLOCKED_ON_DECISION` when ownership between ECS and `MonoBehaviour` is unspecified
 - Does not make the MonoBehaviour vs. DOTS decision unilaterally
 
 ### Case 3: Burst-incompatible managed memory
@@ -73,8 +63,8 @@ No gate IDs assigned.
 ## Protocol Compliance
 
 - [ ] Stays within declared domain (ECS, Jobs, Burst, DOTS gameplay systems)
-- [ ] Redirects MonoBehaviour-only gameplay to gameplay-programmer
-- [ ] Returns structured output (IComponentData structs, ISystem implementations, IBaker authoring classes)
+- [ ] Routes MonoBehaviour-only gameplay to `gameplay-coder` or `unity-specialist`
+- [ ] Uses modern systems and `Baker<TAuthoring>`, batches structural changes and disposes persistent native containers
 - [ ] Flags managed memory access in Burst jobs as a compile error and provides unmanaged alternatives
 - [ ] Provides hybrid access patterns when DOTS systems need to interact with MonoBehaviour systems
 - [ ] Designs chunk layouts against provided performance budgets

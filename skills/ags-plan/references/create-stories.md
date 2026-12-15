@@ -35,7 +35,7 @@ Decomposes one epic (or `design/game-brief.md` at `minimal`) into atomic, tracea
 4. Extract ONLY this system's entries (`system: <slug>` or `TR-<slug>-`) from `docs/architecture/tr-registry.yaml`.
 5. **Bounded ADR reads** (never unbounded full reads of large ADRs):
    - Pattern-search heading map `^## |^### Implementation Guidelines` for line numbers.
-   - Bounded-read ONLY `## Summary`, `## Decision` (including `### Implementation Guidelines`), and `## Engine Compatibility`.
+   - Bounded-read ONLY `## Status`, `## Summary`, `## Decision` (including `### Implementation Guidelines`), and `## Engine Compatibility`.
    - Pattern-search `^## (Last Verified|Date)` (+1 line) -> `ADR Version` (`Last Verified`, else `Date`, else `unversioned`).
    - Skip `Context`, `Alternatives`, `Consequences`, `Risks`, and `Amendments Log` unless explicitly cross-referenced. If the heading map is empty (legacy ADR), perform a single bounded/capped read and flag for `ags-architect adr retrofit`.
 6. **ADR existence validation (tier-gated)**:
@@ -58,11 +58,12 @@ Report actual loaded counts and manifest/ADR status accurately (never claim "all
    - `Audio`: SFX synthesis/mastering, music/ambience loops, audio buses/polyphony -> `ags media check audio/all` + `AU-SOUND-BIBLE` + `media_hash[:8]`.
    - `Config/Data`: Tuning values / data files only -> smoke check pass.
 2. **Sizing & Density**:
-   - **`story_granularity`**: `coarse` (`5–10` ACs covering a feature), `balanced` (`2–4` ACs covering one task), `fine` (`1` AC restatement). Group/split criteria to match.
+   - `story_granularity` sets scope. Aim for a feature at `coarse` (`5–10` ACs), a task at `balanced` (`2–4` ACs), or one small objective at `fine`. One objective can have several independently testable conditions.
+   - Apply the `ags-dev readiness` minimums at every granularity (`Logic`/`Integration` >= 3, `Visual/Feel`/`UI`/`Asset`/`Audio` >= 2, `Config/Data` >= 1). Count distinct checks grounded in the GDD or brief. If a split falls short, regroup related checks or ask for clarification before writing. Never pad the count with restatements.
    - **`docs.density`**: Scales context/implementation prose (`terse` bullets, `balanced` short paragraph + notes, `thorough` full context + ADR rationale). Never trim `TR-ID`, `ADR Version`, or Acceptance Criteria.
 3. **Traceability & Governance**:
    - Lookup stable `TR-[system]-NNN` in `tr-registry.yaml` (`TR-[system]-???` + warning if unmatched).
-   - Governing ADR `Accepted` -> embed; `Proposed` -> set story `Status: Blocked` (`BLOCKED: ADR-NNNN is Proposed — run ags-architect adr accept ADR-NNNN to advance it`); multiple ADRs -> primary first; none applicable -> `ADR: N/A — [reason]` (never blank).
+   - List every governing ADR, primary first, or `ADR: N/A — [reason]` if none apply. Embed accepted decisions and name each blocker separately (`BLOCKED: ADR-NNNN is Proposed — run ags-architect adr accept ADR-NNNN to advance it`).
 4. **Handoff Class & Verification Method** (mandatory at every `qa.level`, including `minimal`):
    - **`Handoff Class`**: `Player-facing` (game maker must play to judge observable behavior), `Technical` (build/test evidence suffices), or `Mixed` (both play result and technical criteria). Derive from ACs, NOT from `Type:` (a Logic story with player-visible behavior is `Player-facing`).
    - **`Verification Method`**: Concrete build/test command (from `project.yaml` when configured) or manual check + expected evidence path + playable setup/steps for `Player-facing`/`Mixed`. Name missing runners rather than implying a pass.
@@ -79,7 +80,9 @@ Report actual loaded counts and manifest/ADR status accurately (never claim "all
 
 ## Phase 4: Present, Confirm & Write
 
-Present the full story summary (Title, Type, ADR, TR-IDs, `Handoff Class`, `Verification Method`, required evidence) and confirm writing `production/epics/[epic-slug]/story-[NNN]-[slug].md` (check existing `NNN` numbers first so none collide). Then:
+Apply the `ags-dev readiness` checklist to each draft even when `QL-STORY-READY` is skipped. Set `Status: Ready` only for `READY`. For `BLOCKED`, write `Status: Blocked` with every unresolved dependency. Resolve `NEEDS WORK` or `NOT ASSESSED` before issuing a ready story.
+
+Present the full story summary (Title, Type, Status, ADRs, blockers, TR-IDs, `Handoff Class`, `Verification Method`, required evidence) and confirm writing `production/epics/[epic-slug]/story-[NNN]-[slug].md` (check existing `NNN` numbers first so none collide). Then:
 1. Write each story file using `.ags/templates/story.md` (`# Story [NNN]: [title]`, header metadata including `Handoff Class`, `Manifest Version`, `Last Updated`, `## Context` with `ADR Version` and `Engine | Risk`, `## Acceptance Criteria`, `## Implementation Notes`, `## Out of Scope`, `## QA Test Cases`, `## Test Evidence` with `Verification Method`, `## Dependencies`).
 2. Update `production/epics/[epic-slug]/EPIC.md`: replace `"Stories: Not yet created"` with the `## Stories` table (`# | Story | Type | Status | ADR`).
 3. Update `production/epics/index.md` matching row (`Stories` -> `[N] stories`). If `production/epics/index.md` does not exist, report `"Epics index not updated: production/epics/index.md absent"` and continue.

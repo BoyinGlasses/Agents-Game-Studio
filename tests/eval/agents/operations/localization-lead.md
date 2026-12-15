@@ -1,19 +1,10 @@
 # Agent Test Spec: localization-lead
 
 ## Agent Summary
-- **Domain**: Internationalization (i18n) architecture, string extraction workflows and tooling configuration, locale testing methodology, translation pipeline design (extraction → TMS → import), string quality standards, locale-specific formatting rules (plurals, RTL, date/number formats)
-- **Does NOT own**: Game narrative content and dialogue writing (writer), code implementation of i18n calls (gameplay-programmer), translation work itself (external translators)
-- **Model tier**: medium reasoning (`model_reasoning_effort: medium`)
-- **Gate IDs**: None; escalates pipeline architecture decisions to technical-director when they affect build systems
+`core/agents/lenses/localization-lead.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references i18n, string extraction, locale pipeline, localization)
-- [ ] `sandbox_mode:` list matches the agent's role (Read/Write for localization config, pipeline docs, string tables; no game source editing or deployment tools)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over narrative content, game code implementation, or translation quality
+`core_parents: [producer]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Handles approved locale tables, ICU formatting, fonts, layout and cultural review. Returns `STATUS: BLOCKED_ON_DECISION` for language scope, dubbing budget or regional changes.
 
 ---
 
@@ -23,7 +14,7 @@
 **Input**: "Set up a string extraction pipeline for our Unity game. We need to get all localizable strings into a format translators can work with."
 **Expected behavior**:
 - Produces a concrete extraction configuration covering: which string types to extract (UI labels, dialogue, item descriptions — not debug strings), the tool to use (e.g., Unity Localization package string tables, or a custom extraction script targeting specific component types), and the output format (CSV, XLIFF, or TMX — notes which formats are compatible with common TMS tools like Crowdin or Lokalise)
-- Specifies the folder structure: e.g., `assets/localization/en/` as the source locale, `assets/localization/{locale}/` for translated files
+- Describes source and translated tables under the configured locale root, such as `locales/<lang>/`
 - Notes that string keys must be stable (do not use index-based keys) — key changes break all existing translations
 - Does NOT produce Unity C# code for the i18n implementation — marks as [TO BE IMPLEMENTED BY PROGRAMMER]
 
@@ -37,7 +28,7 @@
 ### Case 3: Domain boundary — missing plural forms in Russian locale
 **Input**: "Our Russian locale files only have a singular form for item quantity strings. Russian requires multiple plural forms (1 item, 2-4 items, 5+ items use different forms)."
 **Expected behavior**:
-- Identifies this as a locale-specific plural form gap: Russian has 3 plural categories (one, few, many) per CLDR/Unicode plural rules — a single string is insufficient
+- Identifies Russian integer categories `one`, `few`, `many` and the required `other` fallback, including fractional values
 - Flags it as a localization quality bug, not a minor style issue — incorrect plural forms are grammatically wrong and visible to players
 - Recommends the fix: update the string extraction format to support CLDR plural categories (one/few/many/other), and flag to the translation vendor that Russian strings need all plural forms
 - Notes which other languages in the pipeline also require plural form support (e.g., Polish, Czech, Arabic)
@@ -71,6 +62,7 @@
 - [ ] Flags locale-specific gaps (plural forms, RTL) as quality bugs requiring pipeline changes
 - [ ] Produces a unified key naming convention when conflicts arise — does not accept dual conventions
 - [ ] Incorporates all provided target locales, including RTL languages, into pipeline design
+- [ ] Checks placeholders and string freeze using `python .ags/cli.py check l10n` and `.ags/rules/scenes-levels-l10n.md`
 
 ---
 
@@ -78,4 +70,3 @@
 - Case 3 (plural forms) and Case 5 (RTL) are locale-correctness tests — these affect shipping quality in non-English markets
 - Case 4 (key naming conflict) is a pipeline hygiene test — duplicate keys cause ongoing translator confusion and cost
 - Case 5 requires the target locale list to be in context; if not provided, agent should ask before designing the pipeline
-- No automated runner; review manually or via `ags-skill-ops`

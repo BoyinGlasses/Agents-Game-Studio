@@ -2,208 +2,111 @@
 
 ## Skill Summary
 
-Orchestrates the narrative team through a five-phase pipeline: narrative direction
-(narrative-director) → world foundation + dialogue drafting (world-builder and writer
-in parallel) → level narrative integration (level-designer) → consistency review
-(narrative-director) → polish + localization compliance (writer, localization-lead,
-and world-builder in parallel). Uses `user prompt` at each phase transition to
-present proposals as selectable options. Produces a narrative summary report and
-delivers narrative documents via subagents that each enforce the explicit user confirmation where required
-protocol. Verdict is COMPLETE when all phases succeed, or BLOCKED when a dependency
-is unresolved.
-
----
+`ags-team narrative` delivers the story brief, lore, dialogue and visual direction, then validates pacing, canon and localization.
 
 ## Static Assertions (Structural)
 
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: COMPLETE, BLOCKED
-- [ ] Contains "File Write Protocol" section
-- [ ] File writes are delegated to sub-agents — orchestrator does not write files directly
-- [ ] Sub-agents enforce explicit user confirmation where required before any write
-- [ ] Has a next-step handoff at the end (references `ags-design-review`, `ags-localize extract`, `ags-dev`)
-- [ ] Error Recovery Protocol section is present
-- [ ] `user prompt` is used at phase transitions before proceeding
-- [ ] Phase 2 explicitly spawns world-builder and writer in parallel
-- [ ] Phase 5 explicitly spawns writer, localization-lead, and world-builder in parallel
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-team`](../../../../core/skills/ags-team/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-team/references/team-narrative.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — All five phases complete, narrative doc delivered
 
 **Fixture:**
-- A game concept and GDD exist for the target feature (e.g., `design/gdd/faction-intro.md`)
-- Character voice profiles exist (e.g., `design/narrative/characters/`)
-- Existing lore entries exist for cross-reference (e.g., `design/narrative/lore/`)
-- No lore contradictions exist between existing entries and the new content
+- Full review, studio team.
+- The Ironveil introduction has a concept, pillars, GDD, character voice sheets, supporting lore and a level brief.
+- All reviews succeed and the user approves the deliverables.
 
-**Input:** `ags-team faction introduction cutscene for the Ironveil faction`
+**Input:** `ags-team narrative Ironveil introduction`
 
-**Expected behavior:**
-1. Phase 1: narrative-director is spawned; outputs a narrative brief defining the story beat, characters involved, emotional tone, and lore dependencies
-2. `user prompt` presents the narrative brief; user approves before Phase 2 begins
-3. Phase 2: world-builder and writer are spawned in parallel; world-builder produces lore entries for the Ironveil faction; writer drafts dialogue lines using character voice profiles
-4. `user prompt` presents world foundation and dialogue drafts; user approves before Phase 3 begins
-5. Phase 3: level-designer is spawned; produces environmental storytelling layout, trigger placement, and pacing plan
-6. `user prompt` presents level narrative plan; user approves before Phase 4 begins
-7. Phase 4: narrative-director reviews all dialogue against voice profiles, verifies lore consistency, confirms pacing; approves or flags issues
-8. `user prompt` presents review results; user approves before Phase 5 begins
-9. Phase 5: writer, localization-lead, and world-builder are spawned in parallel; writer performs final self-review; localization-lead validates i18n compliance; world-builder finalizes canon levels
-10. Final summary report is presented; subagent asks explicit user confirmation where required before writing
-11. Verdict: COMPLETE
+**Expected behavior:** Confirm the narrative brief. Gather lore, dialogue and visual direction concurrently. Obtain the phase decision before level integration, check consistency and run writing, localization and canon polish in parallel.
 
 **Assertions:**
-- [ ] narrative-director is spawned in Phase 1 before any other agents
-- [ ] `user prompt` appears after Phase 1 output and before Phase 2 launch
-- [ ] world-builder and writer Task calls are issued simultaneously in Phase 2 (not sequentially)
-- [ ] level-designer is not launched until Phase 2 `user prompt` is approved
-- [ ] narrative-director is re-spawned in Phase 4 for consistency review
-- [ ] Phase 5 spawns all three agents (writer, localization-lead, world-builder) simultaneously
-- [ ] Summary report includes: narrative brief status, lore entries created/updated, dialogue lines written, level narrative integration points, consistency review results
-- [ ] No files are written by the orchestrator directly
-- [ ] Verdict is COMPLETE after delivery
+- [ ] The saved brief, lore, dialogue and visual direction use distinct paths under `design/narrative/`.
+- [ ] The report includes the consistency and localization results and no unresolved contradiction.
+- [ ] All three Phase 2 perspectives start from the approved brief before level integration.
+- [ ] `ND-CONSISTENCY` and `CD-NARRATIVE` use the actual lore and dialogue.
+- [ ] Phase 5 includes the writer, localization and world-building checks.
 
 ---
 
 ### Case 2: Lore Contradiction Found — world-builder finds conflict before writer proceeds
 
 **Fixture:**
-- Existing lore entry at `design/narrative/lore/ironveil-history.md` states the Ironveil faction was founded 200 years ago
-- The new narrative brief (from Phase 1) states the Ironveil were founded 50 years ago
-- The writer has been spawned in parallel with the world-builder in Phase 2
+- The Ironveil brief dates the founding to 50 years ago.
+- `design/narrative/lore/ironveil-history.md` says 200.
+- Dialogue is drafted in parallel.
+- The user requests a pause.
 
-**Input:** `ags-team ironveil faction introduction cutscene`
+**Input:** `ags-team narrative Ironveil introduction`
 
-**Expected behavior:**
-1. Phases 1–2 begin normally
-2. Phase 2 world-builder detects a factual contradiction between the narrative brief and existing lore: founding date conflict
-3. world-builder returns BLOCKED with reason: "Lore contradiction found — founding date conflicts with `design/narrative/lore/ironveil-history.md`"
-4. Orchestrator surfaces the contradiction immediately: "world-builder: BLOCKED — Lore contradiction: founding date in narrative brief (50 years ago) conflicts with existing canon (200 years ago in `ironveil-history.md`)"
-5. Orchestrator assesses dependency: the writer's dialogue depends on canon lore — the writer's draft cannot be finalized without resolving the contradiction
-6. `user prompt` presents options:
-   - Revise the narrative brief to match existing canon (200 years ago)
-   - Update the existing lore entry to reflect the new canon (50 years ago)
-   - Stop here and resolve the contradiction in the lore docs first
-7. Writer output is preserved but flagged as pending canon resolution — work is not discarded
-8. Orchestrator does NOT proceed to Phase 3 until the contradiction is resolved or user explicitly chooses to skip
+**Expected behavior:** Present both dates and the sources. Pause dependent dialogue approval and level integration until the owner resolves the conflict.
 
 **Assertions:**
-- [ ] Contradiction is surfaced before Phase 3 begins
-- [ ] Orchestrator does not silently resolve the contradiction by picking one version
-- [ ] `user prompt` presents at least 3 options including "stop and resolve first"
-- [ ] Writer's draft output is preserved in the partial report, not discarded
-- [ ] Phase 3 (level-designer) is not launched until the user resolves the contradiction
-- [ ] Verdict is BLOCKED (not COMPLETE) if the user stops to resolve the contradiction
+- [ ] The partial report keeps the draft and flags disputed lore.
+- [ ] No automatic canon rewrite occurs.
+- [ ] The blocker names the 50-year and 200-year claims.
+- [ ] No dependent level integration starts before resolution.
 
 ---
 
 ### Case 3: No Argument — Usage guidance shown
 
 **Fixture:**
-- Any project state
+- `team.size: small`.
+- The user selects the narrative sub-mode but supplies no scene or story beat.
+- Existing project files contain several possible targets.
 
-**Input:** `ags-team` (no argument)
+**Input:** `ags-team narrative`
 
-**Expected behavior:**
-1. Skill detects no argument is provided
-2. Outputs usage guidance: e.g., "Usage: `ags-team [narrative content description]` — describe the story content, scene, or narrative area to work on (e.g., `boss encounter cutscene`, `faction intro dialogue`, `tutorial narrative`)"
-3. Skill exits without spawning any agents
+**Expected behavior:** Show the supported team modes and explain which scene or story beat is required. Include an example such as `ags-team narrative Ironveil introduction` and stop.
 
 **Assertions:**
-- [ ] Skill does NOT spawn any agents when no argument is provided
-- [ ] Usage message includes the correct invocation format with an argument example
-- [ ] Skill does NOT attempt to guess or infer a narrative topic from project files
-- [ ] No `user prompt` is used — output is direct guidance
+- [ ] No target is inferred from unrelated project files.
+- [ ] No worker starts or file changes.
+- [ ] The usage guidance names the selected sub-mode and its missing argument.
+- [ ] The response shows an example scene and asks for no file permissions.
 
 ---
 
 ### Case 4: Localization Compliance — localization-lead flags a non-translatable string
 
 **Fixture:**
-- Phases 1–4 complete successfully
-- Phase 5 begins; writer and world-builder complete without issues
-- localization-lead finds a dialogue line that uses a hardcoded formatted date string (e.g., `"On March 12th, Year 3"`) that cannot survive locale-specific translation without a locale-aware formatter
+- The studio localization lead finds a hardcoded English word order around the character name in the introduction.
+- The text box has no expansion room.
 
-**Input:** `ags-team ironveil faction introduction cutscene` (Phase 5 scenario)
+**Input:** `ags-team narrative Ironveil introduction`
 
-**Expected behavior:**
-1. Phase 5 spawns writer, localization-lead, and world-builder in parallel
-2. localization-lead completes its review and flags: "String key `dialogue.ironveil.intro.003` contains a hardcoded date format (`March 12th, Year 3`) that will not localize correctly — requires a locale-aware date placeholder"
-3. Orchestrator surfaces the localization blocker in the summary report
-4. The localization issue is labeled as BLOCKING in the final report (not advisory)
-5. `user prompt` presents options:
-   - Fix the string now (writer revises the line)
-   - Note the gap and deliver the narrative doc with the issue flagged
-   - Stop and resolve before finalizing
-6. If the user chooses to proceed with the issue flagged, verdict is COMPLETE with noted localization debt; if user stops, verdict is BLOCKED
+**Expected behavior:** Flag the precise line and propose a localized key with a named placeholder and adequate expansion room.
 
 **Assertions:**
-- [ ] localization-lead is spawned in Phase 5 simultaneously with writer and world-builder
-- [ ] Hardcoded date format is identified as a localization blocker (not silently passed)
-- [ ] The specific string key and reason are included in the issue report
-- [ ] `user prompt` offers the option to fix now vs. flag and proceed
-- [ ] Verdict notes the localization debt if the user proceeds without fixing
-- [ ] Skill does NOT automatically rewrite the offending line without user approval
+- [ ] The writer receives the correction for review.
+- [ ] The translation check is never credited while unresolved.
+- [ ] The report identifies the string and the reason translation could break.
+- [ ] The revised proposal allows at least 30% expansion and preserves speaker context.
 
 ---
 
 ### Case 5: Writer Blocked — Missing character voice profiles
 
 **Fixture:**
-- Phase 1 narrative-director produces a narrative brief referencing two characters: Commander Varek and Advisor Selene
-- No character voice profiles exist in `design/narrative/characters/` for either character
-- Phase 2 begins; world-builder proceeds normally
+- Neither Commander Varek nor Advisor Selene has a voice profile for the surrender scene.
+- The writer reports `BLOCKED` while other Phase 2 work completes.
 
-**Input:** `ags-team ironveil surrender negotiation scene`
+**Input:** `ags-team narrative Ironveil surrender negotiation`
 
-**Expected behavior:**
-1. Phase 1 completes; narrative brief lists Commander Varek and Advisor Selene as characters
-2. Phase 2: writer is spawned in parallel with world-builder
-3. writer returns BLOCKED: "Cannot produce dialogue — no voice profiles found for Commander Varek or Advisor Selene in `design/narrative/characters/`. Voice profiles required to match character tone and speech patterns."
-4. Orchestrator surfaces the blocker immediately: "writer: BLOCKED — Missing prerequisite: character voice profiles for Commander Varek and Advisor Selene"
-5. world-builder output is preserved; partial report is produced with lore entries
-6. `user prompt` presents options:
-   - Create voice profiles first (redirects to the narrative-director or design workflow)
-   - Provide minimal voice direction inline and retry the writer with that context
-   - Stop here and create voice profiles before proceeding
-7. Orchestrator does NOT proceed to Phase 3 (level-designer) without writer output
+**Expected behavior:** Surface both missing profiles. Offer to gather voice direction or pause for the sheets. Preserve independent work.
 
 **Assertions:**
-- [ ] Writer block is surfaced before Phase 3 begins
-- [ ] world-builder's completed lore output is preserved in the partial report
-- [ ] Missing prerequisite (voice profiles) is named specifically (character names and expected file path)
-- [ ] `user prompt` offers at least one option to resolve the missing prerequisite
-- [ ] Orchestrator does not fabricate voice profiles or invent character voices
-- [ ] Phase 3 is not launched while writer is BLOCKED without explicit user authorization
+- [ ] No invented voice choices, dependent level work or false completion occurs.
+- [ ] Both character names and their missing files under `design/narrative/characters/` are identified.
+- [ ] The partial report preserves completed lore work.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] `user prompt` is used after every phase output before the next phase launches
-- [ ] Parallel spawning: Phase 2 (world-builder + writer) and Phase 5 (writer + localization-lead + world-builder) issue all Task calls before waiting for results
-- [ ] No files are written by the orchestrator directly — all writes are delegated to sub-agents
-- [ ] Each sub-agent enforces the explicit user confirmation where required protocol before any write
-- [ ] BLOCKED status from any agent is surfaced immediately — not silently skipped
-- [ ] A partial report is always produced when some agents complete and others block
-- [ ] Verdict is exactly COMPLETE or BLOCKED — no other verdict values used
-- [ ] Next Steps handoff references `ags-design-review`, `ags-localize extract`, and `ags-dev`
-
----
-
-## Coverage Notes
-
-- Phase 3 (level-designer) and Phase 4 (narrative-director review) happy-path behavior are
-  validated implicitly by Case 1. Separate edge cases are not needed for these phases as
-  their failure modes follow the standard Error Recovery Protocol.
-- The "Retry with narrower scope" and "Skip this agent" resolution paths from the Error
-  Recovery Protocol are not separately tested — they follow the same `user prompt`
-  + partial-report pattern validated in Cases 2 and 5.
-- Localization concerns that are advisory (e.g., German/Finnish +30% expansion warnings)
-  vs. blocking (hardcoded formats) are distinguished in Case 4; advisory-only scenarios
-  follow the same pattern but do not change the verdict.
-- The writer's "all lines under 120 characters" and "string keys not raw strings" checks
-  in Phase 5 are covered implicitly by Case 4's localization compliance scenario.
+- [ ] For valid targets, announce the resolved `team.size`, `modes.review_mode`, active roles, lenses and omissions before work begins.
+- [ ] Use the active core parents for lenses. Check named outputs on disk before dependent phases. Keep reviewers read-only.
+- [ ] Surface blockers immediately and retain partial findings. Obtain explicit approval for design changes and irreversible actions.

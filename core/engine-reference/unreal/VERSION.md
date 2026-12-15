@@ -3,6 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Engine Version** | Unreal Engine 5.7 |
+| **Engine Version (unreal)** | 5.7 |
 | **Installed at pin time** | NOT DETERMINED — `ags-settings` probes the installed editor and records the result here. |
 | **Release Date** | November 2025 |
 | **Project Pinned** | 2026-12-05 |

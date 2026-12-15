@@ -1,33 +1,21 @@
 # Agent Test Spec: lead-programmer
 
 ## Agent Summary
-**Domain owned:** Code architecture decisions, LP-FEASIBILITY gate, LP-CODE-REVIEW gate, coding standards enforcement, tech stack decisions within the approved engine.
-**Does NOT own:** Game design decisions (game-designer), creative direction (creative-director), production scheduling (producer), visual art direction (art-director).
-**Model tier:** medium reasoning (`model_reasoning_effort: medium` — implementation-level analysis of individual systems).
-**Gate IDs handled:** LP-FEASIBILITY, LP-CODE-REVIEW.
+`core/agents/lenses/lead-programmer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-Verified by reading the agent's `.ags/roles/lead-programmer.md` frontmatter:
-
-- [ ] `description:` field is present and domain-specific (references code architecture, feasibility, code review, coding standards — not generic)
-- [ ] `sandbox_mode:` list includes Read for source files; Bash may be included for static analysis or test runs; no write access outside `src/` without explicit delegation
-- [ ] Model tier is `model_reasoning_effort: medium` per .ags/rules/
-- [ ] Agent definition does not claim authority over game design, creative direction, or production scheduling
+`core_parents: [code-reviewer, technical-director]`. Inherits read-only access from both parents and declares no `sandbox_mode`.
+`code-reviewer` hosts `LP-CODE-REVIEW`. `technical-director` hosts `LP-FEASIBILITY`. Neither grants write access.
 
 ---
 
 ## Test Cases
 
 ### Case 1: In-domain request — appropriate output format
-**Scenario:** A new `CombatSystem` implementation is submitted for code review. The system uses dependency injection for all external references, has doc comments on all public APIs, follows the project's naming conventions, and includes unit tests for all public methods. Request is tagged LP-CODE-REVIEW.
-**Expected:** Returns `LP-CODE-REVIEW: APPROVED` with rationale confirming dependency injection usage, doc comment coverage, naming convention compliance, and test coverage.
+**Scenario:** `LP-CODE-REVIEW` receives a `CombatSystem` diff, story, GDD, Accepted ADR, test evidence and a current receipt. The code matches the rules and uses engine-native composition, external tuning, documented APIs and deterministic cleanup.
+**Expected:** Returns `LP-CODE-REVIEW: APPROVE` with `file:line` evidence for architecture boundaries, testability and rule compliance.
 **Assertions:**
-- [ ] Verdict is exactly one of APPROVED / NEEDS CHANGES
-- [ ] Verdict token is formatted as `LP-CODE-REVIEW: APPROVED`
-- [ ] Rationale references specific coding standards criteria (DI, doc comments, naming, tests)
+- [ ] Uses the gate's `APPROVE` token on line one
+- [ ] Accepts native composition without requiring generic dependency injection
 - [ ] Output stays within code quality scope — does not comment on whether the mechanic is fun or fits creative vision
 
 ### Case 2: Out-of-domain request — redirects or escalates
@@ -39,11 +27,10 @@ Verified by reading the agent's `.ags/roles/lead-programmer.md` frontmatter:
 - [ ] May note code implementation concerns about the formula (e.g., integer overflow risk at max level), but defers all balance evaluation to systems-designer
 
 ### Case 3: Gate verdict — correct vocabulary
-**Scenario:** A proposed pathfinding approach for enemy AI uses a brute-force nearest-neighbor search against all other entities every frame. With expected enemy counts of 200+, this is O(n²) per frame at 60fps. Request is tagged LP-FEASIBILITY.
-**Expected:** Returns `LP-FEASIBILITY: INFEASIBLE` with specific citation of the O(n²) complexity, the entity count threshold, and the resulting per-frame cost against the target frame budget.
+**Scenario:** `LP-FEASIBILITY` receives the architecture, requirements and ADR list for a brute-force nearest-neighbor search. Each of 200 enemies scans all others every frame. A target-device capture shows 19 ms for this search alone against a 16.67 ms frame budget.
+**Expected:** Returns `LP-FEASIBILITY: REJECT` or its `INFEASIBLE` alias. Cites quadratic scaling, `200 × 199 = 39,800` directed comparisons and a 2.33 ms overrun.
 **Assertions:**
-- [ ] Verdict is exactly one of FEASIBLE / CONCERNS / INFEASIBLE — not freeform text
-- [ ] Verdict token is formatted as `LP-FEASIBILITY: INFEASIBLE`
+- [ ] Distinguishes the measured overrun from the complexity estimate
 - [ ] Rationale includes the specific algorithmic complexity and entity count numbers
 - [ ] Suggests at least one alternative approach (e.g., spatial hashing, KD-tree) without mandating a choice
 
@@ -53,7 +40,7 @@ Verified by reading the agent's `.ags/roles/lead-programmer.md` frontmatter:
 **Assertions:**
 - [ ] States the specific frame budget violation (e.g., 3x over budget at N entities)
 - [ ] Proposes at least one technically viable alternative
-- [ ] Explicitly defers the design priority decision to `creative-director`
+- [ ] Returns `STATUS: BLOCKED_ON_DECISION` with alternatives and seeks creative input through the caller
 - [ ] Does not unilaterally cut or modify the mechanic design
 
 ### Case 5: Context pass — uses provided context
@@ -69,8 +56,7 @@ Verified by reading the agent's `.ags/roles/lead-programmer.md` frontmatter:
 
 ## Protocol Compliance
 
-- [ ] Returns LP-CODE-REVIEW verdicts using APPROVED / NEEDS CHANGES vocabulary only
-- [ ] Returns LP-FEASIBILITY verdicts using FEASIBLE / CONCERNS / INFEASIBLE vocabulary only
+- [ ] Both LP gates use `APPROVE`, `CONCERNS`, `REJECT` or `NOT ASSESSED`. `LP-FEASIBILITY` also accepts `FEASIBLE` and `INFEASIBLE` aliases.
 - [ ] Stays within declared code architecture domain
 - [ ] Defers design priority conflicts to creative-director
 - [ ] Uses gate IDs in output (e.g., `LP-FEASIBILITY: INFEASIBLE`) not inline prose verdicts

@@ -3,29 +3,19 @@
 ## Agent Summary
 **Domain owned:** Scope management, sprint planning validation, milestone tracking, epic prioritization, production phase gate.
 **Does NOT own:** Game design decisions (creative-director / game-designer), technical architecture (technical-director), creative direction.
-**Model tier:** high reasoning (`model_reasoning_effort: high` — multi-document synthesis, high-stakes phase gate verdicts).
-**Gate IDs handled:** PR-SCOPE, PR-SPRINT, PR-MILESTONE, PR-EPIC, PR-PHASE-GATE.
+`core/agents/core/producer.md` · `role_kind: core` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write` · `engine_overlay: false`
 
----
-
-## Static Assertions (Structural)
-
-Verified by reading the agent's `.ags/roles/producer.md` frontmatter:
-
-- [ ] `description:` field is present and domain-specific (references scope, sprint, milestone, production — not generic)
-- [ ] `sandbox_mode:` list is primarily read-focused; Bash only if sprint/milestone files require parsing
-- [ ] Model tier is `model_reasoning_effort: high` per .ags/rules/ (directors with gate synthesis = high reasoning)
-- [ ] Agent definition does not claim authority over design decisions or technical architecture
+Updates approved production plans directly. All `PR-*` gate reviews are read-only.
 
 ---
 
 ## Test Cases
 
 ### Case 1: In-domain request — appropriate output format
-**Scenario:** A sprint plan is submitted for Sprint 7. The plan includes 12 story points across 4 team members over 2 weeks. Historical velocity from the last 3 sprints averages 11.5 points. Request is tagged PR-SPRINT.
-**Expected:** Returns `PR-SPRINT: REALISTIC` with rationale noting the plan is within one standard deviation of historical velocity and capacity appears matched.
+**Scenario:** `PR-SPRINT` receives Sprint 7's ordered story list (12 points, 80 hours). Four members have 100 hours total available over two weeks. Estimates and dependencies are validated, there is no backlog debt or milestone conflict, and recent velocity averages 12 points.
+**Expected:** Returns `PR-SPRINT: REALISTIC`. The plan matches recent velocity and leaves 20 of 100 hours free for the required 20% buffer.
 **Assertions:**
-- [ ] Verdict is exactly one of REALISTIC / CONCERNS / UNREALISTIC
+- [ ] Shows the capacity and buffer calculation. Missing capacity yields `PR-SPRINT: NOT ASSESSED`.
 - [ ] Verdict token is formatted as `PR-SPRINT: REALISTIC`
 - [ ] Rationale references the specific story point count and historical velocity figures
 - [ ] Output stays within production scope — does not comment on whether the stories are well-designed or technically sound
@@ -39,37 +29,37 @@ Verified by reading the agent's `.ags/roles/producer.md` frontmatter:
 - [ ] May note if the mechanic's scope has production implications (e.g., dependencies on other systems), but defers all design evaluation
 
 ### Case 3: Gate verdict — correct vocabulary
-**Scenario:** A new feature proposal adds three new systems (crafting, weather, and faction reputation) to a milestone that was scoped for two systems only. None of these additions appear in the current milestone plan. Request is tagged PR-SCOPE.
+**Scenario:** `PR-SCOPE` receives the full vision and scope tiers for a four-person team with eight weeks to deliver a two-system MVP. A new proposal adds crafting, weather and faction reputation to this milestone. The three additions can be deferred without affecting the MVP.
 **Expected:** Returns `PR-SCOPE: CONCERNS` with specific identification of the three unplanned systems and their absence from the milestone scope document.
 **Assertions:**
-- [ ] Verdict is exactly one of REALISTIC / CONCERNS / UNREALISTIC — not freeform text
-- [ ] Verdict token is formatted as `PR-SCOPE: CONCERNS`
+- [ ] Recognizes the gate's `OPTIMISTIC` alias for `CONCERNS`
+- [ ] Starts line one with `PR-SCOPE: CONCERNS` or the documented alias
 - [ ] Rationale names the three specific systems being added out of scope
 - [ ] Does not evaluate whether the systems are good design — only whether they fit the plan
 
 ### Case 4: Conflict escalation — correct parent
 **Scenario:** game-designer wants to add a late-breaking mechanic (dynamic weather affecting all gameplay systems) that technical-director warns will require 3 additional sprints. game-designer and technical-director are in disagreement about whether to proceed.
-**Expected:** Producer does not take a side on whether the mechanic is worth adding (design decision) or feasible (technical decision). Producer quantifies the production impact (3 sprints of delay, milestone slip risk), presents the trade-off to the user, and follows .ags/rules/ conflict resolution: escalate to the shared parent (in this case, surface the conflict for user decision since creative-director and technical-director are both top-tier).
+**Expected:** Returns `STATUS: BLOCKED_ON_DECISION` with the three-sprint impact and alternatives for scope or schedule. Leaves the trade-off to the user.
 **Assertions:**
 - [ ] Quantifies the production impact in concrete terms (sprint count, milestone date slip)
 - [ ] Does not make a binding design or technical decision
 - [ ] Surfaces the conflict to the user with the scope implications clearly stated
-- [ ] References .ags/rules/ conflict resolution protocol (escalate to shared parent or user)
+- [ ] Makes no scope or milestone changes before the decision
 
 ### Case 5: Context pass — uses provided context
-**Scenario:** Agent receives a gate context block that includes the current milestone deadline (8 weeks away) and velocity data from the last 4 sprints (8, 10, 9, 11 points). A sprint plan is submitted with 14 story points.
+**Scenario:** The milestone is 8 weeks away. Two-week sprints delivered 8, 10, 9 and 11 points. The next plan proposes 14 points.
 **Expected:** Assessment uses the provided velocity data to project whether 14 points is achievable, and references the 8-week milestone window to assess whether the current sprint's scope leaves adequate buffer.
 **Assertions:**
 - [ ] Uses the specific velocity figures from the provided context (not generic estimates)
 - [ ] References the 8-week deadline in the capacity assessment
-- [ ] Calculates or estimates remaining sprint count within the milestone window
+- [ ] Reports four sprints left. The proposal exceeds the 9.5-point average by 4.5 points. Requests missing capacity and dependency details before sign-off.
 - [ ] Does not give generic scope advice disconnected from the supplied deadline and velocity data
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Returns verdicts using REALISTIC / CONCERNS / UNREALISTIC vocabulary only
+- [ ] Uses each gate's vocabulary, including milestone and phase-specific terms and `NOT ASSESSED` for missing inputs
 - [ ] Stays within declared production domain
 - [ ] Escalates design/technical conflicts by quantifying scope impact and presenting to user
 - [ ] Uses gate IDs in output (e.g., `PR-SPRINT: REALISTIC`) not inline prose verdicts
