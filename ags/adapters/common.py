@@ -12,10 +12,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import zlib
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from ags import PACKAGE_NAME, __version__
@@ -187,12 +187,16 @@ import importlib.abc
 import importlib.util
 import json
 import sys
-import zlib
 from types import ModuleType
+
+try:
+    import bz2
+except ImportError:
+    raise SystemExit("Cannot run .ags/cli.py. Use a Python 3.10+ build with bz2 support.") from None
 
 _BUNDLED_PAYLOAD: str = __MODULES_B85__
 _BUNDLED_MODULES, _CORE_FILES = json.loads(
-    zlib.decompress(base64.b85decode(_BUNDLED_PAYLOAD.encode("ascii"))).decode("utf-8")
+    bz2.decompress(base64.b85decode(_BUNDLED_PAYLOAD.encode("ascii"))).decode("utf-8")
 )
 
 
@@ -356,8 +360,17 @@ def collect_ags_sources() -> dict[str, str]:
     return sources
 
 
+def _require_bz2() -> ModuleType:
+    try:
+        import bz2
+    except ImportError:
+        raise ValueError("Cannot build .ags/cli.py. Use a Python 3.10+ build with bz2 support.") from None
+    return bz2
+
+
 def bundle_standalone_cli(dest_cli: Path) -> None:
-    """Write a self-contained zlib+base85-compressed `.ags/cli.py` (<240 KB) runnable with zero external deps."""
+    """Write a self-contained bz2+Base85-compressed `.ags/cli.py` (<240 KB) runnable with zero external deps."""
+    bz2 = _require_bz2()
     sources = collect_ags_sources()
     dest_cli.parent.mkdir(parents=True, exist_ok=True)
     # Store each directory once, using only release metadata, never the supplied --core tree.
@@ -366,9 +379,9 @@ def bundle_standalone_cli(dest_cli: Path) -> None:
         directory, slash, name = path.rpartition("/")
         core.setdefault(directory + slash, []).append(name)
     raw_json = json.dumps((sources, core), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    encoded = base64.b85encode(zlib.compress(raw_json, level=9)).decode("ascii")
+    encoded = base64.b85encode(bz2.compress(raw_json, compresslevel=9)).decode("ascii")
     rendered = _BUNDLE_TEMPLATE.replace("__MODULES_B85__", repr(encoded))
-    dest_cli.write_text(rendered, encoding="utf-8")
+    dest_cli.write_text(rendered, encoding="utf-8", newline="\n")
 
 
 def _parse_role_file(md_path: Path, default_category: str = "lens") -> RoleSpec:
@@ -812,6 +825,7 @@ def assemble_common(
 ) -> list[RoleSpec]:
     """Assemble engine- and genre-filtered AGS files into `target_dir` non-destructively."""
     validate_core_dir(core_dir)
+    _require_bz2()  # Check the bundler before writing any project files.
     norm_genres: list[str] = []
     for g in genres or []:
         ng = normalize_genre(g)

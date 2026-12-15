@@ -38,7 +38,7 @@
 
 ## Quick start
 
-You need **Python 3.10+** (pure standard library, zero PyPI packages) and optionally Git plus your target game engine.
+You need **Python 3.10+** with the standard library `bz2` module to build and run `.ags/cli.py`. No PyPI packages are required. Git and your target game engine are optional.
 
 ### 1. Install the CLI and scaffold a game repo
 
@@ -72,7 +72,7 @@ ags-ideate -> ags-gdd / ags-art-ux / ags-audio / ags-vfx / ags-world / ags-simul
 ```
 
 > [!TIP]
-> Every initialized game repo gets a compressed (`< 240 KB` `zlib+base85`), self-contained `.ags/cli.py` and `.ags/manifest.json`. Hooks, preflight, media QA & workshop, simulations, 8 MCP stdio tools, offline `ags sync`, and static validators all run locally with zero external dependencies.
+> Every initialized game repo gets a self-contained `.ags/cli.py` (`bz2+Base85`, `< 240 KB`) and `.ags/manifest.json`. Hooks, preflight, media QA & workshop, simulations, 8 MCP stdio tools, offline `ags sync`, and static validators all run locally with zero external dependencies.
 
 ## Why AGS v4
 
@@ -224,7 +224,7 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 
 | Command | Purpose |
 |---|---|
-| `ags init [dir] --engine <e> [--genre <g>] [--harness <h>] [--rigor <r>] [--lfs] [--mcp\|--no-mcp]` | Assemble a new AGS v4 game workspace from `core/` (`zlib+base85` `.ags/cli.py < 240 KB`) |
+| `ags init [dir] --engine <e> [--genre <g>] [--harness <h>] [--rigor <r>] [--lfs] [--mcp\|--no-mcp]` | Assemble a new AGS v4 game workspace from `core/` (`bz2+Base85` `.ags/cli.py < 240 KB`) |
 | `ags sync [dir] [--engine <e>] [--genre <g>] [--mcp\|--no-mcp] [--force]` | Non-destructively sync managed files via `.ags/manifest.json` (supports offline mode) |
 | `ags verify [dir] [--engine <e>] [--fast] [--json]` | Run universal, static, test, and compiler checks; write two-tier `receipt.json` |
 | `ags media <tools\|check\|synth-sfx\|process> ...` | Run zero-dep media QA (`media-receipt.json`), procedural SFX synthesis, SVG icons, contact sheets, and optional Pillow/FFmpeg/Blender cleanup |
