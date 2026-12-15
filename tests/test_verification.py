@@ -43,6 +43,43 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(recheck["capabilities"]["static"], "FAIL")
         self.assertIn("bad.json", " ".join(recheck["errors"]))
 
+    def test_creating_and_replacing_test_reports_keeps_receipt_fresh(self) -> None:
+        junit = '<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite tests="1"/></testsuites>'
+        nunit = '<test-run passed="1" failed="0"/>'
+        self.configure(test=(
+            "from pathlib import Path\n"
+            "report = Path('test-results/results.xml')\n"
+            "report.parent.mkdir(exist_ok=True)\n"
+            f"report.write_text({nunit!r} if report.exists() else {junit!r}, encoding='utf-8')"
+        ))
+        before = compute_tree_hash(self.root)
+        for engine, xml in (("none", junit), ("unity", nunit)):
+            with self.subTest(engine=engine):
+                result = verify_project(self.root, engine_override=engine)
+                self.assertEqual((self.root / "test-results/results.xml").read_text(encoding="utf-8"), xml)
+                self.assertEqual(result["verdict"], "PASS", result["errors"])
+                self.assertEqual(result["verification_tier"], "FULL")
+                self.assertFalse(result["invalidated"])
+                self.assertEqual(result["tree_hash"], before)
+                self.assertEqual(result["tree_hash_after"], before)
+                self.assertEqual(compute_tree_hash(self.root), before)
+
+    def test_tree_hash_includes_project_inputs_near_test_reports(self) -> None:
+        for rel, content in (
+            ("test-results/game.cs", "class Game {}"),
+            ("test-results/settings.xml", "<settings/>"),
+            ("test-results/broken.xml", "<test-run>"),
+            ("Assets/test-results/game.cs", "class Game {}"),
+            ("Assets/test-results/results.xml", "<test-run/>"),
+            ("test-results-old/results.xml", "<testsuites/>"),
+        ):
+            with self.subTest(path=rel):
+                path = self.root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                before = compute_tree_hash(self.root)
+                path.write_text(content, encoding="utf-8")
+                self.assertNotEqual(compute_tree_hash(self.root), before)
+
     def test_compiler_mutation_invalidates_before_tests_can_restore_source(self) -> None:
         (self.root / "game.py").write_text("score = 1", encoding="utf-8")
         self.configure(

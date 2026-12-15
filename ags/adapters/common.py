@@ -7,6 +7,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -422,6 +423,15 @@ def _project_mapping(text: str, source: str = "project.yaml") -> dict[str, Any]:
         end = 1 if first.startswith("{") else _parse_block(rows, 0, indent, text.splitlines())[1]
         if end != len(rows) or (not parsed.data and first.strip() != "{}"):
             raise ValueError(f"{source}: use a mapping and indent list items under their key")
+        # The flow splitter treats quotes inside plain scalars as delimiters, hiding subsequent keys.
+        for number, level, raw in rows:
+            if level != indent:
+                continue
+            _, value = _split_key_value(raw) or ("", raw)
+            if value.startswith(("{", "[")):
+                plain = re.sub(r'''[{\[,:]\s*(?:'(?:''|[^'])*'|"(?:\\.|[^"\\])*")''', "", _strip_inline_comment(value))
+                if "'" in plain or '"' in plain:
+                    raise ValueError(f"{source}: line {number}: use quotes around the entire value in a flow collection")
     for section in ("engine", "project", "mcp"):
         value = parsed.data.get(section)
         if value is not None and not isinstance(value, dict):

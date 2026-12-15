@@ -166,6 +166,44 @@ def _strip_c_comments_and_strings(text: str) -> str:
     return "".join(out)
 
 
+def _gdscript_string_expression(arg: str) -> bool:
+    """Recognize string literals, conversions, formatting and concatenation in masked arguments."""
+    if arg == _GDSCRIPT_STRING:
+        return True
+
+    def is_string(parts: list[str]) -> bool:
+        # In `a if condition else b`, only the two result branches determine the type.
+        branches = re.split(r"\b(?:if|else)\b", " ".join(parts))
+        strings = (_GDSCRIPT_STRING, f"{_GDSCRIPT_STRING}.format()", "str()", "String()")
+        for value in branches[::2]:
+            if re.search(r"[<>=!&|^]|\b(?:in|is|as|and|or|not)\b", value):
+                return False
+            terms = value.replace(" ", "").split("+")
+            if not all(terms) or not any(
+                term.partition("%")[0] in strings and not term.endswith("%") for term in terms
+            ):
+                return False
+        return len(branches) % 2 == 1
+
+    # Keep call arguments and indexes opaque so get_flags("hit") and flags["hit"] remain flags.
+    groups: list[list[str]] = [[]]
+    for token in re.findall(r'""|\w+|\S', arg):
+        if token in "([{":
+            groups.append([])
+        elif token in ")]}":
+            if len(groups) == 1:
+                return False
+            inner = groups.pop()
+            grouped = not groups[-1] or groups[-1][-1] in ("+", "else")
+            if token == ")" and grouped and is_string(inner):
+                groups[-1].append(_GDSCRIPT_STRING)
+            else:
+                groups[-1].append("()" if token == ")" else "[]")
+        else:
+            groups[-1].append(token)
+    return is_string(groups[0])
+
+
 def _godot3_connect_lines(cleaned: str) -> set[int]:
     """Find connect(signal, target, method[, binds, flags]) in masked GDScript."""
     lines: set[int] = set()
@@ -194,7 +232,9 @@ def _godot3_connect_lines(cleaned: str) -> set[int]:
                 if ch == ")":
                     # Godot 4 accepts at most three arguments, with flags in the third slot.
                     if len(args) in (4, 5) or (
-                        len(args) == 3 and args[0] == args[2] == _GDSCRIPT_STRING
+                        len(args) == 3
+                        and _gdscript_string_expression(args[0])
+                        and _gdscript_string_expression(args[2])
                     ):
                         lines.add(lineno)
                     break

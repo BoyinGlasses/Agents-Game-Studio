@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ags import __version__
+from ags.adapters.common import _project_mapping
 from ags.config import (
     _preprocess_lines,
     _split_key_value,
@@ -19,7 +20,6 @@ from ags.config import (
     find_project_root,
     get_yaml_key,
     load_yaml,
-    parse_yaml_with_diagnostics,
     resolve_code_root,
     resolve_config,
     resolve_genres,
@@ -390,10 +390,7 @@ def _migrate_yaml(text: str, target: int, version: str) -> str:
         if len(fields) != 1:
             raise ValueError("expected a single-line root flow mapping")
         flow = _strip_inline_comment(fields[0][2])
-    diag = parse_yaml_with_diagnostics(flow or text)
-    if diag.errors:
-        raise ValueError(diag.errors[0])
-    data = diag.data
+    data = _project_mapping(flow or text)
     source = get_yaml_key(data, "schema_version")
     if source not in ("1", "2", "3"):
         raise ValueError("expected schema_version: 1, 2 or 3")
@@ -416,12 +413,16 @@ def _migrate_yaml(text: str, target: int, version: str) -> str:
         block = (newline + " " * indent).join(entries)
         lines[number - 1] = lines[number - 1].replace(flow, block, 1)
         text = "".join(lines)
-        expanded = parse_yaml_with_diagnostics(text)
-        if expanded.errors or expanded.data != data:
+        if _project_mapping(text) != data:
             raise ValueError("cannot safely expand the root flow mapping")
         fields, _ = _preprocess_lines(text)
         lines = text.splitlines(keepends=True)
 
+    framework = data.get("framework")
+    if framework is not None and (
+        not isinstance(framework, dict) or isinstance(framework.get("version"), (dict, list))
+    ):
+        raise ValueError("project.yaml: expected a framework mapping with a scalar version")
     old_version = get_yaml_key(data, "framework.version")
     ct = get_yaml_key(data, "platform.cert_tier")
     add_targets = (
@@ -431,7 +432,10 @@ def _migrate_yaml(text: str, target: int, version: str) -> str:
 
     def replace_scalar(field: str, old: str, new: str) -> str:
         key, _, value = field.partition(":")
-        if _strip_inline_comment(value).strip() not in (old, f"'{old}'", f'"{old}"'):
+        raw = _strip_inline_comment(value).strip()
+        if raw.startswith(("&", "*", "!")):
+            raise ValueError(f"project.yaml: use a plain value without anchors, aliases or tags for {key.strip()}")
+        if raw not in (old, f"'{old}'", f'"{old}"'):
             raise ValueError(f"cannot safely update {key.strip()}")
         return key + ":" + value.replace(old, new, 1)
 
@@ -486,10 +490,10 @@ def _migrate_yaml(text: str, target: int, version: str) -> str:
         if not updated.endswith("\n"):
             updated += newline
         updated += newline.join(" " * root_indent + s if s else s for s in additions) + newline
-    result = parse_yaml_with_diagnostics(updated)
+    result = _project_mapping(updated)
     if (
-        result.errors or get_yaml_key(result.data, "schema_version") != str(target)
-        or (old_version and get_yaml_key(result.data, "framework.version") != version)
+        get_yaml_key(result, "schema_version") != str(target)
+        or (old_version and get_yaml_key(result, "framework.version") != version)
     ):
         raise ValueError("cannot safely update schema_version and framework.version")
     return updated

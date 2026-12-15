@@ -1,4 +1,4 @@
-"""Regression tests for project.yaml migrations with a flow-style root."""
+"""Regression tests for flow and block project.yaml migrations."""
 
 import tempfile
 import unittest
@@ -28,6 +28,14 @@ class TestFlowMigration(unittest.TestCase):
         result = load_yaml(self.path)
         self.assertEqual(result.errors, [])
         return result.data
+
+    def _assert_refused(self, original: str, migrate) -> None:
+        for dry_run in (True, False):
+            with self.subTest(migrate=migrate.__name__, dry_run=dry_run, original=original):
+                self.path.write_bytes(original.encode())
+                rc, out = migrate(root=self.path.parent, dry_run=dry_run)
+                self.assertNotEqual(rc, 0, out)
+                self.assertEqual(self.path.read_bytes(), original.encode())
 
     def test_v3_adds_readable_creative_defaults(self) -> None:
         data = self._preview_and_apply("{schema_version: 2, framework: {version: 3.0.0}}")
@@ -81,6 +89,37 @@ class TestFlowMigration(unittest.TestCase):
         original = '\ufeff{schema_version: 3, framework: {version: "4.0.0"}}  # local\r\n'
         self._preview_and_apply(original)
         self.assertEqual(self.path.read_bytes(), original.encode())
+
+    def test_refuses_indentless_sequence_before_creative_settings(self) -> None:
+        tail = "genres:\n- shooter\ncreative:\n  dimension: 3d\n  style_bible: custom.yaml\n"
+        self._assert_refused("schema_version: 1\n" + tail, migrate_v2_config)
+        self._assert_refused("schema_version: 2\n" + tail, migrate_v3_config)
+
+    def test_indented_sequence_keeps_custom_creative_settings(self) -> None:
+        tail = "genres:\n  - shooter\ncreative:\n  dimension: 3d\n  style_bible: custom.yaml\n"
+        self._preview_and_apply("schema_version: 2\n" + tail)
+        self.assertEqual(self.path.read_bytes(), ("schema_version: 3\n" + tail).encode())
+
+    def test_quoted_markers_and_comments_are_not_yaml_references(self) -> None:
+        data = self._preview_and_apply(
+            'schema_version: 2\nframework: {version: "&v 3.0.0"}  # &v\nengine: {version: "*v"}\n'
+        )
+        self.assertEqual(data["framework"]["version"], __version__)
+        self.assertEqual(data["engine"]["version"], "*v")
+
+    def test_refuses_unsafe_framework_versions(self) -> None:
+        for migrate, source in ((migrate_v2_config, 1), (migrate_v3_config, 2)):
+            schema = f"schema_version: {source}"
+            for original in (
+                schema + "\nframework:\n  version: &v 3.0.0\nengine:\n  version: *v\n",
+                "{" + schema + ", framework: {version: &v 3.0.0}, engine: {version: *v}}",
+                schema + "\nengine: {version: &v 3.0.0}\nframework: {version: *v}\n",
+                schema + "\nframework: {version: !!str 3.0.0}\n",
+                schema + "\nframework: &fw {version: 3.0.0}\nsaved: *fw\n",
+                schema + "\nframework: {version: [3.0.0]}\n",
+                schema + "\nframework:\n  version: {major: 3}\n",
+            ):
+                self._assert_refused(original, migrate)
 
     def test_refuses_malformed_or_mixed_roots_without_writing(self) -> None:
         for original in (b"{schema_version: 2, framework: {version: 3.0.0}", b"{schema_version: 2}\nengine: {}\n"):
