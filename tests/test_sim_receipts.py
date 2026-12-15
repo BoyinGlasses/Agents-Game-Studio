@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -71,6 +72,41 @@ class TestSimulationReceipts(unittest.TestCase):
         self.assertEqual(receipt["verdict"], "PASS")
         self.assertEqual(receipt["input_hash"], inline["input_hash"])
         self.assertEqual(receipt["metrics"], inline["metrics"])
+
+    def test_cli_and_api_normalize_aliased_and_dotdot_source_spec(self) -> None:
+        self.project.write_text("genres: [fighting]\n", encoding="utf-8")
+        source = self.root / "combat.yaml"
+        source.write_text("attackers:\n  - base_damage: 10\ndefenders:\n  - hp: 50\n", encoding="utf-8")
+        nested = self.root / "design"
+        nested.mkdir()
+        dotdot = nested / ".." / "combat.yaml"
+        dotdot_cli = self.cli("simulate", "combat-ttk", "--input", str(dotdot))
+        self.assertEqual(dotdot_cli["source_spec"], "combat.yaml")
+        self.assertEqual(self.summary()["verdict"], "PASS")
+
+        with tempfile.TemporaryDirectory() as alias_tmp:
+            alias = Path(alias_tmp) / "alias-root"
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(alias), str(self.root)], check=True, capture_output=True)
+            else:
+                os.symlink(self.root, alias)
+            try:
+                aliased_source = alias / "combat.yaml"
+                cli_rec = self.cli("simulate", "combat-ttk", "--input", str(aliased_source))
+                api_rec = run_simulation(
+                    "combat-ttk", SPECS["combat-ttk"], root=self.root, source_spec=aliased_source, write_receipt=False,
+                )
+                self.assertEqual(cli_rec["source_spec"], "combat.yaml")
+                self.assertEqual(api_rec["source_spec"], "combat.yaml")
+                self.assertEqual(self.summary()["verdict"], "PASS")
+                source.write_text("attackers:\n  - base_damage: 20\ndefenders:\n  - hp: 50\n", encoding="utf-8")
+                self.assertEqual(self.summary()["by_engine"]["combat-ttk"]["verdict"], "STALE")
+            finally:
+                if os.name == "nt":
+                    if alias.exists():
+                        os.rmdir(alias)
+                elif alias.is_symlink():
+                    alias.unlink()
 
     def test_cli_and_mcp_gate_preflight_for_four_active_genres(self) -> None:
         for genre, required in {
