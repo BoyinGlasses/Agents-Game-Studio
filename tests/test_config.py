@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -54,6 +58,25 @@ class TestYamlParser(unittest.TestCase):
         self.assertEqual(data["engine"]["name"], "Godot")
         self.assertEqual(data["engine"]["version"], "4.3")
         self.assertEqual(data["tags"], ["core", "combat #v2"])
+
+    def test_root_flow_mapping_ignores_trailing_spaces_and_comments(self) -> None:
+        mapping = """{schema_version: 3, project: {name: "Game #1", tags: ['build #2']}}"""
+        for suffix in ("  ", "  # local", "  # local }"):
+            with self.subTest(suffix=suffix):
+                diag = parse_yaml_with_diagnostics(mapping + suffix + "\n")
+                self.assertEqual(diag.errors, [])
+                self.assertEqual(diag.data, {"schema_version": 3, "project": {"name": "Game #1", "tags": ["build #2"]}})
+
+    def test_malformed_root_flow_mapping_keeps_syntax_errors(self) -> None:
+        for raw, error in (
+            ("{schema_version: 3, engine: {name: Godot}  # missing brace", "unclosed '{'"),
+            ('{project: {name: "Game #1}}  # local', "unclosed quote"),
+            ("{genres: [shooter}  # local", "mismatched '}'"),
+        ):
+            with self.subTest(raw=raw):
+                diag = parse_yaml_with_diagnostics(raw)
+                self.assertIn(error, diag.errors[0])
+                self.assertEqual(diag.data, {})
 
     def test_tab_indentation_captured_in_diagnostics(self) -> None:
         raw = "modes:\n\tworkflow: full\n"
@@ -391,6 +414,34 @@ class TestConfigResolution(unittest.TestCase):
             self.assertEqual(run_sync(root)["engine"], "none")
             self.assertFalse((root / ".ags" / "roles" / "godot-specialist.md").exists())
             self.assertEqual({p: p.read_bytes() for p in root.rglob("*") if p.is_file()}, before)
+
+    def test_sync_preserves_commented_root_flow_mapping(self) -> None:
+        from ags.init_cmd import run_init
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "game"
+            run_init(root, engine="none")
+            path = root / "project.yaml"
+            original = (
+                b'{schema_version: 3, framework: {version: "4.0.1"}, project: {name: "Game #1"}, '
+                b'engine: {name: Godot, version: "4.3"}}  # local\r\n'
+            )
+            for mode, cli, cwd in (
+                ("core", ["-m", "ags"], Path(__file__).resolve().parents[1]),
+                ("offline", ["-I", ".ags/cli.py"], root),
+            ):
+                with self.subTest(mode=mode):
+                    path.write_bytes(original)
+                    for flags in (["--engine", "none"], []):
+                        result = subprocess.run(
+                            [sys.executable, "-B", *cli, "sync", str(root), *flags], cwd=cwd,
+                            env=dict(os.environ, HOME=tmp, USERPROFILE=tmp), capture_output=True, timeout=60,
+                        )
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        report = json.loads(result.stdout)
+                        self.assertEqual(report["mode"], mode)
+                        self.assertEqual(report["engine"], "none")
+                        self.assertEqual(path.read_bytes(), original.replace(b"Godot", b"none"))
 
     def test_sync_clears_legacy_genres_without_remounting_them(self) -> None:
         from ags.init_cmd import run_sync

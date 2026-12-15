@@ -22,7 +22,7 @@ from ags import PACKAGE_NAME, __version__
 from ags.adapters import ENGINE_PACK_MAP
 from ags.build import _snapshot_tree
 from ags.config import (
-    _parse_block, _preprocess_lines, _split_key_value, _split_top_level, _strip_inline_comment,
+    _BLOCK_SCALAR_RE, _parse_block, _preprocess_lines, _split_key_value, _split_top_level, _strip_inline_comment,
     _unquote, get_nested, load_yaml, normalize_genre, parse_frontmatter, parse_yaml_with_diagnostics,
 )
 from ags.roles import CORE_ROLES
@@ -440,31 +440,39 @@ def _check_engine_keys(rows: list[tuple[int, int, str]], source: str) -> None:
     """The reader keeps the last occurrence, but the editor changes the first."""
     seen: set[str] = set()
 
-    def check(number: int, raw: str, field: str) -> str | None:
-        parts = _split_top_level(_strip_inline_comment(raw)[1:-1]) if raw.startswith("{") else [raw]
-        result = None
-        for part in parts:
-            key, value = _mapping_pair(part)
-            if _unquote(key)[0] != field.rsplit(".", 1)[-1]:
-                continue
-            if field in seen:
-                raise ValueError(f"{source}: line {number}: duplicate {field} key")
-            seen.add(field)
-            result = _strip_inline_comment(value).strip()
-        return result
+    def check(number: int, field: str, key: str, value: str) -> None:
+        if _unquote(key)[0] != field:
+            return
+        if field in seen:
+            path = "engine.name" if field == "name" else "engine"
+            raise ValueError(f"{source}: line {number}: duplicate {path} key")
+        seen.add(field)
+        if field == "engine" and value.startswith("{"):
+            for part in _split_top_level(value[1:-1]):
+                check(number, "name", *_mapping_pair(part))
 
-    indent = rows[0][1]
-    child_indent = None
+    number, _, first = rows[0]
+    if first.startswith("{"):
+        for part in _split_top_level(_strip_inline_comment(first)[1:-1]):
+            check(number, "engine", *_mapping_pair(part))
+        return
+
+    # Only an empty value or a block scalar starts a child block in the reader.
+    child_indent = skip_indent = None
     for index, (number, level, raw) in enumerate(rows):
-        if level == indent:
+        if skip_indent is not None and level > skip_indent:
+            continue
+        skip_indent = None
+        if child_indent is not None and level < child_indent:
             child_indent = None
-            engine = check(number, raw, "engine")
-            if engine == "" and index + 1 < len(rows):
+        key, value = _mapping_pair(raw)
+        value = _strip_inline_comment(value)
+        check(number, "engine" if child_indent is None else "name", key, value)
+        if index + 1 < len(rows) and rows[index + 1][1] > level:
+            if child_indent is None and _unquote(key)[0] == "engine" and not value:
                 child_indent = rows[index + 1][1]
-            elif engine and engine.startswith("{"):
-                check(number, engine, "engine.name")
-        elif level == child_indent:
-            check(number, raw, "engine.name")
+            elif not value or _BLOCK_SCALAR_RE.match(value):
+                skip_indent = level
 
 
 def _project_mapping(text: str, source: str = "project.yaml") -> dict[str, Any]:
