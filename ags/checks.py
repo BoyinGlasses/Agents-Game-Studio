@@ -1218,7 +1218,9 @@ def project_coherence(root: Path | None = None) -> CheckResult:
         exe = shutil.which(bname)
         if exe:
             try:
-                res = subprocess.run([exe, *bargs], capture_output=True, text=True, timeout=10, check=False)
+                res = subprocess.run(
+                    [exe, *bargs], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, check=False
+                )
                 if res.returncode == 0:
                     first = (res.stdout or res.stderr or "").splitlines()
                     probe = first[0].strip() if first else ""
@@ -2825,6 +2827,8 @@ def verify_project(
                 shell=True,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=90,
                 check=False,
             )
