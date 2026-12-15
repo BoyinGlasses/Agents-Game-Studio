@@ -792,6 +792,49 @@ class TestMcpStdioAndProtocol(unittest.TestCase):
         self.assertIn(b'"id": 11', out)
         self.assertEqual(out.count(b"-32700"), 1)
 
+    def test_mcp_stdio_rejects_malformed_content_length_and_supports_sim_input_file(self) -> None:
+        bad_hdrs = b"Content-Length: nope\r\n\r\nContent-Length: -5\r\n\r\n"
+        ping = json.dumps({"jsonrpc": "2.0", "id": 99, "method": "ping"}).encode("utf-8")
+        good_msg = f"Content-Length: {len(ping)}\r\n\r\n".encode("ascii") + ping
+        proc = subprocess.run(
+            [sys.executable, "-B", "-m", "ags", "mcp"],
+            cwd=ROOT,
+            input=bad_hdrs + good_msg,
+            capture_output=True,
+            timeout=20,
+            check=True,
+        )
+        self.assertEqual(proc.stdout.count(b"-32700"), 2, proc.stdout)
+        self.assertIn(b'"id": 99', proc.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            spec_file = root / "economy.json"
+            spec_file.write_text(
+                json.dumps({
+                    "days": 10,
+                    "cohorts": [{"name": "core", "count": 5, "daily_faucet": 100, "daily_sink": 95}],
+                }),
+                encoding="utf-8",
+            )
+            resp = handle_mcp_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 77,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "ags_simulate",
+                        "arguments": {"engine": "economy", "input_file": "economy.json", "seed": 7, "write_receipt": True},
+                    },
+                },
+                default_root=root,
+            )
+            self.assertFalse(resp["result"]["isError"], resp)
+            rec = json.loads(resp["result"]["content"][0]["text"])
+            self.assertEqual(rec["source_spec"], "economy.json")
+            self.assertFalse(rec["sample_input"])
+
 
 _RUN = {
     "engine": "godot", "source": "runtime", "runtime": True, "run_id": "run-73",
