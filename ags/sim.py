@@ -849,8 +849,12 @@ def load_sim_spec(input_path: Path | str | None = None, inline_params: str | Non
     return spec
 
 
-def _has_sim_placeholder(spec: dict[str, Any]) -> bool:
-    return _GDD_PLACEHOLDER_RE.search(json.dumps(spec, ensure_ascii=False)) is not None
+def _has_sim_placeholder(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_has_sim_placeholder(k) or _has_sim_placeholder(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_has_sim_placeholder(item) for item in value)
+    return isinstance(value, str) and _GDD_PLACEHOLDER_RE.search(value) is not None
 
 
 def _has_sim_input(engine: str, spec: dict[str, Any], metrics: dict[str, Any]) -> bool:

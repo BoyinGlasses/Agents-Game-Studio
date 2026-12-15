@@ -87,6 +87,12 @@ class TestSimulationLab(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         load_sim_spec(path)
 
+    def test_multiline_placeholder_cannot_qualify_as_production_input(self) -> None:
+        model = {"attackers": [{"id": "player\nTODO", "base_damage": 10}], "defenders": [{"hp": 50}]}
+        result = run_simulation("combat-ttk", model, write_receipt=False)
+        self.assertTrue(result["sample_input"])
+        self.assertEqual(result["verdict"], "NOT_ASSESSED")
+
     def test_economy_seed_determinism_and_hyperinflation_alert(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp)
