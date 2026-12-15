@@ -239,7 +239,7 @@ def check_value(target: str | Path, root: Path | None = None, style_bible: dict[
     """Check alpha-weighted BT.709 values. A filename can only hint at capture provenance."""
     tpath = Path(target)
     source = "viewport_filename" if _VIEWPORT_NAME_RE.search(tpath.stem) else "unknown"
-    if re.fullmatch(r"bridge-capture-[0-9]{8}_[0-9]{6}\.png", tpath.name, re.I):
+    if re.fullmatch(r"bridge-capture-[0-9]{8}_[0-9]{6}(?:_[0-9]{6})?\.png", tpath.name, re.I):
         source = "bridge_filename"
     metrics: dict[str, Any] = {"evidence_source": source, "source_verified": False}
     result = {"kind": "value", "target": tpath.as_posix(), "status": "FAIL", "metrics": metrics}
