@@ -1344,6 +1344,33 @@ class TestAdaptersInit(unittest.TestCase):
                 doc_pre["warnings"],
             )
 
+    def test_offline_sync_updates_manifest_mcp_and_prunes_stock_removed_genres(self) -> None:
+        from unittest import mock
+
+        from ags.init_cmd import run_init, run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "offline_proj"
+            run_init(proj, engine="godot", genres=["roguelike-arpg", "shooter", "fighting"], harnesses=["codex"], enable_mcp=False)
+            # Locally edit fighting.md, keep shooter.md stock
+            fighting_path = proj / ".ags" / "genres" / "fighting.md"
+            shooter_path = proj / ".ags" / "genres" / "shooter.md"
+            fighting_path.write_text(fighting_path.read_text(encoding="utf-8") + "\n<!-- custom note -->\n", encoding="utf-8")
+
+            with mock.patch("ags.init_cmd.find_core_dir", side_effect=FileNotFoundError("offline")):
+                res = run_sync(proj, genres=["roguelike-arpg"], enable_mcp=True)
+
+            self.assertEqual(res["mode"], "offline")
+            self.assertEqual(res["genres"], ["roguelike-arpg"])
+            self.assertFalse(shooter_path.exists(), "Unmodified removed stock genre must be pruned")
+            self.assertTrue(fighting_path.is_file(), "Locally edited removed genre must be preserved")
+            self.assertIn(".ags/genres/fighting.md", res["preserved_local_edits"])
+            manifest = json.loads((proj / ".ags" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertIs(manifest["mcp_enabled"], True)
+            self.assertEqual(manifest["genres"], ["roguelike-arpg"])
+            self.assertNotIn(".ags/genres/shooter.md", manifest["managed_files"])
+            self.assertIn(".ags/genres/fighting.md", manifest["managed_files"])
+
 
 if __name__ == "__main__":
     unittest.main()
