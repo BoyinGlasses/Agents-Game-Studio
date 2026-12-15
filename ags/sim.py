@@ -857,7 +857,10 @@ def _has_sim_placeholder(value: Any) -> bool:
         return any(_has_sim_placeholder(k) or _has_sim_placeholder(v) for k, v in value.items())
     if isinstance(value, (list, tuple)):
         return any(_has_sim_placeholder(item) for item in value)
-    return isinstance(value, str) and _GDD_PLACEHOLDER_RE.search(value) is not None
+    # YAML parses [To be designed] as a sequence containing the bare phrase.
+    return isinstance(value, str) and (
+        value.strip().casefold() == "to be designed" or _GDD_PLACEHOLDER_RE.search(value) is not None
+    )
 
 
 def _has_sim_input(engine: str, spec: dict[str, Any], metrics: dict[str, Any]) -> bool:

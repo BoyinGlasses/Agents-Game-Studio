@@ -135,6 +135,17 @@ class TestSimulationReceipts(unittest.TestCase):
                 self.assertEqual(gate["unmet"], ["graph-solver"])
                 self.assertEqual(gate["verdict"], "NOT_ASSESSED")
 
+    def test_yaml_flow_list_placeholder_cannot_cover_a_graph_requirement(self) -> None:
+        run_simulation("throughput", SPECS["throughput"], root=self.root)
+        source = self.root / "graph.yaml"
+        source.write_text("nodes: [To be designed]\n", encoding="utf-8")
+        run = self.cli("simulate", "graph-solver", "--input", str(source))
+        self.assertEqual((run["sample_input"], run["verdict"]), (True, "NOT_ASSESSED"))
+        self.assertEqual(self.summary()["unmet"], ["graph-solver"])
+        source.write_text("nodes: [How maps came to be designed]\n", encoding="utf-8")
+        self.cli("simulate", "graph-solver", "--input", str(source))
+        self.assertEqual(self.summary()["verdict"], "PASS")
+
     def test_yaml_source_named_inline_still_requires_a_valid_current_file(self) -> None:
         self.project.write_text("genres: [fighting]\n", encoding="utf-8")
         source = self.root / "inline"
