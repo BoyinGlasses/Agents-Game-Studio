@@ -877,5 +877,5 @@ def run_check_creativity(root: Path | None = None) -> tuple[int, str]:
 
 
 def migrate_v3_config(dry_run: bool = False, root: Path | None = None) -> tuple[int, str]:
-    """Upgrade `project.yaml` idempotently from `schema_version: 1|2` to `schema_version: 3` (AGS v4.0.0)."""
+    """Upgrade `project.yaml` idempotently from `schema_version: 1|2` to `schema_version: 3` (AGS v4)."""
     return _migrate_config(3, dry_run, root)

@@ -1,4 +1,4 @@
-"""Multi-engine static & headless validators for all 9 AGS v3 engine packs."""
+"""Multi-engine static & headless validators for all 9 AGS v4 engine packs."""
 
 from __future__ import annotations
 

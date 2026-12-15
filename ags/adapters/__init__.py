@@ -1,4 +1,4 @@
-"""Harness, engine, and genre constants for Agents Game Studio v3."""
+"""Harness, engine, and genre constants for Agents Game Studio v4."""
 
 from __future__ import annotations
 

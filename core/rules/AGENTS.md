@@ -5,7 +5,7 @@ Multi-harness workspace rules for Codex, Antigravity, OpenCode, Claude Code, and
 ## Session, Config & Verification
 - Read `project.yaml` (`schema_version: 3`, backward-compatible with `v1`/`v2`, overridden by `project.local.yaml`) and `production/session-state/active.md` at session start and after compaction or context resets; `active.md` is the cross-harness durable checkpoint.
 - Before executing any workflow skill in `.agents/skills/ags-*/SKILL.md`, run `python .ags/cli.py preflight <skill>`. If `genres:` are configured in `project.yaml`, load matching `.ags/genres/*.md` cartridges for relevant systems.
-- Before citing engine APIs, read `docs/engine-reference/<pack>/VERSION.md`; resolve code root strictly from `project.yaml` (`src/`, `Assets/`, `Source/`, `scripts/`, or `Content/`).
+- Before citing engine APIs, read `docs/engine-reference/<engine>/VERSION.md`; resolve code root strictly from `project.yaml` (`src/`, `Assets/`, `Source/`, `scripts/`, or `Content/`).
 - Roles live in `.ags/roles/*.md`; director gates live in `.ags/gates/*.md` (`.ags/gates/INDEX.md`). Never claim a role, engine binary, or test ran when it did not — report `NOT VERIFIED`, `STATIC_ONLY`, or `NOT ASSESSED`.
 
 ## Story Checkpoint Harness

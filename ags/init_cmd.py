@@ -565,7 +565,7 @@ def run_init(
     core_dir: Path | str | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Assemble a new AGS v3 game project into `target`."""
+    """Assemble a new AGS v4 game project into `target`."""
     eng = engine.strip().lower()
     if eng not in ENGINE_CHOICES:
         raise ValueError(f"Unknown engine '{engine}'. Expected: {', '.join(ENGINE_CHOICES)}")
