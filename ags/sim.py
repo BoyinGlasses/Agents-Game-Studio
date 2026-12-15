@@ -14,7 +14,7 @@ from collections import deque
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from ags.checks import _GDD_PLACEHOLDER_RE
 from ags.config import (
@@ -901,6 +901,19 @@ def _read_sim_json(path: Path) -> tuple[dict[str, Any], bytes]:
     return {}, b""
 
 
+def _lock_sim_receipts(lock: BinaryIO) -> None:
+    """Lock a stable file across receipt replacements. Closing it or exiting releases the lock."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(lock, fcntl.LOCK_EX if lock.writable() else fcntl.LOCK_SH)
+
+
 def _save_sim_receipt(root: Path, receipt: dict[str, Any]) -> None:
     from ags.init_cmd import _atomic_write_bytes
 
@@ -909,18 +922,21 @@ def _save_sim_receipt(root: Path, receipt: dict[str, Any]) -> None:
     data = (json.dumps(receipt, indent=2, allow_nan=False) + "\n").encode("utf-8")
     latest = {"run_id": receipt["run_id"], "sha256": hashlib.sha256(data).hexdigest()}
     global_path = state / "sim-receipt.json"
-    previous, raw = _read_sim_json(global_path)
-    engine = previous.get("engine")
-    if engine in SIM_ENGINES and engine != receipt["engine"]:
-        # Preserve a legacy writer's conflict before replacing the only copy of its run.
-        pointer = state / "simulations" / engine / "latest.json"
-        index, _ = _read_sim_json(pointer)
-        if index and index.get("sha256") != hashlib.sha256(raw).hexdigest():
-            index["superseded"] = True
-            _atomic_write_bytes(pointer, json.dumps(index).encode("utf-8"))
-    _atomic_write_bytes(folder / receipt["run_id"] / "receipt.json", data)
-    _atomic_write_bytes(folder / "latest.json", json.dumps(latest).encode("utf-8"))
-    _atomic_write_bytes(global_path, data)
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / "sim-receipt.lock").open("a+b") as lock:
+        _lock_sim_receipts(lock)
+        previous, raw = _read_sim_json(global_path)
+        engine = previous.get("engine")
+        if engine in SIM_ENGINES and engine != receipt["engine"]:
+            # Preserve a legacy writer's conflict before replacing the only copy of its run.
+            pointer = state / "simulations" / engine / "latest.json"
+            index, _ = _read_sim_json(pointer)
+            if index and index.get("sha256") != hashlib.sha256(raw).hexdigest():
+                index["superseded"] = True
+                _atomic_write_bytes(pointer, json.dumps(index).encode("utf-8"))
+        _atomic_write_bytes(folder / receipt["run_id"] / "receipt.json", data)
+        _atomic_write_bytes(folder / "latest.json", json.dumps(latest).encode("utf-8"))
+        _atomic_write_bytes(global_path, data)
 
 
 def _required_simulations(root: Path, genres: list[str]) -> tuple[list[str], list[str]]:
@@ -998,6 +1014,20 @@ def _sim_receipt_info(root: Path, engine: str) -> tuple[dict[str, Any], bytes | 
 def simulation_preflight(root: Path, genres: list[str]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Keep the latest-run view separate from coverage of active genre requirements."""
     required, unresolved = _required_simulations(root, genres)
+    lock_path = root / ".ags/state/sim-receipt.lock"
+    if not lock_path.is_file():
+        # Keep preflight read-only. Retry under the lock if the first writer started during this read.
+        snapshot = _simulation_snapshot(root, required, unresolved)
+        if not lock_path.is_file():
+            return snapshot
+    with lock_path.open("rb") as lock:
+        _lock_sim_receipts(lock)
+        return _simulation_snapshot(root, required, unresolved)
+
+
+def _simulation_snapshot(
+    root: Path, required: list[str], unresolved: list[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
     by_engine = {}
     latest: dict[str, Any] = {"exists": False, "verdict": None}
     latest_path = root / ".ags/state/sim-receipt.json"

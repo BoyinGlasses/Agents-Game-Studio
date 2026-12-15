@@ -10,11 +10,14 @@ import sys
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 
 from ags import __version__
 from ags._media_codecs import encode_png_rgba
 from ags.bridge import bridge_install, bridge_probe, bridge_status
+from ags.config import preflight
 from ags.mcp import handle_mcp_request
 from ags.sim import SIM_ENGINES, BigDouble, format_sim_markdown, load_sim_spec, run_simulation
 
@@ -92,6 +95,61 @@ class TestSimulationLab(unittest.TestCase):
         result = run_simulation("combat-ttk", model, write_receipt=False)
         self.assertTrue(result["sample_input"])
         self.assertEqual(result["verdict"], "NOT_ASSESSED")
+
+    def test_overlapping_cli_writes_preserve_the_latest_run_for_each_engine(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("genres: [shooter]\n", encoding="utf-8")
+            combat = {"attackers": [{"base_damage": 10}], "defenders": [{"hp": 50}]}
+            economy = {"cohorts": [{"daily_faucet": 10, "daily_sink": 10, "jitter": 0}]}
+            run_simulation("economy", economy, root=root, seed=1)
+            run_simulation("combat-ttk", combat, root=root, seed=1)
+            # Pause the first CLI just before publishing the shared latest-run copy.
+            driver = """
+import sys
+from pathlib import Path
+from ags.__main__ import main
+def pause(event, args):
+    if event == 'os.rename' and Path(args[1]).name == 'sim-receipt.json':
+        print('ready', flush=True)
+        sys.stdin.readline()
+sys.addaudithook(pause)
+sys.exit(main(sys.argv[1:]))
+"""
+            args = ["--root", str(root), "--json", "--seed", "2", "--params"]
+            with ThreadPoolExecutor(max_workers=1) as reader, ExitStack() as children:
+                def start(*command: str) -> subprocess.Popen:
+                    process = children.enter_context(subprocess.Popen(
+                        [sys.executable, "-B", *command], cwd=ROOT,
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                    ))
+                    children.callback(process.kill)  # Reap stalled children before waiting on the reader.
+                    return process
+
+                first = start("-c", driver, "simulate", "combat-ttk", *args, json.dumps(combat))
+                ready = reader.submit(first.stdout.readline).result(timeout=15)
+                self.assertEqual(ready.strip(), "ready")
+                second = start("-m", "ags", "simulate", "economy", *args, json.dumps(economy))
+                snapshot = start("-m", "ags", "preflight", "ags-gate", "--root", str(root), "--json")
+                try:
+                    second.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass  # A serialized writer waits for the first CLI to finish.
+                first_out, _ = first.communicate("resume\n", timeout=15)
+                second_out, _ = second.communicate(timeout=15)
+                snapshot_out, _ = snapshot.communicate(timeout=15)
+                self.assertEqual((first.returncode, second.returncode), (0, 0))
+                self.assertEqual(snapshot.returncode, 0)
+            first_run, second_run = json.loads(first_out), json.loads(second_out)
+            gate = preflight("ags-gate", root=root)
+            summary = gate["simulations"]
+            for run in (first_run, second_run):
+                self.assertEqual(summary["by_engine"][run["engine"]]["run_id"], run["run_id"])
+            self.assertEqual(summary["verdict"], "PASS", summary)
+            self.assertEqual(gate["sim_receipt"]["run_id"], second_run["run_id"])
+            during = json.loads(snapshot_out)
+            self.assertEqual(during["simulations"]["verdict"], "PASS", during["simulations"])
+            self.assertEqual(during["sim_receipt"]["verdict"], "PASS")
 
     def test_economy_seed_determinism_and_hyperinflation_alert(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
