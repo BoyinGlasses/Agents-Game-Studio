@@ -1476,7 +1476,7 @@ def _preflight_story(root: Path, skill: str, target: str | None) -> tuple[str, s
     """Read only the named story, using the same paths and fields as the story gate."""
     if not target or ".md" not in target.lower() or skill not in ("ags-dev", "ags-verify", "ags-qa", "ags-team"):
         return "", ""
-    from ags.hooks import _STORY_PATH_RE, _extract_story_meta
+    from ags.hooks import _STORY_PATH_RE, _extract_story_meta, _visible_story_text
 
     raw = re.sub(r"^(?:implement|readiness|story|evidence|code-review|qa|qa-plan)[\s:]+", "", target, flags=re.I)
     if len(raw) >= 2 and raw[0] in ("'", '"') and raw[-1] == raw[0]:
@@ -1491,7 +1491,7 @@ def _preflight_story(root: Path, skill: str, target: str | None) -> tuple[str, s
             return "", ""
         story = path.resolve(strict=True)
         if _STORY_PATH_RE.search(story.relative_to(resolved_root).as_posix()) and story.is_file():
-            return _extract_story_meta(story.read_text(encoding="utf-8-sig", errors="replace"))
+            return _extract_story_meta(_visible_story_text(story.read_text(encoding="utf-8-sig", errors="replace")))
     except (OSError, RuntimeError, ValueError):
         pass
     return "", ""

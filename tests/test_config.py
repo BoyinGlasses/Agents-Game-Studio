@@ -713,6 +713,23 @@ class TestConfigResolution(unittest.TestCase):
         bad3 = parse_yaml_with_diagnostics("title: '''\n")
         self.assertTrue(any("unclosed quote" in e for e in bad3.errors), bad3.errors)
 
+    def test_preflight_story_ignores_commented_and_fenced_metadata(self) -> None:
+        from ags.config import _preflight_story
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            story = root / "production" / "stories" / "story-ui.md"
+            story.parent.mkdir(parents=True)
+            story.write_text(
+                "<!--\nType: Audio\nHandoff Class: Technical\n-->\n"
+                "```md\nType: Logic\nHandoff Class: Technical\n```\n"
+                "- **Type**: UI\n"
+                "- **Handoff Class**: Player-facing\n",
+                encoding="utf-8",
+            )
+            stype, handoff = _preflight_story(root, "ags-verify", "production/stories/story-ui.md")
+            self.assertEqual((stype, handoff), ("ui", "player-facing"))
+
 
 if __name__ == "__main__":
     unittest.main()
