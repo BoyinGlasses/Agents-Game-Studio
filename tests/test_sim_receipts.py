@@ -172,6 +172,20 @@ class TestSimulationReceipts(unittest.TestCase):
         for key in ("run_id", "engine", "seed", "input_hash", "source_spec", "sample_input"):
             self.assertEqual(info.get(key), combat[key])
 
+    def test_misindented_yaml_invalidates_previous_receipt_before_reuse(self) -> None:
+        self.project.write_text("genres: [fighting]\n", encoding="utf-8")
+        source = self.root / "combat.yaml"
+        valid = "attackers: [{base_damage: 10}]\ndefenders: [{hp: 50}]\n"
+        source.write_text(valid, encoding="utf-8")
+        self.cli("simulate", "combat-ttk", "--input", str(source))
+        self.assertEqual(self.summary()["verdict"], "PASS")
+        source.write_text(valid.replace("defenders:", "  defenders:"), encoding="utf-8")
+        gate = self.cli("preflight", "ags-gate")
+        self.assertEqual(gate["sim_receipt"]["verdict"], "INVALID")
+        self.assertEqual(gate["simulations"]["unmet"], ["combat-ttk"])
+        with self.assertRaisesRegex(ValueError, "line 2: .*indent"):
+            load_sim_spec(source)
+
     def test_yaml_rejects_unconsumed_sequence_instead_of_using_default_drops(self) -> None:
         source = self.root / "odds.yaml"
         for weight in (1, 0):

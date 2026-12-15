@@ -62,6 +62,21 @@ class TestYamlParser(unittest.TestCase):
         self.assertTrue(any("TAB" in err for err in diag.errors))
         self.assertNotIn("workflow", diag.data.get("modes") or {})
 
+    def test_inconsistent_block_indentation_has_line_diagnostics(self) -> None:
+        for text, line in (
+            ("key: [one]\n  other: two", 2),
+            ("parent:\n    key: one\n  other: two", 3),
+            ("items:\n  - one\n    - two", 3),
+            ("items:\n  - name: one\n      value: two", 3),
+        ):
+            with self.subTest(text=text):
+                errors = parse_yaml_with_diagnostics(text).errors
+                self.assertRegex("; ".join(errors), rf"line {line}: .*indent")
+        valid = "items:\n  -   name: one\n      values:\n        - two\n  - name: three\n    values: [four]"
+        parsed = parse_yaml_with_diagnostics(valid)
+        self.assertEqual(parsed.errors, [])
+        self.assertEqual(parsed.data["items"], [{"name": "one", "values": ["two"]}, {"name": "three", "values": ["four"]}])
+
     def test_frontmatter_and_multiline_block_scalars(self) -> None:
         md = (
             "---\n"
@@ -409,6 +424,7 @@ class TestConfigResolution(unittest.TestCase):
             for fields in (
                 "required_simulations:\n  - combat-ttk\n\t- economy",
                 "required_simulations: [combat-ttk]\n- economy",
+                "  required_simulations: [combat-ttk]",
                 "required_simulations: [economy]\nrequired_simulations: [combat-ttk]",
             ):
                 with self.subTest(fields=fields):

@@ -663,6 +663,8 @@ def _parse_sequence(
                 errors.append(f"line {lineno}: unexpected sequence continuation line")
             idx += 1
             continue
+        if errors is not None and ind != seq_indent:
+            errors.append(f"line {lineno}: unexpected indentation in YAML sequence")
         after_dash = text[1:].strip() if text == "-" else text[2:].strip()
         after_dash_nc = _strip_inline_comment(after_dash).strip()
         if not after_dash_nc:
@@ -676,13 +678,13 @@ def _parse_sequence(
 
         kv = _split_key_value(after_dash)
         if kv is not None:
+            key_indent = ind + len(text) - len(text[1:].lstrip())
             key = _unquote(kv[0].strip())[0]
             val_raw = kv[1].strip()
             item_map: dict[str, Any] = {}
             val_nc = _strip_inline_comment(val_raw).strip()
             if _BLOCK_SCALAR_RE.match(val_nc):
                 keep_trailing = "+" in val_nc
-                key_indent = ind + (2 if text.startswith("- ") else 1)
                 if raw_lines is not None:
                     scalar_val, last_lineno = _consume_block_scalar(raw_lines, lineno, key_indent, val_nc)
                     if keep_trailing and scalar_val is not None:
@@ -709,6 +711,8 @@ def _parse_sequence(
                 item_map[key] = _parse_scalar(val_raw, key=key, errors=errors)
                 idx += 1
             if idx < n and lines[idx][1] > ind and not (lines[idx][2] == "-" or lines[idx][2].startswith("- ")):
+                if errors is not None and lines[idx][1] != key_indent:
+                    errors.append(f"line {lines[idx][0]}: inconsistent indentation in YAML sequence mapping")
                 extra, idx = _parse_mapping(lines, idx, lines[idx][1], raw_lines, errors)
                 if errors is not None and key in extra:
                     errors.append(f"line {lineno}: duplicate YAML key {key!r} in sequence item")
@@ -789,6 +793,8 @@ def _parse_mapping(
             break
         if text == "-" or text.startswith("- "):
             break
+        if errors is not None and ind != map_indent:
+            errors.append(f"line {lineno}: unexpected indentation in YAML mapping")
         kv = _split_key_value(text)
         if kv is None:
             if errors is not None:
