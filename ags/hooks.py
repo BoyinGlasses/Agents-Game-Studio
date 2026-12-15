@@ -1674,6 +1674,12 @@ def _visible_story_text(text: str) -> str:
     visible = []
     lines = iter(text.splitlines())
     for line in lines:
+        # Blockquote markers are presentation syntax, not part of story fields.
+        while True:
+            quoted = re.match(r"^[ \t]*>[ \t]?", line)
+            if not quoted:
+                break
+            line = line[quoted.end():]
         stripped = line.strip()
         if fence:
             if stripped.startswith(fence) and not stripped.strip(fence[0]):
@@ -1704,7 +1710,9 @@ def _approved_handoff(root: Path, rel: str) -> str:
         cards = re.split(r"^[ \t]*(?:[-*] +)?Story(?: Path)?[ \t]*:", section, flags=re.I | re.M)
         for card in reversed(cards[1:]):
             path, _, fields = card.partition("\n")
-            if _norm_path(path.strip(" \t`[]'\"")).removeprefix("./") != rel:
+            documented_path = re.split(r"\s+(?:[—–]|--)(?:\s+|$)", path, maxsplit=1)[0]
+            documented_path = _norm_path(documented_path.strip(" \t`[]'\"")).removeprefix("./")
+            if documented_path != rel:
                 continue
             fields = re.split(r"^[ \t]*(?:---$|(?:[-*] +)?Pending decision:)", fields, 1, flags=re.I | re.M)[0]
             handoff = _extract_story_meta(fields)[1]
@@ -1731,17 +1739,57 @@ _GATE_ROLES = {
     "VC-VISUAL-QA": "visual-critic", "LF-LOOKDEV-JUICE": "visual-critic",
     "AU-SOUND-BIBLE": "audio-director", "LP-CODE-REVIEW": "code-reviewer",
 }
-_DECISION_SEPARATOR = rf"[ \t*`\]]*[:—-]{_FIELD_WRAP}[ \t*`\[]*"
-_NEGATIVE_DECISION = re.compile(
-    rf"\b(?:{'|'.join(_GATE_ROLES)}|Verdict|Review(?:er)?(?: Decision)?|"
-    r"Game[- ]maker(?: (?:Play|Acceptance|Decision))?|Accepted By Game[- ]Maker)"
-    rf"\b{_DECISION_SEPARATOR}(?:APPROVE[ \t*/|,`\[\]]+)?"
-    r"(REJECT(?:ED)?|FAIL(?:ED)?|BLOCKED|CONCERNS|NOT[ _]ASSESSED|CHANGES REQUIRED|PENDING|WAIT(?:ING)?|"
-    r"NO(?![ \t]+(?:CONCERNS|ISSUES|BLOCKERS|FINDINGS|CHANGES REQUIRED)\b)"
-    r"(?![ \t]+BLOCKING[ \t]+FINDINGS(?:\.?[`*\]]*|[`*\]]+\.)[ \t]*$)|FALSE|DECLINED|"
-    r"NOT (?:ACCEPTED|APPROVED|CONFIRMED|PLAYED|VERIFIED|YET)|"
-    r"REQUEST FIXES)\b", re.I | re.M,
+_DECISION_LABELS = (
+    *tuple(_GATE_ROLES),
+    "Verdict",
+    "Review(?:er)?(?: Decision)?",
+    r"Game[- ]maker(?: (?:Play|Acceptance|Decision))?",
+    r"Accepted By Game[- ]Maker",
 )
+_DECISION_LABEL_RE = re.compile(
+    rf"(?<!\w)[*_`]*(?P<label>{'|'.join(_DECISION_LABELS)})[*_`]*[ \t]*"
+    r"[:—–-][ \t*_`\[\]]*",
+    re.I,
+)
+_DECISION_SEPARATOR = r"[ \t*_`\[\]]*[:—–-][ \t*_`\[\]]*"
+_NEGATIVE_DECISION_VALUE = re.compile(
+    r"\b(?:REJECT(?:ED)?|FAIL(?:ED)?|BLOCKED|CONCERNS|NOT[ _]+ASSESSED|"
+    r"CHANGES[ _]+REQUIRED|PENDING|WAIT(?:ING)?|NO|FALSE|DECLINED|"
+    r"NOT[ _]+(?:ACCEPTED|APPROVED|CONFIRMED|PLAYED|VERIFIED|YET)|"
+    r"REQUEST[ _]+FIXES)\b",
+    re.I,
+)
+_NO_CONFLICT_VALUE = re.compile(
+    r"\bNO[ \t]+(?:CONCERNS|ISSUES|BLOCKERS|FINDINGS|CHANGES[ \t]+REQUIRED|"
+    r"BLOCKING[ \t]+FINDINGS)\b[.!]?",
+    re.I,
+)
+
+
+def _unformat_decision_value(value: str) -> str:
+    """Remove Markdown wrappers while preserving meaningful underscores in tokens."""
+    return re.sub(r"(?<!\w)[*_`\[]+|[*_`\]]+(?!\w)", "", value)
+
+
+def _conflicting_decision(text: str) -> str | None:
+    """Return first visible negative or contradictory decision in named review fields."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        matches = list(_DECISION_LABEL_RE.finditer(line))
+        for match_index, match in enumerate(matches):
+            end = matches[match_index + 1].start() if match_index + 1 < len(matches) else len(line)
+            value = line[match.end():end]
+            if not _unformat_decision_value(value).strip() and index + 1 < len(lines):
+                continuation = lines[index + 1]
+                if continuation[:1].isspace() or continuation.lstrip().startswith(("*", "_", "`", "[")):
+                    value += "\n" + continuation
+            normalized = _unformat_decision_value(value)
+            conflict = _NEGATIVE_DECISION_VALUE.search(_NO_CONFLICT_VALUE.sub("", normalized))
+            if "game-maker play" in match.group("label").casefold() and re.search(r"\bN/A\b", normalized, re.I):
+                return "N/A"
+            if conflict:
+                return conflict.group(0)
+    return None
 
 
 def _evidence_object(text: str) -> dict[str, Any]:
@@ -1983,9 +2031,9 @@ def hook_story_gate(
                 raise ValueError("NOT ASSESSED — conflicting Type or Handoff Class in saved story")
             if batch_dirties_hash or (needs_media and batch_dirties_media):
                 raise ValueError("same tool call modifies verified inputs. Write changes first and refresh receipts")
-            conflict = _NEGATIVE_DECISION.search(effective_text)
+            conflict = _conflicting_decision(effective_text)
             if conflict:
-                raise ValueError(f"conflicting decision: {conflict[1]}")
+                raise ValueError(f"conflicting decision: {conflict}")
             if needs_play and re.search(rf"\bGame[- ]maker Play{_DECISION_SEPARATOR}N/A\b", effective_text, re.I):
                 raise ValueError("game-maker play cannot be N/A for this story")
             if not receipt_path.is_file():
