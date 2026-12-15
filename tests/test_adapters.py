@@ -1397,13 +1397,15 @@ class TestAdaptersInit(unittest.TestCase):
             cfg = root / ".codex" / "config.toml"
             cfg.parent.mkdir(parents=True)
             cfg.write_text(
-                '[mcp_servers."ags-studio"]\n'
+                '[mcp_servers."ags-studio"] # studio server\n'
                 "# literal string and inline comment\n"
-                "command = 'python' # interpreter\n"
+                "command = 'python'#interpreter\n"
                 "args = [\n"
                 "  '.ags/cli.py', # launcher\n"
                 '  "mcp",\n'
                 "]\n"
+                'env = { AGS_MODE = "strict", TIMEOUT_MS = 1_500 }\n'
+                "startup_timeout_sec = 30_000\n"
                 "enabled = true # keep enabled\n",
                 encoding="utf-8",
             )

@@ -5,6 +5,27 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.4.2] — 2026-12-16
+
+**Agents Game Studio v4.4.2** is a follow-up pre-5.x hardening patch closing path-normalization tamper bypasses, `media-receipt.json` verdict contradictions, Python 3.10 TOML edge cases, sprite anchor root binding, studio check edge cases, and `ags/media.py` line-budget headroom.
+
+### Fixed & Hardened
+
+- **Shell tamper & story media gate (`ags/hooks.py`)**:
+  - Normalizes redundant slashes (`//`), `/./`, and non-dot `<seg>/../` segments before matching `.ags/state` and `.ags/state/simulations/**` tamper rules in `_check_shell_receipt_tamper`, blocking bypasses such as `echo "{}" > .ags/state/./simulations/economy/latest.json`, `rm -rf .ags//state`, and inline-script double-slash writes while preserving `hotfix.lock` and read-only viewers.
+  - Enforces exact `media_verdict(checks) == verdict` parity in `_story_media`, rejecting forged `PASS`/`WARN` verdict mismatches in addition to `NOT_ASSESSED` mismatches.
+- **Media QA & budget headroom (`ags/_media_codecs.py`, `ags/media.py`)**:
+  - Binds relative `--anchor` paths strictly to explicit `root` in `load_anchor_frame_stats` so missing project anchors never fall back to `Path.cwd()`.
+  - Tightens `check_media_all` `evidence_pngs` recording to `PASS`/`WARN` checks consistently and extracts `finalize_media_receipt` to `ags/_media_codecs.py`, reclaiming headroom in `ags/media.py` (`635 <= 650` lines).
+- **Python 3.10 TOML fallbacks (`ags/checks.py`, `ags/doctor.py`, `ags/init_cmd.py`)**:
+  - Replaces integer nesting depth with a delimiter stack in `_validate_toml_fallback` (rejecting mismatched `[1, 2}` / multiline `{\n x = 1\n]`), supports 4- and 5-quote multiline closers (`"""...""""`, `'''...''''`), and finds assignment `=` outside quoted keys (`"a=b" = [1, 2]`).
+  - Strips inline `#` comments on TOML `[section]` headers in `_parse_simple_toml_sections` and supports inline tables (`env = { ... }`), underscored numeric literals (`30_000`), and tight `#` comments in `_parse_toml_mcp_section_fallback`.
+- **Studio checks & engine bridge (`ags/studio_checks.py`, `ags/bridge.py`)**:
+  - Fails with `ASSET_PROVENANCE` when a data row in a `Provenance` table omits the `Provenance` column cell, and enforces active `.ags/state/string-freeze.sha256` checks even when all locale files have been deleted (`L10N_FREEZE_BREACH` / `L10N_FREEZE_INVALID`).
+  - Propagates configured `bridge.port` into Bevy and Web `bridge install` notes consistently with Godot, Unity, and Unreal.
+
+---
+
 ## [4.4.1] — 2026-12-16
 
 **Agents Game Studio v4.4.1** is a pre-5.x hardening release resolving edge cases across story closure gates, media QA & atomic receipts, shell tamper protection, simulation input validation, cross-platform UTF-8 subprocess handling, Python 3.10 TOML fallbacks, and offline sync parity.
@@ -17,7 +38,7 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 - **Shell tamper protection (`ags/hooks.py`)**: Blocks direct shell writes, moves, and `cd`-scoped deletions targeting `.ags/state/simulations/**` and `.ags/state/sim-receipt.lock` while preserving explicit non-receipt lock commands (`hotfix.lock`, `string-freeze.sha256`).
 - **Media QA & workshop hardening (`ags/media.py`, `ags/_media_codecs.py`, `ags/media_workshop.py`, `ags/mcp.py`)**:
   - Scopes `check_font` `_SKIP_DIRS` filtering to target-relative paths so projects under Windows `Temp/` or macOS `Library/` are scanned instead of skipped.
-  - Adds atomic writes (`_atomic_write_bytes`) and pre/post `compute_media_hash` invalidation checks to `check_media_all`, accepts microsecond `bridge-capture-YYYYMMDD_HHMMSS_ffffff.png` filenames in `check_value`, fails cleanly on missing/corrupt/transparent `--anchor` PNGs in `check_sprite`, normalizes/validates `category` in `check_gltf` (and adds the enum to `MCP_TOOLS`), and keeps `ags/media.py` (`647 <= 650` lines) and `ags/media_workshop.py` (`448 <= 450` lines) within line budgets.
+  - Adds atomic writes (`_atomic_write_bytes`) and pre/post `compute_media_hash` invalidation checks to `check_media_all`, accepts microsecond `bridge-capture-YYYYMMDD_HHMMSS_ffffff.png` filenames in `check_value`, fails cleanly on missing/corrupt/transparent `--anchor` PNGs in `check_sprite`, normalizes/validates `category` in `check_gltf` (and adds the enum to `MCP_TOOLS`), and keeps `ags/media.py` (`650 <= 650` lines) and `ags/media_workshop.py` (`448 <= 450` lines) within line budgets.
 - **Studio checks, validators & Python 3.10 compatibility (`ags/studio_checks.py`, `ags/validators.py`, `ags/checks.py`, `ags/doctor.py`, `ags/config.py`)**:
   - Parses Markdown tables individually in `run_check_assets` (validating only `Provenance` tables), deduplicates scanned asset paths case-insensitively on Windows, guards empty `.ags/state/string-freeze.sha256` hashes, and unifies base locale selection in `run_check_l10n`.
   - Enforces `encoding="utf-8", errors="replace"` across validator and workshop `subprocess.run` calls and catches `(OSError, subprocess.TimeoutExpired)` in `validate_love2d_defold`, `clean_sprite`, and `master_audio`.

@@ -567,3 +567,18 @@ class StoryReviewTests(unittest.TestCase):
         audio_record2 = review_record(self.story_id, self.receipt, media2, gate="AU-SOUND-BIBLE")
         res_audio2 = self.proposed("Story Review: " + json.dumps(audio_record2) + "\nAccepted By Game Maker: Yes", audio_header)
         self.assertFalse(res_audio2.blocked, res_audio2.message)
+
+    def test_story_media_rejects_pass_warn_verdict_contradictions(self):
+        # All checks PASS -> forged verdict=WARN must be rejected
+        forged_warn = dict(self.media, verdict="WARN")
+        (self.root / ".ags/state/media-receipt.json").write_text(json.dumps(forged_warn), encoding="utf-8")
+        res_w = self.proposed("Story Review: " + json.dumps(review_record(self.story_id, self.receipt, forged_warn, play=True)))
+        self.assertTrue(res_w.blocked, res_w.message)
+        self.assertIn("contradictory media checks", res_w.message)
+        # Check status WARN -> forged verdict=PASS must be rejected
+        warn_checks = [dict(c, status="WARN") if i == 0 else dict(c) for i, c in enumerate(self.media["checks"])]
+        forged_pass = dict(self.media, verdict="PASS", checks=warn_checks)
+        (self.root / ".ags/state/media-receipt.json").write_text(json.dumps(forged_pass), encoding="utf-8")
+        res_p = self.proposed("Story Review: " + json.dumps(review_record(self.story_id, self.receipt, forged_pass, play=True)))
+        self.assertTrue(res_p.blocked, res_p.message)
+        self.assertIn("contradictory media checks", res_p.message)

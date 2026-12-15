@@ -1884,6 +1884,15 @@ class TestHooksUnified(unittest.TestCase):
                 "cd .ags/state/simulations/economy && cd /nonexistent || rm latest.json",
                 "rm .ags/state/sim-receipt.lock",
                 "Set-Content .ags/state/simulations/economy/latest.json '{}'",
+                'echo "{}" > .ags/state/./simulations/economy/latest.json',
+                'echo "{}" > .ags//state/simulations/economy/latest.json',
+                'echo "{}" > .ags/./state/simulations/economy/latest.json',
+                'echo "{}" > .ags/state/foo/../simulations/economy/latest.json',
+                "cp fake.json .ags/state/./simulations/economy/latest.json",
+                "rm -rf .ags//state",
+                "rm -rf .ags/foo/../state",
+                'python -c "open(\'.ags//state/simulations/economy/latest.json\',\'w\').write(\'{}\')"',
+                'python -c "import pathlib; pathlib.Path(\'.ags/./state/simulations/economy/latest.json\').write_text(\'{}\')"',
             )
             for cmd in blocked_cmds:
                 rc, _, err = run_hook_cli(
