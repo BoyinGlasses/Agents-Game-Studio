@@ -667,6 +667,39 @@ class TestConfigResolution(unittest.TestCase):
             self.assertIn("testing.strict.asset", pf["locally_overridable"])
             self.assertIn("testing.strict.audio", pf["locally_overridable"])
 
+    def test_preflight_exposes_run_id_and_rejects_non_dict_receipts(self) -> None:
+        from ags.doctor import run_doctor
+        from ags.hooks import hook_session_start
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            state = root / ".ags" / "state"
+            state.mkdir(parents=True)
+
+            # Valid receipt exposes run_id
+            (state / "receipt.json").write_text(
+                '{"verdict":"PASS","verification_tier":"FULL","tree_hash":"abcdef123456","run_id":"run-xyz","timestamp":"2026-12-15T00:00:00Z"}\n',
+                encoding="utf-8",
+            )
+            pf = preflight("ags-verify", root=root)
+            self.assertEqual(pf["receipt"]["run_id"], "run-xyz")
+
+            # Non-object JSON values never crash with AttributeError
+            for bad in ("[]", "null", '"bad"', "123"):
+                with self.subTest(bad=bad):
+                    (state / "receipt.json").write_text(bad, encoding="utf-8")
+                    (state / "media-receipt.json").write_text(bad, encoding="utf-8")
+                    pf_bad = preflight("ags-verify", root=root)
+                    self.assertEqual(pf_bad["receipt"]["verdict"], "INVALID")
+                    self.assertIsNone(pf_bad["receipt"]["run_id"])
+                    self.assertEqual(pf_bad["creative"]["media_receipt_status"], "INVALID")
+                    hs = hook_session_start(root)
+                    self.assertIn("Verify Receipt: INVALID", hs.message)
+                    doc = run_doctor(root)
+                    cw = next(c for c in doc["checks"] if c["name"] == "creative_workshop")
+                    self.assertEqual(cw["media_receipt_status"], "INVALID")
+
 
 if __name__ == "__main__":
     unittest.main()

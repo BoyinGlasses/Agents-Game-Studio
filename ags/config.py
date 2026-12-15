@@ -1513,19 +1513,22 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
             active_lines = 0
 
     receipt_path = resolved_root / ".ags" / "state" / "receipt.json"
-    receipt_info: dict[str, Any] = {"exists": False, "verdict": None, "tree_hash": None}
+    receipt_info: dict[str, Any] = {"exists": False, "verdict": None, "tree_hash": None, "run_id": None}
     if receipt_path.is_file():
         try:
             rdata = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(rdata, dict):
+                raise ValueError("receipt.json must be a JSON object")
             receipt_info = {
                 "exists": True,
                 "verdict": rdata.get("verdict"),
                 "verification_tier": rdata.get("verification_tier"),
                 "tree_hash": rdata.get("tree_hash"),
+                "run_id": rdata.get("run_id"),
                 "timestamp": rdata.get("timestamp"),
             }
         except (OSError, ValueError):
-            receipt_info = {"exists": True, "verdict": "INVALID", "tree_hash": None}
+            receipt_info = {"exists": True, "verdict": "INVALID", "tree_hash": None, "run_id": None}
 
     from ags.sim import simulation_preflight
 
@@ -1536,6 +1539,8 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
     if media_receipt_path.is_file():
         try:
             mdata = json.loads(media_receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(mdata, dict):
+                raise ValueError("media-receipt.json must be a JSON object")
             media_receipt_status = str(mdata.get("verdict") or "UNKNOWN")
         except (OSError, ValueError):
             media_receipt_status = "INVALID"

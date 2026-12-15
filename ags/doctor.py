@@ -517,7 +517,10 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
     mr_status = "NONE"
     if mr_path.is_file():
         try:
-            mr_status = str(json.loads(mr_path.read_text(encoding="utf-8")).get("verdict") or "UNKNOWN")
+            mdata = json.loads(mr_path.read_text(encoding="utf-8"))
+            if not isinstance(mdata, dict):
+                raise ValueError("media-receipt.json must be a JSON object")
+            mr_status = str(mdata.get("verdict") or "UNKNOWN")
         except (OSError, ValueError):
             mr_status = "INVALID"
     cli_bundle_bytes = cli_py.stat().st_size if cli_py.is_file() else None

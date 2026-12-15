@@ -695,6 +695,8 @@ def hook_session_start(root: Path, scope: HookScope | None = None) -> HookOutcom
     if receipt_path.is_file():
         try:
             rdata = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(rdata, dict):
+                raise ValueError("receipt.json must be a JSON object")
             receipt_status = f"{rdata.get('verdict', 'UNKNOWN')} ({str(rdata.get('tree_hash', ''))[:8]})"
         except (OSError, ValueError):
             receipt_status = "INVALID"
