@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import array
 import base64
+import datetime as _dt
 import hashlib
 import io
 import json
@@ -1093,6 +1094,33 @@ def write_media_receipt(proj_root: Path, receipt: dict[str, Any]) -> None:
         proj_root / ".ags" / "state" / "media-receipt.json",
         (json.dumps(receipt, indent=2) + "\n").encode("utf-8"),
     )
+
+
+def finalize_media_receipt(
+    proj_root: Path,
+    before_hash: str,
+    after_hash: str,
+    checks: list[dict[str, Any]],
+    evidence_pngs: list[str],
+    viewport_pngs: list[str],
+    write_receipt: bool = True,
+) -> dict[str, Any]:
+    """Assemble and optionally persist `.ags/state/media-receipt.json` with scan-time invalidation guard."""
+    invalidated = after_hash != before_hash
+    receipt: dict[str, Any] = {
+        "schema_version": 1, "scope": "project",
+        "generated_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "media_hash": before_hash, "media_hash_after": after_hash, "invalidated": invalidated,
+        "verdict": "FAIL" if invalidated else media_verdict(checks),
+        "evidence_pngs": [] if invalidated else sorted(set(evidence_pngs)),
+        "viewport_pngs": [] if invalidated else sorted(set(viewport_pngs)),
+        "checks": checks, "workshop_tools": detect_receipt_tools(),
+    }
+    if invalidated:
+        receipt["errors"] = ["Media inputs changed during scan. Receipt invalidated. Run media check all again on stable inputs."]
+    if write_receipt:
+        write_media_receipt(proj_root, receipt)
+    return receipt
 
 
 def file_identity(fpath: Path) -> Any:
