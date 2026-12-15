@@ -427,6 +427,46 @@ def _core_inventory() -> set[str]:
     return _archive_inventory(_snapshot_tree(package.parent / "core"))
 
 
+def _mapping_pair(part: str) -> tuple[str, str]:
+    """Match the reader's key splitting, including compact JSON-style flow pairs."""
+    pair = _split_key_value(part)
+    if pair is not None:
+        return pair
+    key, _, value = part.partition(":")
+    return key, value.strip()
+
+
+def _check_engine_keys(rows: list[tuple[int, int, str]], source: str) -> None:
+    """The reader keeps the last occurrence, but the editor changes the first."""
+    seen: set[str] = set()
+
+    def check(number: int, raw: str, field: str) -> str | None:
+        parts = _split_top_level(_strip_inline_comment(raw)[1:-1]) if raw.startswith("{") else [raw]
+        result = None
+        for part in parts:
+            key, value = _mapping_pair(part)
+            if _unquote(key)[0] != field.rsplit(".", 1)[-1]:
+                continue
+            if field in seen:
+                raise ValueError(f"{source}: line {number}: duplicate {field} key")
+            seen.add(field)
+            result = _strip_inline_comment(value).strip()
+        return result
+
+    indent = rows[0][1]
+    child_indent = None
+    for index, (number, level, raw) in enumerate(rows):
+        if level == indent:
+            child_indent = None
+            engine = check(number, raw, "engine")
+            if engine == "" and index + 1 < len(rows):
+                child_indent = rows[index + 1][1]
+            elif engine and engine.startswith("{"):
+                check(number, engine, "engine.name")
+        elif level == child_indent:
+            check(number, raw, "engine.name")
+
+
 def _project_mapping(text: str, source: str = "project.yaml") -> dict[str, Any]:
     """Reject YAML the reader cannot resolve before sync changes the project."""
     parsed = parse_yaml_with_diagnostics(text)
@@ -439,6 +479,7 @@ def _project_mapping(text: str, source: str = "project.yaml") -> dict[str, Any]:
         end = 1 if first.startswith("{") else _parse_block(rows, 0, indent, text.splitlines())[1]
         if end != len(rows) or (not parsed.data and first.strip() != "{}"):
             raise ValueError(f"{source}: use a mapping and indent list items under their key")
+        _check_engine_keys(rows, source)
         # The flow splitter treats quotes inside plain scalars as delimiters, hiding subsequent keys.
         for number, level, raw in rows:
             if level != indent:
@@ -564,9 +605,9 @@ def _set_inline_field(mapping: str, path: tuple[str, ...], value: str) -> str:
         return value
     parts = _split_top_level(mapping[1:-1]) if mapping.startswith("{") else []
     for index, part in enumerate(parts):
-        name, _, old = part.partition(":")
+        name, old = _mapping_pair(part)
         if _unquote(name)[0] == path[0]:
-            parts[index] = f"{name}: {_set_inline_field(old.strip(), path[1:], value)}"
+            parts[index] = f"{name}: {_set_inline_field(old, path[1:], value)}"
             break
     else:
         parts.append(f"{path[0]}: {_set_inline_field('', path[1:], value)}")
