@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.server
+import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 from ags import __version__
 from ags._media_codecs import encode_png_rgba
@@ -359,6 +364,12 @@ class TestMcpStdioAndProtocol(unittest.TestCase):
         self.assertEqual(out.count(b"-32700"), 1)
 
 
+_RUN = {
+    "engine": "godot", "source": "runtime", "runtime": True, "run_id": "run-73",
+    "scene": "Level1", "build": "b251", "device": "test-pc",
+}
+
+
 class _MockBridgeHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         length = int(self.headers.get("Content-Length", "0"))
@@ -369,9 +380,11 @@ class _MockBridgeHandler(http.server.BaseHTTPRequestHandler):
             tiny_png = base64.b64encode(
                 b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
             ).decode("ascii")
-            payload = {"ok": True, "png_base64": tiny_png}
+            payload = {**_RUN, "ok": True, "png_base64": tiny_png}
+        elif method == "bevy/query" and req["params"]["data"]["option"]:
+            payload = {"jsonrpc": "2.0", "id": req["id"], "result": [{"entity": 42, "components": {}}]}
         else:
-            payload = {"ok": True, "fps": 120.0, "frame_time_ms": 8.33, "draw_calls": 140}
+            payload = {**_RUN, "ok": True, "fps": 120.0, "frame_time_ms": 8.33, "draw_calls": 140, "duration_ms": 5000}
         raw = json.dumps(payload).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -407,10 +420,23 @@ class TestEngineBridge(unittest.TestCase):
                 self.assertTrue(metrics["ok"])
                 self.assertEqual(metrics["response"]["fps"], 120.0)
                 self.assertTrue((root / ".ags" / "state" / "perf-receipt.json").is_file())
+                receipt = json.loads((root / metrics["perf_receipt"]).read_text(encoding="utf-8"))
+                self.assertTrue(receipt["budget_eligible"])
+                self.assertEqual((receipt["source"], receipt["runtime"]), ("runtime", True))
+                self.assertEqual(receipt["response"]["run_id"], "run-73")
 
                 shot = bridge_probe(action="screenshot", root=root)
                 self.assertTrue(shot["ok"])
                 self.assertTrue((root / shot["screenshot_path"]).is_file())
+                self.assertTrue(shot["screenshot_path"].startswith("production/qa/evidence/"))
+                png = root / shot["screenshot_path"]
+                meta = json.loads(png.with_suffix(".json").read_text(encoding="utf-8"))
+                self.assertEqual(meta["sha256"], hashlib.sha256(png.read_bytes()).hexdigest())
+                self.assertEqual((meta["source"], meta["runtime"], meta["scene"]), ("runtime", True, "Level1"))
+
+                entities = bridge_probe(action="scene_tree", root=root, engine_override="bevy")
+                self.assertTrue(entities["ok"], entities)
+                self.assertEqual(entities["response"]["result"][0]["entity"], 42)
 
                 # Opt-in bridge_install writes Godot addon files cleanly and skips without --force
                 inst1 = bridge_install(root=root, engine_override="godot")
@@ -434,6 +460,177 @@ class TestEngineBridge(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class TestBridgeEvidence(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "project.yaml").write_text("engine:\n  name: Godot\n", encoding="utf-8")
+        self.receipt = self.root / ".ags/state/perf-receipt.json"
+
+    def probe(self, engine: str, action: str, reply: object) -> dict:
+        raw = reply if isinstance(reply, bytes) else json.dumps(reply).encode()
+        with patch("ags.bridge.urllib.request.urlopen", return_value=io.BytesIO(raw)):
+            return bridge_probe(action, root=self.root, engine_override=engine)
+
+    def test_capabilities_reject_metadata_and_unsupported_actions(self) -> None:
+        for engine, action, reply in (
+            ("web", "metrics", {"Browser": "Chrome/130"}), ("web", "screenshot", {"Browser": "Chrome/130"}),
+            ("unreal", "scene_tree", {"HttpRoutes": []}), ("unreal", "metrics", {"HttpRoutes": []}),
+            ("unity", "screenshot", {"ok": True, "engine": "unity", "isPlaying": True, "fps": 60}),
+            ("bevy", "metrics", {"jsonrpc": "2.0", "id": 1, "result": []}),
+            ("godot", "unknown", {"ok": True}),
+        ):
+            with self.subTest(engine=engine, action=action):
+                result = self.probe(engine, action, reply)
+                self.assertFalse(result["ok"], result)
+                self.assertNotIn(action, result["supported_actions"])
+                self.assertFalse(self.receipt.exists())
+        with patch("ags.bridge._tcp_reachable", return_value=True):
+            self.assertIn("screenshot", bridge_status(self.root)["supported_actions"])
+            self.assertEqual(bridge_status(self.root, "web")["supported_actions"], ["status"])
+        self.assertFalse((self.root / "production").exists())
+
+    def test_bad_metrics_and_protocol_errors_cannot_replace_a_receipt(self) -> None:
+        self.receipt.parent.mkdir(parents=True)
+        sample = {**_RUN, "ok": True, "fps": 60, "duration_ms": 2500}
+        for data in (
+            b"not json", None, [], {"Browser": "Chrome"}, {**sample, "ok": False}, {**sample, "success": False},
+            {**sample, "status": "error"}, {**sample, "frame_time_ms": float("inf")},
+            {**sample, "error": {"code": -32603}}, {**sample, "engine": "unity"},
+            {**sample, "action": "screenshot"}, {**sample, "fps": True}, {**sample, "fps": "60"},
+            {**sample, "fps": float("nan")}, {**sample, "fps": 0}, {**sample, "frame_time_ms": -2},
+            {**sample, "placeholder": True}, {**sample, "duration_ms": float("nan")},
+            {**sample, "draw_calls": float("inf")}, {"fps": 60, "duration_ms": float("-inf")},
+            b'{"fps":60,"metrics":{"cpu_ms":1e999}}',
+            {"jsonrpc": "2.0", "id": 1, "result": {**sample, "placeholder": True}},
+            {"jsonrpc": "2.0", "id": 2, "result": sample}, {"jsonrpc": "2.0", "id": 1, "result": {"error": "no game"}},
+        ):
+            with self.subTest(data=data):
+                self.receipt.write_bytes(b"previous")
+                result = self.probe("godot", "metrics", data)
+                self.assertFalse(result["ok"], result)
+                self.assertNotIn("perf_receipt", result)
+                self.assertEqual(self.receipt.read_bytes(), b"previous")
+                json.dumps(result, allow_nan=False)
+
+    def test_editor_and_unidentified_runtime_fps_never_qualify_for_budgets(self) -> None:
+        sample = {**_RUN, "ok": True, "fps": 60, "duration_ms": 2000}
+        for data in (
+            {"engine": "godot", "ok": True, "fps": 60},
+            {"engine": "unity", "ok": True, "isPlaying": False, "fps": 60},
+            {**sample, "engine": "unity", "isPlaying": False}, {**sample, "source": "editor"},
+            {**sample, "runtime": False}, {**sample, "duration_ms": 0}, {**sample, "duration_ms": True},
+            {**sample, "synthetic": True}, {**sample, "device": "unknown"}, {**sample, "editor": True},
+            {**sample, "engine": "unity", "isPlaying": True, "source": "editor"},
+            *({k: v for k, v in sample.items() if k != field}
+              for field in ("run_id", "scene", "build", "device", "duration_ms", "source")),
+        ):
+            with self.subTest(data=data):
+                self.receipt.unlink(missing_ok=True)
+                result = self.probe(data["engine"], "metrics", data)
+                self.assertFalse(self.receipt.exists())
+                self.assertFalse(result["budget_eligible"])
+                self.assertNotIn("perf_receipt", result)
+                if data.get("isPlaying") is False or data.get("source") == "editor" or data.get("editor"):
+                    self.assertEqual(result["source"], "editor")
+                    self.assertFalse(result["runtime"])
+        valid = self.probe("unity", "metrics", {"jsonrpc": "2.0", "id": 1, "result": {**sample, "engine": "unity"}})
+        self.assertTrue(valid["ok"], valid)
+        self.assertTrue(self.receipt.is_file())
+
+    def test_screenshot_requires_decodable_png_and_keeps_editor_out_of_evidence(self) -> None:
+        png = encode_png_rgba(1, 1, b"\xff\x00\x00\xff")
+        empty = b"IDAT" + zlib.compress(b"")
+        no_pixels = png[:33] + (len(empty) - 4).to_bytes(4, "big") + empty + zlib.crc32(empty).to_bytes(4, "big") + png[-12:]
+        for encoded in (None, "", "@@@@", "YWJj", base64.b64encode(png[:-12]).decode(),
+                        base64.b64encode(no_pixels).decode(),
+                        base64.b64encode(png[:-16] + bytes(4) + png[-12:]).decode(),
+                        base64.b64encode(png[:41] + b"invalid" + png[48:]).decode()):
+            with self.subTest(encoded=encoded):
+                result = self.probe("godot", "screenshot", {**_RUN, "ok": True, "png_base64": encoded})
+                self.assertFalse(result["ok"], result)
+                self.assertNotIn("screenshot_path", result)
+        self.assertFalse(list(self.root.rglob("*.png")))
+        data = {"ok": True, "engine": "godot", "png_base64": base64.b64encode(png).decode()}
+        shot = self.probe("godot", "screenshot", data)
+        self.assertTrue(shot["ok"], shot)
+        self.assertEqual((shot["source"], shot["runtime"]), ("editor", False))
+        self.assertEqual((self.root / shot["screenshot_path"]).read_bytes(), png)
+        self.assertFalse((self.root / "production/qa/evidence").exists())
+
+    def test_failed_capture_preserves_previous_pair_without_orphans(self) -> None:
+        png = encode_png_rgba(1, 1, b"\xff\x00\x00\xff")
+        data = {**_RUN, "png_base64": base64.b64encode(png).decode()}
+        folder = self.root / "production/qa/evidence"
+        folder.mkdir(parents=True)
+        previous = {"bridge-capture-old.png": png, "bridge-capture-old.json": b"{}"}
+        for name, content in previous.items():
+            (folder / name).write_bytes(content)
+        replace = os.replace
+        for failure in (".png", ".json", "placeholder"):
+            def fail_write(src, dest):
+                if dest.suffix == failure:
+                    raise OSError("disk full")
+                replace(src, dest)
+
+            with self.subTest(failure=failure), patch("ags.init_cmd.os.replace", side_effect=fail_write):
+                result = self.probe("godot", "screenshot", {**data, "placeholder": failure == "placeholder"})
+                self.assertFalse(result["ok"], result)
+                self.assertNotIn("screenshot_path", result)
+                self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, previous)
+
+    def test_json_rpc_errors_and_conflicting_provenance_override_nested_measurements(self) -> None:
+        measurement = {**_RUN, "fps": 60, "duration_ms": 2500}
+        for flags in ({"isError": True}, {"error": {"message": "failed"}}, {"ok": False}, {"placeholder": True},
+                      {"source": "editor"}, {"runtime": False}, {"synthetic": True}, {"scene": "Different"}):
+            with self.subTest(flags=flags):
+                self.receipt.unlink(missing_ok=True)
+                reply = {"jsonrpc": "2.0", "id": 1, "result": measurement, **flags}
+                probe = self.probe("godot", "metrics", reply)
+                self.assertFalse(probe["ok"], probe)
+                self.assertFalse(self.receipt.exists())
+
+    def test_bevy_respects_explicit_editor_provenance(self) -> None:
+        reply = {"jsonrpc": "2.0", "id": 1, "result": [{"entity": 42, "components": {}}]}
+        for flags in ({"source": "editor"}, {"runtime": False}, {"source": "runtime", "runtime": False}):
+            with self.subTest(flags=flags):
+                result = self.probe("bevy", "scene_tree", {**reply, **flags})
+                self.assertEqual((result["ok"], result["source"], result["runtime"]), (True, "editor", False))
+
+    def test_scene_tree_requires_engine_specific_nodes(self) -> None:
+        for engine, good, bad in (
+            ("godot", {"root": "Main", "children": ["Player"]}, {"root": None, "children": []}),
+            ("unity", {"scene": "Main", "roots": ["Player"]}, {"scene": "Main", "roots": [1]}),
+            ("bevy", {"jsonrpc": "2.0", "id": 1, "result": [{"entity": 42, "components": {}}]},
+             {"jsonrpc": "2.0", "id": 1, "result": ["bevy_transform::Transform"]}),
+        ):
+            with self.subTest(engine=engine):
+                for body, expected in ((bad, False), (good, True)):
+                    reply = body if engine == "bevy" else {"ok": True, "engine": engine, **body}
+                    result = self.probe(engine, "scene_tree", reply)
+                    self.assertEqual(result["ok"], expected, result)
+                    if expected:
+                        self.assertEqual(result["source"], "runtime" if engine == "bevy" else "editor")
+
+    def test_failed_probe_sets_mcp_tool_error_in_both_stdio_framings(self) -> None:
+        request = {"jsonrpc": "2.0", "id": 71, "method": "tools/call", "params": {
+            "name": "ags_bridge_call", "arguments": {"action": "metrics", "engine": "gamemaker"},
+        }}
+        body = json.dumps(request).encode()
+        framed = f"Content-Length: {len(body)}\r\n\r\n".encode() + body
+        proc = subprocess.run([sys.executable, "-B", "-m", "ags", "mcp", "--root", str(self.root)],
+                              cwd=ROOT, input=framed + body + b"\n", capture_output=True, timeout=20, check=True)
+        header, responses = proc.stdout.split(b"\r\n\r\n", 1)
+        size = int(header.split(b":")[1])
+        for message in (responses[:size], responses[size:]):
+            result = json.loads(message)["result"]
+            data = json.loads(result["content"][0]["text"])
+            self.assertEqual(data["status"], "BRIDGE_HEADLESS_ONLY")
+            self.assertFalse(data["ok"])
+            self.assertTrue(result["isError"])
 
 
 if __name__ == "__main__":
