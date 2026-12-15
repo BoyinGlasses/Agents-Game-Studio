@@ -1123,6 +1123,20 @@ class TestBridgeEvidence(unittest.TestCase):
             self.assertIn("http://127.0.0.1:7178/", cs)
             self.assertIn(r'.Replace("\\", "\\\\")', cs)
 
+            broot = Path(tmp) / "bevy_p"
+            broot.mkdir()
+            (broot / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Bevy\nbridge:\n  port: 19999\n", encoding="utf-8")
+            bres = bridge_install(root=broot)
+            self.assertTrue(bres["ok"])
+            self.assertTrue(any("127.0.0.1:19999" in n for n in bres["notes"]), bres["notes"])
+
+            wroot = Path(tmp) / "web_p"
+            wroot.mkdir()
+            (wroot / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Web\nbridge:\n  port: 9333\n", encoding="utf-8")
+            wres = bridge_install(root=wroot)
+            self.assertTrue(wres["ok"])
+            self.assertTrue(any("--remote-debugging-port=9333" in n for n in wres["notes"]), wres["notes"])
+
 
 if __name__ == "__main__":
     unittest.main()
