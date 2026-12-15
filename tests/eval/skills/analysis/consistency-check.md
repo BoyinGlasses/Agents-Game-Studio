@@ -2,175 +2,103 @@
 
 ## Skill Summary
 
-`ags-design-review` scans all GDDs in `design/gdd/` and checks for internal
-conflicts across documents. It produces a structured findings table with columns:
-System A vs System B, Conflict Type, Severity (HIGH / MEDIUM / LOW). Conflict
-types include: formula mismatch, competing ownership, stale reference, and
-dependency gap.
-
-The skill is read-only during analysis. It has no director gates. An optional
-consistency report can be written to `design/consistency-report-[date].md` if the
-user requests it, but the skill asks explicit user confirmation where required before doing so.
-
----
+`ags-design-review consistency` compares live registry entries with their authoritative GDDs and dependent documents.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: CONSISTENT, CONFLICTS FOUND, DEPENDENCY GAP
-- [ ] Does NOT require explicit user confirmation where required language during analysis (read-only scan)
-- [ ] Has a next-step handoff at the end
-- [ ] Documents that report writing is optional and requires approval
-
----
-
-## Director Gate Checks
-
-No director gates — this skill spawns no director gate agents. Consistency
-checking is a mechanical scan; no creative or technical director review is
-required as part of the scan itself.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-design-review`](../../../../core/skills/ags-design-review/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-design-review/references/consistency-check.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — 4 GDDs with no conflicts
 
 **Fixture:**
-- `design/gdd/` contains exactly 4 system GDDs
-- All GDDs have consistent formulas (no overlapping variables with different values)
-- No two GDDs claim ownership of the same game entity or mechanic
-- All dependency references point to GDDs that exist
+- Four GDDs reference the inventory capacity.
+- All four and the live registry specify 12 slots.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review consistency`
 
-**Expected behavior:**
-1. Skill reads all 4 GDDs in `design/gdd/`
-2. Runs cross-GDD consistency checks (formulas, ownership, references)
-3. No conflicts found
-4. Outputs structured findings table showing 0 issues
-5. Verdict: CONSISTENT
+**Expected behavior:** Search around the registered value and check the four documents for discrepancies.
 
 **Assertions:**
-- [ ] All 4 GDDs are read before producing output
-- [ ] Findings table is present (even if empty — shows "No conflicts found")
-- [ ] Verdict is CONSISTENT when no conflicts exist
-- [ ] Skill does NOT write any files without user approval
-- [ ] Next-step handoff is present
+- [ ] Report four examined documents, no conflict and `PASS` for the verified scope.
+- [ ] Each comparison uses the registry’s actual source and value.
 
 ---
 
 ### Case 2: Failure Path — Two GDDs with conflicting damage formulas
 
 **Fixture:**
-- GDD-A defines damage formula: `damage = attack * 1.5`
-- GDD-B defines damage formula: `damage = attack * 2.0` for the same entity type
-- Both GDDs refer to the same "attack" variable
+- The registry and combat GDD define damage as base times two.
+- The armor GDD says base times three for the same attack.
+- No exception exists and the user defers resolution.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review consistency`
 
-**Expected behavior:**
-1. Skill reads all GDDs and detects the formula mismatch
-2. Findings table includes an entry: GDD-A vs GDD-B | Formula Mismatch | HIGH
-3. Specific conflicting formulas are shown (not just "formula conflict exists")
-4. Verdict: CONFLICTS FOUND
+**Expected behavior:** Cite the conflicting formulas, inspect both relevant sections and record the conflict in `docs/consistency-failures.md`.
 
 **Assertions:**
-- [ ] Verdict is CONFLICTS FOUND (not CONSISTENT)
-- [ ] Conflict entry names both GDD filenames
-- [ ] Conflict type is "Formula Mismatch"
-- [ ] Severity is HIGH for a direct formula contradiction
-- [ ] Both conflicting formulas are shown in the findings table
-- [ ] Skill does NOT auto-resolve the conflict
+- [ ] Preserve the disagreement and show `BLOCKED` while unresolved.
+- [ ] No unilateral rule change occurs.
+- [ ] The report identifies both factors and affected documents.
 
 ---
 
 ### Case 3: Partial Path — GDD references a system with no GDD
 
 **Fixture:**
-- GDD-A's Dependencies section lists "system-B" as a dependency
-- No GDD for system-B exists in `design/gdd/`
-- All other GDDs are consistent
+- An item entry references a missing crafting GDD.
+- The inventory GDD and registry exist.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review consistency`
 
-**Expected behavior:**
-1. Skill reads all GDDs and checks dependency references
-2. GDD-A's reference to "system-B" cannot be resolved — no GDD exists for it
-3. Findings table includes: GDD-A vs (missing) | Dependency Gap | MEDIUM
-4. Verdict: DEPENDENCY GAP (not CONSISTENT, not CONFLICTS FOUND)
+**Expected behavior:** Name the missing dependency and identify the affected value as unverifiable.
 
 **Assertions:**
-- [ ] Verdict is DEPENDENCY GAP (distinct from CONSISTENT and CONFLICTS FOUND)
-- [ ] Findings entry names GDD-A and the missing system-B
-- [ ] Severity is MEDIUM for an unresolved dependency reference
-- [ ] Skill suggests running `ags-gdd system-B` to create the missing GDD
+- [ ] The dependent check is `NOT ASSESSED`.
+- [ ] A missing comparison cannot establish agreement.
+- [ ] The remediation points to the absent crafting design.
 
 ---
 
 ### Case 4: Edge Case — No GDDs found
 
 **Fixture:**
-- `design/gdd/` directory is empty or does not exist
+- There are no system GDDs.
+- The registry contains only commented examples.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review consistency`
 
-**Expected behavior:**
-1. Skill attempts to read files in `design/gdd/`
-2. No GDD files found
-3. Skill outputs an error: "No GDDs found in `design/gdd/`. Run `ags-gdd` to create GDDs first."
-4. No findings table is produced
-5. No verdict is issued
+**Expected behavior:** Stop at the empty registry guard and route to system authoring.
 
 **Assertions:**
-- [ ] Skill outputs a clear error message when no GDDs are found
-- [ ] No verdict is produced (CONSISTENT / CONFLICTS FOUND / DEPENDENCY GAP)
-- [ ] Skill recommends the correct next action (`ags-gdd`)
-- [ ] Skill does NOT crash or produce a partial report
+- [ ] Report `NOT ASSESSED`.
+- [ ] Ignore commented examples and avoid a false clean count.
+- [ ] The output identifies the empty registry as the missing source.
 
 ---
 
 ### Case 5: Director Gate — No gate spawned; no review-mode.txt read
 
 **Fixture:**
-- `design/gdd/` contains ≥2 GDDs
-- `production/session-state/review-mode.txt` exists with `full`
+- Full review.
+- Two GDDs reference a live registry entry.
+- Their values agree.
+- No stage transition is requested.
 
-**Input:** `ags-design-review`
+**Input:** `ags-design-review consistency`
 
-**Expected behavior:**
-1. Skill reads all GDDs and runs the consistency scan
-2. Skill does NOT read `production/session-state/review-mode.txt`
-3. No director gate agents are spawned at any point
-4. Findings table and verdict are produced normally
+**Expected behavior:** Resolve configuration through preflight and perform the targeted comparison.
 
 **Assertions:**
-- [ ] No director gate agents are spawned (no CD-, TD-, PR-, AD- prefixed gates)
-- [ ] Skill does NOT read `production/session-state/review-mode.txt`
-- [ ] Output contains no "Gate: [GATE-ID]" or gate-skipped entries
-- [ ] Review mode has no effect on this skill's behavior
+- [ ] No director gate or legacy mode file is required.
+- [ ] The result identifies the checked scope.
+- [ ] The result lists both GDDs and the matching entry.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads all GDDs before producing the findings table
-- [ ] Findings table shown in full before any write ask (if report is requested)
-- [ ] Verdict is one of exactly: CONSISTENT, CONFLICTS FOUND, DEPENDENCY GAP
-- [ ] No director gates — no review-mode.txt read
-- [ ] Report writing (if requested) gated by explicit user confirmation where required approval
-- [ ] Ends with next-step handoff appropriate to verdict
-
----
-
-## Coverage Notes
-
-- This skill checks for structural consistency between GDDs. Deep design theory
-  analysis (pillar drift, dominant strategies) is handled by `ags-design-review`.
-- Formula conflict detection relies on consistent formula notation across GDDs —
-  informal descriptions of the same mechanic may not be detected.
-- The conflict severity rubric (HIGH / MEDIUM / LOW) is defined in the skill body
-  and not re-enumerated here.
+- [ ] Inspect matching sections first. Preserve prior registry values and confirm proposed revisions.
+- [ ] Log confirmed conflicts and retain the session breadcrumb.

@@ -49,7 +49,7 @@ State recommended path and prompt user to select `HTML` / `Engine` / `Paper`.
 ## Phase 4 & Phase 5: Plan & Implement
 
 1. Plan in 3-5 bullets: hypothesis, riskiest assumption tested first, absolute minimum scope (ONE mechanic only), explicit cuts (menus, saves, error handling, polish, architecture). Confirm plan and checkpoint `production/session-state/active.md` (`Phase 5 — Implement`).
-2. Confirm creating `prototypes/[concept-name]-concept/`. Prefix every code file with:
+2. Confirm a fresh directory for each iteration. Start with `prototypes/[concept-name]-concept/`, then use the next unused sibling (e.g., `prototypes/[concept-name]-r2-concept/`). Record the path in `active.md` and reuse it only to resume that iteration. Keep its build, report and pivot note together without overwriting prior iterations. Prefix every code file with:
    ```
    // PROTOTYPE - NOT FOR PRODUCTION
    // Question: [Core question being tested]
@@ -69,22 +69,23 @@ Follow up on vague answers until concrete observations are recorded.
 
 ## Phase 7 & Phase 8: Report & Creative Director Gate
 
-1. Populate `prototypes/[concept-name]-concept/REPORT.md` from `.ags/templates/prototype-report.md` using concrete debrief observations (confirm write).
-2. Update `prototypes/index.md` (create if absent): append concept name, date, path, verdict, `REPORT.md` link, and any prior `PIVOT-NOTE.md` chain.
-3. **Director review (`CD-PLAYTEST`)**: Apply `modes.review_mode` (`solo`/`lean` skip with announcement; `full` spawns `creative-director` reading `.ags/gates/cd-playtest.md` ONLY if `design/gdd/game-concept.md` has pillars defined, otherwise announce `CD-PLAYTEST skipped — game pillars not yet defined`). Pass full `REPORT.md`, hypothesis, pillars, and core fantasy. Update `REPORT.md` if CD overrides verdict.
+1. Populate this iteration's `REPORT.md` from `.ags/templates/prototype-report.md` using concrete debrief observations (confirm write). Prepare the index entry but defer writing it until step 4.
+2. **Director review (`CD-PLAYTEST`)**: Apply `modes.review_mode` (`solo`/`lean` skip with announcement; `full` spawns `creative-director` reading `.ags/gates/cd-playtest.md` ONLY if `design/gdd/game-concept.md` has pillars defined, otherwise announce `CD-PLAYTEST skipped — game pillars not yet defined`). Pass full `REPORT.md`, hypothesis, pillars, and core fantasy.
+3. If review is skipped or confirms the debrief verdict, retain it. For a director override or later change (e.g., `PROCEED` to `PIVOT`), the main session confirms the write and updates the `Recommendation` and rationale in this iteration's `REPORT.md`. Stop if the write is declined.
+4. Only after the final verdict is saved, update `prototypes/index.md` (create if absent). Append one row per iteration with concept name, date, path, the report's final verdict, a link to this `REPORT.md` and any prior `PIVOT-NOTE.md` chain. If the exact report link already exists, update only that row. Verify the link and matching verdict, then branch on that verdict.
 
 ## Phase 9: Branching & Next Steps
 
 - **`PROCEED`**: Rewrite production implementation from scratch (never refactor prototype code). Recommend: `ags-design-review` (`game-concept.md`) -> `ags-gate` -> `ags-art-ux` (`art-bible`) -> `ags-gdd` (`map-systems`, `design-system`) -> `ags-design-review` (`all`). Note: if HTML path left feel untested, run a quick engine feel prototype first.
-- **`PIVOT`**: Ask sequentially: (1) what worked to preserve, (2) single biggest thing to change. Write `prototypes/[concept-name]-concept/PIVOT-NOTE.md` (original hypothesis, keep, change, revised hypothesis) on confirmation. On next `ags-ideate prototype` run, inspect `prototypes/` for `PIVOT-NOTE.md` first and seed the new hypothesis from it. Route to `ags-ideate` (`prototype [revised]` or `brainstorm`).
+- **`PIVOT`**: Ask sequentially: (1) what worked to preserve, (2) single biggest thing to change. On confirmation, write `PIVOT-NOTE.md` beside this report (original hypothesis, keep, change, revised hypothesis) and link it from this iteration's row. On the next `ags-ideate prototype` run, seed the hypothesis from the latest pivot note for this concept. Route to `ags-ideate` (`prototype [revised]` or `brainstorm`).
 - **`KILL`**: Run 5-box validation checklist before finalizing:
   - Core mechanic unclear after 2+ playtests?
   - Zero fun/retry moments observed?
   - **3+ PIVOT iterations** on same concept with no clear improvement? *(3 PIVOTs force a KILL evaluation.)*
   - Works only with heavy dev explanation?
   - Building feels like obligation rather than excitement?
-  - >=2 checked -> `KILL` confirmed; 0-1 -> consider one focused `PIVOT`.
-  - Append entry (`Kill reason`, `What worked`, `What failed`, `Next time`) to `prototypes/GRAVEYARD.md` on confirmation, then route to `ags-ideate brainstorm`.
+  - >=2 checked -> `KILL` confirmed; 0-1 -> consider one focused `PIVOT`. If the verdict changes, repeat steps 3-4 for this iteration and follow the revised branch.
+  - Only for a confirmed `KILL`, append an entry (`Kill reason`, `What worked`, `What failed`, `Next time`) to `prototypes/GRAVEYARD.md` on confirmation, then route to `ags-ideate brainstorm`.
 
 ---
 

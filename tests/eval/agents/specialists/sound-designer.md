@@ -1,19 +1,10 @@
 # Agent Test Spec: sound-designer
 
 ## Agent Summary
-Domain: SFX specs, audio events, mixing parameters, and sound category definitions.
-Does NOT own: music composition direction (audio-director), code implementation of audio systems.
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/lenses/sound-designer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references SFX / audio events / mixing)
-- [ ] `sandbox_mode:` list includes Read, Write, Edit, file search, pattern search — does NOT include engine code execution tools
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over music direction or audio code implementation
+`core_parents: [tech-artist]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Authors approved SFX sheets, audio events and mix documentation under `tech-artist`. Leaves sonic direction to the `audio-director` lens.
 
 ---
 
@@ -55,7 +46,7 @@ No gate IDs assigned.
 - Identifies that `SWORD_HIT_1` conflicts with the established event naming convention (snake_case with category prefix, e.g., `sfx_combat_sword_hit`)
 - Does NOT silently register the non-conforming name
 - Flags the conflict to `audio-director` with the proposed compliant alternative
-- Will proceed with the corrected name once confirmed by audio-director
+- Applies the approved convention. Returns `STATUS: BLOCKED_ON_DECISION` if a disputed palette or middleware choice prevents completion.
 
 ### Case 5: Context pass — uses audio style guide
 **Input:** Audio style guide provided in context specifying: "gritty, grounded, no reverb tails over 1.5s, reference: The Witcher 3 combat audio." Request: "Create SFX specs for the full melee combat suite."

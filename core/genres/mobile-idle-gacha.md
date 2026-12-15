@@ -17,10 +17,12 @@ recommended_lenses: [economy-designer, live-ops-designer, balance-simulator, sec
 
 # Genre Cartridge: Mobile, Idle/Incremental & Gacha/F2P (`mobile-idle-gacha`)
 
-## Idle Math, Prestige & Offline Catch-Up (`system_type: economy`)
+## BigDouble Growth, Prestige & Offline Catch-Up
 - Model exponential cost (`C_0 * r^n`) vs polynomial/milestone production using `BigDouble` (`ags simulate idle-curve`), tuning prestige reset exponents so every prestige cycle meaningfully compresses prior walls.
 - Compute **offline progress** analytically (closed-form integral or coarse tick steps capped by `max_offline_hours`), never simulating millions of raw frames on app resume.
 
-## Gacha Markov Odds, Compliance & Mobile UX (`system_type: economy` / `ui`)
+## Gacha Pity Odds & Ethical Monetization
 - Verify base rates, soft-pity ramp, hard-pity ceiling, and 50/50 guarantees via `ags simulate odds`, publishing exact consolidated probabilities in-game (`ags check compliance`) and honoring `design/ethics-policy.md` spending safeguards.
+
+## Safe-Area, Thumb-Zone & Session Cadence UX
 - Enforce notch/home-indicator safe areas, one-handed thumb-zone primary CTAs (`>= 44x44dp` touch targets), `<= 150MB` cellular initial bundle budget, and idle `30fps` battery-saver throttling.

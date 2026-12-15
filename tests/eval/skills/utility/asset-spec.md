@@ -2,177 +2,107 @@
 
 ## Skill Summary
 
-`ags-art-ux` generates per-asset visual specification documents from design
-requirements. It reads the relevant GDD, art bible, and design system to produce
-a structured asset spec sheet that defines: dimensions, animation states (if
-applicable), color palette reference, style notes, technical constraints
-(format, file size budget), and deliverable checklist.
-
-Spec sheets are written to `assets/specs/[asset-name]-spec.md` after a explicit user confirmation where required
-ask. If a spec already exists, the skill offers to update it. When multiple assets
-are requested in a single invocation, a explicit user confirmation where required ask is made per asset. No
-director gates apply. The verdict is COMPLETE when all requested specs are written.
-
----
+`ags-art-ux asset-spec` groups visual requirements by target, assigns stable asset IDs and updates the shared manifest. Generating prompt text gives no authorization for an external service call.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keyword: COMPLETE
-- [ ] Contains explicit user confirmation where required collaborative protocol language (per asset)
-- [ ] Has a next-step handoff (e.g., assign to an artist, or `ags-art-ux` later)
-
----
-
-## Director Gate Checks
-
-None. `ags-art-ux` is a design documentation utility. Technical artists may
-review specs separately but this is not a gate within this skill.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-art-ux`](../../../../core/skills/ags-art-ux/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-art-ux/references/asset-spec.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Enemy sprite spec with full GDD and art bible
 
 **Fixture:**
-- `design/gdd/enemies.md` exists with enemy variants defined
-- `design/art-bible.md` exists with color palette and style notes
-- No existing asset spec for "goblin-enemy"
+- The enemies GDD calls for a goblin sprite.
+- The art bible specifies 32-pixel tiles, a moss palette and PNG exports.
+- Existing manifest IDs end at ASSET-012.
+- Full review is active.
+- The user approves the grouped list and specs.
 
-**Input:** `ags-art-ux goblin-enemy`
+**Input:** `ags-art-ux asset-spec system:enemies`
 
-**Expected behavior:**
-1. Skill reads enemies GDD and art bible
-2. Skill generates a spec for the goblin enemy sprite:
-   - Dimensions: inferred from engine defaults or explicitly from GDD
-   - Animation states: idle, walk, attack, hurt, death
-   - Color palette reference: links to art-bible palette section
-   - Style notes: from art bible character design rules
-   - Technical constraints: format (PNG), size budget
-   - Deliverable checklist
-3. Skill asks explicit user confirmation where required
-4. File written on approval; verdict is COMPLETE
+**Expected behavior:** Ground the visual and production requirements in the art bible. Collect art and technical assessments and save the approved specification and manifest.
 
 **Assertions:**
-- [ ] All 6 spec components are present (dimensions, animations, palette, style, tech, checklist)
-- [ ] Color palette reference links to art bible (not duplicated)
-- [ ] Animation states are drawn from GDD (not invented)
-- [ ] explicit user confirmation where required is asked with the correct path
-- [ ] Verdict is COMPLETE
+- [ ] `design/assets/specs/enemies-assets.md` identifies ASSET-013, its format, size, naming, style anchors and prompt.
+- [ ] The manifest and spec agree.
+- [ ] No external API is invoked.
+- [ ] The sprite description cites the art bible and names 32-pixel tiles and PNG output.
 
 ---
 
 ### Case 2: No Art Bible Found — Spec with Placeholder Style Notes, Dependency Flagged
 
 **Fixture:**
-- `design/gdd/player.md` exists
-- `design/art-bible.md` does NOT exist
+- The inventory identifies the player sprite but `design/art/art-bible.md` is absent.
 
-**Input:** `ags-art-ux player-sprite`
+**Input:** `ags-art-ux asset-spec character:player`
 
-**Expected behavior:**
-1. Skill reads player GDD but cannot find the art bible
-2. Skill generates spec with placeholder style notes: "DEPENDENCY GAP: art bible
-   not found — style notes are placeholders"
-3. Color palette section uses: "TBD — see art bible when created"
-4. Skill asks explicit user confirmation where required
-5. File written with placeholders and dependency flag; verdict is COMPLETE with advisory
+**Expected behavior:** Stop and direct the user to `ags-art-ux art-bible`.
 
 **Assertions:**
-- [ ] DEPENDENCY GAP is flagged for the missing art bible
-- [ ] Spec is still generated (not blocked)
-- [ ] Style notes contain placeholder markers, not invented styles
-- [ ] Verdict is COMPLETE with advisory note
+- [ ] The missing style input is explicit.
+- [ ] No placeholder art direction, spec or passing assessment is invented.
+- [ ] The response identifies `design/art/art-bible.md` and gives the authoring route.
 
 ---
 
 ### Case 3: Asset Spec Already Exists — Offers to Update
 
 **Fixture:**
-- `assets/specs/goblin-enemy-spec.md` already exists
-- GDD has been updated since the spec was written (new attack animation added)
+- The goblin sprite already has ID ASSET-007.
+- The forest level references the same sprite for a new encounter.
 
-**Input:** `ags-art-ux goblin-enemy`
+**Input:** `ags-art-ux asset-spec level:forest`
 
-**Expected behavior:**
-1. Skill detects existing spec file
-2. Skill reports: "Asset spec already exists for goblin-enemy — checking for updates"
-3. Skill diffs GDD against existing spec and identifies: new "charge-attack" animation
-   state added in GDD but not in spec
-4. Skill presents the diff: "1 new animation state found — offering to update spec"
-5. Skill asks "May I update `assets/specs/goblin-enemy-spec.md`?" (not overwrite)
-6. Spec is updated; verdict is COMPLETE
+**Expected behavior:** Identify the existing spec and propose adding the forest reference to the manifest.
 
 **Assertions:**
-- [ ] Existing spec is detected and "update" path is offered
-- [ ] Diff between GDD and existing spec is shown
-- [ ] "May I update" language is used (not explicit user confirmation where required)
-- [ ] Existing spec content is preserved; only the diff is applied
-- [ ] Verdict is COMPLETE
+- [ ] Reuse ASSET-007.
+- [ ] Do not duplicate or overwrite the shared sprite specification.
+- [ ] The approved manifest change adds the new context without losing prior references.
 
 ---
 
 ### Case 4: Multiple Assets Requested — May-I-Write Per Asset
 
 **Fixture:**
-- GDD and art bible exist
-- User requests specs for 3 assets: goblin-enemy, orc-enemy, treasure-chest
+- The forest dungeon level requires goblin, orc and treasure chest sprites.
+- The art bible exists.
+- The user approves the grouped list and the compiled specifications.
+- No external calls are authorized.
 
-**Input:** `ags-art-ux goblin-enemy orc-enemy treasure-chest`
+**Input:** `ags-art-ux asset-spec level:forest-dungeon`
 
-**Expected behavior:**
-1. Skill generates all 3 specs in sequence
-2. For each asset, skill shows the draft and asks explicit user confirmation where required individually
-3. User can approve all 3 or skip individual assets
-4. All approved specs are written; verdict is COMPLETE
+**Expected behavior:** Review the three assets as a set. Save one target document and update the shared manifest within the authorized scope.
 
 **Assertions:**
-- [ ] explicit user confirmation where required is asked 3 times (once per asset), not once for all
-- [ ] User can decline one asset without blocking the others
-- [ ] All 3 spec files are written for approved assets
-- [ ] Verdict is COMPLETE when all approved specs are written
+- [ ] Each asset gets its own traceable ID.
+- [ ] `design/assets/specs/forest-dungeon-assets.md` contains all three.
+- [ ] No repeated per-asset permission prompts or external generation calls occur.
+- [ ] The updated manifest lists exactly the approved targets with their assigned IDs.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; asset-spec is a design utility
 
 **Fixture:**
-- GDD and art bible exist
+- Solo review.
+- The art bible and character inventory supply a goblin design.
+- No technical specialist review is available.
 
-**Input:** `ags-art-ux goblin-enemy`
+**Input:** `ags-art-ux asset-spec character:goblin`
 
-**Expected behavior:**
-1. Skill generates and writes the asset spec
-2. No director agents are spawned
-3. No gate IDs appear in output
+**Expected behavior:** Derive the spec from the art bible and explicitly mark unvalidated technical constraints.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No gate skip messages appear
-- [ ] Verdict is COMPLETE without any gate check
+- [ ] No specialist approval or separate stage gate is fabricated.
+- [ ] The summary distinguishes art-bible guidance from unvalidated technical constraints.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads GDD, art bible, and design system before generating spec
-- [ ] Includes all 6 spec components (dimensions, animations, palette, style, tech, checklist)
-- [ ] Flags missing dependencies (art bible, GDD) with DEPENDENCY GAP notes
-- [ ] Asks explicit user confirmation where required (or "May I update") per asset
-- [ ] Handles multiple assets with individual write confirmations
-- [ ] Verdict is COMPLETE when all approved specs are written
-
----
-
-## Coverage Notes
-
-- Audio asset specs (sound effects, music) follow the same structure with
-  different fields (duration, sample rate, looping) and are not separately tested.
-- UI asset specs (icons, button states) follow the same flow with interaction
-  state requirements aligned to the UX spec.
-- The case where GDD is also missing (neither GDD nor art bible exists) is not
-  separately tested; spec would be generated with both dependency gaps flagged.
+- [ ] Preserve existing IDs and show grouped scope before writing.
+- [ ] Request separate explicit authorization before an external generation call.

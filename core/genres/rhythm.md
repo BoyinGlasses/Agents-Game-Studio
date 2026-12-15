@@ -16,11 +16,11 @@ recommended_lenses: [audio-tech-designer, audio-director, combat-feel-designer]
 
 # Genre Cartridge: Rhythm & Music Action (`rhythm`)
 
-## DSP Clock Authority (`system_type: audio`)
+## DSP Master Clock & Latency Calibration
 - Track song position exclusively via smoothed DSP sample time (`AudioServer.get_time_since_last_mix() - get_output_latency()`, `AudioSettings.dspTime`, or FMOD/Wwise timeline callbacks). Using `delta` / `Time.deltaTime` summation is an automatic architectural `FAIL`.
 - Provide an interactive two-pass calibration wizard: (1) audio-only clap sync (`audio_offset_ms`), and (2) visual receptor sync (`visual_offset_ms`), persisted in local player settings.
 
-## Beatmap & Judgement Windows (`system_type: combat`)
+## Beatmap Schema & Sub-Frame Hit Windows
 - Charts MUST support dynamic BPM events, meter changes (`4/4`, `3/4`, `7/8`), scroll-speed (`SV`) keyframes, hold/release tails, and chord polyphony.
 - Timestamp input events at OS polling resolution (or sub-frame interpolation) with explicit millisecond hit tiers (e.g., `Marvelous ±16.7ms`, `Perfect ±33.3ms`, `Great ±66.7ms`, `Good ±100ms`, `Miss >100ms`) and anti-mashing ghost-tap rules.
 

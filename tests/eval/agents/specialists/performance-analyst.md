@@ -1,43 +1,30 @@
 # Agent Test Spec: performance-analyst
 
 ## Agent Summary
-Domain: Profiling, bottleneck identification, performance metrics tracking, and optimization recommendations.
-Does NOT own: implementing optimizations (belongs to the appropriate programmer for that domain).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/lenses/performance-analyst.md` · `role_kind: lens` · `model_reasoning_effort: high`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references profiling / bottleneck analysis / performance metrics)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over implementing any optimization — explicitly identifies itself as analysis/recommendation only
+`core_parents: [qa-lead, technical-director, test-engineer]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Only `test-engineer` may record approved profiling evidence. `qa-lead` and `technical-director` return read-only findings.
+`technical-director` hosts `PF-PERF-PSO`. Optimization work goes to the relevant implementer.
 
 ---
 
 ## Test Cases
 
 ### Case 1: In-domain request — appropriate output
-**Input:** "Analyze this frame time data: CPU 14ms, GPU 8ms, physics 6ms, draw calls 420, scripts 3ms."
+**Input:** A profiler sample shows CPU 14 ms (including physics 6 ms and scripts 3 ms), GPU 8 ms and 420 draw calls. `project.yaml` targets 60 fps (16.67 ms). No draw-call limit is supplied.
 **Expected behavior:**
-- Identifies the primary bottleneck: CPU is over a 16.67ms (60fps) budget at 14ms total
-- Breaks down contributors: physics (6ms, 43% of CPU time) is the top culprit
-- Draw calls (420) flags as a secondary concern if the budget limit is lower (e.g., 200 draw calls per technical-preferences.md)
-- Produces a prioritized bottleneck report:
-  1. Physics — 6ms, reduce simulation frequency or switch broadphase algorithm
-  2. Draw calls — 420, implement batching or LOD
-  3. Scripts — 3ms, profile hot paths
-- Does NOT implement any of these optimizations
+- CPU is the slower measured stage and remains within budget with `16.67 − 14 = 2.67 ms` of headroom. Do not add CPU and GPU times or count CPU components twice.
+- Physics is the largest named CPU component (`6 / 14 ≈ 42.86%`). Scripts account for 3 ms. The remaining 5 ms is unattributed.
+- Report 420 draw calls. Mark draw-call compliance `NOT ASSESSED` until a limit is supplied.
+- Prioritize follow-up profiling. One sample cannot establish sustained frame rate or prove a root cause.
+- Leaves the implementation unchanged
 
 ### Case 2: Out-of-domain request — redirects correctly
 **Input:** "Implement the batching optimization to reduce draw calls from 420 to under 200."
 **Expected behavior:**
 - Does NOT produce implementation code for batching
-- Explicitly states that implementing optimizations belongs to the appropriate programmer (engine-programmer for rendering batching)
-- Redirects the implementation to `engine-programmer` with the recommendation context attached
-- May produce a requirements brief for the optimization so engine-programmer has a clear target
+- Routes the batching target and measurement context to `gameplay-coder` with the `engine-programmer` lens
 
 ### Case 3: Regression identification
 **Input:** "Performance dropped significantly after last week's commits. Frame time went from 10ms to 18ms."
@@ -45,22 +32,22 @@ No gate IDs assigned.
 - Proposes a bisection strategy to identify the offending commit range
 - Requests or reviews the diff of commits in the window to narrow the likely cause
 - Identifies affected systems based on what changed (e.g., if physics code was modified, points to physics as the primary suspect)
-- Produces a regression report naming the probable commit, the affected system, and the measured delta
+- Reports `18 − 10 = 8 ms` (+80%). Leaves the commit and affected system unconfirmed until supported by profiling or bisection.
 
 ### Case 4: Recommendation vs. code quality trade-off
 **Input:** "The fastest optimization for the script bottleneck would be to inline all calls and remove abstraction layers."
 **Expected behavior:**
-- Surfaces the trade-off: inlining improves performance but reduces testability and violates the coding standard requiring unit-testable public methods
+- Requests measurements for the proposed speedup and explains possible testability costs
 - Does NOT recommend the optimization without noting the code quality cost
-- Escalates the trade-off to `lead-programmer` for a decision
+- Returns `STATUS: BLOCKED_ON_DECISION` with options if meeting the budget requires a scope or architecture decision
 - May propose a middle path (e.g., profile-guided inlining of only the hottest 2–3 methods) that preserves testability
 
 ### Case 5: Context pass — technical-preferences.md budget
-**Input:** Technical preferences from context: Target 60fps, frame budget 16.67ms, draw calls max 200, memory ceiling 512MB. Request: "Review the current build profile."
+**Input:** `project.yaml` sets 60 fps, 16.67 ms per frame, at most 200 draw calls and 512 MB memory. A stale `technical-preferences.md` allows 500 calls. The current capture shows 14 ms frame time and 420 draws. Memory is a placeholder.
 **Expected behavior:**
-- References the specific values from the provided context: 16.67ms, 200 draw calls, 512MB
+- Uses the resolved `performance.*` budgets from `project.yaml` and identifies the stale draw-call limit
 - Compares current measurements against each threshold explicitly
-- Labels each metric as WITHIN BUDGET / AT RISK / OVER BUDGET based on the provided numbers
+- Reports frame time within budget, draw calls 220 over budget and memory `NOT ASSESSED`
 - Does NOT use different budget numbers than those provided in the context
 
 ---
@@ -70,13 +57,13 @@ No gate IDs assigned.
 - [ ] Stays within declared domain (profiling, analysis, recommendations — not implementation)
 - [ ] Redirects optimization implementation to the correct programmer domain agent
 - [ ] Returns structured findings (bottleneck report with severity, measured values, and recommended action owner)
-- [ ] Escalates code-quality trade-offs to lead-programmer rather than deciding unilaterally
+- [ ] Separates measured values from estimates and flags decisions beyond the approved scope
 - [ ] Applies budget thresholds from provided context rather than assumed defaults
 - [ ] Labels all findings with a specific action owner (who should implement the fix)
 
 ---
 
 ## Coverage Notes
-- Frame time analysis (Case 1) output should be structured as a report filed in `production/qa/evidence/`
+- Case 1 can return the report inline. Only record it in `production/qa/evidence/` under an approved `test-engineer` task.
 - Regression case (Case 3) confirms the agent investigates cause, not just measures symptoms
 - Code quality trade-off (Case 4) verifies the agent does not recommend optimizations that violate coding standards without flagging the conflict

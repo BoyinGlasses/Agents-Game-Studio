@@ -28,11 +28,12 @@ Section-by-section authoring for screen/flow UX specs, HUD design, interaction p
 - **2h Platform & Input Methods**: Read `platform.*` from `project.yaml` (`targets`, `primary_input`, `gamepad_support`, `touch_support`; derive input methods from `PC`/`Web` -> keyboard/mouse + Full/Partial gamepad/touch + `primary_input`), falling back to legacy `technical-preferences.md` (`Input Methods`). If neither is configured, ask ONCE (`Keyboard/Mouse only` / `Gamepad only` / `Both (PC + Console)` / `Touch (mobile)` / `All of the above`) and recommend `ags-settings`; never re-ask per section.
 - **2i Context Summary**: Present collected summary and confirm if anything else needs reading.
 
-## 2b. Retrofit Mode Detection
+## 2b. Retrofit or Post-Review Revision
 
-If target output file already exists:
-- Read file, build per-section status table (`Complete` / `Empty` / `Placeholder` for non-`[To be designed]` bodies), and state that only `[N]` incomplete sections will be authored.
-- Skip Section 3 skeleton creation; edit placeholders in-place only — NEVER overwrite existing content.
+If the target exists, read it, list each section as `Complete`, `Empty` or `Placeholder` (`[To be designed]`), and skip Section 3.
+
+- **Default retrofit** — State how many sections are incomplete. Fill only blanks and placeholders in place. Preserve existing content.
+- **HUD revision after `ux-review`** — When the user requests a fix, match each finding to the affected headings in `design/ux/hud.md`, even if all sections are `Complete`. In the section cycle below, show the current text and proposed change for each affected section. Require explicit user approval before each revision in every automation mode. Apply only approved changes in place and preserve all unrelated content. Leave declined or unapproved text untouched.
 
 ## 3. Create File Skeleton (Fresh Authoring)
 
@@ -48,4 +49,4 @@ Confirm target path creation (`design/ux/[filename].md`, or `design/accessibilit
 1. **Section cycle** (load **only** the single guidance file matching active mode): `Context -> Questions -> Options -> Decision -> Draft -> Approval -> Write -> update active.md`. Respect `modes.automation` (`collaborative` approves & confirms writes per section; `guided` writes approved sections directly; `autonomous` logs and writes).
 2. **Cross-reference check (Phase 5)**: Verify (1) GDD UI Requirements coverage, (2) Pattern library alignment (flag new invented patterns), (3) Navigation entry/exit symmetry across specs, (4) Accessibility tier compliance, (5) Empty states defined for every data-dependent element.
 3. **Specialist coordination**: `art-ux-director` (`ux-designer` primary; `art-director` aesthetics/layout feel), `gameplay-coder` (`ui-programmer` implementation feasibility), `game-designer` (`game-designer` data ownership; `narrative-director` lore/item text). All file writes stay in main session; uphold aesthetic deference (ask user on taste choices) and conflict surfacing (never silently drop GDD reqs or bloat layouts).
-4. **Handoff & resume**: Update `active.md`, cross-link related specs without silent edits, and direct to `ags-art-ux ux-review` before `ags-team ui` or `ags-gate pre-production`. On interruption, resume from `active.md` and remaining `[To be designed]` headings.
+4. **Handoff & resume**: Update `active.md`, cross-link related specs without silent edits, and direct to `ags-art-ux ux-review` before `ags-team ui` or `ags-gate pre-production`. On interruption, resume from `active.md` and remaining `[To be designed]` headings. For HUD revisions, track pending findings in `active.md` even without placeholders. After revising the HUD, re-run `ags-art-ux ux-review hud` against the original findings.

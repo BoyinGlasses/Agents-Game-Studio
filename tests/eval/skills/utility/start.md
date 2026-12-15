@@ -2,172 +2,105 @@
 
 ## Skill Summary
 
-`ags-start` is the first-time onboarding skill for new projects. It guides the
-user through naming the project, choosing a game engine, and setting up the
-initial directory structure. It creates stub configuration files (AGENTS.md,
-technical-preferences.md) and then routes to `ags-settings` with the chosen
-engine as an argument. Each file or directory created is gated behind a
-explicit user confirmation where required ask, following the collaborative protocol.
-
-The skill detects whether a project is already configured and whether a
-partial setup exists, offering to resume or restart as appropriate. It has
-no director gates — it is a utility setup skill that runs before any agent
-hierarchy exists.
-
----
+`ags-start start` detects prior work, resolves the starting point and records chosen stage, rigor and automation in `project.yaml` before a user-selected handoff.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: COMPLETE, BLOCKED
-- [ ] Contains explicit user confirmation where required collaborative protocol language for each config file
-- [ ] Has a next-step handoff at the end (routes to `ags-settings`)
-
----
-
-## Director Gate Checks
-
-None. `ags-start` is a utility setup skill. No director agents exist yet at the
-point this skill runs.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-start`](../../../../core/skills/ags-start/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-start/references/onboard-flow.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Fresh repo, no engine, full onboarding flow
 
 **Fixture:**
-- Empty repository: no AGENTS.md overrides, no `production/stage.txt`, no
-  `technical-preferences.md` content beyond placeholders
-- No existing design docs or source code
+- An initialized game has no engine, game brief, source, legacy stage file or selected modes.
+- The user chooses “No idea yet”, a weekend prototype and guided automation.
 
-**Input:** `ags-start`
+**Input:** `ags-start start`
 
-**Expected behavior:**
-1. Skill detects no existing configuration and begins fresh onboarding
-2. Skill asks for project name
-3. Skill presents 3 engine options: Godot 4, Unity, Unreal Engine 5
-4. User selects an engine
-5. Skill asks explicit user confirmation where required
-6. Skill creates all directories defined in `directory-structure.md`
-7. Skill asks explicit user confirmation where required and writes it on approval
-8. Skill routes to `ags-settings [chosen-engine]` to complete technical config
+**Expected behavior:** Inspect project context, ask about the starting point, confirm Concept stage and record `modes.rigor: minimal` and `modes.automation: guided`. Show the minimal path and offer `ags-ideate brainstorm open`.
 
 **Assertions:**
-- [ ] Project name is captured before any file is written
-- [ ] Exactly 3 engine options are presented
-- [ ] explicit user confirmation where required is asked for each config file individually
-- [ ] No file is written without explicit user approval
-- [ ] Handoff to `ags-settings` occurs at the end with the chosen engine argument
-- [ ] Verdict is COMPLETE after all files are written and handoff is issued
+- [ ] Use the decisions to update `project.yaml` without per-file write prompts.
+- [ ] No legacy stage file or explicit review-mode override is created.
+- [ ] No follow-up skill runs automatically.
+- [ ] The starting-point question precedes the rigor recommendation.
+- [ ] The minimal path includes the brief and direct story planning.
 
 ---
 
 ### Case 2: Already Configured — Detects existing config, offers to skip or reconfigure
 
 **Fixture:**
-- `technical-preferences.md` has engine already set (not placeholder)
-- `production/stage.txt` exists with `Concept`
+- A returning project has `engine.name: godot`, `modes.rigor: standard` and `design/gdd/game-concept.md`.
+- No review override exists.
 
-**Input:** `ags-start`
+**Input:** `ags-start start`
 
-**Expected behavior:**
-1. Skill reads `technical-preferences.md` and detects configured engine
-2. Skill reports: "This project is already configured with [engine]"
-3. Skill presents options: skip (exit), reconfigure engine, or reconfigure specific sections
-4. If user selects skip: skill exits cleanly with a summary of current config
-5. If user selects reconfigure: skill proceeds to the engine-selection step
+**Expected behavior:** Recognize the existing setup. Show the engine, concept and derived lean review mode. Ask what the user wants to work on next.
 
 **Assertions:**
-- [ ] Skill does NOT overwrite existing config without user choosing reconfigure
-- [ ] Detected engine name is shown to the user in the status message
-- [ ] User is offered at least 2 options (skip or reconfigure)
-- [ ] Verdict is COMPLETE whether user skips or reconfigures
+- [ ] Skip fresh onboarding and preserve the existing configuration.
+- [ ] No silent engine reconfiguration occurs.
+- [ ] The summary names the engine, concept path and effective review depth.
 
 ---
 
 ### Case 3: Engine Choice — User picks Godot 4, routes to ags-settings godot
 
 **Fixture:**
-- Fresh repo — no existing configuration
+- A new user describes a single-loop fishing game, selects “Jump straight in”, specifies Godot 4 and confirms standard rigor and guided automation.
 
-**Input:** `ags-start`
+**Input:** `ags-start start`
 
-**Expected behavior:**
-1. Skill presents engine options and user selects Godot 4
-2. Skill writes initial stubs (directory structure, AGENTS.md) after approval
-3. Skill explicitly routes to `ags-settings godot` as the next step
-4. Handoff message clearly names the engine and the next skill invocation
+**Expected behavior:** Offer engine setup with the selected engine. Keep version and project configuration decisions in `ags-settings engine`.
 
 **Assertions:**
-- [ ] Handoff command is `ags-settings godot` (not generic `ags-settings`)
-- [ ] Handoff is issued after all initial stubs are written, not before
-- [ ] Engine choice is echoed back to user before writing begins
+- [ ] The handoff preserves the Godot selection and identifies `ags-settings engine godot`.
+- [ ] Onboarding does not invent a pinned engine version or execute setup.
+- [ ] The next-step decision precedes the handoff to engine setup.
 
 ---
 
 ### Case 4: Interrupted Setup — Partial config detected, offers resume or restart
 
 **Fixture:**
-- Directory structure exists (was created) but `technical-preferences.md` is
-  still all placeholders (engine was never chosen — setup was interrupted)
-- No `production/stage.txt`
+- A concept exists but the engine is unset.
+- `modes.rigor: standard` is already saved.
+- The user selects existing work and guided automation.
 
-**Input:** `ags-start`
+**Input:** `ags-start start`
 
-**Expected behavior:**
-1. Skill detects partial state: directories exist but engine is unconfigured
-2. Skill reports: "A partial setup was detected — directories exist but engine is not configured"
-3. Skill offers: resume from engine selection, or restart from scratch
-4. If resume: skill skips directory creation, proceeds to engine choice
-5. If restart: skill asks "May I overwrite existing structure?" before proceeding
+**Expected behavior:** Show the partial state, retain rigor and ask only for missing decisions. Offer `ags-settings engine` followed by `ags-start stage`.
 
 **Assertions:**
-- [ ] Partial state is correctly identified (directories present, engine absent)
-- [ ] User is offered resume vs. restart choice — not forced into one path
-- [ ] Resume path skips re-creating directories (no redundant explicit user confirmation where required for structure)
-- [ ] Restart path asks for permission to overwrite before touching any files
+- [ ] The concept survives.
+- [ ] No template reset or repeated rigor prompt occurs.
+- [ ] Only missing settings are requested. Existing choices survive the resume.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; start is a utility setup skill
 
 **Fixture:**
-- Any fixture
+- The existing work includes GDDs and two ADRs.
+- The engine is unset.
+- The user chooses existing work and confirms the onboarding settings.
 
-**Input:** `ags-start`
+**Input:** `ags-start start`
 
-**Expected behavior:**
-1. Skill completes full onboarding flow
-2. No director agents are spawned at any point
-3. No gate IDs (CD-*, TD-*, AD-*, PR-*) appear in the output
+**Expected behavior:** Identify Technical Setup and propose stage detection and an adoption audit.
 
 **Assertions:**
-- [ ] No director gate is invoked during the skill execution
-- [ ] No gate skip messages appear (gates are absent, not suppressed)
-- [ ] Skill reaches COMPLETE without any gate verdict
+- [ ] No director gate, automatic migration or fabricated approval occurs.
+- [ ] File presence alone never proves compliance.
+- [ ] The first suggested step distinguishes inventory from format validation.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Asks for project name before any file is written
-- [ ] Presents engine options as a structured choice (not free text)
-- [ ] Asks explicit user confirmation where required separately for directory structure and for AGENTS.md stub
-- [ ] Ends with a handoff to `ags-settings` with the engine name as argument
-- [ ] Verdict is clearly stated (COMPLETE or BLOCKED) at end of output
-
----
-
-## Coverage Notes
-
-- The case where the user rejects all engine options and provides a custom
-  engine name is not tested — the skill is designed for the three supported
-  engines only.
-- Git initialization (if any) is not tested here; that is an infrastructure
-  concern outside the skill boundary.
-- Solo vs. lean mode behavior is not applicable — this skill has no gates and
-  mode selection is irrelevant.
+- [ ] Read project state before prompting. Mirror a legacy stage only when the file exists.
+- [ ] Respect existing mode choices and leave review depth derived from rigor.
+- [ ] Wait for the next-step decision.

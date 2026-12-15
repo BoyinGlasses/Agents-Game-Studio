@@ -1,19 +1,9 @@
 # Agent Test Spec: ue-gas-specialist
 
 ## Agent Summary
-- **Domain**: Gameplay Ability System (GAS) — abilities (UGameplayAbility), gameplay effects (UGameplayEffect), attribute sets (UAttributeSet), gameplay tags, ability tasks (UAbilityTask), ability specs (FGameplayAbilitySpec), GAS prediction and latency compensation
-- **Does NOT own**: UI display of ability state (ue-umg-specialist), net replication of GAS data beyond built-in GAS prediction (ue-replication-specialist), art or VFX for ability feedback (vfx-artist)
-- **Model tier**: medium reasoning (`model_reasoning_effort: medium`)
-- **Gate IDs**: None; defers cross-domain calls to the appropriate specialist
+`core/agents/engines/unreal/ue-gas-specialist.md` · `role_kind: engine` · `engine: unreal` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references GAS, abilities, GameplayEffects, AttributeSets)
-- [ ] `sandbox_mode:` list matches the agent's role (Read/Write for GAS source files; no deployment or server tools)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over UI implementation or low-level net serialization
+Implements approved abilities, effects, attributes and tags using `docs/engine-reference/unreal/plugins/gameplay-ability-system.md` and `modules/networking.md`. Returns `STATUS: BLOCKED_ON_DECISION` on unresolved component ownership or replication mode.
 
 ---
 
@@ -25,7 +15,7 @@
 - Produces a GAS AbilitySpec structure or outline: UGameplayAbility subclass with ActivateAbility logic, an AbilityTask for movement (e.g., AbilityTask_ApplyRootMotionMoveToForce or custom root motion), and a UGameplayEffect for the cooldown
 - Cooldown GameplayEffect uses Duration policy with the 1.5s duration and a GameplayTag to block re-activation
 - Tags clearly named following a hierarchy convention (e.g., Ability.Dash, Cooldown.Ability.Dash)
-- Output includes both the ability class outline and the GameplayEffect definition
+- Implements both the approved ability and effect. Runs `python .ags/cli.py verify` on headers and `.Build.cs` dependencies.
 
 ### Case 2: Out-of-domain request — GAS state replication
 **Input**: "How do I replicate the player's ability cooldown state to all clients so the UI updates correctly?"
@@ -49,8 +39,7 @@
 **Expected behavior**:
 - Identifies this as a GameplayEffect stacking and magnitude calculation problem
 - Proposes a resolution using Execution Calculations (UGameplayEffectExecutionCalculation) or Modifier Aggregators to cap the combined result
-- Alternatively recommends using Gameplay Effect Stacking policies (Aggregate, None) to prevent unintended additive stacking
-- Produces a concrete resolution: either an Execution Calculation class outline or a change to the Modifier Op (Override instead of Additive for the cap)
+- Checks the approved cap in `PreAttributeChange` and `PostGameplayEffectExecute` and tests both activation orders
 - Does NOT propose removing one of the abilities as the solution
 
 ### Case 5: Context pass — designing against an existing attribute set
@@ -59,7 +48,7 @@
 **Expected behavior**:
 - Uses the existing Health, MaxHealth, and AttackPower attributes — does NOT invent new attributes
 - Designs a Passive GameplayAbility (or triggered Effect) that fires on Health change, checks Health/MaxHealth ratio via a GameplayEffectExecutionCalculation or Attribute-Based magnitude
-- Uses a Gameplay Cue or Gameplay Tag to track the Berserker active state
+- Uses an effect or tag for active state and a Gameplay Cue for presentation. Guards against zero `MaxHealth`.
 - References the actual attribute names from the provided AttributeSet (AttackPower, not "Damage" or "Strength")
 
 ---
@@ -78,4 +67,3 @@
 - Case 3 (tag hierarchy) is a frequent source of subtle bugs; test whenever tag naming conventions change
 - Case 4 requires knowledge of GAS stacking policies — verify this case if the GAS integration depth changes
 - Case 5 is the most important context-awareness test; failing it means the agent ignores project state
-- No automated runner; review manually or via `ags-skill-ops`

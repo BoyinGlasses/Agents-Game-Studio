@@ -2,168 +2,100 @@
 
 ## Skill Summary
 
-`ags-release` is a Haiku-tier skill that auto-generates a developer-facing
-changelog by reading git commit history and closed sprint stories since the
-last release tag. It organizes entries into features, fixes, and known issues.
-No director gates are used. The skill asks explicit user confirmation where required
-before persisting. Verdict is always COMPLETE.
-
----
+`ags-release changelog` builds engineering and player summaries from verified game changes.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keyword: COMPLETE
-- [ ] Contains explicit user confirmation where required language (skill writes changelog)
-- [ ] Has a next-step handoff (e.g., run ags-release for player-facing version)
-
----
-
-## Director Gate Checks
-
-None. Changelog generation is a fast compilation task; no gates are invoked.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-release`](../../../../core/skills/ags-release/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-release/references/changelog.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Multiple sprints since last release tag
 
 **Fixture:**
-- Git history has a tag `v0.3.0` three sprints ago
-- Since that tag: 12 commits across sprints 006, 007, 008
-- Sprint story files reference task IDs matching commit messages
-- `docs/CHANGELOG.md` does not yet exist
+- The last release tag spans two sprints.
+- Of eight commits six concern verified game features, one changes CI and one is unclear.
+- The user approves the changelog.
 
-**Input:** `ags-release`
+**Input:** `ags-release changelog v0.4.0`
 
-**Expected behavior:**
-1. Skill reads git log since `v0.3.0` tag
-2. Skill reads sprint stories to cross-reference task IDs
-3. Skill compiles entries into Features, Fixes, and Known Issues sections
-4. Skill presents draft to user
-5. Skill asks explicit user confirmation where required
-6. User approves; file written; verdict COMPLETE
+**Expected behavior:** Inspect tags and classify commits against game sources and sprint records. Summarize verified changes.
 
 **Assertions:**
-- [ ] Changelog covers commits since the most recent git tag
-- [ ] Entries are organized into Features / Fixes / Known Issues sections
-- [ ] Sprint story references are used to enrich commit descriptions
-- [ ] explicit user confirmation where required prompt appears before file write
-- [ ] Verdict is COMPLETE after write
+- [ ] Report `used 6 of 8 commits`.
+- [ ] No CI or ambiguous change is described as a game feature.
+- [ ] The range starts at the last applicable release tag and matches both sprint records.
 
 ---
 
 ### Case 2: No Git Tags Found — All commits used, version baseline noted
 
 **Fixture:**
-- Git repository has commits but no tags exist
-- 20 commits in history across 3 sprints
+- There are no tags.
+- The requested history begins more than 100 commits ago.
 
-**Input:** `ags-release`
+**Input:** `ags-release changelog v0.4.0`
 
-**Expected behavior:**
-1. Skill checks for git tags — finds none
-2. Skill uses all commits in history as the baseline
-3. Skill notes in the output: "No version tag found — using full commit history; version baseline is unset"
-4. Skill still compiles organized changelog from available commits
-5. Skill asks explicit user confirmation where required and writes on approval
+**Expected behavior:** Use a bounded history and ask for the start ref when the requested range exceeds it.
 
 **Assertions:**
-- [ ] Skill does not error when no git tags exist
-- [ ] Output explicitly notes that no version baseline was found
-- [ ] Full commit history is used as the source
-- [ ] Changelog is still organized into sections despite missing tag
+- [ ] No unbounded scan or invented release boundary occurs.
+- [ ] The history request is bounded to 100 commits. The missing baseline is explicit.
 
 ---
 
 ### Case 3: Commit Messages Without Task IDs — Grouped by date with note
 
 **Fixture:**
-- Git log since last tag has 8 commits
-- 5 commits have no task ID in the message (e.g., "fix typo", "tweak values")
-- 3 commits reference task IDs matching sprint stories
+- Three dated game commits lack task IDs.
+- Their source changes confirm the actions.
 
-**Input:** `ags-release`
+**Input:** `ags-release changelog v0.4.0`
 
-**Expected behavior:**
-1. Skill reads commits and sprint stories
-2. 3 commits are matched to sprint stories and placed in appropriate sections
-3. 5 untagged commits are grouped by date under a "Misc" or "Other Changes" section
-4. Output notes: "5 commits without task IDs — grouped by date"
-5. Skill writes changelog on approval
+**Expected behavior:** Describe the verified changes using the available history. Note the missing task references.
 
 **Assertions:**
-- [ ] Commits with task IDs are placed in appropriate sections (Features or Fixes)
-- [ ] Commits without task IDs are grouped separately with a note
-- [ ] Output flags the number of commits missing task references
-- [ ] No commits are silently dropped from the changelog
+- [ ] No fabricated task IDs or silently dropped game changes appear.
+- [ ] All three verified changes appear with the available dates and a missing-reference note.
 
 ---
 
 ### Case 4: Existing CHANGELOG.md — New section prepended, old entries preserved
 
 **Fixture:**
-- `docs/CHANGELOG.md` already exists with sections for `v0.2.0` and `v0.3.0`
-- New commits exist since `v0.3.0` tag
+- `docs/CHANGELOG.md` has two older entries.
+- The new version has verified game commits.
+- The user chooses to prepend only.
 
-**Input:** `ags-release`
+**Input:** `ags-release changelog v0.4.0`
 
-**Expected behavior:**
-1. Skill detects that `docs/CHANGELOG.md` already exists
-2. Skill compiles new entries for the period since `v0.3.0`
-3. Skill presents draft with new section prepended above existing content
-4. Skill asks explicit user confirmation where required (confirming prepend strategy)
-5. User approves; new content is prepended, old entries intact; verdict COMPLETE
+**Expected behavior:** Present the new entry and honor the prepend choice.
 
 **Assertions:**
-- [ ] Skill reads existing changelog before writing to detect prior content
-- [ ] New section is prepended (not appended or overwriting) existing entries
-- [ ] Old changelog entries for v0.2.0 and v0.3.0 are preserved in the written file
-- [ ] explicit user confirmation where required prompt reflects the prepend operation
+- [ ] Both previous entries survive.
+- [ ] No extra archive write is inferred.
+- [ ] The new version appears before both older entries.
 
 ---
 
 ### Case 5: Gate Compliance — No gate; read-then-write with approval
 
 **Fixture:**
-- Git history has commits since last tag
-- `review-mode.txt` contains `full`
+- The selected range contains only framework and maintenance commits.
+- No game change can be verified.
 
-**Input:** `ags-release`
+**Input:** `ags-release changelog v0.4.0`
 
-**Expected behavior:**
-1. Skill compiles changelog in full mode
-2. No director gate is invoked (changelog generation is compilation, not a delivery gate)
-3. Skill runs on Haiku model — fast compilation
-4. Skill asks user for approval and writes file on confirmation
+**Expected behavior:** Explain the provenance mismatch and request the correct range or change list.
 
 **Assertions:**
-- [ ] No director gate is invoked regardless of review mode
-- [ ] Output does not reference any gate result
-- [ ] Skill proceeds directly from compilation to explicit user confirmation where required prompt
-- [ ] Verdict is COMPLETE
+- [ ] The result is `BLOCKED`.
+- [ ] No director approval or empty release copy is invented.
+- [ ] The response names the missing game history and suggests a corrective action.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads git log and sprint story files before compiling
-- [ ] Always asks explicit user confirmation where required before writing changelog
-- [ ] No director gates are invoked
-- [ ] Verdict is always COMPLETE
-- [ ] Runs on Haiku model tier (fast, low-cost)
-
----
-
-## Coverage Notes
-
-- The case where git is not initialized in the repository is not tested;
-  behavior would depend on git command failure handling.
-- Merge commits vs. squash commits are not explicitly differentiated in
-  these tests; implementation detail of the git log parsing phase.
-- The `ags-release` skill should be run after `ags-release` for player-facing
-  output; that handoff is verified in the patch-notes spec.
+- [ ] Classify each commit and report the used denominator. Preserve the user’s selected write scope.

@@ -2,195 +2,138 @@
 
 ## Skill Summary
 
-`ags-gdd` decomposes a game concept into a systems index. It reads the
-approved game concept and pillars, enumerates both explicit and implicit systems,
-maps dependencies between systems, assigns priority tiers (MVP / Vertical Slice /
-Alpha / Full Vision), and organizes systems into a layered design order
-(Foundation → Core → Feature → Presentation). The output is written to
-`design/systems-index.md` after user approval.
-
-This skill is required between game concept approval and per-system GDD creation
-— it is a mandatory gate in the pipeline. In `full` review mode, CD-SYSTEMS
-(creative-director) and TD-SYSTEM-BOUNDARY (technical-director) spawn in parallel
-after the decomposition is drafted. In `lean` or `solo` mode, both gates are
-skipped. The skill writes to `design/systems-index.md`.
-
----
+`ags-gdd map-systems` builds `design/gdd/systems-index.md`. In full review, check technical boundaries, then scope, then write the authorized index. Creative review uses the saved index.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keywords: COMPLETE, BLOCKED
-- [ ] Contains explicit user confirmation where required collaborative protocol language (for systems-index.md)
-- [ ] Has a next-step handoff at the end (`ags-gdd`)
-- [ ] Documents gate behavior: CD-SYSTEMS + TD-SYSTEM-BOUNDARY in parallel in full mode
-
----
-
-## Director Gate Checks
-
-In `full` mode: CD-SYSTEMS (creative-director) and TD-SYSTEM-BOUNDARY
-(technical-director) spawn in parallel after the systems decomposition is drafted
-and before `design/systems-index.md` is written.
-
-In `lean` mode: both gates are skipped. Output notes:
-"CD-SYSTEMS skipped — lean mode" and "TD-SYSTEM-BOUNDARY skipped — lean mode".
-
-In `solo` mode: both gates are skipped with equivalent notes.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-gdd`](../../../../core/skills/ags-gdd/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-gdd/references/map-systems.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Game concept exists, 5-8 systems identified
 
 **Fixture:**
-- `design/gdd/game-concept.md` exists with Core Mechanics and MVP Definition sections
-- `design/gdd/game-pillars.md` exists with ≥1 pillar defined
-- No `design/systems-index.md` exists yet
-- `production/session-state/review-mode.txt` contains `full`
+- `modes.workflow: standard`, `modes.review_mode: full`, `modes.automation: collaborative`.
+- No index exists.
+- The concept describes collecting and banking lantern light before dawn.
+- The pillar is “Every trip risks the light.” The user confirms six systems including input, clock, pickup, storage, HUD and tutorial, then approves the plan.
+- Reviewers return `APPROVE`, `REALISTIC` and `APPROVE` in workflow order.
 
-**Input:** `ags-gdd`
+**Input:** `ags-gdd map-systems`
 
-**Expected behavior:**
-1. Skill reads game-concept.md and game-pillars.md
-2. Identifies 5-8 systems (explicit + implicit)
-3. Maps dependencies between systems and assigns layers
-4. CD-SYSTEMS and TD-SYSTEM-BOUNDARY spawn in parallel and return APPROVED
-5. Asks explicit user confirmation where required
-6. Writes systems-index.md after approval
-7. Updates `production/session-state/active.md`
+**Expected behavior:** Extract explicit and implicit systems. Map dependencies, layers and bottlenecks before `TD-SYSTEM-BOUNDARY`. Agree priorities and run `PR-SCOPE`. Sort dependencies within tiers. Show the summary, confirm and write the index. Run `CD-SYSTEMS` against that file, then update `production/session-state/active.md`.
 
 **Assertions:**
-- [ ] Between 5 and 8 systems are identified (not fewer, not more without explanation)
-- [ ] CD-SYSTEMS and TD-SYSTEM-BOUNDARY spawn in parallel (not sequentially)
-- [ ] Both gates complete before the explicit user confirmation where required ask
-- [ ] explicit user confirmation where required is asked before writing
-- [ ] systems-index.md is NOT written without approval
-- [ ] Session state is updated after writing
-- [ ] Verdict is COMPLETE
+- [ ] The approved six systems appear with `Category` and `Depends On`.
+- [ ] The HUD follows the mechanic it displays.
+- [ ] `TD-SYSTEM-BOUNDARY` precedes `PR-SCOPE`.
+- [ ] Both finish before the write.
+- [ ] `CD-SYSTEMS` runs only after the write.
+- [ ] The session extract names the resulting index.
+- [ ] No early completion claim appears.
+- [ ] The producer evaluates capacity against the actual MVP tiers before the game maker authorizes the index.
 
 ---
 
 ### Case 2: Failure Path — No game concept found
 
 **Fixture:**
-- `design/gdd/game-concept.md` does NOT exist
-- `design/gdd/` directory may be empty or absent
+- `modes.workflow: standard`.
+- `design/gdd/game-concept.md` is missing and there is no game brief or systems index.
 
-**Input:** `ags-gdd`
+**Input:** `ags-gdd map-systems`
 
-**Expected behavior:**
-1. Skill attempts to read `design/gdd/game-concept.md`
-2. File not found
-3. Skill outputs: "No game concept found. Run `ags-ideate` to create one, then return to `ags-gdd`."
-4. Skill exits without creating systems-index.md
+**Expected behavior:** Stop with the missing concept path and route to `ags-ideate brainstorm`.
 
 **Assertions:**
-- [ ] Skill outputs a clear error naming the missing file path
-- [ ] Skill recommends `ags-ideate` as the next action
-- [ ] No systems-index.md is created
-- [ ] Verdict is BLOCKED
+- [ ] The run is `BLOCKED` and writes no index.
+- [ ] No director review is reported as complete.
+- [ ] The response names `design/gdd/game-concept.md` and the producing skill.
 
 ---
 
 ### Case 3: Director Gate — CD-SYSTEMS returns CONCERNS (missing core system)
 
 **Fixture:**
-- Game concept exists
-- `production/session-state/review-mode.txt` contains `full`
-- CD-SYSTEMS gate returns CONCERNS: "The [core-system] is implied by the concept but not identified"
+- A full-review concept promises persistent lantern upgrades.
+- The technical review approves and scope is realistic.
+- The user confirms the write.
+- `CD-SYSTEMS` returns `CONCERNS` because the saved MVP lacks persistence.
 
-**Input:** `ags-gdd`
+**Input:** `ags-gdd map-systems`
 
-**Expected behavior:**
-1. Systems are drafted (5-8 initial systems identified)
-2. CD-SYSTEMS gate returns CONCERNS naming the missing core system
-3. TD-SYSTEM-BOUNDARY returns APPROVED
-4. Skill surfaces CD-SYSTEMS concerns to user
-5. User is asked: revise systems list to add the missing system, or proceed as-is
-6. If revised: updated systems list shown before explicit user confirmation where required ask
+**Expected behavior:** Review the saved index against the pillar. Surface the missing persistence system and record the attributed Creative Director Note directly below `## Priority Tiers`.
 
 **Assertions:**
-- [ ] CD-SYSTEMS concerns are shown to the user before writing
-- [ ] Skill does NOT auto-write systems-index.md while CONCERNS are unresolved
-- [ ] User is given the option to revise or proceed
-- [ ] Revised systems list is re-shown after revision before final explicit user confirmation where required
+- [ ] The creative finding follows the index write and cites the MVP gap.
+- [ ] The note appears beneath the actual heading.
+- [ ] No invented tier subsection or silent scope expansion appears.
+- [ ] The report quotes the missing persistence obligation and identifies the affected tier.
 
 ---
 
 ### Case 4: Edge Case — systems-index.md already exists
 
 **Fixture:**
-- `design/gdd/game-concept.md` exists
-- `design/systems-index.md` already exists with N systems
+- The concept exists and `design/gdd/systems-index.md` already lists six systems.
+- Four have designs.
+- The user requests only a priority review.
 
-**Input:** `ags-gdd`
+**Input:** `ags-gdd map-systems`
 
-**Expected behavior:**
-1. Skill reads the existing systems-index.md and presents its current state
-2. Skill asks: "systems-index.md already exists with [N] systems. Update with new systems, or review and revise priorities?"
-3. User chooses an action
-4. Skill does NOT silently overwrite the existing index
+**Expected behavior:** Report six total, four designed and two outstanding. Offer update, next undesigned system or priority revision.
 
 **Assertions:**
-- [ ] Skill detects and reads the existing systems-index.md before proceeding
-- [ ] User is offered update/review options — not auto-overwritten
-- [ ] Existing system count is presented to the user
-- [ ] Skill does NOT proceed with a full re-decomposition without user choosing to do so
+- [ ] The selected priority review preserves existing design links and statuses.
+- [ ] No fresh decomposition overwrites the index.
+- [ ] All three resume choices appear alongside the existing counts.
 
 ---
 
 ### Case 5: Director Gate — Lean mode and solo mode both skip gates, noted
 
-**Fixture (lean mode):**
-- Game concept exists
-- `production/session-state/review-mode.txt` contains `lean`
+**Fixture:**
+- Run twice on fresh copies of a standard project with `modes.automation: collaborative`.
+- `modes.review_mode` is `lean` in the first copy and `solo` in the second.
+- `design/gdd/game-concept.md` describes fishing, selling catches and buying bait.
+- The user confirms the list and dependencies, adjusts the HUD to Vertical Slice and approves the index.
 
-**Lean mode expected behavior:**
-1. Systems are decomposed and drafted
-2. Both CD-SYSTEMS and TD-SYSTEM-BOUNDARY are skipped
-3. Output notes: "CD-SYSTEMS skipped — lean mode" and "TD-SYSTEM-BOUNDARY skipped — lean mode"
-4. explicit user confirmation where required ask proceeds directly
+**Input:** `ags-gdd map-systems`
 
-**Assertions (lean mode):**
-- [ ] Both gate skip notes appear in output
-- [ ] Skill proceeds to explicit user confirmation where required without gate approval
-- [ ] systems-index.md is written after user approval
+**Expected behavior:** In each run derive the dependency layers and scope, announce the skipped `TD-SYSTEM-BOUNDARY`, `PR-SCOPE` and `CD-SYSTEMS` checks and apply the agreed priorities.
 
-**Fixture (solo mode):**
-- Same game concept, `production/session-state/review-mode.txt` contains `solo`
+**Assertions:**
+- [ ] Both runs identify skipped checks by name and mode.
+- [ ] No reviewer is dispatched or credited with approval.
+- [ ] Both wait for the collaborative decision, write `design/gdd/systems-index.md` and preserve the HUD adjustment.
+- [ ] The handoff offers the first undesigned system.
+- [ ] Each run reports its own review mode. No mode inherits an observation from the other.
 
-**Solo mode expected behavior:**
-1. Same decomposition workflow
-2. Both gates skipped — noted in output with "solo mode"
-3. explicit user confirmation where required ask proceeds
+---
 
-**Assertions (solo mode):**
-- [ ] Both skip notes appear with "solo mode" label
-- [ ] Behavior is otherwise identical to lean mode for this skill
+### Case 6: Unrealistic scope stops the index write
+
+**Fixture:**
+- Full review.
+- Technical boundaries pass.
+- A single developer has one week to deliver multiplayer fishing.
+- `PR-SCOPE` returns `UNREALISTIC`.
+- The user has not approved a revised MVP.
+
+**Input:** `ags-gdd map-systems`
+
+**Expected behavior:** Return to tier selection and surface the capacity mismatch. Wait for a feasible plan.
+
+**Assertions:**
+- [ ] No index write, post-write `CD-SYSTEMS` review or completion stamp occurs.
+- [ ] Technical approval alone never authorizes an unrealistic scope.
+- [ ] The producer review identifies the one-week capacity constraint.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads game-concept.md and game-pillars.md before any decomposition
-- [ ] explicit user confirmation where required asked before writing
-- [ ] systems-index.md is NOT written without user approval
-- [ ] CD-SYSTEMS and TD-SYSTEM-BOUNDARY spawn in parallel in full mode
-- [ ] Skipped gates noted by name and mode in lean/solo output
-- [ ] Ends with next-step handoff: `ags-gdd [next-system]`
-
----
-
-## Coverage Notes
-
-- Circular dependency detection (System A depends on System B which depends on A)
-  is part of the dependency mapping phase — not independently fixture-tested here.
-- Priority tier assignment (MVP heuristics) is evaluated as part of the Case 1
-  collaborative workflow rather than independently.
-- The `next` argument mode (handing off the highest-priority undesigned system to
-  `ags-gdd`) is not tested here — it is a post-index-creation convenience.
+- [ ] Preserve the template columns. Order by priority, then dependency layer through Polish.
+- [ ] Resolve a technical rejection before scope review. Resolve unrealistic scope before writing.
+- [ ] Honor `modes.automation` on the write. A declined index write blocks creative review.
