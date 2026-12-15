@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -322,7 +323,11 @@ class VerificationTests(unittest.TestCase):
         run_init(self.root, harnesses="claude", rigor="full", enable_mcp=False)
         story = self.root / "production" / "stories" / "S-01.md"
         story.parent.mkdir(parents=True, exist_ok=True)
-        story.write_text("# Logic\nStatus: In Progress\n", encoding="utf-8")
+        story_id = "production/stories/S-01.md"
+        story.write_text(
+            "# Logic\nStatus: In Progress\nType: Logic\nHandoff Class: Technical\n## Test Evidence\n",
+            encoding="utf-8",
+        )
         edit = json.dumps({"tool_name": "Edit", "tool_input": {
             "file_path": "production/stories/S-01.md", "old_string": "Status: In Progress",
             "new_string": "Status: Complete",
@@ -342,6 +347,28 @@ class VerificationTests(unittest.TestCase):
         self.configure(test="from game import score\nassert score == 1")
         passed = json.loads(cli("verify", "--json").stdout)
         self.assertEqual(passed["verification_tier"], "FULL")
+        review = {
+            "schema_version": 1,
+            "story_id": story_id,
+            "run_id": passed.get("run_id", passed["timestamp"]),
+            "tree_hash": passed["tree_hash"],
+            "author_id": "dev-1",
+            "evidence_hash": passed["tree_hash"],
+            "reviews": [{
+                "gate_id": "LP-CODE-REVIEW",
+                "reviewer_id": "reviewer-2",
+                "reviewer_role": "code-reviewer",
+                "independent": True,
+                "verdict": "APPROVE",
+                "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }],
+        }
+        story.write_text(
+            "# Logic\nStatus: In Progress\nType: Logic\nHandoff Class: Technical\n## Test Evidence\n"
+            + "Story Review: " + json.dumps(review)
+            + "\n## Completion Notes\nAccepted By Game Maker: Yes\n",
+            encoding="utf-8",
+        )
         cli(*hook, stdin=edit)
 
         (self.root / "test.py").write_text("from pathlib import Path\nPath('game.py').write_text('score = 2')", encoding="utf-8")
