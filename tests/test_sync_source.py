@@ -17,12 +17,16 @@ from ags.init_cmd import find_core_dir, run_init, run_sync
 
 
 CORE = Path(__file__).resolve().parents[1] / "core"
+AMBIGUOUS_ENGINE = "engine: {path: C:/Users/O'Neil/bin, name: Godot, version: 4.4}"
 
 
 class TestSyncSource(unittest.TestCase):
     def test_default_sync_rejects_partial_config_before_pruning_mounts(self) -> None:
         for filename, text in (
             ("project.yaml", "genres:\n- shooter\nengine:\n  name: Godot\n"),
+            ("project.yaml", AMBIGUOUS_ENGINE + "\n"),
+            ("project.yaml", "{" + AMBIGUOUS_ENGINE + ", genres: [shooter]}\n"),
+            ("project.local.yaml", "mcp: {server: O'Neil, enabled: false}\n"),
             ("project.local.yaml", "mcp:\n  enabled: false\ninvalid line\n"),
         ):
             with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmp:
@@ -68,6 +72,8 @@ class TestSyncSource(unittest.TestCase):
             run_init(game, engine="godot", genres="shooter")
             (game / "AGENTS.md").write_bytes(b"local rules\n")
             for text in (
+                AMBIGUOUS_ENGINE + "\n",
+                "engine: {path: O'Neil, name: Godot, author: D'Arcy}\n",
                 "engine: &settings\n  name: Godot\n  version: 4.3.9\nsaved: *settings\n",
                 "genres:\n- shooter\n- fighting\nengine: {name: Godot, version: 4.3.9}\n",
                 "project:\n  genres: # keep\n  - shooter\n  name: Demo\n",
@@ -83,6 +89,23 @@ class TestSyncSource(unittest.TestCase):
                     self.assertEqual(_snapshot_tree(game), before)
                     with self.assertRaisesRegex(ValueError, "project.yaml"):
                         update_project_yaml(text, "none", ["rhythm"], False)
+
+    def test_quoted_flow_path_preserves_engine_mapping_across_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp)
+            path = game / "project.yaml"
+            original = b'''engine: {path: "C:/Users/O'Neil/bin", name: Godot, version: 4.4} # user's path\r\n'''
+            path.write_bytes(original)
+            run_sync(game, engine="unity")
+            self.assertEqual(path.read_bytes(), original.replace(b"Godot", b"Unity"))
+            self.assertEqual(load_yaml(path).data["engine"], {
+                "path": "C:/Users/O'Neil/bin", "name": "Unity", "version": 4.4,
+            })
+            before = _snapshot_tree(game)
+            self.assertEqual(run_sync(game)["engine"], "unity")
+            self.assertEqual(_snapshot_tree(game), before)
+            single = original.decode().replace('''"C:/Users/O'Neil/bin"''', "'C:/Users/O''Neil/bin'")
+            self.assertEqual(update_project_yaml(single, "unity"), single.replace("Godot", "Unity"))
 
     def test_offline_sync_validates_yaml_before_refreshing_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
