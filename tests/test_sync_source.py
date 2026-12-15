@@ -187,3 +187,59 @@ class TestSyncSource(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("core", result.stderr)
             self.assertEqual(_snapshot_tree(game), before)
+
+    def test_bundled_sync_allows_extra_files_but_requires_original_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = shutil.copytree(CORE, Path(tmp) / "core")
+            game = Path(tmp) / "game"
+            run_init(game, engine="godot")
+            extra = source / "rules/studio.md"
+            extra.write_bytes(b"# Studio rules\n")
+            run_sync(game, core_dir=source)
+            mounted = game / ".ags/rules/studio.md"
+            self.assertEqual(mounted.read_bytes(), extra.read_bytes())
+
+            def sync() -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [sys.executable, "-I", "-B", ".ags/cli.py", "sync", ".", "--core", str(source), "--force"],
+                    cwd=game, capture_output=True, text=True, timeout=30,
+                )
+
+            extra.write_bytes(b"# Updated studio rules\n")
+            (source / "templates/extra.md").write_bytes(b"# Extra template\n")
+            result = sync()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(mounted.read_bytes(), extra.read_bytes())
+            self.assertEqual((game / ".ags/templates/extra.md").read_bytes(), b"# Extra template\n")
+            before = _snapshot_tree(game)
+            extra.unlink()
+            (source / "templates/extra.md").unlink()
+            required = source / "rules/engine-code.md"
+            required.rename(source / "rules/renamed.md")
+            for contents in (None, b" \n"):
+                with self.subTest(contents=contents):
+                    if contents is not None:
+                        required.write_bytes(contents)
+                    result = sync()
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("rules/engine-code.md", result.stderr)
+                    self.assertEqual(_snapshot_tree(game), before)
+
+    def test_archive_bundle_keeps_the_release_inventory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp)
+            shutil.copytree(CORE.parent / "ags", archive / "ags")
+            shutil.copytree(CORE, archive / "core")
+            subprocess.run(
+                [sys.executable, "-B", "-S", "-m", "ags", "init", "game"],
+                cwd=archive, check=True, capture_output=True, timeout=30,
+            )
+            extra = archive / "core/rules/studio.md"
+            extra.write_bytes(b"# Studio rules\n")
+            game = archive / "game"
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", ".ags/cli.py", "sync", ".", "--core", "../core"],
+                cwd=game, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((game / ".ags/rules/studio.md").read_bytes(), extra.read_bytes())
