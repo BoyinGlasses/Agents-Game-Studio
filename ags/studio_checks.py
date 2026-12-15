@@ -245,7 +245,7 @@ def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
 
     locale_dirs = [d for d in (proj_root / "locales", proj_root / "assets" / "locales", proj_root / "localization") if d.is_dir()]
     locale_maps: dict[str, dict[str, str]] = {}
-    base_bytes = b""
+    locale_raw: dict[str, bytes] = {}
     for ldir in locale_dirs:
         for jf in sorted(ldir.glob("*.json")):
             try:
@@ -253,13 +253,18 @@ def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
                 obj = json.loads(raw_b.decode("utf-8-sig"))
                 if isinstance(obj, dict):
                     locale_maps[jf.stem] = {str(k): str(v) for k, v in obj.items()}
-                    if jf.stem in ("en", "en_US", "en-US", "base") or not base_bytes:
-                        base_bytes = raw_b
+                    locale_raw[jf.stem] = raw_b
             except Exception as exc:
                 errors.append(f"L10N_FORMAT: {jf.name}: invalid JSON ({exc})")
 
+    base_lang = (
+        next((cand for cand in ("en", "en_US", "en-US", "base") if cand in locale_maps), sorted(locale_maps)[0])
+        if locale_maps
+        else ""
+    )
+    base_bytes = locale_raw.get(base_lang, b"")
+
     if len(locale_maps) >= 2:
-        base_lang = "en" if "en" in locale_maps else sorted(locale_maps)[0]
         base_dict = locale_maps[base_lang]
         for lang, ldict in sorted(locale_maps.items()):
             if lang == base_lang:
@@ -277,9 +282,12 @@ def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
 
     freeze_path = proj_root / ".ags" / "state" / "string-freeze.sha256"
     if freeze_path.is_file() and base_bytes:
-        expected_sha = freeze_path.read_text(encoding="utf-8").strip().split()[0]
+        tokens = freeze_path.read_text(encoding="utf-8-sig", errors="replace").strip().split()
+        expected_sha = tokens[0] if tokens else ""
         actual_sha = hashlib.sha256(base_bytes).hexdigest()
-        if expected_sha != actual_sha:
+        if not expected_sha:
+            errors.append("L10N_FREEZE_INVALID: `.ags/state/string-freeze.sha256` is empty")
+        elif expected_sha != actual_sha:
             errors.append("L10N_FREEZE_BREACH: base locale strings changed while `.ags/state/string-freeze.sha256` is active")
 
     status = "FAIL" if errors else ("WARN" if warnings else "PASS")

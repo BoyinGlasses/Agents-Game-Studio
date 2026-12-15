@@ -1611,6 +1611,21 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertIn("media_checked=2", out)
             self.assertNotIn("ASSET_PROVENANCE", out)
 
+    def test_check_l10n_empty_string_freeze_and_consistent_base_locale(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            loc = root / "locales"
+            loc.mkdir()
+            (loc / "en_US.json").write_text('{"play": "Play", "quit": "Quit"}\n', encoding="utf-8")
+            (loc / "de.json").write_text('{"play": "Spielen"}\n', encoding="utf-8")
+            freeze = root / ".ags" / "state" / "string-freeze.sha256"
+            freeze.parent.mkdir(parents=True)
+            freeze.write_text("   \n", encoding="utf-8")
+            rc, out = run_check_l10n(root=root)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("L10N_FREEZE_INVALID", out)
+            self.assertIn("locale 'de' missing 1 key(s): quit", out)
+
 
 if __name__ == "__main__":
     unittest.main()
