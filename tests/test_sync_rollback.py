@@ -234,6 +234,55 @@ class TestSyncRollback(unittest.TestCase):
 
 
 class TestOfflineEngineSelection(unittest.TestCase):
+    def test_bundled_sync_allows_removing_preserved_roles_only_from_inactive_packs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_init(root, engine="godot", harnesses="codex", genres="rhythm")
+            old_roles = [root / ".ags/roles" / name for name in ("godot-specialist.md", "godot-shader-specialist.md")]
+            for path in old_roles:
+                path.write_bytes(path.read_bytes() + b"\nTeam notes\n")
+            # An override present before the switch is required by Unity but has no managed hash.
+            override = root / ".ags/roles/unity-ui-specialist.md"
+            source = Path(__file__).resolve().parents[1] / "core/agents/engines/unity" / override.name
+            override.write_bytes(source.read_bytes() + b"\nTeam notes\n")
+            switched = run_sync(root, engine="unity")
+            self.assertIn(override.relative_to(root).as_posix(), switched["preserved_local_edits"])
+            for path in old_roles:
+                self.assertIn(path.relative_to(root).as_posix(), switched["preserved_local_edits"])
+                path.unlink()
+
+            def offline_sync():
+                return subprocess.run(
+                    [sys.executable, "-I", "-B", ".ags/cli.py", "sync", "."], cwd=root,
+                    env=dict(os.environ, HOME=tmp, USERPROFILE=tmp), capture_output=True,
+                    text=True, encoding="utf-8", timeout=60,
+                )
+
+            result = offline_sync()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            offline = json.loads(result.stdout)
+            self.assertEqual(offline["mode"], "offline")
+            self.assertEqual(offline["engine"], "unity")
+            self.assertEqual(offline["roles_count"], switched["roles_count"])
+            self.assertFalse(any(p.exists() for p in old_roles))
+            self.assertNotIn(b"godot-", (root / ".codex/config.toml").read_bytes())
+
+            for rel in (
+                ".ags/roles/unity-specialist.md", ".ags/roles/unity-ui-specialist.md", ".ags/roles/scout.md",
+                ".ags/roles/accessibility-specialist.md", ".ags/rules/engine-code.md", ".ags/genres/rhythm.md",
+                "docs/engine-reference/unity/VERSION.md",
+            ):
+                with self.subTest(rel=rel):
+                    path = root / rel
+                    original = path.read_bytes()
+                    path.unlink()
+                    before = _snapshot(root)
+                    result = offline_sync()
+                    self.assertEqual(result.returncode, 2, result.stdout)
+                    self.assertIn("--core", result.stderr)
+                    self.assertEqual(_snapshot(root), before)
+                    path.write_bytes(original)
+
     def test_bundled_sync_keeps_edited_old_mount_but_only_emits_selected_pack(self) -> None:
         for engine in ("none", "unity", "roblox", "defold"):
             with self.subTest(engine=engine), tempfile.TemporaryDirectory() as tmp:
@@ -269,6 +318,14 @@ class TestOfflineEngineSelection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_init(root, engine="godot", harnesses="codex")
+            specialist = root / ".ags/roles/godot-specialist.md"
+            specialist.write_bytes(specialist.read_bytes().replace(b"engine: godot", b"engine: unity"))
+            before = _snapshot(root)
+            with patch.object(init_cmd, "find_core_dir", side_effect=FileNotFoundError):
+                with self.assertRaisesRegex(FileNotFoundError, "--core"):
+                    run_sync(root)
+            self.assertEqual(_snapshot(root), before)
+
             for role in (root / ".ags/roles").glob("godot-*.md"):
                 role.write_bytes(role.read_bytes().replace(b"engine: godot", b"engine: unity"))
             before = _snapshot(root)
