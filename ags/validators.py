@@ -24,9 +24,20 @@ _GODOT3_LEGACY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("legacy Godot 3 .instance() (use .instantiate())", re.compile(r"\.instance\s*\(")),
 )
 _GDSCRIPT_STRING = '""'
+# Godot 3/4 String methods returning String. Numeric chains like .substr(...).length() can be flags.
+_GDSCRIPT_STRING_METHODS = (
+    "c_escape|c_unescape|capitalize|dedent|erase|format|get_base_dir|get_basename|get_extension|get_file|"
+    "get_slice|get_slicec|http_escape|http_unescape|humanize_size|indent|insert|join|json_escape|left|lpad|"
+    "lstrip|md5_text|pad_decimals|pad_zeros|path_join|percent_decode|percent_encode|plus_file|remove_char|"
+    "remove_chars|repeat|replace|replace_char|replace_chars|replacen|reverse|right|rpad|rstrip|sha1_text|"
+    "sha256_text|simplify_path|strip_edges|strip_escapes|substr|to_camel_case|to_kebab_case|to_lower|"
+    "to_pascal_case|to_snake_case|to_upper|trim_prefix|trim_suffix|uri_decode|uri_encode|uri_file_decode|"
+    "validate_filename|validate_node_name|xml_escape|xml_unescape"
+)
 _GDSCRIPT_STRING_TERM_RE = re.compile(
-    rf"(?:{_GDSCRIPT_STRING}|str\(\)|String\(\))"
-    r"(?:\.(?:format|replace|strip_edges|to_lower|to_upper)\(\))*(?:%.+)?"
+    rf"(?:{_GDSCRIPT_STRING}|(?:str|String|char)\(\)|"
+    r"String\.(?:chr|humanize_size|num|num_int64|num_scientific|num_uint64)\(\))"
+    rf"(?:\.(?:{_GDSCRIPT_STRING_METHODS})\(\))*(?:%.+)?"
 )
 _GODOT_EXT_RESOURCE_RE = re.compile(r'\[ext_resource\b[^\]]*\bpath\s*=\s*"res://([^"]+)"')
 _GODOT_SHADER_TYPE_RE = re.compile(r"\bshader_type\s+(?:canvas_item|spatial|particles|sky|fog)\s*;")
@@ -103,6 +114,7 @@ def detect_engine(proj_root: Path, engine_override: str | None = None) -> str:
 
 def _strip_gdscript_strings_and_comments(text: str) -> str:
     """Mask literals and remove # comments, preserving newlines and string argument types."""
+    text = text.replace("\r\n", "\n")
     out: list[str] = []
     i = 0
     n = len(text)
@@ -126,6 +138,8 @@ def _strip_gdscript_strings_and_comments(text: str) -> str:
         elif ch == "#":
             while i < n and text[i] != "\n":
                 i += 1
+        elif ch == "\\" and text.startswith("\n", i + 1):
+            i += 1  # Keep the physical newline for diagnostics.
         else:
             out.append(ch)
             i += 1
