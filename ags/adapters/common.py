@@ -191,7 +191,7 @@ import zlib
 from types import ModuleType
 
 _BUNDLED_PAYLOAD: str = __MODULES_B85__
-_BUNDLED_MODULES: dict[str, str] = json.loads(
+_BUNDLED_MODULES, _CORE_FILES = json.loads(
     zlib.decompress(base64.b85decode(_BUNDLED_PAYLOAD.encode("ascii"))).decode("utf-8")
 )
 
@@ -243,6 +243,7 @@ def main() -> int:
     import ags
 
     ags._EMBEDDED_MODULES = _BUNDLED_MODULES  # type: ignore[attr-defined]
+    ags._EMBEDDED_CORE = _CORE_FILES  # type: ignore[attr-defined]
     from ags.__main__ import main as cli_main
 
     return cli_main()
@@ -359,7 +360,12 @@ def bundle_standalone_cli(dest_cli: Path) -> None:
     """Write a self-contained zlib+base85-compressed `.ags/cli.py` (<240 KB) runnable with zero external deps."""
     sources = collect_ags_sources()
     dest_cli.parent.mkdir(parents=True, exist_ok=True)
-    raw_json = json.dumps(sources, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    # Store each directory once, using only release metadata, never the supplied --core tree.
+    core: dict[str, list[str]] = {}
+    for path in sorted(_core_inventory()):
+        directory, slash, name = path.rpartition("/")
+        core.setdefault(directory + slash, []).append(name)
+    raw_json = json.dumps((sources, core), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     encoded = base64.b85encode(zlib.compress(raw_json, level=9)).decode("ascii")
     rendered = _BUNDLE_TEMPLATE.replace("__MODULES_B85__", repr(encoded))
     dest_cli.write_text(rendered, encoding="utf-8")
@@ -386,21 +392,31 @@ def _parse_role_file(md_path: Path, default_category: str = "lens") -> RoleSpec:
     )
 
 
+def _archive_inventory(files: dict[str, bytes]) -> set[str]:
+    # Archives lack an index. Pin sorted paths only, allowing content edits.
+    paths = files.keys() - {"project.yaml"}
+    digest = _sha256_bytes("\n".join(sorted(paths)).encode())
+    return paths if digest == "cc96116d0714639be87be3a985fc085bb53e8e36bcafb6476bab0ef651de433e" else set()
+
+
 def _core_inventory() -> set[str]:
     """Use the release's tracked paths, independent of the supplied --core tree."""
     if __file__.startswith("<ags-bundle:"):
-        return set()
+        import ags
+
+        return {prefix + name for prefix, names in ags._EMBEDDED_CORE.items() for name in names}
     package = Path(__file__).resolve().parents[1]
-    if (package / "_core").is_dir():
+    packaged = package / "_core"
+    if packaged.is_dir():
         # metadata.files() filters out missing files on Python 3.12+.
         try:
             record = distribution(PACKAGE_NAME).read_text("RECORD") or ""
         except PackageNotFoundError:
-            return set()
+            record = ""
         return {
             row[0].removeprefix("ags/_core/") for row in csv.reader(record.splitlines())
             if row and row[0].startswith("ags/_core/")
-        }
+        } or _archive_inventory(_snapshot_tree(packaged))
     if (package.parent / ".git").exists() and shutil.which("git"):
         result = subprocess.run(
             ["git", "ls-tree", "-rz", "--name-only", "HEAD", "--", "core/"],
@@ -408,7 +424,7 @@ def _core_inventory() -> set[str]:
         )
         if result.returncode == 0:
             return {p.removeprefix("core/") for p in result.stdout.decode().split("\0") if p}
-    return set()
+    return _archive_inventory(_snapshot_tree(package.parent / "core"))
 
 
 def _project_mapping(text: str, source: str = "project.yaml") -> dict[str, Any]:
@@ -454,13 +470,9 @@ def validate_core_dir(core_dir: Path) -> Path:
 
     try:
         files = _snapshot_tree(core_dir)
-        required = _core_inventory()
+        required = _core_inventory() or _archive_inventory(files)
         if not required:
-            # Bundles and archives lack an index. Pin sorted paths only, allowing content edits.
-            required = files.keys() - {"project.yaml"}
-            digest = _sha256_bytes("\n".join(sorted(required)).encode())
-            if digest != "cc96116d0714639be87be3a985fc085bb53e8e36bcafb6476bab0ef651de433e":
-                raise ValueError(f"{hint}. Expected the complete AGS {__version__} layout")
+            raise ValueError(f"{hint}. Expected the complete AGS {__version__} layout")
         if (core_dir / "project.yaml").exists():
             required.add("project.yaml")
         for rel in sorted(required):
