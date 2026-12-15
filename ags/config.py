@@ -360,18 +360,24 @@ def _check_scalar_syntax(lineno: int, raw: str) -> str | None:
     stack: list[str] = []
     pairs = {"[": "]", "{": "}"}
     closers = {"]": "[", "}": "{"}
-    for idx, ch in enumerate(cleaned):
+    idx = 0
+    while idx < len(cleaned):
+        ch = cleaned[idx]
         if escaped:
             escaped = False
+            idx += 1
             continue
         if quote == '"' and ch == "\\":
             escaped = True
+            idx += 1
             continue
         if quote is not None:
             if ch == quote:
                 if quote == "'" and idx + 1 < len(cleaned) and cleaned[idx + 1] == "'":
+                    idx += 2
                     continue
                 quote = None
+            idx += 1
             continue
         if ch in ('"', "'"):
             if idx == 0 or (
@@ -385,6 +391,7 @@ def _check_scalar_syntax(lineno: int, raw: str) -> str | None:
                 if not stack or stack[-1] != closers[ch]:
                     return f"line {lineno}: mismatched '{ch}' in inline YAML collection"
                 stack.pop()
+        idx += 1
     if quote is not None:
         return f"line {lineno}: unclosed quote ({quote}) in YAML scalar"
     if stack:

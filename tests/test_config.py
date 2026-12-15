@@ -700,6 +700,19 @@ class TestConfigResolution(unittest.TestCase):
                     cw = next(c for c in doc["checks"] if c["name"] == "creative_workshop")
                     self.assertEqual(cw["media_receipt_status"], "INVALID")
 
+    def test_yaml_scalar_syntax_handles_doubled_single_quote_escapes(self) -> None:
+        from ags.config import parse_yaml_with_diagnostics
+
+        ok = parse_yaml_with_diagnostics("title: 'it''s fine'\nsingle: ''''\n")
+        self.assertEqual(ok.errors, [], ok.errors)
+        self.assertEqual(ok.data["title"], "it's fine")
+        self.assertEqual(ok.data["single"], "'")
+
+        bad = parse_yaml_with_diagnostics("title: 'it''s unclosed\n")
+        self.assertTrue(any("unclosed quote" in e for e in bad.errors), bad.errors)
+        bad3 = parse_yaml_with_diagnostics("title: '''\n")
+        self.assertTrue(any("unclosed quote" in e for e in bad3.errors), bad3.errors)
+
 
 if __name__ == "__main__":
     unittest.main()
