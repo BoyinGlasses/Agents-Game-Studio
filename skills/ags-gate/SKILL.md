@@ -42,15 +42,15 @@ python .ags/cli.py preflight ags-gate [target-phase]
 5. **Per-system overrides check** (Systems Design & Pre-Production GDD checks): Verify every key in `workflow_overrides.system_overrides` matches `design/gdd/<key>.md`. Any unmatched key is a `CONCERNS` finding listing available stems. Apply higher/lower tier per system (`minimal` = no GDD section floor) plus additive overrides (`art_bible_strict`, `edge_cases`, `tuning_knobs`).
 
 ### Phase 2: Deterministic Checks & Spot-Reading
-1. Run `python .ags/cli.py check artifacts --phase <source-phase>`. Treat `NO_CHECK` rows as `MANUAL CHECK NEEDED`, never `PRESENT`. Spot-read artifacts the verdict turns on to confirm non-placeholder content.
-2. **Mandatory smoke-report audit**: Verify smoke claims against repo reality (`tests/`, code root paths, commit recency); fabricated or stale reports fail at the artifact's required level.
+1. Run `python .ags/cli.py check artifacts --phase <source-phase>` for inventory. `PRESENT` records a match only. Inspect the actual content, verdict, and freshness of each required artifact. Treat `NO_CHECK` rows as `MANUAL CHECK NEEDED`.
+2. **Mandatory smoke-report audit** — A static `.ags/state/receipt.json` cannot prove smoke execution. Cross-check the dated report against the build, commit, platform, environment, `tests/`, code root, runner output, and manual observations. Fabricated or stale reports fail at the artifact's required level. A staging run cannot establish production deployment.
 3. Run quality checks per [references/gate-procedure.md](references/gate-procedure.md):
    - Test suite via configured runner (`testing.strict.logic`/`.integration` control Blocker vs Concern; unconfigured or unstarted runner when tests are required by tier = `NOT ASSESSED`, never `PASS`).
    - `python .ags/cli.py check gdd` for Systems Design (`standard`: 5 sections + conditional Formulas; `full`: 8 sections + genre `system_type` extensions), `.ags/state/sim-receipt.json` verification when `modes.rigor` is `standard` or `full` and numeric/graph GDD specs exist (`minimal` exempt), and cross-GDD report check.
    - `python .ags/cli.py check adr-graph` at Technical Setup (`CYCLE:` = `FAIL`; many `NO_DEPS_SECTION` = `CONCERNS`).
-   - Performance budgets vs measured data (`performance.enforce`: `warn` default -> `CONCERNS`, `block` -> `FAIL` from Polish onward regardless of tier, `off` -> informational; placeholder numbers count as unmeasured).
+   - Compare performance budgets with measured results. Unmeasured performance yields `NOT ASSESSED`. For measured breaches, `performance.enforce` maps `warn` (default) to `CONCERNS`, `block` to `FAIL` from Polish onward regardless of tier, and `off` to informational.
    - Hardcoded player-facing strings scan in resolved code root (`NOT ASSESSED — code root unresolved` if unknown).
-4. Surface all non-automatable items as `MANUAL CHECK NEEDED` and ask the user — never assume `PASS`.
+4. Surface all non-automatable items as `MANUAL CHECK NEEDED` and ask for observed results. Record each unresolved required item as `NOT ASSESSED`, even when another finding determines the overall verdict.
 
 ### Phase 3: Director Panel & Chain-of-Verification
 1. Apply `review_mode`: `solo` skips panel; `lean` and `full` run the panel scaled by `workflow`:
@@ -66,7 +66,7 @@ Present the full gate report, confirm report persistence before writing `product
 ## Gate & Verdict
 
 - **Verdict Precedence (first matching rule wins)**: `FAIL` > `CONCERNS` > `NOT ASSESSED` > `PASS`.
-  - **FAIL**: Missing required artifact, failing blocking test/smoke check, circular ADR dependency, built Vertical Slice failing validation, `performance.enforce: block` breach (Polish+), or any panel `NOT READY`.
+  - **FAIL** includes any failed save/load or other data integrity check, missing required artifact, failing blocking test/smoke check, circular ADR dependency, built Vertical Slice failing validation, `performance.enforce: block` breach (Polish+), or any panel `NOT READY`.
   - **CONCERNS**: Missing recommended artifact, orphaned `system_overrides` key, advisory test failure, `performance.enforce: warn` breach, or panel `CONCERNS`.
   - **NOT ASSESSED** (outranks `PASS`, ranks below `CONCERNS`/`FAIL`): Zero required artifacts left after reductions, present-but-empty/placeholder required artifact, hollow/placeholder profiler data, unconfigured/unstarted required test runner, unresolved `MANUAL CHECK NEEDED` item, expected director missing verdict, or upstream `NOT ASSESSED` propagating.
   - **PASS**: All required artifacts verified, quality checks passing, panel `READY` (or `solo`), and CoVe consistent. Full procedure in [references/gate-procedure.md](references/gate-procedure.md) and [CONTRACT.md](CONTRACT.md).

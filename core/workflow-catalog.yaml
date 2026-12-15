@@ -2,11 +2,18 @@
 # Consumed deterministically by `python .ags/cli.py check artifacts` and `ags-start` / `ags-gate`.
 #
 # Artifact checks:
-#   glob: file glob pattern — complete if >=1 file matches (or min_count)
-#   pattern: regex pattern that must appear in the file (checked after glob)
-#   min_count: minimum matching files required (default: 1)
-#   note: human-readable fallback when completion cannot be auto-detected from disk
-#   any_of: list of alternative {glob, pattern} specs — complete if ANY matches
+#   glob: ABSENT when no files match. Empty, placeholder or unreadable content is NOT_ASSESSED.
+#   pattern: regex required in each counted file. PATTERN_MISS means content lacks the marker.
+#   min_count: positive minimum of distinct qualifying files (default 1). Too few yields SHORT.
+#   any_of: one alternative must satisfy its glob, pattern and min_count. Never pool counts or hide FAIL.
+#   note: manual guidance. Without a glob or any_of the step stays NO_CHECK (NOT ASSESSED).
+#   scope: files needed for a manual check. An empty story scope cannot establish readiness.
+#   evidence: inspect the latest smoke-YYYY-MM-DD.md or a structured receipt for FAIL, STALE and NOT_ASSESSED.
+#   Smoke needs candidate identity (commit or tree_hash), build, platform, environment, runner and positive
+#   test counts, both manual batches, save/load, measured performance and a verdict. Commit-only evidence
+#   also requires a clean candidate worktree. Failures in prose or headings, status-first tables, runner
+#   TIMEOUT/CRASHED text, pending platform checks and placeholder performance remain blocking or unassessed.
+#   PRESENT records a qualifying match only. The command observes artifacts and never approves a gate.
 #
 # required: true  -> required for phase gate progression
 # required: false -> optional enhancement
@@ -309,8 +316,8 @@ phases:
         required: true
         repeatable: true
         artifact:
-          glob: "production/epics/**/*.md"
-          min_count: 2
+          glob: "production/epics/**/story-*.md"
+          min_count: 1
         description: "Break each epic into implementable story files with Handoff Class and verification method."
 
       - id: test-setup
@@ -362,6 +369,9 @@ phases:
         skill: ags-dev
         mode: readiness
         required: false
+        artifact:
+          scope: "production/epics/**/story-*.md"
+          note: "Use ags-dev readiness to review each story."
         description: "Validate a story is implementation-ready before starting."
 
       - id: implement
@@ -371,7 +381,7 @@ phases:
         required: true
         repeatable: true
         artifact:
-          note: "Check code root (src/, Assets/, or Source/) and production/epics/**/*.md for In Progress stories"
+          note: "Check code root (src/, Assets/, or Source/) and production/epics/**/story-*.md for In Progress stories"
         description: "Execute Story Checkpoint #1, implement within approved scope, gather evidence."
 
       - id: code-review
@@ -396,18 +406,20 @@ phases:
         mode: qa-plan
         required: false
         repeatable: true
+        artifact:
+          scope: "production/epics/**/story-*.md"
+          note: "Confirm the story scope in ags-qa qa-plan."
         description: "Generate QA test cases per epic or sprint."
 
       - id: smoke-check
         name: "Sprint Smoke Check"
         skill: ags-qa
         mode: smoke-check
-        required: false
+        required: true
         repeatable: true
         artifact:
-          any_of:
-            - glob: "production/qa/smoke-*.md"
-            - glob: ".ags/state/receipt.json"
+          glob: "production/qa/smoke-*.md"
+          evidence: smoke
         description: "Run sprint headless/manual smoke gate across completed stories."
 
       - id: produce-sfx
@@ -426,6 +438,7 @@ phases:
         repeatable: true
         artifact:
           glob: ".ags/state/media-receipt.json"
+          evidence: media
         description: "Run `ags media check all` and independent `visual-critic` inspection across sprites, 3D meshes, viewports, fonts, shaders, and audio."
 
       - id: bug-report
@@ -480,6 +493,8 @@ phases:
         skill: ags-diagnose
         mode: perf
         required: false
+        artifact:
+          note: "Compare measured FPS or frame time with budgets. Skipped performance remains NOT ASSESSED."
         description: "Profile CPU/GPU/memory against project.yaml performance budgets."
 
       - id: balance-check
@@ -512,9 +527,8 @@ phases:
         mode: smoke-check
         required: true
         artifact:
-          any_of:
-            - glob: "production/qa/smoke-*.md"
-            - glob: ".ags/state/receipt.json"
+          glob: "production/qa/smoke-*.md"
+          evidence: smoke
         description: "Verify clean boot, core loop smoke pass, and zero fatal errors before Release."
 
       - id: team-polish

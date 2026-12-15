@@ -17,8 +17,6 @@ from pathlib import Path
 from typing import Any
 
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
-_FAST_HASH_LIMIT = 4 * 1024 * 1024
-_WINDOW_CHUNK = 65536
 
 SRGB_TO_LIN: tuple[float, ...] = tuple(
     (c / 255.0) / 12.92 if (c / 255.0) <= 0.04045 else (((c / 255.0) + 0.055) / 1.055) ** 2.4
@@ -848,19 +846,12 @@ def detect_sprite_grid(
 
 
 def fast_file_digest(fpath: Path) -> tuple[int, str]:
-    """Compute full SHA-256 for <=4MB files or windowed (head+mid+tail) SHA-256 for larger binaries."""
+    """Compute full-file SHA-256 with bounded memory for media of any size."""
     size = fpath.stat().st_size
     h = hashlib.sha256()
-    if size <= _FAST_HASH_LIMIT:
-        h.update(fpath.read_bytes())
-        return size, h.hexdigest()
-    h.update(struct.pack("<Q", size))
     with fpath.open("rb") as fh:
-        h.update(fh.read(_WINDOW_CHUNK))
-        fh.seek(max(0, (size // 2) - (_WINDOW_CHUNK // 2)))
-        h.update(fh.read(_WINDOW_CHUNK))
-        fh.seek(max(0, size - _WINDOW_CHUNK))
-        h.update(fh.read(_WINDOW_CHUNK))
+        while chunk := fh.read(1024 * 1024):
+            h.update(chunk)
     return size, h.hexdigest()
 
 

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ags.checks import compute_tree_hash, validate_file_content
+from ags.checks import _verification_capabilities, compute_tree_hash, validate_file_content
 from ags.config import (
     find_project_root,
     load_yaml,
@@ -169,29 +169,15 @@ _STORY_PATH_RE = re.compile(
     r"(?:^|/)(?:production/stories/[^/]+\.md|production/epics/.+/story-[^/]+\.md|story-[^/]*\.md)$",
     re.I,
 )
-_STATUS_COMPLETE_RE = re.compile(
-    r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?",
-    re.I,
-)
-_STATUS_IN_PROGRESS_RE = re.compile(
-    r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Status(?:\*\*)?\s*:\s*(?:`|\*\*)?In Progress\b(?:`|\*\*)?",
-    re.I,
-)
-_NOT_VERIFIED_RATIONALE_RE = re.compile(
-    r"(?:NOT VERIFIED|STATIC_ONLY)(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*\S{2,}",
-    re.I,
-)
-_PLACEHOLDER_RATIONALE_RE = re.compile(
-    r"(?:NOT VERIFIED|STATIC_ONLY)(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*(?:<[^>]+>|\[[^\]]+\]|reason(?:\s+(?:here|if\b))?\b)",
-    re.I,
-)
-_WAIVED_VISUAL_RE = re.compile(
-    r"WAIVED_VISUAL(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*\S{2,}",
-    re.I,
-)
-_PLACEHOLDER_WAIVED_VISUAL_RE = re.compile(
-    r"WAIVED_VISUAL(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*(?:<[^>]+>|\[[^\]]+\]|(?:reason|todo|placeholder|tbd|none)(?:\s+(?:here|if\b))?\b)",
-    re.I,
+# Scalar fields may wrap once after the delimiter. JSON evidence and waivers stay line-bound.
+_FIELD_WRAP = r"(?:[ \t`*]*\r?\n)?"
+_FIELD_PREFIX = r"^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?"
+_STORY_STATUS = rf"{_FIELD_PREFIX}Status(?:\*\*)?[ \t]*:{_FIELD_WRAP}[ \t`*]*"
+_STATUS_COMPLETE_RE = re.compile(_STORY_STATUS + r"Complete\b", re.I | re.M)
+_STATUS_IN_PROGRESS_RE = re.compile(_STORY_STATUS + r"In Progress\b", re.I | re.M)
+_RATIONALE_RE = re.compile(
+    r"^\s*(?:[-*]\s+)?(?:\*\*)?(?:Verification(?:\*\*)?\s*:\s*)?"
+    r"(NOT VERIFIED|STATIC_ONLY|WAIVED_VISUAL)(?:\*\*)?\s*(?:[:\-—(]|because|due to)\s*(.+)$", re.I,
 )
 _GIT_COMMIT_SEGMENT_RE = re.compile(
     r"(?:^|[;&|]\s*)git(?:\s+(?:-[A-Za-z]\s+\S+|--[a-z-]+=\S+))*\s+commit\b"
@@ -1200,34 +1186,13 @@ def _rel_path_for_root(root: Path, raw_path: str) -> str:
     return rel_root
 
 
-def _extract_completion_notes(text: str) -> str:
-    """Extract content under `## Completion Notes` (if present)."""
-    lines = text.splitlines()
-    in_sec = False
-    collected: list[str] = []
-    for line in lines:
-        if re.match(r"^##\s+Completion Notes\b", line, re.I):
-            in_sec = True
-            continue
-        if in_sec and line.startswith("## "):
-            break
-        if in_sec:
-            collected.append(line)
-    return "\n".join(collected)
-
-
-def _has_valid_not_verified_rationale(proposed_text: str, disk_text: str) -> bool:
-    """Require an explicit non-placeholder NOT VERIFIED rationale in the proposed edit or fresh Completion Notes."""
-    candidates = [proposed_text] if proposed_text else []
-    completion_notes = _extract_completion_notes(disk_text)
-    if completion_notes and not _STATUS_COMPLETE_RE.search(disk_text):
-        candidates.append(completion_notes)
-    elif not proposed_text and disk_text:
-        candidates.append(disk_text)
-
-    for text in candidates:
-        for line in text.splitlines():
-            if _NOT_VERIFIED_RATIONALE_RE.search(line) and not _PLACEHOLDER_RATIONALE_RE.search(line):
+def _has_rationale(text: str, *allowed: str) -> bool:
+    """Only count explicit named gaps in the text being validated."""
+    for line in text.splitlines():
+        match = _RATIONALE_RE.match(line)
+        if match and match[1].upper() in allowed:
+            reason = match[2].strip(" \t`*_'\"()")
+            if re.search(r"\w{2}", reason) and not re.match(r"<|\[|(?:reason|todo|placeholder|tbd|none|pending|n/a)\b", reason, re.I):
                 return True
     return False
 
@@ -1333,7 +1298,8 @@ def _has_active_story_or_hotfix(root: Path) -> bool:
             txt = md.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             continue
-        if _STATUS_IN_PROGRESS_RE.search(txt):
+        visible = _visible_story_text(txt)
+        if _STATUS_IN_PROGRESS_RE.search(visible) and not _STATUS_COMPLETE_RE.search(visible):
             return True
     return False
 
@@ -1674,16 +1640,19 @@ def _clean_story_field(raw: str) -> str:
 
 def _extract_story_meta(text: str) -> tuple[str, str]:
     """Return `(story_type, handoff_class)` stripped of Markdown formatting."""
-    story_type = ""
-    m_type = re.search(r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Type(?:\*\*)?\s*:\s*([^\n]+)", text, re.I)
-    if m_type:
-        story_type = _clean_story_field(m_type.group(1))
-    if not story_type:
-        m_stype = re.search(r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Story\s+Type(?:\*\*)?\s*:\s*([^\n]+)", text, re.I)
-        if m_stype:
-            story_type = _clean_story_field(m_stype.group(1))
-    m_hc = re.search(r"(?:^|\n)\s*(?:[-*]\s*)?(?:\*\*)?Handoff\s+Class(?:\*\*)?\s*:\s*([^\n]+)", text, re.I)
-    return story_type, (_clean_story_field(m_hc.group(1)) if m_hc else "")
+    def field(name: str) -> str:
+        label = rf"{_FIELD_PREFIX}{name}(?:\*\*)?[ \t]*:(?:\*\*)?"
+        # An empty field must not consume the next label as its value.
+        next_label = rf"{_FIELD_PREFIX}\w[\w -]*(?:\*\*)?[ \t]*:"
+        matches = re.findall(rf"{label}{_FIELD_WRAP}(?!{next_label})(.*)$", text, re.I | re.M)
+        values = {_clean_story_field(raw) for raw in matches} - {""}
+        if len(values) > 1:
+            return "conflicting"
+        if values:
+            return values.pop()
+        return "ambiguous" if matches else ""
+
+    return field(r"(?:Story\s+)?Type"), field(r"Handoff\s+Class")
 
 
 def _creative_branch(story_type: str, handoff_class: str) -> tuple[int, str, bool]:
@@ -1699,31 +1668,236 @@ def _creative_branch(story_type: str, handoff_class: str) -> tuple[int, str, boo
     return 0, "non_creative", False
 
 
+def _visible_story_text(text: str) -> str:
+    """Ignore commented instructions and fenced examples when reading decisions."""
+    fence = ""
+    visible = []
+    lines = iter(text.splitlines())
+    for line in lines:
+        # Blockquote markers are presentation syntax, not part of story fields.
+        while True:
+            quoted = re.match(r"^[ \t]*>[ \t]?", line)
+            if not quoted:
+                break
+            line = line[quoted.end():]
+        stripped = line.strip()
+        if fence:
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = ""
+        elif opening := re.match(r"`{3,}|~{3,}", stripped):
+            fence = opening[0]
+            visible.append("")  # A field cannot continue across a fenced block.
+        else:
+            while "<!--" in line:
+                before, _, after = line.partition("<!--")
+                if "-->" not in after:
+                    after = next((part for part in lines if "-->" in part), "")
+                line = before + after.partition("-->")[2]
+            visible.append(line)
+    return "\n".join(visible)
+
+
+def _approved_handoff(root: Path, rel: str) -> str:
+    """Read the latest Checkpoint #1 handoff for this story, ignoring other cards and notes."""
+    try:
+        text = (root / "production/session-state/active.md").read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return ""
+    text = _visible_story_text(text).replace("**", "")
+    for section in reversed(re.split(r"(?=^##[ \t]+)", text, flags=re.M)):
+        if section.startswith("##") and not re.match(r"##\s+(?:Story )?Approval\b", section, re.I):
+            continue
+        cards = re.split(r"^[ \t]*(?:[-*] +)?Story(?: Path)?[ \t]*:", section, flags=re.I | re.M)
+        for card in reversed(cards[1:]):
+            path, _, fields = card.partition("\n")
+            documented_path = re.split(r"\s+(?:[—–]|--)(?:\s+|$)", path, maxsplit=1)[0]
+            documented_path = _norm_path(documented_path.strip(" \t`[]'\"")).removeprefix("./")
+            if documented_path != rel:
+                continue
+            fields = re.split(r"^[ \t]*(?:---$|(?:[-*] +)?Pending decision:)", fields, 1, flags=re.I | re.M)[0]
+            handoff = _extract_story_meta(fields)[1]
+            if handoff:
+                return handoff
+    return ""
+
+
 def _extract_evidence_and_notes(text: str) -> str:
     """Extract `## Test Evidence` and `## Completion Notes` sections."""
-    lines = text.splitlines()
     in_sec = False
     collected: list[str] = []
-    for line in lines:
-        if re.match(r"^##\s+(?:Test Evidence|Completion Notes)\b", line, re.I):
-            in_sec = True
-            continue
-        if in_sec and line.startswith("## "):
-            in_sec = False
+    for line in text.splitlines():
+        if re.match(r"^#{1,2}\s", line):
+            in_sec = bool(re.fullmatch(r"##\s+(?:Test Evidence|Completion Notes)\s*", line, re.I))
             continue
         if in_sec:
             collected.append(line)
     return "\n".join(collected)
 
 
-def _has_valid_waived_visual(effective_text: str, proposed_text: str, disk_text: str) -> bool:
-    """Isolated `WAIVED_VISUAL: <reason>` matcher (NEVER shares scope with NOT VERIFIED)."""
-    candidates = [t for t in (effective_text, proposed_text, _extract_evidence_and_notes(disk_text)) if t]
-    for text in candidates:
-        for line in text.splitlines():
-            if _WAIVED_VISUAL_RE.search(line) and not _PLACEHOLDER_WAIVED_VISUAL_RE.search(line):
-                return True
-    return False
+_REVIEW_LINE = re.compile(r"^[ \t]*(?:[-*] +)?(?:\*\*)?Story Review(?:\*\*)?[ \t]*:(.*)$", re.I | re.M)
+_GATE_ROLES = {
+    "VC-VISUAL-QA": "visual-critic", "LF-LOOKDEV-JUICE": "visual-critic",
+    "AU-SOUND-BIBLE": "audio-director", "LP-CODE-REVIEW": "code-reviewer",
+}
+_DECISION_LABELS = (
+    *tuple(_GATE_ROLES),
+    "Verdict",
+    "Review(?:er)?(?: Decision)?",
+    r"Game[- ]maker(?: (?:Play|Acceptance|Decision))?",
+    r"Accepted By Game[- ]Maker",
+)
+_DECISION_LABEL_RE = re.compile(
+    rf"(?<!\w)[*_`]*(?P<label>{'|'.join(_DECISION_LABELS)})[*_`]*[ \t]*"
+    r"[:—–-][ \t*_`\[\]]*",
+    re.I,
+)
+_NEGATIVE_DECISION_VALUE = re.compile(
+    r"\b(?:REJECT(?:ED)?|FAIL(?:ED)?|BLOCKED|CONCERNS|NOT[ _]+ASSESSED|"
+    r"CHANGES[ _]+REQUIRED|PENDING|WAIT(?:ING)?|NO|FALSE|DECLINED|"
+    r"NOT[ _]+(?:ACCEPTED|APPROVED|CONFIRMED|PLAYED|VERIFIED|YET)|"
+    r"REQUEST[ _]+FIXES)\b",
+    re.I,
+)
+_NO_CONFLICT_VALUE = re.compile(
+    r"\bNO[ \t]+(?:CONCERNS|ISSUES|BLOCKERS|FINDINGS|CHANGES[ \t]+REQUIRED|"
+    r"BLOCKING[ \t]+FINDINGS)\b[.!]?",
+    re.I,
+)
+
+
+def _unformat_decision_value(value: str) -> str:
+    """Remove Markdown wrappers while preserving meaningful underscores in tokens."""
+    return re.sub(r"(?<!\w)[*_`\[]+|[*_`\]]+(?!\w)", "", value)
+
+
+def _conflicting_decision(text: str, needs_play: bool) -> str | None:
+    """Return first visible negative or contradictory decision in named review fields."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if _REVIEW_LINE.match(line):
+            continue  # Validate the JSON as structured evidence, including verdict precedence.
+        matches = list(_DECISION_LABEL_RE.finditer(line))
+        for match_index, match in enumerate(matches):
+            end = matches[match_index + 1].start() if match_index + 1 < len(matches) else len(line)
+            value = line[match.end():end]
+            if end == len(line) and not _unformat_decision_value(value).strip() and index + 1 < len(lines):
+                # A wrapped value ends at the next named decision, even without indentation.
+                value = _DECISION_LABEL_RE.split(lines[index + 1], maxsplit=1)[0]
+            normalized = _unformat_decision_value(value)
+            conflict = _NEGATIVE_DECISION_VALUE.search(_NO_CONFLICT_VALUE.sub("", normalized))
+            label = match.group("label").casefold().replace("-", " ")
+            required = label == "accepted by game maker" or (needs_play and label == "game maker play")
+            if required and re.search(r"\bN/A\b", normalized, re.I):
+                return "N/A"
+            if conflict:
+                return conflict.group(0)
+    return None
+
+
+def _evidence_object(text: str) -> dict[str, Any]:
+    """Reject duplicate keys rather than letting the last verdict win."""
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate evidence fields")
+        return result
+
+    data = json.loads(text, object_pairs_hook=unique)
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object")
+    return data
+
+
+def _evidence_time(value: Any) -> _dt.datetime:
+    if not isinstance(value, str) or len(value) != 20:
+        raise ValueError("missing or invalid UTC timestamp")
+    return _dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=_dt.timezone.utc)
+
+
+def _participant_id(value: Any) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[\w][\w.@+-]*", value) or value.lower() in (
+        "unknown", "none", "pending", "tbd", "todo", "placeholder",
+    ):
+        raise ValueError("missing or invalid participant id")
+    return value.casefold()
+
+
+def _validate_story_review(
+    evidence: str, rel: str, receipt: dict[str, Any], media: dict[str, Any] | None,
+    required: list[tuple[str, ...]], needs_play: bool,
+) -> None:
+    """One envelope binds every decision, including play, to the same story and run."""
+    lines = _REVIEW_LINE.findall(evidence)
+    if len(lines) != 1:
+        raise ValueError("NOT ASSESSED — expected one `Story Review: {…}` in Test Evidence or Completion Notes")
+    record = _evidence_object(lines[0])
+    if type(record.get("schema_version")) is not int or record["schema_version"] != 1:
+        raise ValueError("unsupported Story Review schema_version")
+    if record.keys() - {"schema_version", "story_id", "run_id", "tree_hash", "author_id", "evidence_hash", "reviews", "game_maker_acceptance"}:
+        raise ValueError("unknown Story Review field")
+    run_id = receipt.get("run_id", receipt["timestamp"])
+    if not isinstance(run_id, str) or not run_id.strip() or record.get("run_id") != run_id or record.get("story_id") != rel:
+        raise ValueError("Story Review story_id or run_id mismatch")
+    earliest = _evidence_time(receipt["timestamp"])
+    if media is not None:
+        if media.get("run_id", run_id) != run_id or media.get("story_id", rel) != rel:
+            raise ValueError("media receipt story_id or run_id mismatch")
+        earliest = max(earliest, _evidence_time(media.get("generated_at")))
+    expected_hash = media["media_hash"] if media is not None else receipt["tree_hash"]
+    if record.get("tree_hash") != receipt["tree_hash"] or record.get("evidence_hash") != expected_hash:
+        raise ValueError("stale Story Review tree_hash or evidence_hash")
+
+    author = _participant_id(record.get("author_id"))
+    reviews = record.get("reviews")
+    if not isinstance(reviews, list) or not reviews or not all(isinstance(r, dict) for r in reviews):
+        raise ValueError("NOT ASSESSED — missing independent review")
+    verdicts = [r.get("verdict") for r in reviews]
+    for verdict in ("REJECT", "FAIL", "BLOCKED", "CONCERNS", "NOT ASSESSED"):
+        if verdict in verdicts:
+            raise ValueError(f"review verdict is {verdict}")
+    if any(v != "APPROVE" for v in verdicts):
+        raise ValueError("NOT ASSESSED — missing or invalid review verdict")
+
+    gates: set[str] = set()
+    reviewers: set[str] = set()
+    now = _dt.datetime.now(_dt.timezone.utc)
+    last_review = earliest
+    for review in reviews:
+        if review.keys() != {"gate_id", "reviewer_id", "reviewer_role", "independent", "verdict", "timestamp"}:
+            raise ValueError("missing or unknown reviewer fields")
+        gate = review["gate_id"]
+        if not isinstance(gate, str) or not any(gate in group for group in required) or gate in gates:
+            raise ValueError("unexpected or duplicate review gate_id")
+        reviewer = _participant_id(review["reviewer_id"])
+        if review["reviewer_role"] != _GATE_ROLES[gate] or review["independent"] is not True or reviewer == author:
+            raise ValueError(f"{gate} requires an independent {_GATE_ROLES[gate]} reviewer")
+        reviewed = _evidence_time(review["timestamp"])
+        if not earliest <= reviewed <= now:
+            raise ValueError("stale or future review timestamp")
+        last_review = max(last_review, reviewed)
+        gates.add(gate)
+        reviewers.add(reviewer)
+    for group in required:
+        if gates.isdisjoint(group):
+            raise ValueError("missing approval for " + " or ".join(group))
+
+    if needs_play:
+        play = record.get("game_maker_acceptance")
+        if (not isinstance(play, dict) or play.keys() != {"game_maker_id", "human", "played", "accepted", "timestamp"}
+                or not all(play[field] is True for field in ("human", "played", "accepted"))
+                or _participant_id(play["game_maker_id"]) in reviewers | {author}
+                or not last_review <= _evidence_time(play["timestamp"]) <= now):
+            raise ValueError("NOT ASSESSED — separate human game-maker play and acceptance required after review")
+    else:
+        if "game_maker_acceptance" in record:
+            raise ValueError("Technical handoff must omit game_maker_acceptance")
+        acceptance = re.findall(
+            rf"{_FIELD_PREFIX}[*_`]*Accepted By Game[- ]Maker[*_`]*[ \t]*:[*_`]*{_FIELD_WRAP}(.*)$",
+            evidence, re.I | re.M,
+        )
+        value = _unformat_decision_value(acceptance[0]).strip() if len(acceptance) == 1 else ""
+        if value.removesuffix(".").casefold() not in ("yes", "accept", "accepted", "true"):
+            raise ValueError("NOT ASSESSED — explicit affirmative Accepted By Game Maker required for Technical handoff")
 
 
 def _find_matching_evidence_pngs(
@@ -1740,6 +1914,8 @@ def _find_matching_evidence_pngs(
     for raw_rel in recorded_pngs:
         rel_p = str(raw_rel).replace("\\", "/")
         low_p = rel_p.lower()
+        if not low_p.startswith("production/qa/evidence/") or ".." in rel_p.split("/") or not low_p.endswith(".png"):
+            continue
         if require_viewport and (low_p.endswith("_contact.png") or low_p.endswith("_turntable.png")):
             continue
         in_slug_dir = (
@@ -1761,13 +1937,57 @@ def _find_matching_evidence_pngs(
     return valid
 
 
+def _story_media(
+    root: Path, rel: str, evidence: str, branch: str, audio: bool, can_waive: bool,
+) -> tuple[dict[str, Any], list[tuple[str, ...]], str]:
+    """Check current project evidence before choosing the applicable review gates."""
+    data = _evidence_object((root / ".ags/state/media-receipt.json").read_text(encoding="utf-8"))
+    verdict = data.get("verdict")
+    if verdict not in ("PASS", "WARN", "NOT_ASSESSED"):
+        raise ValueError(f"non-waivable media-receipt.json verdict is {verdict}")
+    if data.get("scope") != "project" or type(data.get("schema_version")) is not int or data["schema_version"] != 1:
+        raise ValueError("media-receipt.json must be a project receipt from `media check all`")
+    if data.get("media_hash") != compute_media_hash(root):
+        raise ValueError("media-receipt.json media_hash is stale")
+    checks = data.get("checks")
+    if (not isinstance(checks, list) or (not checks) != (verdict == "NOT_ASSESSED")
+            or any(not isinstance(c, dict) or c.get("status") not in ("PASS", "WARN") for c in checks)):
+        raise ValueError("missing or contradictory media checks")
+
+    required: list[tuple[str, ...]] = []
+    waived = ""
+    if branch != "audio":
+        viewport = branch == "visual_ui_player"
+        key = "viewport_pngs" if viewport else "evidence_pngs"
+        pngs = data.get(key)
+        if not isinstance(pngs, list) or not all(isinstance(p, str) for p in pngs):
+            raise ValueError(f"invalid {key} in media-receipt.json")
+        matches = _find_matching_evidence_pngs(root, rel, evidence, pngs, require_viewport=viewport)
+        if matches:
+            if not any(c.get("target") in matches for c in checks):
+                raise ValueError("no matching media check for recorded PNG")
+            required.append(("VC-VISUAL-QA", "LF-LOOKDEV-JUICE") if viewport else ("VC-VISUAL-QA",))
+        elif can_waive and _has_rationale(evidence, "WAIVED_VISUAL") and (viewport or not checks):
+            waived = "NOT_ASSESSED — zero media" if not checks else "missing viewport screenshot"
+            required.append(("LP-CODE-REVIEW",))
+        else:
+            raise ValueError(f"missing valid story PNG in {key} ({verdict})")
+    if audio:
+        if not any(c.get("kind") == "audio" for c in checks):
+            raise ValueError("AU-SOUND-BIBLE requires an audio check in media-receipt.json")
+        required.append(("AU-SOUND-BIBLE",))
+    return data, required, waived
+
+
 def hook_story_gate(
     root: Path,
     edits: list[tuple[str, str]],
     tool_input: dict[str, Any] | None = None,
-    pre_write: bool = False,
+    pre_write: bool | None = None,
 ) -> HookOutcome:
-    """Block setting Status: Complete on story files without fresh PASS receipt and 4-branch creative media proof."""
+    """Validate proposals before writes and saved stories for path-only calls or post-write events."""
+    if pre_write is None:
+        pre_write = any(text for _, text in edits) or bool(_EDIT_PAYLOAD_KEYS.intersection(tool_input or {}))
     cfg = resolve_config(root)
     strict_tier = cfg["values"].get("rigor") == "full" or cfg["testing_strict"].get("logic") == "true"
     strict_visual = bool((cfg.get("creative") or {}).get("strict_visual_gate_effective"))
@@ -1779,200 +1999,111 @@ def hook_story_gate(
         if proposed_text == _DELETED_FILE_SENTINEL:
             continue
         rel = _rel_path_for_root(root, raw_path)
-        if not _STORY_PATH_RE.search(rel):
+        story_path = _STORY_PATH_RE.search(rel)
+        if not story_path and not re.fullmatch(r"production/epics/[^/]+\.md", rel, re.I):
             continue
 
         disk_path = Path(raw_path) if Path(raw_path).is_absolute() else (root / rel)
-        disk_text = ""
-        if disk_path.is_file():
-            try:
-                disk_text = disk_path.read_text(encoding="utf-8-sig", errors="replace")
-            except OSError:
-                disk_text = ""
-
-        merged_text = _simulate_patched_text(disk_text, proposed_text, tool_input) if disk_text else None
-        effective_text = merged_text if merged_text is not None else (proposed_text if proposed_text else disk_text)
+        try:
+            approved_handoff = _approved_handoff(root, rel)
+            if not story_path and not approved_handoff:
+                continue
+            disk_text = disk_path.read_text(encoding="utf-8-sig")
+        except FileNotFoundError:
+            if not pre_write:
+                visible = _visible_story_text(proposed_text)
+                if _STATUS_COMPLETE_RE.search(visible) or re.search(r"^[ \t`*]*Complete[ \t`*]*$", visible, re.I | re.M):
+                    return HookOutcome(blocked=True, error_feedback=True, message=f"BLOCKED by story_gate: missing saved story {rel}")
+            disk_text = ""
+        except (OSError, UnicodeError) as exc:
+            return HookOutcome(blocked=True, error_feedback=True, message=f"BLOCKED by story_gate: cannot read {rel} ({exc})")
+        effective_text = disk_text
+        if pre_write:
+            merged = _simulate_patched_text(disk_text, proposed_text, tool_input) if disk_text else None
+            effective_text = merged if merged is not None else proposed_text
+        effective_text = _visible_story_text(effective_text)
         if not _STATUS_COMPLETE_RE.search(effective_text):
             continue
 
+        meta = _extract_story_meta(effective_text)
+        disk_meta = _extract_story_meta(_visible_story_text(disk_text)) if pre_write else meta
+        # Anti-downgrade: enforce stricter of (disk_text, effective_text) when transitioning to Complete
+        rank, branch_id, _ = max(_creative_branch(*disk_meta), _creative_branch(*meta))
+        needs_play = any(hc in ("player-facing", "mixed") for _, hc in (disk_meta, meta))
+        needs_media = strict_visual and rank > 0
+        evidence = _extract_evidence_and_notes(effective_text)
+        # Schema 3 stories use classified reviews; schema 1/2 retain status-only compatibility.
+        legacy = (not any(disk_meta + meta) and not _REVIEW_LINE.search(effective_text)
+                  and cfg["schema_version"] < 3)
+
         # 1) Mandatory engineering receipt.json verification (never waivable by WAIVED_VISUAL)
         receipt_path = root / ".ags" / "state" / "receipt.json"
-        receipt_ok_genuine = False
-        reason_detail: str | None = None
-        if batch_dirties_hash:
-            reason_detail = (
-                "same tool call modifies source/project files covered by tree_hash; "
-                "write code changes first, run `python .ags/cli.py verify`, then mark Status: Complete"
-            )
-        elif receipt_path.is_file():
-            try:
-                rdata = json.loads(receipt_path.read_text(encoding="utf-8"))
-                cur_hash = compute_tree_hash(root)
-                tier = str(rdata.get("verification_tier") or "FULL")
-                if rdata.get("verdict") == "PASS" and rdata.get("tree_hash") == cur_hash:
-                    if not strict_tier or tier == "FULL":
-                        receipt_ok_genuine = True
-                    else:
-                        reason_detail = (
-                            "receipt verification_tier is STATIC_ONLY while rigor=full or testing.strict.logic=true "
-                            "(configure `commands.test` / engine CLI for FULL verification, or record `STATIC_ONLY: <reason>`)"
-                        )
-                else:
-                    reason_detail = (
-                        f"receipt verdict is {rdata.get('verdict')}"
-                        if rdata.get("verdict") != "PASS"
-                        else "receipt tree_hash is stale (files modified since last verify)"
-                    )
-            except (OSError, ValueError):
-                reason_detail = "receipt.json is unreadable or invalid JSON"
-        else:
-            reason_detail = ".ags/state/receipt.json does not exist"
-
-        if not receipt_ok_genuine:
-            if _has_valid_not_verified_rationale(proposed_text, disk_text):
-                notes.append(
-                    f"Story gate: allowing Status: Complete on {rel} via explicit NOT VERIFIED / STATIC_ONLY rationale "
-                    f"({reason_detail})."
-                )
-            else:
-                return HookOutcome(
-                    blocked=True,
-                    error_feedback=True,
-                    message=(
-                        f"BLOCKED by story_gate: cannot mark {rel} as Status: Complete ({reason_detail}). "
-                        "Run `python .ags/cli.py verify` to generate a matching PASS receipt, or include an "
-                        "explicit `NOT VERIFIED: <reason>` / `STATIC_ONLY: <reason>` rationale in the story."
-                    ),
-                )
-
-        # 2) Deterministic 4-branch Creative Visual/Media Gate (when strict_visual_gate is active)
-        if not strict_visual:
-            continue
-        disk_branch = _creative_branch(*_extract_story_meta(disk_text)) if disk_text else (0, "non_creative", False)
-        eff_branch = _creative_branch(*_extract_story_meta(effective_text))
-        # Anti-downgrade: enforce stricter of (disk_text, effective_text) when transitioning to Complete
-        rank, branch_id, _ = max(disk_branch, eff_branch, key=lambda b: (b[0], b[2]))
-        also_audio = disk_branch[2] or eff_branch[2]
-        if rank == 0:
-            continue
-
-        media_receipt_path = root / ".ags" / "state" / "media-receipt.json"
-        media_file_exists = media_receipt_path.is_file()
-        mdata: dict[str, Any] | None = None
-        media_err: str | None = None
-        waivable = False
-
-        if media_file_exists:
-            try:
-                loaded = json.loads(media_receipt_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    mdata = loaded
-                else:
-                    media_err = "media-receipt.json is unreadable or invalid JSON"
-            except (OSError, ValueError):
-                mdata = None
-                media_err = "media-receipt.json is unreadable or invalid JSON"
-
-        # Non-waivable FAIL invariant
-        if mdata is not None and str(mdata.get("verdict") or "") == "FAIL":
-            return HookOutcome(
-                blocked=True,
-                error_feedback=True,
-                message=(
-                    f"BLOCKED by story_gate (non-waivable): {rel} cannot close while `.ags/state/media-receipt.json` "
-                    "verdict is FAIL. Fix media QA failures and re-run `python .ags/cli.py media check all`."
-                ),
-            )
-
-        if batch_dirties_media:
-            media_err = (
-                "same tool call modifies media/evidence/style-bible files covered by media_hash; "
-                "commit media/evidence changes first, run `python .ags/cli.py media check all`, then mark Status: Complete"
-            )
-            waivable = False
-        elif mdata is None:
-            media_err = media_err or ".ags/state/media-receipt.json does not exist (run `python .ags/cli.py media check all`)"
-            waivable = not media_file_exists
-        else:
-            m_scope = str(mdata.get("scope") or "")
-            m_verdict = str(mdata.get("verdict") or "")
-            cur_mhash = compute_media_hash(root)
-            rec_mhash = str(mdata.get("media_hash") or "")
-            if m_scope != "project":
-                media_err = f"media-receipt.json scope is '{m_scope}' (must be 'project' from `media check all`)"
-                waivable = False
-            elif rec_mhash != cur_mhash:
-                media_err = "media-receipt.json media_hash is stale (assets/evidence/style-bible changed since last `media check all`)"
-                waivable = False
-            elif m_verdict == "NOT_ASSESSED":
-                media_err = "media-receipt.json verdict is NOT_ASSESSED (no verified project media/evidence)"
-                waivable = True
-            elif m_verdict not in ("PASS", "WARN"):
-                media_err = f"media-receipt.json verdict is '{m_verdict}'"
-                waivable = False
-            else:
-                ev_sec = _extract_evidence_and_notes(effective_text) or effective_text
-                hash_prefix = cur_mhash[:8]
-                if branch_id == "visual_ui_player":
-                    vp_matches = _find_matching_evidence_pngs(
-                        root, rel, effective_text, list(mdata.get("viewport_pngs") or []), require_viewport=True
-                    )
-                    has_gate = bool(re.search(r"\b(?:VC-VISUAL-QA|LF-LOOKDEV-JUICE)\b", ev_sec))
-                    has_audio_gate = (not also_audio) or bool(re.search(r"\bAU-SOUND-BIBLE\b", ev_sec))
-                    has_hash = bool(hash_prefix and hash_prefix in ev_sec)
-                    if not vp_matches:
-                        media_err = (
-                            "missing viewport screenshot (>=320x180, non-_contact/_turntable, recorded in media-receipt.json `viewport_pngs`) "
-                            "under `production/qa/evidence/<story-slug>/` or cited in story"
-                        )
-                        waivable = True
-                    elif not has_gate or not has_audio_gate:
-                        need = "VC-VISUAL-QA or LF-LOOKDEV-JUICE" + (" + AU-SOUND-BIBLE" if also_audio else "")
-                        media_err = f"missing required visual gate citation ({need}) in `## Test Evidence` / `## Completion Notes`"
-                        waivable = True
-                    elif not has_hash:
-                        media_err = f"visual gate citation missing current media_hash prefix `{hash_prefix}`"
-                        waivable = True
-                elif branch_id == "asset":
-                    ev_matches = _find_matching_evidence_pngs(
-                        root, rel, effective_text, list(mdata.get("evidence_pngs") or []), require_viewport=False
-                    )
-                    has_gate = bool(re.search(r"\bVC-VISUAL-QA\b", ev_sec))
-                    has_hash = bool(hash_prefix and hash_prefix in ev_sec)
-                    if not ev_matches:
-                        media_err = (
-                            "missing asset evidence PNG (`*_contact.png`/`*_turntable.png` or >=128x128 sheet recorded in `evidence_pngs`) "
-                            "under `production/qa/evidence/<story-slug>/` or cited in story"
-                        )
-                        waivable = True
-                    elif not has_gate:
-                        media_err = "missing required `VC-VISUAL-QA` citation in `## Test Evidence` / `## Completion Notes`"
-                        waivable = True
-                    elif not has_hash:
-                        media_err = f"VC-VISUAL-QA citation missing current media_hash prefix `{hash_prefix}`"
-                        waivable = True
-                elif branch_id == "audio":
-                    has_gate = bool(re.search(r"\bAU-SOUND-BIBLE\b", ev_sec))
-                    has_hash = bool(hash_prefix and hash_prefix in ev_sec)
-                    if not has_gate:
-                        media_err = "missing required `AU-SOUND-BIBLE` citation in `## Test Evidence` / `## Completion Notes`"
-                        waivable = True
-                    elif not has_hash:
-                        media_err = f"AU-SOUND-BIBLE citation missing current media_hash prefix `{hash_prefix}`"
-                        waivable = True
-
-        if media_err:
-            if waivable and receipt_ok_genuine and _has_valid_waived_visual(effective_text, proposed_text, disk_text):
-                notes.append(f"Story gate: allowing creative story {rel} via explicit WAIVED_VISUAL ({media_err}).")
+        try:
+            if approved_handoff and approved_handoff != meta[1]:
+                raise ValueError(f"NOT ASSESSED — story approval drift: approved Handoff Class is {approved_handoff}")
+            if pre_write and "conflicting" in disk_meta:
+                raise ValueError("NOT ASSESSED — conflicting Type or Handoff Class in saved story")
+            if batch_dirties_hash or (needs_media and batch_dirties_media):
+                raise ValueError("same tool call modifies verified inputs. Write changes first and refresh receipts")
+            conflict = _conflicting_decision(effective_text, needs_play)
+            if conflict:
+                raise ValueError(f"conflicting decision: {conflict}")
+            if not receipt_path.is_file():
+                if legacy and _has_rationale(effective_text, "NOT VERIFIED"):
+                    notes.append(f"Story gate: {rel} explicitly NOT VERIFIED (no receipt.json).")
+                    continue
+                raise ValueError("missing receipt.json. Run `python .ags/cli.py verify`")
+            receipt = _evidence_object(receipt_path.read_text(encoding="utf-8"))
+            if receipt.get("verdict") != "PASS":
+                raise ValueError(f"receipt verdict is {receipt.get('verdict')}")
+            if receipt.get("story_id", rel) != rel:
+                raise ValueError("verification receipt story_id mismatch")
+            if type(receipt.get("schema_version")) is not int or receipt["schema_version"] != 2:
+                raise ValueError("unsupported verification receipt schema. Run `python .ags/cli.py verify`")
+            if (receipt.get("invalidated") or receipt.get("errors") or receipt.get("tree_hash") != compute_tree_hash(root)
+                    or receipt.get("tree_hash_after", receipt["tree_hash"]) != receipt["tree_hash"]):
+                raise ValueError("receipt tree_hash is stale or invalidated. Run `python .ags/cli.py verify`")
+            checks = receipt.get("checks")
+            if (not isinstance(checks, list) or not checks
+                    or any(not isinstance(c, dict) or not isinstance(c.get("name"), str) or c.get("errors")
+                           or c.get("status") not in ("PASS", "WARN", "SKIPPED") for c in checks)):
+                raise ValueError("missing or contradictory verification checks")
+            capabilities = _verification_capabilities(checks)
+            if receipt.get("capabilities", capabilities) != capabilities:
+                raise ValueError("verification capabilities contradict the recorded checks")
+            tier = receipt.get("verification_tier")
+            full = any(capabilities.get(key) == "PASS" for key in ("tests", "compilation"))
+            if tier != ("FULL" if full else "STATIC_ONLY"):
+                raise ValueError("missing or contradictory receipt verification_tier")
+            static_gap = strict_tier and tier == "STATIC_ONLY"
+            if static_gap:
+                if not _has_rationale(effective_text if legacy else evidence, "NOT VERIFIED", "STATIC_ONLY"):
+                    raise ValueError("receipt is STATIC_ONLY. Run commands.test or document `STATIC_ONLY: <reason>`")
+                notes.append(f"Story gate: {rel} explicitly STATIC_ONLY / NOT VERIFIED.")
+            if legacy:
                 continue
+            if meta[0] not in ("logic", "integration", "config/data", "visual/feel", "visual", "ui", "audio", "asset"):
+                raise ValueError("NOT ASSESSED — missing or conflicting Type")
+            if meta[1] not in ("technical", "player-facing", "mixed"):
+                raise ValueError("NOT ASSESSED — missing or conflicting Handoff Class")
+            if not receipt.get("timestamp"):
+                raise ValueError("missing receipt timestamp")
+            if len(_REVIEW_LINE.findall(effective_text)) > 1 or _STATUS_IN_PROGRESS_RE.search(effective_text):
+                raise ValueError("duplicate Story Review or conflicting story status")
+
+            # 2) Deterministic 4-branch Creative Visual/Media Gate (when strict_visual_gate is active)
+            media = None
+            required = [("LP-CODE-REVIEW",)]
+            if needs_media:
+                audio = "audio" in (disk_meta[0], meta[0])
+                media, required, waived = _story_media(root, rel, evidence, branch_id, audio, not static_gap)
+                if waived:
+                    notes.append(f"Story gate: {rel} explicitly WAIVED_VISUAL ({waived}).")
+            _validate_story_review(evidence, rel, receipt, media, required, needs_play)
+        except (OSError, ValueError, RecursionError) as exc:
             return HookOutcome(
-                blocked=True,
-                error_feedback=True,
-                message=(
-                    f"BLOCKED by story_gate (visual/media gate for branch={branch_id}): cannot mark {rel} as Status: Complete ({media_err}). "
-                    "Run `python .ags/cli.py media check all`, attach verified evidence + hash-anchored gate citation, "
-                    "or record `WAIVED_VISUAL: <reason>` (only when receipt.json PASSES and media verdict is not FAIL)."
-                ),
+                blocked=True, error_feedback=True,
+                message=f"BLOCKED by story_gate (branch={branch_id}): cannot mark {rel} as Status: Complete ({exc}).",
             )
 
     return HookOutcome(message="\n".join(notes))
@@ -2154,12 +2285,12 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
         return HookOutcome(message="\n".join(msgs)), canon_event
 
     if ev_low in ("post_edit", "posttooluse"):
-        edits = _extract_edits(tool_input, root=proj_root)
+        edits = _extract_edits(tool_input)
         cmds = _extract_commands(tool_input)
         if not _is_edit_tool_call(t_low, edits, cmds, tool_input):
             return HookOutcome(), canon_event
         edit_out = hook_post_edit(proj_root, edits)
-        gate_out = hook_story_gate(proj_root, edits, tool_input=tool_input)
+        gate_out = hook_story_gate(proj_root, edits, pre_write=False)
         if gate_out.blocked:
             msgs = [m for m in (gate_out.message, edit_out.message) if m]
             return HookOutcome(blocked=True, error_feedback=True, message="\n".join(msgs)), canon_event

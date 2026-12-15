@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -11,6 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 from ags import __version__
+from ags.adapters.common import bundle_standalone_cli
+from ags.mcp import _call_tool
 from ags.checks import (
     adr_dep_graph,
     artifact_check,
@@ -587,6 +592,146 @@ class TestPortedChecks(unittest.TestCase):
             self.assertFalse((root / "production" / "stage.txt").exists())
             self.assertFalse((root / "production" / "review-mode.txt").exists())
             self.assertTrue((root / ".claude" / "docs" / "technical-preferences.md").exists())
+
+
+class TestSmokeArtifactTruth(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / ".ags").mkdir()
+        (self.root / ".ags" / "workflow-catalog.yaml").write_text(
+            "phases:\n"
+            "  qa:\n"
+            "    steps:\n"
+            "      - id: review\n"
+            "        artifact:\n"
+            "          glob: docs/architecture/architecture-review-*.md\n"
+            "      - id: smoke\n"
+            "        artifact:\n"
+            "          glob: production/qa/smoke-*.md\n"
+            "          evidence: smoke\n",
+            encoding="utf-8",
+        )
+        (self.root / "project.yaml").write_text("engine:\n  name: Web\n", encoding="utf-8")
+
+    def write(self, relative: str, text: str) -> None:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def status(self, step: str) -> str:
+        result = artifact_check("qa", self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row = next(line for line in result.stdout.splitlines() if line.startswith(f"  STEP: {step} "))
+        return row.split(" status=", 1)[1].split(maxsplit=1)[0]
+
+    def smoke_report(self, *, commit: str = "", tree_hash: bool = True) -> str:
+        identity = f"Commit: {commit}\n" if commit else ""
+        tree = f"Tree hash: {compute_tree_hash(self.root)}\n" if tree_hash else ""
+        return (
+            "# Smoke run\nBuild ID: 42\n" + identity + "Platform: PC\nEnvironment: staging\n" + tree
+            + "Mode: sprint\nRunner: node --test (see runner.log)\nAutomated tests: PASS 12/12\n"
+            + "Batch 1: PASS\nBatch 2: PASS\nSave/load: PASS\n"
+            + "Performance: 60 FPS in town (profiler)\nVerdict: PASS\n"
+        )
+
+    def test_explanatory_review_verdicts_remain_blocking_or_unassessed(self) -> None:
+        self.write("docs/architecture/architecture-review-2026-12-15.md", "Verdict: FAIL because of an ADR cycle.\n")
+        self.assertEqual(self.status("review"), "FAIL")
+        self.write("docs/architecture/architecture-review-2026-12-15.md", "Verdict: NOT ASSESSED because inputs are missing.\n")
+        self.assertEqual(self.status("review"), "NOT_ASSESSED")
+
+    def test_smoke_status_first_table_failure_is_not_lost(self) -> None:
+        table = (
+            "| Status | Suite | Passed | Failed |\n|---|---|---|---|\n"
+            "| FAIL | Save/load | 12 | 0 |"
+        )
+        for report_table in (table, "\n".join(line.strip("| ") for line in table.splitlines())):
+            with self.subTest(report_table=report_table):
+                self.write("production/qa/smoke-2026-12-15.md", self.smoke_report().replace("Automated tests: PASS 12/12", report_table))
+                self.assertEqual(self.status("smoke"), "FAIL")
+
+    def test_smoke_suite_table_identity_must_match_report_candidate(self) -> None:
+        table = (
+            "| Suite | Build ID | Environment | Passed | Failed |\n|---|---|---|---|---|\n"
+            "| Unit | 41 | production | 12 | 0 |"
+        )
+        report = self.smoke_report().replace("Runner: node --test (see runner.log)", "Runner: NOT RUN\nCI Job: editor-tests #819 (build 42, see ci.log)")
+        self.write("production/qa/smoke-2026-12-15.md", report.replace("Automated tests: PASS 12/12", table))
+        self.assertEqual(self.status("smoke"), "NOT_ASSESSED")
+
+    def test_commit_only_smoke_report_is_stale_when_worktree_is_dirty(self) -> None:
+        git = shutil.which("git")
+        if not git:
+            self.skipTest("git is required for commit-bound smoke evidence")
+        self.write(".gitignore", "production/\n")
+        self.write("src/game.js", "exports.restore = value => value;\n")
+        for args in (("init", "-q"), ("add", ".gitignore", "project.yaml", ".ags", "src")):
+            result = subprocess.run([git, *args], cwd=self.root, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        result = subprocess.run(
+            [git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Fixture"],
+            cwd=self.root, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        head = subprocess.check_output([git, "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        report = self.smoke_report(commit=head, tree_hash=False)
+        self.write("production/qa/smoke-2026-12-15.md", report)
+        self.assertEqual(self.status("smoke"), "PRESENT")
+        self.write("src/game.js", "exports.restore = value => 0;\n")
+        self.assertEqual(self.status("smoke"), "STALE")
+
+    def test_smoke_heading_reports_data_integrity_failure(self) -> None:
+        report = self.smoke_report() + "\n## Batch 3 — Data integrity FAIL\nCloud sync erased local data.\n"
+        self.write("production/qa/smoke-2026-12-15.md", report)
+        self.assertEqual(self.status("smoke"), "FAIL")
+
+    def test_smoke_runner_failure_platform_pending_and_placeholder_performance(self) -> None:
+        cases = (
+            ("Runner: node --test (see runner.log)", "Runner: TIMEOUT", "FAIL"),
+            ("Runner: node --test (see runner.log)", "Runner: CRASHED", "FAIL"),
+            ("Automated tests: PASS 12/12", "Automated tests: 12 passed, runner crashed", "FAIL"),
+            ("Mode: sprint", "Mode: sprint --platform pc\nPlatform checks: PENDING", "NOT_ASSESSED"),
+            ("Performance: 60 FPS in town (profiler)", "Performance: 60 FPS (placeholder, no capture)", "NOT_ASSESSED"),
+        )
+        for old, replacement, expected in cases:
+            with self.subTest(replacement=replacement):
+                self.write(
+                    "production/qa/smoke-2026-12-15.md",
+                    self.smoke_report().replace(old, replacement),
+                )
+                self.assertEqual(self.status("smoke"), expected)
+        report = self.smoke_report().replace("Mode: sprint", "Mode: sprint --platform pc")
+        self.write("production/qa/smoke-2026-12-15.md", report)
+        self.assertEqual(self.status("smoke"), "NOT_ASSESSED")
+        self.write("production/qa/smoke-2026-12-15.md", report + "Platform checks: PASS 4/4\n")
+        self.assertEqual(self.status("smoke"), "PRESENT")
+
+    def test_zero_failed_test_count_does_not_create_failure(self) -> None:
+        report = self.smoke_report().replace("Automated tests: PASS 12/12", "Automated tests: PASS 12/12\nFailed tests: 0")
+        self.write("production/qa/smoke-2026-12-15.md", report)
+        self.assertEqual(self.status("smoke"), "PRESENT")
+
+    def test_cli_and_mcp_observe_identical_smoke_status(self) -> None:
+        self.write("production/qa/smoke-2026-12-15.md", self.smoke_report() + "Platform checks: PENDING\n")
+        cli = subprocess.run(
+            [sys.executable, "-B", "-m", "ags", "check", "artifacts", "--phase", "qa", "--root", str(self.root)],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+        failed, mcp_result = _call_tool("ags_check", {"subcommand": "artifacts", "phase": "qa", "root": str(self.root)})
+        self.assertFalse(failed)
+        self.assertEqual(mcp_result["stdout"], cli.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            standalone = Path(tmp) / "cli.py"
+            bundle_standalone_cli(standalone)
+            bundled = subprocess.run(
+                [sys.executable, "-I", "-B", str(standalone), "check", "artifacts", "--phase", "qa", "--root", str(self.root)],
+                cwd=tmp, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(bundled.returncode, cli.returncode, bundled.stderr)
+            self.assertEqual(bundled.stdout, cli.stdout)
 
 
 class TestEngineValidatorsAndReceipts(unittest.TestCase):
