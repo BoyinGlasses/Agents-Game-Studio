@@ -77,7 +77,9 @@ class TestSyncSource(unittest.TestCase):
             for text in (
                 DUPLICATE_ENGINE,
                 "'engine': {name: Web}\nengine: {name: Godot}\n",
+                "engine: {name: Web}\n  engine: {name: Godot}\n",
                 'engine: # selected\n    name: Web\n    "name": Godot\n',
+                "engine:\n  name: Web\n    name: Godot\n",
                 "engine: {name: Web, 'name': Godot}\n",
                 '{engine: {name: Web}, "engine":{"name":"Godot"}}\n',
                 '{"engine":{"name":"Web","name":"Godot"}}\n',
@@ -103,6 +105,13 @@ class TestSyncSource(unittest.TestCase):
         original = (
             '{engine:profile: local, "engine": {name:alias: demo, tools: {name: Export}, "name": Godot, version: 4.0}, '
             'project: {name: Studio, engine: {name: Web}}, notes: "engine: Web, name: Demo"}\n'
+        )
+        self.assertEqual(update_project_yaml(original, "none"), original.replace("Godot", "none"))
+
+    def test_engine_edit_ignores_keys_in_block_text_and_sequences(self) -> None:
+        original = (
+            "example: |\n  engine: {name: Web}\nengine:\n  notes: >-\n    name: Demo\n"
+            "  tools:\n    - name: Export\n    - name: Build\n  name: Godot\nproject:\n  name: Studio\n"
         )
         self.assertEqual(update_project_yaml(original, "none"), original.replace("Godot", "none"))
 
