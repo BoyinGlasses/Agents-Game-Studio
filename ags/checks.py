@@ -840,18 +840,28 @@ def _smoke_evidence(root: Path, text: str) -> tuple[str, str]:
             return "STALE", "commit mismatch"
         if not tree and ((root / ".git").is_file() or (root / ".git" / "index").is_file()):
             try:
-                status = _run_cmd(["git", "status", "--porcelain", "--untracked-files=all"], root)
+                status = _run_cmd(["git", "status", "--porcelain", "-z", "--untracked-files=all"], root)
             except (OSError, subprocess.TimeoutExpired):
                 return "NOT_ASSESSED", "cannot verify candidate worktree"
             if status.returncode:
                 return "NOT_ASSESSED", "cannot verify candidate worktree"
+            project = _restored_csproj(root)
             changed = []
-            for line in status.stdout.decode("utf-8", errors="replace").splitlines():
-                path = line[3:].replace("\\", "/")
-                if " -> " in path:
-                    path = path.split(" -> ", 1)[1]
-                if not any(path.startswith(prefix) for prefix in _HASH_EXCLUDE_PREFIXES):
-                    changed.append(path)
+            tokens = status.stdout.decode("utf-8", errors="replace").split("\0")
+            i = 0
+            while i < len(tokens):
+                entry = tokens[i]
+                i += 1
+                if len(entry) < 4:
+                    continue
+                paths = [entry[3:]]
+                if "R" in entry[:2] or "C" in entry[:2]:
+                    if "R" in entry[:2] and i < len(tokens) and tokens[i]:
+                        paths.append(tokens[i])
+                    i += 1
+                for path in paths:
+                    if not _is_tree_excluded(root, path, project):
+                        changed.append(path)
             if changed:
                 return "STALE", "candidate worktree is dirty"
     elif not tree:
@@ -2301,10 +2311,10 @@ def _has_json_keys(data: bytes, *keys: str) -> bool:
     return isinstance(value, dict) and all(key in value for key in keys)
 
 
-def _restored_csproj(root: Path, files: list[Path]) -> str | None:
+def _restored_csproj(root: Path, files: list[Path] | None = None) -> str | None:
     """Only a NuGet manifest for a project in this tree identifies its SDK output roots."""
     manifest = root / "obj/project.assets.json"
-    if manifest not in files:
+    if (manifest not in files) if files is not None else (not manifest.is_file()):
         return None
     try:
         assets = json.loads(manifest.read_bytes())
@@ -2313,7 +2323,8 @@ def _restored_csproj(root: Path, files: list[Path]) -> str | None:
         return None
     if "targets" not in assets or "libraries" not in assets:
         return None
-    if project.parent == root and project.suffix == ".csproj" and project in files:
+    exists = (project in files) if files is not None else project.is_file()
+    if project.parent == root and project.suffix == ".csproj" and exists:
         return project.stem
     return None
 
@@ -2353,6 +2364,55 @@ def _is_dotnet_output(rel: str, data: bytes, project: str) -> bool:
     return False
 
 
+def _is_test_report_xml(data: bytes) -> bool:
+    try:
+        return ET.fromstring(data).tag in {"testsuite", "testsuites", "test-run", "test-results"}
+    except (ET.ParseError, LookupError, ValueError):
+        return False
+
+
+def _is_tree_excluded_path(rel: str) -> bool:
+    """Return True if a repo-relative path is statically excluded from `compute_tree_hash`."""
+    norm = _norm_path(rel)
+    while norm.startswith("./"):
+        norm = norm[2:]
+    norm = norm.lstrip("/")
+    if norm == "docs/tech-debt-register.md":
+        return True
+    parts = [p for p in norm.split("/") if p]
+    if not parts:
+        return True
+    dir_parts = parts if norm.endswith("/") else parts[:-1]
+    if any(part in IGNORED_DIRS for part in dir_parts):
+        return True
+    if dir_parts and dir_parts[0] in (ROOT_IGNORED_DIRS | {"production"}):
+        return True
+    return len(dir_parts) >= 2 and dir_parts[0] == ".ags" and dir_parts[1] == "state"
+
+
+def _is_tree_excluded(root: Path, rel: str, project: str | None = None) -> bool:
+    """Return True if `rel` is excluded from `compute_tree_hash`, including SDK and test outputs."""
+    norm = _norm_path(rel)
+    while norm.startswith("./"):
+        norm = norm[2:]
+    norm = norm.lstrip("/")
+    if _is_tree_excluded_path(norm):
+        return True
+    if project and norm == "obj/project.assets.json":
+        return True
+    fpath = root / norm
+    if not fpath.is_file():
+        return False
+    try:
+        if project and norm.startswith(("bin/", "obj/")) and _is_dotnet_output(norm, fpath.read_bytes(), project):
+            return True
+        if norm.startswith(("test-results/", "reports/")) and norm.endswith(".xml"):
+            return _is_test_report_xml(fpath.read_bytes())
+    except OSError:
+        return False
+    return False
+
+
 def _input_hashes(proj_root: Path, files: list[Path]) -> tuple[str, str]:
     """Return the receipt tree hash and a run-only hash of validated production config."""
     tree = hashlib.sha256()
@@ -2376,12 +2436,8 @@ def _input_hashes(proj_root: Path, files: list[Path]) -> tuple[str, str]:
         if project and rel.startswith(("bin/", "obj/")) and _is_dotnet_output(rel, data, project):
             continue
         # JUnit and NUnit rewrite timings on every run. Keep other project files in the hash.
-        if rel.startswith(("test-results/", "reports/")) and rel.endswith(".xml"):
-            try:
-                if ET.fromstring(data).tag in {"testsuite", "testsuites", "test-run", "test-results"}:
-                    continue
-            except (ET.ParseError, LookupError, ValueError):
-                pass
+        if rel.startswith(("test-results/", "reports/")) and rel.endswith(".xml") and _is_test_report_xml(data):
+            continue
         hasher.update(rel.encode("utf-8"))
         hasher.update(b"\0")
         hasher.update(str(len(data)).encode("ascii"))
