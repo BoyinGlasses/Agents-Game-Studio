@@ -1861,6 +1861,30 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertEqual(inv["evidence_pngs"], [])
             self.assertTrue(inv.get("errors"))
 
+    def test_check_gltf_normalizes_and_validates_category(self) -> None:
+        from ags.mcp import MCP_TOOLS
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            glb = root / "prop_crate.glb"
+            glb.write_bytes(_build_glb({
+                "asset": {"version": "2.0"},
+                "scenes": [{"nodes": [0]}],
+                "nodes": [{"mesh": 0}],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3}]}],
+                "accessors": [{"count": 24, "min": [-0.5, 0.0, -0.5], "max": [0.5, 1.5, 0.5]}, {"count": 24}, {"count": 24}, {"count": 36}],
+            }))
+            r_upper = check_gltf(glb, root=root, category=" HERO ")
+            self.assertEqual(r_upper["metrics"]["category"], "hero")
+            self.assertEqual(r_upper["status"], "PASS", r_upper)
+
+            r_bad = check_gltf(glb, root=root, category="character")
+            self.assertEqual(r_bad["status"], "FAIL", r_bad)
+            self.assertTrue(any("Invalid glTF category" in i for i in r_bad["issues"]))
+
+        mc_tool = next(t for t in MCP_TOOLS if t["name"] == "ags_media_check")
+        self.assertEqual(mc_tool["inputSchema"]["properties"]["category"]["enum"], ["hero", "prop", "env"])
+
 
 if __name__ == "__main__":
     unittest.main()

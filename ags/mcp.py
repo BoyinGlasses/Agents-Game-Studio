@@ -138,7 +138,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "cols": {"type": "integer"},
                 "rows": {"type": "integer"},
                 "cell": {"type": "string"},
-                "category": {"type": "string"},
+                "category": {"type": "string", "enum": ["hero", "prop", "env"]},
                 "loop": {"type": "boolean"},
                 "allow_burst": {"type": "boolean"},
                 "write_receipt": {"type": "boolean"},

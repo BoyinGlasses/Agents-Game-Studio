@@ -342,7 +342,9 @@ def check_gltf(target: str | Path, root: Path | None = None, category: str | Non
         return {"kind": "gltf", "target": str(tpath), "status": "FAIL", "metrics": {}, "issues": [str(exc)]}
 
     stem_l = tpath.stem.lower()
-    cat = category or ("hero" if stem_l.startswith(("char_", "hero_", "enemy_", "boss_", "npc_")) else ("env" if stem_l.startswith(("env_", "lvl_", "terrain_", "tile_")) else "prop"))
+    cat = str(category).strip().lower() if (category is not None and str(category).strip()) else ("hero" if stem_l.startswith(("char_", "hero_", "enemy_", "boss_", "npc_")) else ("env" if stem_l.startswith(("env_", "lvl_", "terrain_", "tile_")) else "prop"))
+    if cat not in ("hero", "prop", "env"):
+        return {"kind": "gltf", "target": str(tpath).replace("\\", "/"), "status": "FAIL", "metrics": {}, "issues": [f"Invalid glTF category '{category}' (expected: hero, prop, env)"]}
     issues: list[str] = []
     warns: list[str] = list(info["unapplied_scales"])
     tri_cap = int(_sb_num(sb, f"assets_3d.{cat}_max_tris" if cat != "env" else "assets_3d.env_chunk_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}[cat]))
