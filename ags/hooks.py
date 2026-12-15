@@ -759,6 +759,19 @@ def _deobfuscate_shell(text: str) -> str:
     return text.replace('"', "").replace("'", "").replace("`", "")
 
 
+def _normalize_shell_paths(text: str) -> str:
+    """Collapse redundant slashes, `/./`, and non-dot `<seg>/../` segments for tamper target matching."""
+    out = re.sub(r"/{2,}", "/", text)
+    while True:
+        nxt = re.sub(r"/(?:\./)+", "/", out)
+        nxt = re.sub(r"(?:^|(?<=[\s\"'`;|&(=<>]))(?!\.{1,2}/)[^/\s\"'`;|&(=<>]+/\.\./", "", nxt)
+        nxt = re.sub(r"/(?!\.{1,2}(?:/|$))[^/\s\"'`;|&(=<>]+/\.\.(?=/|\s|[\"'`;|&)]|$)", "", nxt)
+        nxt = re.sub(r"/{2,}", "/", nxt)
+        if nxt == out:
+            return out
+        out = nxt
+
+
 def _is_protected_state_dir(vdir: str) -> bool:
     """Return True if normalized virtual directory is `.ags`, `.ags/state`, or inside `.ags/state/`."""
     norm = posixpath.normpath(vdir.replace("\\", "/").strip() or ".")
@@ -933,7 +946,9 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
     raw = _norm_eol(cmd_raw if cmd_raw is not None else cmd_norm)
     deobf = _deobfuscate_shell(norm)
     deobf_no_bs = _deobfuscate_shell(raw.replace("\\", ""))
-    if _STATE_DIR_WIPE_RE.search(norm) or _STATE_DIR_WIPE_RE.search(deobf) or _STATE_DIR_WIPE_RE.search(deobf_no_bs):
+    deobf_path = _normalize_shell_paths(deobf)
+    deobf_no_bs_path = _normalize_shell_paths(deobf_no_bs)
+    if any(_STATE_DIR_WIPE_RE.search(c) for c in (norm, deobf, deobf_no_bs, deobf_path, deobf_no_bs_path)):
         return (
             "BLOCKED: Deleting or moving the `.ags/state` directory is prohibited. "
             "Use explicit collaborative commands (e.g., `rm .ags/state/hotfix.lock`) for non-receipt locks."
@@ -943,7 +958,7 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
     ) and any(
         rx.search(cand)
         for rx in (_RECEIPT_FILE_RE, _SESSION_FILES_RE, _STATE_DIR_REF_RE, _SIM_LOCK_FILE_RE)
-        for cand in (deobf, deobf_no_bs)
+        for cand in (deobf, deobf_no_bs, deobf_path, deobf_no_bs_path)
     ):
         return (
             "BLOCKED: Inline script or API mutation of `.ags/state/` or studio receipts is prohibited. "
@@ -979,6 +994,7 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
         in_group = group_depth > 0 or s_unq.startswith(("(", "{"))
         seg_deobf = _deobfuscate_shell(seg).strip()
         seg_no_bs = _deobfuscate_shell(seg_bs).strip()
+        seg_cands = (seg_deobf, seg_no_bs, _normalize_shell_paths(seg_deobf), _normalize_shell_paths(seg_no_bs))
         prev_sim_s, prev_sim_b = in_sim_s, in_sim_b
         vdir_s, stack_s, old_s, prot_s, fail_s, is_cd_s = _step_virtual_dir(
             vdir_s, stack_s, old_s, prot_s, fail_s, seg, sep_before=sep_before, sep_after=sep_after, in_group=in_group
@@ -1010,26 +1026,25 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
             )
         if (
             in_sim_dir
-            or _SIM_ARCHIVE_REF_RE.search(seg_deobf)
-            or _SIM_ARCHIVE_REF_RE.search(seg_no_bs)
-            or (in_state_dir and (_IN_STATE_SIM_REF_RE.search(seg_deobf) or _IN_STATE_SIM_REF_RE.search(seg_no_bs)))
+            or any(_SIM_ARCHIVE_REF_RE.search(c) for c in seg_cands)
+            or (in_state_dir and any(_IN_STATE_SIM_REF_RE.search(c) for c in seg_cands))
         ) and not _is_readonly_protected_segment(seg):
             return (
                 "BLOCKED: Direct shell modification or deletion of `.ags/state/simulations/` is prohibited. "
                 "Run `python .ags/cli.py simulate` to update simulation receipts."
             )
-        if (_SIM_LOCK_FILE_RE.search(seg_deobf) or _SIM_LOCK_FILE_RE.search(seg_no_bs)) and not _is_readonly_protected_segment(seg):
+        if any(_SIM_LOCK_FILE_RE.search(c) for c in seg_cands) and not _is_readonly_protected_segment(seg):
             return (
                 "BLOCKED: Direct shell modification or deletion of `.ags/state/sim-receipt.lock` is prohibited. "
                 "Run `python .ags/cli.py simulate` to manage simulation receipts."
             )
-        if (_RECEIPT_FILE_RE.search(seg_deobf) or _RECEIPT_FILE_RE.search(seg_no_bs)) and not _is_readonly_protected_segment(seg):
+        if any(_RECEIPT_FILE_RE.search(c) for c in seg_cands) and not _is_readonly_protected_segment(seg):
             return (
                 "BLOCKED: Direct shell modification of `.ags/state/*receipt.json` "
                 "(receipt.json, media-receipt.json, sim-receipt.json, perf-receipt.json) is prohibited. "
                 "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
             )
-        if (_SESSION_FILES_RE.search(seg_deobf) or _SESSION_FILES_RE.search(seg_no_bs)) and not _is_readonly_protected_segment(seg):
+        if any(_SESSION_FILES_RE.search(c) for c in seg_cands) and not _is_readonly_protected_segment(seg):
             return "BLOCKED: Direct shell modification of AGS session state is prohibited."
     return None
 
