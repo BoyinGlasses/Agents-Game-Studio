@@ -5,6 +5,21 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.1.1] — 2026-12-15
+
+**Agents Game Studio v4.1.1** ties story approval and smoke reports to the build under review.
+
+### Changed & Fixed
+
+- `ags verify` gives each run a unique ID. Story Review v1 records the story, author, independent reviewers, verdicts and full evidence hashes. A new verification run requires a new review.
+- Story hooks check proposed edits and the saved file. Player-facing and mixed stories require the game maker to play and accept the reviewed build.
+- `ags check artifacts` distinguishes missing, empty, stale and failed evidence. Only qualifying files count toward a minimum. Manual checks stay open until someone performs them.
+- Production and polish require a dated smoke report with build identity, test results, manual checks, save/load results and measured performance. A verification receipt alone cannot establish a smoke run.
+
+After `ags sync`, rerun `python .ags/cli.py verify` and the applicable media checks before requesting approval for an open story. See `ags-verify` for the Story Review v1 format.
+
+---
+
 ## [4.1.0] — 2026-12-15
 
 **Agents Game Studio v4.1.0** preserves local project changes during upgrades and makes verification results easier to interpret.

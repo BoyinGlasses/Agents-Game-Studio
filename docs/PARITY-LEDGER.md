@@ -1,6 +1,6 @@
 # AGS v4 Capability Parity & Expansion Ledger
 
-Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS v1 / Codex Port (`skills/ccgs-*` and `assets/template/`) AND documenting all **Agents Game Studio v3.0 through v4.1.0 (`core/`, `ags/`, `tests/eval/`)** expansions.
+Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS v1 / Codex Port (`skills/ccgs-*` and `assets/template/`) AND documenting all **Agents Game Studio v3.0 through v4.1.1 (`core/`, `ags/`, `tests/eval/`)** expansions.
 
 ---
 
@@ -17,7 +17,7 @@ Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS
 | **Hooks & Sync** | 14 `.claude/hooks/*.sh` + `.codex/hooks/bridge.py` | 5 hardened unified hooks (`ags/hooks.py`) + compressed `< 240KB` `.ags/cli.py` + manifest-tracked `ags sync` | **100% parity + creativity/anti-forgery dual-receipt `story_gate` + `.ags/state/**` tamper guards** |
 | **Templates** | 46 `.md` + `project.yaml` (`assets/template/.claude/docs/templates/`) | 46 reconciled `.md` (zero orphans, 0 broken guidance links; +4 v4 creative templates) + `core/templates/project.yaml` (`schema_version: 3`) | **100% capability parity, 0 orphaned templates** |
 | **Engine Reference Docs** | 46 `.md` (`assets/template/docs/engine-reference/`) | 84 `.md` across 9 engine packs (`godot`, `unity`, `unreal`, `web`, `bevy`, `love2d-defold`, `gamemaker`, `custom`, `ugc`) | **46 / 46 legacy + 38 Tier-1/Tier-2 v3 reference docs** |
-| **Eval & Testing Suite** | `assets/template/CCGS Skill Testing Framework/` | `tests/eval/` (`26` skills + `84` roles `COMPLIANT` in `catalog.yaml`) + `tests/test_*.py` (incl. `test_media.py`) | **100% migrated + expanded through v4.1.0** |
+| **Eval & Testing Suite** | `assets/template/CCGS Skill Testing Framework/` | `tests/eval/` (`26` skills + `84` roles `COMPLIANT` in `catalog.yaml`) + `tests/test_*.py` (incl. `test_media.py`) | **100% migrated + expanded through v4.1.1** |
 
 ---
 
@@ -243,7 +243,7 @@ All 13 legacy rules plus 9 new v3/v4 domain rules (`<= 45` lines each) live in `
 
 - **Root (45)** includes 39 legacy templates, 2 planning templates (`epic.md`, `story.md`), and 4 v4 creative templates (`style-bible-template.md`, `lookdev-shader-spec.md`, `juice-matrix.md`, `cutscene-shotlist.md`). The skills reference all 45 Markdown templates, and no guidance links are broken.
 - **Guidance (1)**: `guidance/accessibility-requirements-guide.md` (the 6 duplicate UX/HUD/pattern guides were consolidated into `core/skills/ags-art-ux/references/sections-*.md` and all 6 template links updated).
-- **Config template**: `core/templates/project.yaml` (`schema_version: 3`, `version: 4.1.0`).
+- **Config template**: `core/templates/project.yaml` (`schema_version: 3`, `version: 4.1.1`).
 
 ### 6B. 84 Engine Reference Docs Across 9 Packs (`core/engine-reference/`)
 

@@ -46,7 +46,7 @@
 
 - **Verification Method**: `[Exact build/test command + evidence path + playable launch steps for Player-facing/Mixed]`
 - **Story Type**: `[Logic | Integration | Visual/Feel | UI | Asset | Audio | Config/Data]`
-- **Required evidence**: `[Logic/Integration/Config: tests + receipt.json | Visual/Feel/UI/Player-facing: viewport PNG (>=320x180) + media-receipt.json + VC-VISUAL-QA/LF-LOOKDEV-JUICE + media_hash[:8] | Asset: _contact/_turntable PNG + media-receipt.json + VC-VISUAL-QA + media_hash[:8] | Audio: media-receipt.json + AU-SOUND-BIBLE + media_hash[:8]]`
+- **Required evidence**: `[Current receipt.json and independent Story Review v1. When the creative gate applies, include media-receipt.json and the full media_hash. Visual/Feel, UI or Player-facing requires viewport PNG (>=320x180) and VC-VISUAL-QA or LF-LOOKDEV-JUICE. Asset requires a sheet or turntable and VC-VISUAL-QA. Audio requires an audio check and AU-SOUND-BIBLE. Otherwise use LP-CODE-REVIEW.]`
 - **Status**: `[Pending | Verified FULL | STATIC_ONLY]`
 - **Automated Tests**: `[Pending — tests/unit/<system>/<slug>_test.<ext> | Waived at qa.level: minimal]`
 - **Run & Visual Observation**: `[Pending — production/qa/evidence/<story-slug>/ | N/A — Technical]`
@@ -54,6 +54,10 @@
 ## Completion Notes
 
 - `[Populated at Checkpoint #2: summary of delivered changes, receipt tree_hash, verification_tier, or explicit STATIC_ONLY / NOT VERIFIED rationale if applicable.]`
+
+<!-- At acceptance, add one visible Story Review: {…} line using Story Review v1 in ags-verify/references/story-done.md.
+     Copy story_id, run_id, tree_hash, author_id, evidence_hash and independent reviews for this run.
+     For Player-facing or Mixed, add game_maker_acceptance only after the human confirms play and acceptance. -->
 
 ## Dependencies
 

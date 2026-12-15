@@ -10,8 +10,11 @@ import os
 import re
 import shutil
 import subprocess
+import uuid
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -459,67 +462,530 @@ def _find_catalog(root: Path) -> Path | None:
 def _match_files(root: Path, pat: str | None) -> list[Path]:
     if not pat:
         return []
-    full = os.path.join(str(root), pat.replace("/", os.sep))
-    return sorted(Path(p) for p in _glob.glob(full, recursive=True) if os.path.isfile(p))
+    files = {root / name for name in _glob.iglob(pat, root_dir=root, recursive=True)}
+    return sorted(path for path in files if path.is_file())
 
 
-def _pattern_hits(files: list[Path], pattern: str | None) -> list[Path]:
-    if not pattern:
-        return files
-    compiled = _posix_ere_to_python(pattern)
-    hits: list[Path] = []
-    for fpath in files:
-        try:
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-        except OSError:
+def _receipt_evidence(root: Path, path: Path, text: str, *, current_only: bool = False) -> tuple[str, str]:
+    """Observe recorded results without running the producer or rewriting its receipt."""
+    try:
+        receipt = json.loads(text)
+    except ValueError:
+        return "NOT_ASSESSED", "invalid JSON receipt"
+    if not isinstance(receipt, dict):
+        return "NOT_ASSESSED", "invalid receipt"
+
+    tree = receipt.get("tree_hash")
+    verdict = receipt.get("verdict")
+    checks = receipt.get("checks")
+    checks = checks if isinstance(checks, list) else []
+    statuses = [c.get("status") if isinstance(c, dict) else None for c in checks]
+    capabilities = receipt.get("capabilities")
+    capabilities = capabilities if isinstance(capabilities, dict) else {}
+    if receipt.get("errors") or any(s in ("FAIL", "BLOCKED") for s in [verdict, *statuses, *capabilities.values()]):
+        if current_only and tree and tree != compute_tree_hash(root):
+            return "STALE", "failure belongs to an earlier build"
+        return "FAIL", "failed receipt or check"
+    if receipt.get("invalidated") or receipt.get("stale") or verdict == "STALE":
+        return "STALE", "invalidated receipt"
+    if verdict not in ("PASS", "WARN", "CONCERNS"):
+        return "NOT_ASSESSED", "missing or unassessed receipt verdict"
+
+    if path.name == "media-receipt.json":
+        from ags.media import compute_media_hash
+
+        if receipt.get("scope") != "project" or not receipt.get("media_hash"):
+            return "NOT_ASSESSED", "missing project media evidence"
+        if receipt["media_hash"] != compute_media_hash(root):
+            return "STALE", "media_hash mismatch"
+        if not statuses or any(s not in ("PASS", "WARN") for s in statuses):
+            return "NOT_ASSESSED", "missing or unassessed media checks"
+    elif path.name == "receipt.json":
+        if tree and (receipt.get("tree_hash_after", tree) != tree or tree != compute_tree_hash(root)):
+            return "STALE", "tree_hash mismatch"
+        if receipt.get("verification_tier") == "STATIC_ONLY":
+            return "NOT_ASSESSED", "STATIC_ONLY verification"
+        if capabilities.get("tests") != "PASS":
+            return "NOT_ASSESSED", "missing test runner evidence"
+        if not tree:
+            return "NOT_ASSESSED", "missing tree_hash"
+    return "PRESENT", ""
+
+
+_SMOKE_SUITES = {"AUTOMATED TESTS", "TESTS", "TEST SUITE", "SUITE", "CI TESTS", "CI RESULTS", "AUTOMATED TESTS (LOCAL)"}
+_SMOKE_COUNTERS = {"TOTAL", "PASSED", "FAILED", "FAIL", "FAILURE", "FAILURES", "SKIPPED"}
+_SMOKE_RUNNERS = {"RUNNER", "SUITE RUNNER", "CI JOB"}
+_SMOKE_MANUAL = {"SAVE/LOAD", "BATCH 1", "BATCH 2", "BATCH 3", "PLATFORM CHECKS"}
+_SMOKE_PERFORMANCE = {"PERFORMANCE", "FRAME TIME", "FPS"}
+_SMOKE_LABELS = {
+    "BUILD ID": "BUILD", "CI BUILD ID": "CI BUILD", "OVERALL VERDICT": "VERDICT", "LOCAL RUNNER": "RUNNER",
+    "SAVE LOAD": "SAVE/LOAD", "SAVE-LOAD": "SAVE/LOAD", "DATA INTEGRITY": "SAVE/LOAD", "FAILED TESTS": "FAILED",
+}
+_SMOKE_MISSING = re.compile(r"^[\[<]|\b(?:N/A|NONE|MISSING|UNAVAILABLE|NOT CONFIGURED|NOT INSTALLED|NOT STARTED|PENDING|PLACEHOLDER|TBD|TODO)\b", re.I)
+
+
+def _smoke_table(rows: list[list[str]]) -> Iterator[tuple[str, str]]:
+    """Check each suite before comparing the combined run with reported totals."""
+    columns = rows[0]
+    if len(set(columns)) != len(columns):
+        yield "TABLE", "INCOMPLETE"
+    status_columns = {"STATUS", "RESULT", "RUNNER STATUS", "OUTCOME"}
+    suite_columns = {"SUITE", "TEST SUITE", "NAME", "GROUP"}
+    suite_index = next((i for i, column in enumerate(columns) if column in suite_columns), None)
+    if suite_index is None:
+        suite_index = next((i for i, column in enumerate(columns) if column not in _SMOKE_COUNTERS | status_columns | {
+            "BUILD", "BUILD ID", "CI BUILD", "CI BUILD ID", "PLATFORM", "ENVIRONMENT", "TREE HASH", "COMMIT",
+            "RUNNER", "LOG", "RESULTS",
+        }), 0)
+    passed = 0
+    totals = []
+    for cells in rows[1:]:
+        if len(cells) != len(columns) or not cells or not cells[0]:
+            yield "TABLE", "INCOMPLETE"
+        counts = {}
+        for index, (label, value) in enumerate(zip_longest(columns, cells, fillvalue="")):
+            if index == suite_index:
+                continue
+            label = _SMOKE_LABELS.get(label, label)
+            if label in _SMOKE_COUNTERS and not re.fullmatch(r"[0-9]{1,20}", value):
+                yield "TABLE", "INCOMPLETE"
+                yield "TABLE", value
+            elif label in ("PASSED", "TOTAL"):
+                counts[label] = int(value)
+            elif label in _SMOKE_COUNTERS or label in ("EXIT", "EXIT CODE"):
+                yield label, value
+            elif label in status_columns:
+                yield "RUNNER STATUS", value
+            elif label in ("BUILD", "CI BUILD", "PLATFORM", "ENVIRONMENT", "TREE HASH", "COMMIT", "LOG", "RESULTS"):
+                yield label, value
+            elif label == "RUNNER":
+                yield "SUITE RUNNER", value
+            elif not label:
+                yield "TABLE", value
+        count = counts.get("PASSED", 0)
+        if not count or counts.get("TOTAL", count) != count:
+            yield "TABLE", "INCOMPLETE"
+        elif suite_index < len(cells) and cells[suite_index].upper() == "TOTAL":
+            totals.append(str(count))
+        else:
+            passed += count
+    # Keep suite counts local. Only the combined run can corroborate a separate summary.
+    yield "SECTION", columns[0]
+    yield "PASSED", str(passed)
+    for total in totals:
+        yield "TOTAL", total
+
+
+def _smoke_fields(text: str) -> Iterator[tuple[str, str]]:
+    """Read Markdown fields and test-run counters without losing their source."""
+    table: list[list[str]] = []
+    for raw in text.splitlines() + [""]:
+        line = raw.strip().lstrip("- >\t")
+        if "|" in line and (table or line.startswith("|") or line.partition("|")[0].strip().upper() in _SMOKE_SUITES
+                             or {cell.strip().upper().replace("_", " ") for cell in line.split("|")} >= {"PASSED", "FAILED"}):
+            cells = [cell.strip() for cell in line.removeprefix("|").removesuffix("|").split("|")]
+            if all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+                continue
+            labels = [cell.upper().replace("_", " ") for cell in cells]
+            if "PASSED" in labels and "FAILED" in labels and labels[0] not in _SMOKE_COUNTERS:
+                if table:
+                    yield from _smoke_table(table)
+                table = [labels]
+            elif table:
+                table.append(cells)
+            elif labels[0] in _SMOKE_COUNTERS and len(cells) % 2 == 0:
+                yield from zip(labels[::2], cells[1::2])
+            else:
+                yield labels[0], " | ".join(cells[1:])
             continue
-        if compiled.search(text):
-            hits.append(fpath)
-    return hits
+        if table:
+            yield from _smoke_table(table)
+            table = []
+        if not line:
+            continue
+        if line.startswith("#"):
+            line = line.lstrip("# ")
+            if ":" not in line:
+                yield "SECTION", line.upper()
+                continue
+        if line.startswith("<test-run"):
+            try:
+                run = ET.fromstring(line)
+            except ET.ParseError:
+                yield "AUTOMATED TESTS", "INCOMPLETE"
+                continue
+            if run.tag == "test-run":
+                yield "SECTION", "AUTOMATED TESTS"
+                if not {"passed", "failed"} <= run.attrib.keys():
+                    yield "XML", "INCOMPLETE"
+                for key in ("passed", "failed", "skipped", "total", "result"):
+                    if key in run.attrib:
+                        yield key.upper(), run.attrib[key]
+            continue
+        parts = re.split(r"[:=]", line, maxsplit=1)
+        if len(parts) == 2:
+            yield parts[0].strip().upper().replace("_", " "), parts[1].strip()
+        else:
+            yield "", line
+
+
+def _smoke_summary(name: str, value: str) -> Iterator[tuple[str, str]]:
+    """Only a runner's result field can contribute counts from prose."""
+    count = r"(\d+|NO) (?:TESTS? )?(PASSED|FAILED|FAILURES?|SKIPPED)"
+    for part in re.split(r"\s*[,;|]\s*", value.upper().rstrip(".")):
+        # Read fractions first so the denominator in '0/12 passed' cannot count as a pass.
+        fraction = re.fullmatch(r"(?:PASS(?:ED)? )?(\d+)\s*(?:/|OF)\s*(\d+)(?: (?:TESTS? )?PASSED)?", part)
+        named = re.fullmatch(r"(TOTAL|PASSED|FAILED|FAILURES|SKIPPED)[:= ]+(\d+)", part)
+        if fraction:
+            yield "PASSED", fraction[1]
+            yield "TOTAL", fraction[2]
+        elif re.fullmatch(rf"{count}(?: +{count})*", part):
+            for number, label in re.findall(count, part):
+                yield label, "0" if number == "NO" else number
+        elif named:
+            yield named[1], named[2]
+        else:
+            yield name, part
+
+
+def _smoke_records(text: str) -> Iterator[tuple[str, str]]:
+    """Bind unlabelled counts to the current suite and job details to their CI job."""
+    scope = ""
+    for name, value in _smoke_fields(text):
+        name = _SMOKE_LABELS.get(name, name)
+        if name == "SECTION":
+            scope = _SMOKE_LABELS.get(value, value)
+            # A bare label such as "Failed tests" sets scope. Other titles can carry outcomes anywhere.
+            if value not in _SMOKE_LABELS:
+                yield name, value
+            continue
+        if name in _SMOKE_COUNTERS:
+            if name not in ("TOTAL", "PASSED") or scope in _SMOKE_SUITES or scope in ("RUNNER", "CI JOB"):
+                yield name, value
+            continue
+        if scope == "CI JOB" and name in ("BUILD", "RESULTS", "LOG"):
+            name = "CI " + name
+        if name and name not in ("CI BUILD", "CI LOG", "CI RESULTS"):
+            scope = name
+        if not name:
+            if scope in _SMOKE_SUITES or (scope == "VERDICT" and re.match(r"PASS\b", value, re.I)):
+                name = scope
+            elif scope in ("RUNNER", "CI JOB"):
+                name = "AUTOMATED TESTS"
+        yield name, value
+
+
+def _runner_matches_build(fields: dict[str, list[str]], needs_ci: bool) -> bool:
+    runners = fields.keys() & {"RUNNER", "CI JOB"}
+    if len(runners) != 1 or (needs_ci and "CI JOB" not in runners):
+        return False
+    job = fields["CI JOB" if "CI JOB" in runners else "RUNNER"][0]
+    if re.match(r"PASS(?:ED)?\b", job, re.I):
+        return False
+    build_id = re.compile(r"\bBUILD(?: ID)?[ #:=]+([^\s,;)|]+)", re.I)
+    builds = build_id.findall(job) + fields.get("CI BUILD", [])
+    for key in _SMOKE_SUITES:
+        for result in fields.get(key, []):
+            builds.extend(build_id.findall(result))
+    if any(candidate != fields["BUILD"][0] for candidate in builds):
+        return False
+    if "RUNNER" in runners:
+        return True
+    if any(not v.upper().startswith("NOT RUN") for v in fields.get("AUTOMATED TESTS (LOCAL)", [])):
+        return False
+    logs = [job, *fields.get("CI RESULTS", []), *fields.get("CI LOG", [])]
+    if any(re.search(r"\b(?:UNVERIFIED|NOT (?:THE )?SAME|NO LOGS?|NOT AVAILABLE)\b", log, re.I) for log in logs):
+        return False
+    for key in ("PLATFORM", "ENVIRONMENT", "TREE HASH", "COMMIT"):
+        if "CI " + key in fields and fields["CI " + key] != fields.get(key):
+            return False
+    if not builds and not re.search(r"\bSAME[ -]BUILD\b", job, re.I):
+        return False
+    return any(re.search(r"\.(?:LOG|XML|TRX|TXT|JSON|HTML)\b|<TEST-RUN\b|HTTPS?://", log, re.I) for log in logs)
+
+
+def _measured_performance(value: str) -> bool:
+    if _SMOKE_MISSING.search(value) or re.search(r"\b(?:UNMEASURED|NO MEASUREMENT|NOT MEASURED|NO CAPTURE)\b", value, re.I):
+        return False
+    for observation in re.split(r"[,;|]", value.upper()):
+        if re.search(r"\b(?:TARGET|ESTIMATED?|BUDGET|GOAL)\b|[<>\[\]]", observation):
+            continue
+        if re.search(r"\b\d+(?:\.\d+)?\s*(?:FPS|MS)\b", observation):
+            return True
+    return False
+
+
+def _smoke_result(key: str, value: str) -> str:
+    """Classify a single observation. A failure takes priority over missing evidence."""
+    if key == "SECTION":
+        # Use a heading's context for contradictions without counting the heading as a completed check.
+        for label in _SMOKE_MANUAL | _SMOKE_RUNNERS | _SMOKE_PERFORMANCE | _SMOKE_LABELS.keys():
+            if value.startswith(label + " "):
+                key = _SMOKE_LABELS.get(label, label)
+                value = value[len(label):].lstrip(" —–-")
+                break
+    # Only discard completed zero counters, never a verdict like 'FAIL: 0 of 5 restored'.
+    if key in _SMOKE_COUNTERS and value.isascii() and value.isdecimal():
+        if key in ("TOTAL", "PASSED"):
+            return "" if value.strip("0") else "NOT_ASSESSED"
+        if not value.strip("0"):
+            return ""
+        return "NOT_ASSESSED" if key == "SKIPPED" else "FAIL"
+    if key in _SMOKE_COUNTERS and key != "FAIL" and (not value or _SMOKE_MISSING.search(value)):
+        return "NOT_ASSESSED"
+    if key in ("EXIT", "EXIT CODE") and value.isdecimal():
+        return "FAIL" if value.strip("0") else ""
+    if key in _SMOKE_RUNNERS:
+        # Only the wrapper is command syntax. Keep the command's reported outcome in the scan.
+        value = re.sub(r"^TIMEOUT\s+\d+(?:\.\d+)?[SMHD]?\s+(?=\S)", "", value)
+    result = f"{key}: {value}"
+    result = re.sub(r"\b(?:0+|NO) (?:TESTS? )?(?:FAILED|FAILURES?|SKIPPED)(?=\s*(?:[,;|.)]|$))", "", result)
+    if re.search(r"\b(?:(?<!-)FAIL(?! STATE)(?:ED|URES?)?|BLOCKED|(?<!-)TIMED? ?OUT|CRASHED|EXIT(?: CODE)?[: ]+124|"
+                 r"NOT PASS(?:ED)?|(?<!NO )(?:(?:LOST|CORRUPTED) (?:SAVE|PROGRESS|DATA)|"
+                 r"(?:SAVE(?:/LOAD)?|PROGRESS|DATA)[: |]+(?:LOST|CORRUPTED|LOSS)))\b", result):
+        return "FAIL"
+    if key in _SMOKE_MANUAL:
+        for passed, total in re.findall(r"\b(\d+)\s*(?:/|OF)\s*(\d+)\b", value):
+            if passed != total or not total.strip("0"):
+                if key == "SAVE/LOAD" and "RESTORED" in value and total.strip("0"):
+                    return "FAIL"
+                return "NOT_ASSESSED"
+        if key != "SAVE/LOAD" and (_SMOKE_MISSING.search(value) or re.match(r"0 (?:TESTS? )?PASSED\b", value)):
+            return "NOT_ASSESSED"
+    if re.search(r"\bSTALE\b", result):
+        return "STALE"
+    if key in ("TABLE", "SUITE RUNNER", "RUNNER") and value in ("TIMEOUT", "ERROR", "CRASHED"):
+        return "FAIL"
+    if key in ("RUNNER STATUS", "EXIT", "EXIT CODE"):
+        if re.search(r"\b(?:TIMEOUT|ERROR|CRASHED)\b", value):
+            return "FAIL"
+        if key != "RUNNER STATUS" or not re.match(r"(?:PASS(?:ED)?|OK|SUCCESS(?:FUL)?|COMPLETED?)\b", value):
+            return "NOT_ASSESSED"
+    # Only the local automated run can be replaced. Preserve manual and platform gaps.
+    if key in ("RUNNER", "AUTOMATED TESTS", "AUTOMATED TESTS (LOCAL)") and value.startswith("NOT RUN"):
+        return "NOT_RUN"
+    if key in _SMOKE_RUNNERS and (not value or _SMOKE_MISSING.search(value) or re.search(r"\bNOT\s", value)):
+        return "NOT_ASSESSED"
+    if key in _SMOKE_PERFORMANCE and (_SMOKE_MISSING.search(value) or re.search(r"\bNO (?:MEASUREMENT|CAPTURE)\b", value)):
+        return "NOT_ASSESSED"
+    if re.search(r"\b(?:NOT (?:ASSESSED|VERIFIED|RUN|CHECKED|MEASURED|CONFIRMED)|STATIC ONLY|QUICK|"
+                 r"UNMEASURED|SKIPPED|INCOMPLETE|UNKNOWN|UNCONFIRMED|(?:MISSING|NO) (?:TEST )?RUNNER)\b", result):
+        return "NOT_ASSESSED"
+    return ""
+
+
+def _smoke_evidence(root: Path, text: str) -> tuple[str, str]:
+    """A claimed pass cannot override a failed batch or an unrun required check."""
+    fields: dict[str, list[str]] = {}
+    outcomes = set()
+    for name, raw in _smoke_records(text):
+        if name in _SMOKE_SUITES:
+            fields.setdefault(name, []).append(raw)
+        entries = _smoke_summary(name, raw) if name in _SMOKE_SUITES else [(name, raw)]
+        for key, content in entries:
+            status = _smoke_result(key, content.upper().replace("_", " "))
+            if status == "FAIL":
+                return "FAIL", "failed smoke check"
+            if status:
+                outcomes.add(status)
+            elif key not in _SMOKE_SUITES:
+                fields.setdefault(key, []).append(content)
+
+    if "STALE" in outcomes:
+        return "STALE", "stale smoke evidence"
+    if "NOT_ASSESSED" in outcomes:
+        return "NOT_ASSESSED", "incomplete smoke run"
+    for key in ("BUILD", "PLATFORM", "ENVIRONMENT", "RUNNER", "CI JOB", "TREE HASH", "COMMIT"):
+        values = fields.get(key, [])
+        if len(set(values)) > 1 or (not values and key in ("BUILD", "PLATFORM", "ENVIRONMENT")):
+            return "NOT_ASSESSED", "missing or ambiguous candidate or runner"
+        if values and (not re.search(r"\w", values[0]) or _SMOKE_MISSING.search(values[0])):
+            return "NOT_ASSESSED", "missing candidate or runner"
+    needs_ci = "NOT_RUN" in outcomes or bool(fields.keys() & {"CI TESTS", "CI RESULTS", "CI BUILD", "CI LOG"})
+    if not _runner_matches_build(fields, needs_ci):
+        return "NOT_ASSESSED", "missing runner or unverified build"
+    passed = fields.get("PASSED", [])
+    if not passed or not passed[0].isdecimal() or len(set(passed + fields.get("TOTAL", []))) != 1:
+        return "NOT_ASSESSED", "missing or incomplete test count"
+    if not any(_measured_performance(v) for key in _SMOKE_PERFORMANCE for v in fields.get(key, [])):
+        return "NOT_ASSESSED", "unmeasured performance"
+
+    requested_platform = any(re.search(r"--platform(?:\s+|=)(?:pc|console|mobile|all)\b", value, re.I)
+                             for value in fields.get("MODE", []))
+    if requested_platform and not fields.get("PLATFORM CHECKS"):
+        return "NOT_ASSESSED", "missing platform checks"
+    # Save/load and measurements can document Batch 3 without a separate summary.
+    for key in ("VERDICT", "BATCH 1", "BATCH 2", "SAVE/LOAD", "BATCH 3", "PLATFORM CHECKS"):
+        for value in fields.get(key, [] if key in ("BATCH 3", "PLATFORM CHECKS") else [""]):
+            if key == "SAVE/LOAD" and re.match(r"N/A\b", value, re.I):
+                if re.search(r"\b(?:UNIMPLEMENTED|NOT IMPLEMENTED)\b", value, re.I) and "OUT OF SCOPE" in value.upper():
+                    continue
+            if not re.match(r"PASS\b", value, re.I):
+                return "NOT_ASSESSED", f"unconfirmed {key.lower()}"
+
+    tree = fields.get("TREE HASH", [""])[0]
+    if tree and tree.lower() != compute_tree_hash(root):
+        return "STALE", "tree_hash mismatch"
+    commit = fields.get("COMMIT", [""])[0]
+    if commit and not re.fullmatch(r"[A-Fa-f0-9]{7,64}", commit):
+        return "NOT_ASSESSED", "invalid candidate commit"
+    if commit and (root / ".git").exists() and shutil.which("git"):
+        try:
+            head = _run_cmd(["git", "rev-parse", "HEAD"], root)
+        except (OSError, subprocess.TimeoutExpired):
+            return "NOT_ASSESSED", "cannot read candidate commit"
+        if head.returncode or not head.stdout.strip():
+            return "NOT_ASSESSED", "cannot read candidate commit"
+        if not head.stdout.upper().startswith(commit.upper().encode()):
+            return "STALE", "commit mismatch"
+        if not tree and ((root / ".git").is_file() or (root / ".git" / "index").is_file()):
+            try:
+                status = _run_cmd(["git", "status", "--porcelain", "-z", "--untracked-files=all"], root)
+            except (OSError, subprocess.TimeoutExpired):
+                return "NOT_ASSESSED", "cannot verify candidate worktree"
+            if status.returncode:
+                return "NOT_ASSESSED", "cannot verify candidate worktree"
+            project = _restored_csproj(root)
+            changed = []
+            tokens = status.stdout.decode("utf-8", errors="replace").split("\0")
+            i = 0
+            while i < len(tokens):
+                entry = tokens[i]
+                i += 1
+                if len(entry) < 4:
+                    continue
+                paths = [entry[3:]]
+                if "R" in entry[:2] or "C" in entry[:2]:
+                    if "R" in entry[:2] and i < len(tokens) and tokens[i]:
+                        paths.append(tokens[i])
+                    i += 1
+                for path in paths:
+                    if not _is_tree_excluded(root, path, project):
+                        changed.append(path)
+            if changed:
+                return "STALE", "candidate worktree is dirty"
+    elif not tree:
+        return "NOT_ASSESSED", "unverified candidate commit"
+    return "PRESENT", ""
+
+
+def _artifact_content(root: Path, path: Path, pattern: re.Pattern[str] | None, evidence: str) -> tuple[str, str]:
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError):
+        return "NOT_ASSESSED", "unreadable file"
+    if not text.strip():
+        return "NOT_ASSESSED", "empty file"
+    if path.suffix.lower() == ".md":
+        text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    if evidence == "media" or path.name.endswith("receipt.json"):
+        status, reason = _receipt_evidence(root, path, text, current_only=evidence == "smoke")
+        if status != "PRESENT":
+            return status, reason
+    elif evidence == "smoke":
+        status, reason = _smoke_evidence(root, text.replace("*", "").replace("`", ""))
+        if status != "PRESENT":
+            return status, reason
+        if not re.match(r"smoke-\d{4}-\d{2}-\d{2}\b", path.name):
+            return "NOT_ASSESSED", "undated smoke report"
+    elif path.suffix.lower() == ".md":
+        plain = text.replace("*", "").replace("`", "")
+        outcomes = re.findall(
+            r"(?m)^[- >|#\t]*(?:(?:OVERALL +)?(?:VERDICT|STATUS)\s*[:|]\s*)?"
+            r"(FAIL(?! STATE)(?:ED)?|BLOCKED|STALE|NOT[ _](?:ASSESSED|RUN|VERIFIED))(?=\s|[:|(.—-]|$)",
+            plain.upper(),
+        )
+        if any(v in ("FAIL", "FAILED", "BLOCKED") for v in outcomes):
+            return "FAIL", "failed artifact"
+        if "STALE" in outcomes:
+            return "STALE", "stale artifact"
+        if outcomes:
+            return "NOT_ASSESSED", "unassessed artifact"
+        _, body = parse_frontmatter(plain)
+        # Bundled CLIs can run without a templates directory. Check the unfilled title fields directly.
+        title = body.strip().partition("\n")[0].strip()
+        placeholder = re.match(r"# (?:Story \[NNN\]:|ADR-\[NNNN\]:|Sprint \[N\]|"
+                               r"[^:]+: \[(?:Working Title|Game Title|Project Name|System Name|Concept Name|"
+                               r"Screen / Flow Name|Game Name)\]$)", title)
+        body = re.sub(r"(?im)^[ \t-]*(?:#.*|\[?(?:TODO|TBD|To be designed|placeholder)\]?(?::.*)?[ \t]*$)", "", body)
+        if not re.search(r"\w", body) or placeholder:
+            return "NOT_ASSESSED", "empty or placeholder content"
+    if pattern and not pattern.search(text):
+        return "PATTERN_MISS", "missing marker"
+    return "PRESENT", ""
 
 
 def _evaluate_artifact(root: Path, art: dict[str, Any] | None) -> tuple[str, str, dict[str, str]]:
-    if not art:
-        return "NO_CHECK", "none", {}
-
+    art = art or {}
     any_of = art.get("any_of")
-    if isinstance(any_of, list) and any_of:
+    if any_of is not None:
+        if not isinstance(any_of, list) or not any_of:
+            return "NOT_ASSESSED", "any_of", {"reason": "invalid alternatives"}
+        defaults = {k: art[k] for k in ("pattern", "min_count", "evidence") if k in art}
+        priority = ("ABSENT", "NO_CHECK", "PATTERN_MISS", "SHORT", "NOT_ASSESSED", "STALE", "PRESENT", "FAIL")
+        results = []
         for idx, alt in enumerate(any_of, 1):
             if not isinstance(alt, dict):
-                continue
-            files = _match_files(root, alt.get("glob"))
-            if not files:
-                continue
-            hits = _pattern_hits(files, alt.get("pattern"))
-            if hits:
-                return "PRESENT", "any_of", {"match": str(alt.get("glob")), "alt": str(idx)}
-        return "ABSENT", "any_of", {"alts": str(len(any_of))}
+                return "NOT_ASSESSED", "any_of", {"reason": "invalid alternative"}
+            status, _, details = _evaluate_artifact(root, defaults | alt)
+            details.update(alt=str(idx), alts=str(len(any_of)))
+            if status == "PRESENT":
+                details["match"] = str(alt.get("glob"))
+            results.append((status, "any_of", details))
+        return max(results, key=lambda row: priority.index(row[0]))
 
     glob_pat = art.get("glob")
     if not glob_pat:
-        note = art.get("note")
-        return "NO_CHECK", "none", ({"note": str(note)} if note else {})
+        details = {"reason": "MANUAL CHECK NEEDED"}
+        if art.get("note"):
+            details["note"] = str(art["note"])
+        if art.get("scope") and not any(
+            _artifact_content(root, path, None, "")[0] != "NOT_ASSESSED" for path in _match_files(root, art["scope"])
+        ):
+            details.update(reason="no stories in scope", scope=art["scope"])
+        return "NO_CHECK", "none", details
 
-    files = _match_files(root, str(glob_pat))
-    if not files:
-        return "ABSENT", "glob", {"glob": str(glob_pat)}
-
-    pat = art.get("pattern")
-    hits = _pattern_hits(files, str(pat) if pat else None)
-    if pat and not hits:
-        return "PATTERN_MISS", "glob", {"glob": str(glob_pat), "found": str(len(files))}
-
-    counted = hits if pat else files
+    details = {"glob": str(glob_pat)}
     try:
-        need = int(art.get("min_count") or 1)
-    except (TypeError, ValueError):
-        need = 1
-    if len(counted) < need:
-        return "SHORT", "glob", {"glob": str(glob_pat), "count": str(len(counted)), "min": str(need)}
+        need = int(str(art.get("min_count", 1)))
+        if need < 1:
+            raise ValueError
+        pattern = _posix_ere_to_python(str(art["pattern"])) if art.get("pattern") else None
+    except (ValueError, re.error):
+        return "NOT_ASSESSED", "glob", details | {"reason": "invalid pattern or min_count"}
 
-    details: dict[str, str] = {"count": str(len(counted))}
+    evidence = str(art.get("evidence", ""))
+    files = _match_files(root, str(glob_pat))
+    if evidence == "smoke":
+        # Exclude the checklist. An older pass must never mask the latest run.
+        reports = [p for p in files if p.name != "smoke-tests.md"]
+        dated = [p for p in reports if re.match(r"smoke-\d{4}-\d{2}-\d{2}\b", p.name)]
+        files = (dated or reports)[-1:]
+        receipt = root / ".ags/state/receipt.json"
+        if receipt.is_file():
+            status, reason = _artifact_content(root, receipt, None, "smoke" if files else "")
+            if status == "FAIL" or (not files and status != "PRESENT"):
+                return status, "glob", details | {"reason": reason, "source": ".ags/state/receipt.json"}
+    elif Path(details["glob"]).name in ("architecture-review-*.md", "gdd-cross-review-*.md"):
+        dated = [p for p in files if re.match(r"(?:architecture-review|gdd-cross-review)-\d{4}-\d{2}-\d{2}\b", p.name)]
+        files = dated[-1:] or files
+    if not files:
+        return "ABSENT", "glob", details
+
+    results = [_artifact_content(root, path, pattern, evidence) for path in files]
+    count = sum(status == "PRESENT" for status, _ in results)
+    details.update(count=str(count), found=str(len(files)))
     if need > 1:
         details["min"] = str(need)
+    for status, reason in results:
+        if status == "FAIL":
+            return status, "glob", details | {"reason": reason}
+    if not count:
+        priority = ("PATTERN_MISS", "NOT_ASSESSED", "STALE")
+        status, reason = max(results, key=lambda result: priority.index(result[0]))
+        return status, "glob", details | {"reason": reason}
+    if count < need:
+        return "SHORT", "glob", details
     return "PRESENT", "glob", details
 
 
@@ -558,6 +1024,8 @@ def artifact_check(phase: str | None = None, root: Path | None = None) -> CheckR
             status, kind, det = _evaluate_artifact(proj_root, art_dict)
             if status == "NO_CHECK":
                 no_check += 1
+            if status in ("NO_CHECK", "NOT_ASSESSED"):
+                det["assessment"] = "NOT ASSESSED"
             extra = "".join(f" {k}={v}" for k, v in sorted(det.items()) if v is not None)
             req = str(bool(st.get("required", False))).lower()
             rep = str(bool(st.get("repeatable", False))).lower()
@@ -1843,10 +2311,10 @@ def _has_json_keys(data: bytes, *keys: str) -> bool:
     return isinstance(value, dict) and all(key in value for key in keys)
 
 
-def _restored_csproj(root: Path, files: list[Path]) -> str | None:
+def _restored_csproj(root: Path, files: list[Path] | None = None) -> str | None:
     """Only a NuGet manifest for a project in this tree identifies its SDK output roots."""
     manifest = root / "obj/project.assets.json"
-    if manifest not in files:
+    if (manifest not in files) if files is not None else (not manifest.is_file()):
         return None
     try:
         assets = json.loads(manifest.read_bytes())
@@ -1855,7 +2323,8 @@ def _restored_csproj(root: Path, files: list[Path]) -> str | None:
         return None
     if "targets" not in assets or "libraries" not in assets:
         return None
-    if project.parent == root and project.suffix == ".csproj" and project in files:
+    exists = (project in files) if files is not None else project.is_file()
+    if project.parent == root and project.suffix == ".csproj" and exists:
         return project.stem
     return None
 
@@ -1895,6 +2364,55 @@ def _is_dotnet_output(rel: str, data: bytes, project: str) -> bool:
     return False
 
 
+def _is_test_report_xml(data: bytes) -> bool:
+    try:
+        return ET.fromstring(data).tag in {"testsuite", "testsuites", "test-run", "test-results"}
+    except (ET.ParseError, LookupError, ValueError):
+        return False
+
+
+def _is_tree_excluded_path(rel: str) -> bool:
+    """Return True if a repo-relative path is statically excluded from `compute_tree_hash`."""
+    norm = _norm_path(rel)
+    while norm.startswith("./"):
+        norm = norm[2:]
+    norm = norm.lstrip("/")
+    if norm == "docs/tech-debt-register.md":
+        return True
+    parts = [p for p in norm.split("/") if p]
+    if not parts:
+        return True
+    dir_parts = parts if norm.endswith("/") else parts[:-1]
+    if any(part in IGNORED_DIRS for part in dir_parts):
+        return True
+    if dir_parts and dir_parts[0] in (ROOT_IGNORED_DIRS | {"production"}):
+        return True
+    return len(dir_parts) >= 2 and dir_parts[0] == ".ags" and dir_parts[1] == "state"
+
+
+def _is_tree_excluded(root: Path, rel: str, project: str | None = None) -> bool:
+    """Return True if `rel` is excluded from `compute_tree_hash`, including SDK and test outputs."""
+    norm = _norm_path(rel)
+    while norm.startswith("./"):
+        norm = norm[2:]
+    norm = norm.lstrip("/")
+    if _is_tree_excluded_path(norm):
+        return True
+    if project and norm == "obj/project.assets.json":
+        return True
+    fpath = root / norm
+    if not fpath.is_file():
+        return False
+    try:
+        if project and norm.startswith(("bin/", "obj/")) and _is_dotnet_output(norm, fpath.read_bytes(), project):
+            return True
+        if norm.startswith(("test-results/", "reports/")) and norm.endswith(".xml"):
+            return _is_test_report_xml(fpath.read_bytes())
+    except OSError:
+        return False
+    return False
+
+
 def _input_hashes(proj_root: Path, files: list[Path]) -> tuple[str, str]:
     """Return the receipt tree hash and a run-only hash of validated production config."""
     tree = hashlib.sha256()
@@ -1918,12 +2436,8 @@ def _input_hashes(proj_root: Path, files: list[Path]) -> tuple[str, str]:
         if project and rel.startswith(("bin/", "obj/")) and _is_dotnet_output(rel, data, project):
             continue
         # JUnit and NUnit rewrite timings on every run. Keep other project files in the hash.
-        if rel.startswith(("test-results/", "reports/")) and rel.endswith(".xml"):
-            try:
-                if ET.fromstring(data).tag in {"testsuite", "testsuites", "test-run", "test-results"}:
-                    continue
-            except (ET.ParseError, LookupError, ValueError):
-                pass
+        if rel.startswith(("test-results/", "reports/")) and rel.endswith(".xml") and _is_test_report_xml(data):
+            continue
         hasher.update(rel.encode("utf-8"))
         hasher.update(b"\0")
         hasher.update(str(len(data)).encode("ascii"))
@@ -2268,6 +2782,7 @@ def verify_project(
 
     receipt: dict[str, Any] = {
         "schema_version": 2,
+        "run_id": str(uuid.uuid4()),
         "tree_hash": inputs[0],
         "tree_hash_after": current_inputs[0],
         "invalidated": invalidated,

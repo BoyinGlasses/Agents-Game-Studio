@@ -24,4 +24,5 @@ as part of `ags-verify`
 
 **Special Handling**:
 - Strictly read-only gate evaluation: never mutate files under inspection; emit `LP-CODE-REVIEW: <VERDICT>` on line 1.
+- When requested for Story Review v1, return the story path, verification run ID, full tree and evidence hashes and an independent `LP-CODE-REVIEW` decision to `ags-verify`. Use role `code-reviewer`, your reviewer ID and UTC decision time. Only `APPROVE` qualifies. Never certify waived visual evidence or game-maker play.
 - Return `NOT ASSESSED` (ranking above pass/ready and below concerns/reject) whenever required context files, measurements, or upstream artifacts are missing or unread.
