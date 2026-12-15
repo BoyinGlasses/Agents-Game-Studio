@@ -176,9 +176,14 @@ For live editor inspection, `ags bridge` connects over localhost without injecti
 ```bash
 python .ags/cli.py bridge status
 python .ags/cli.py bridge install           # Opt-in: writes editor bridge script only when asked
-python .ags/cli.py bridge probe --action metrics      # Writes .ags/state/perf-receipt.json
-python .ags/cli.py bridge probe --action screenshot   # Writes production/qa/evidence/bridge-capture-*.png
+python .ags/cli.py bridge probe --action metrics      # Godot or Unity
+python .ags/cli.py bridge probe --action screenshot   # Godot
 ```
+
+Runtime evidence requires `source: runtime`, a matching `engine`, and meaningful `run_id`, `scene`, `build`, and `device` values. Editor and synthetic samples do not qualify. The bridge rejects placeholders and nonfinite numbers.
+
+- **Metrics** write `.ags/state/perf-receipt.json` only for eligible runs with positive `duration_ms` and positive `fps` or `frame_time_ms`. The bundled editor plugins return diagnostics only, even in Unity Play Mode.
+- **Screenshots** save `bridge-capture-*.png` and matching `.json` metadata under `production/qa/evidence/` for eligible runs. Editor and other diagnostic captures go under `.ags/state/`.
 
 Default ports are chosen to avoid editor debugger collisions: `godot` `6077` (avoiding Godot 4's debugger port `6007`), `unity` `6078`, `unreal` `30010` (native Remote Control), `bevy` `15702` (native BRP), and `web` `9222` (CDP). Other Tier-2 engines report `BRIDGE_HEADLESS_ONLY`.
 
