@@ -1125,10 +1125,10 @@ def run_simulation(
     if eng not in SIM_ENGINES:
         raise ValueError(f"Unknown simulation engine '{engine}'. Expected one of: {', '.join(SIM_ENGINES)}")
 
-    proj_root = find_project_root(root)
+    proj_root = find_project_root(root).resolve()
     source = "inline"
     if source_spec is not None:
-        path = proj_root / source_spec
+        path = (proj_root / source_spec).resolve()
         source = path.relative_to(proj_root).as_posix() if path.is_relative_to(proj_root) else path.as_posix()
         if source == "inline":
             source = "./inline"
