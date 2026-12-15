@@ -130,3 +130,26 @@ class TestSimulationBoundaries(unittest.TestCase):
             with self.subTest(engine=engine):
                 run = run_simulation(engine, spec, write_receipt=False)
                 self.assertEqual((run["sample_input"], run["verdict"]), (True, "NOT_ASSESSED"))
+
+    def test_malformed_spec_entries_raise_value_error_not_attribute_error(self) -> None:
+        from ags.sim import _has_sim_input
+
+        cases = (
+            ("economy", {"cohorts": ["not-a-dict"]}),
+            ("economy", {"cohorts": "bad"}),
+            ("combat-ttk", {"attackers": ["not-a-dict"]}),
+            ("combat-ttk", {"defenders": [123]}),
+            ("odds", {"drops": ["not-a-dict"]}),
+            ("idle-curve", {"base_cost": [10]}),
+            ("graph-solver", {"edges": ["not-a-dict"]}),
+            ("graph-solver", {"nodes": "not-a-list"}),
+            ("graph-solver", {"edges": [{"from": "a", "to": "b", "requires": "key_a"}]}),
+            ("throughput", {"recipes": ["not-a-dict"]}),
+            ("throughput", {"external_supply": ["ore"]}),
+            ("throughput", {"recipes": [{"inputs": ["ore"], "outputs": {"plate": 1}}]}),
+        )
+        for engine, spec in cases:
+            with self.subTest(engine=engine, spec=spec):
+                with self.assertRaises(ValueError):
+                    run_simulation(engine, spec, write_receipt=False)
+                self.assertIsInstance(_has_sim_input(engine, spec, {}), bool)
