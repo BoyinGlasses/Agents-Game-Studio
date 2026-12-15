@@ -608,11 +608,11 @@ def _engine_names(engine, domains, language, specialists, target):
             continue
         choices = _ENGINE_DOMAIN_SPECIALISTS[domain].get(engine, ())
         if domain == "dev" and engine == "godot":
-            if "gdscript" in lang or lang == "both":
+            if re.search(r"(?<![a-z0-9_])(?:gdscript|both)(?![a-z0-9_])", lang):
                 names.append(choices[0])
-            if "c#" in lang or lang in ("csharp", "both"):
+            if re.search(r"(?<![a-z0-9_])(?:c#|csharp|both)(?![a-z0-9_])", lang):
                 names.append(choices[1])
-            if lang in ("gdextension", "c++"):
+            if re.search(r"(?<![a-z0-9_])(?:gdextension|c\+\+|cpp)(?![a-z0-9_])", lang):
                 names.append("godot-gdextension-specialist")
         elif domain != "dev" or engine != "unreal" or "blueprint" in lang + target:
             names.extend(choices)

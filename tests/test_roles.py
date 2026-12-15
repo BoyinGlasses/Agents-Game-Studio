@@ -243,6 +243,26 @@ class TestResolveSkillRoles(unittest.TestCase):
             self.assertIn("unity-specialist", [r["name"] for r in cli_pf["roles"]["engine"]])
             self.assertIn("ui-programmer", cli_pf["roles"]["roster"]["active"])
 
+    def test_godot_language_token_matching_handles_compound_languages(self) -> None:
+        from ags.roles import _engine_names
+
+        self.assertEqual(
+            _engine_names("godot", ["dev"], "GDScript + CSharp", {}, ""),
+            ["godot-specialist", "godot-gdscript-specialist", "godot-csharp-specialist"],
+        )
+        self.assertEqual(
+            _engine_names("godot", ["dev"], "GDScript / GDExtension", {}, ""),
+            ["godot-specialist", "godot-gdscript-specialist", "godot-gdextension-specialist"],
+        )
+        self.assertEqual(
+            _engine_names("godot", ["dev"], "C++", {}, ""),
+            ["godot-specialist", "godot-gdextension-specialist"],
+        )
+        self.assertEqual(
+            _engine_names("godot", ["dev"], "notcsharp", {}, ""),
+            ["godot-specialist"],
+        )
+
 
 class TestPathLensesAndPostToolUseAdvisory(unittest.TestCase):
     def test_suggest_lenses_for_paths_covers_domains_and_specificity(self) -> None:
