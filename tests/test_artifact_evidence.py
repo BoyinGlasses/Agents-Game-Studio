@@ -103,7 +103,8 @@ class TestArtifactEvidence(unittest.TestCase):
                 for name, path, _ in templates:
                     self.write(f".ags/templates/{name}.md", (self.root / path).read_text(encoding="utf-8"))
             output = subprocess.check_output(
-                [sys.executable, "-I", "-B", str(cli), "check", "artifacts"], cwd=self.root, text=True,
+                [sys.executable, "-I", "-B", str(cli), "check", "artifacts"],
+                cwd=self.root, text=True, encoding="utf-8",
             )
             for step in sorted({step for _, _, step in templates}):
                 with self.subTest(installed=installed, step=step):
@@ -551,7 +552,7 @@ class TestArtifactEvidence(unittest.TestCase):
             with self.subTest(phase=phase):
                 proc = subprocess.run(
                     [sys.executable, "-B", "-m", "ags", "check", "artifacts", "--phase", phase, "--root", str(self.root)],
-                    cwd=REPO, text=True, capture_output=True, check=False,
+                    cwd=REPO, text=True, encoding="utf-8", capture_output=True, check=False,
                 )
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 steps = info["steps"]
