@@ -1654,6 +1654,24 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
                     self.assertEqual(luac_chk["status"], "FAIL")
                     self.assertTrue(luac_chk["errors"])
 
+    def test_validate_toml_fallback_accepts_multiline_arrays_and_rejects_unclosed(self) -> None:
+        from ags.checks import _validate_toml_fallback
+
+        valid = (
+            "[project]\n"
+            'name = "demo"\n'
+            "dependencies = [\n"
+            '    "foo [bar]", # inline comment with ]\n'
+            '    """\n'
+            "    multiline entry\n"
+            '    """,\n'
+            "]\n"
+        )
+        self.assertIsNone(_validate_toml_fallback(valid))
+        self.assertIsNotNone(_validate_toml_fallback("[project]\narr = [\n  1,\n"))
+        self.assertIsNotNone(_validate_toml_fallback("[project]\nmissing_equals\n"))
+        self.assertIsNotNone(_validate_toml_fallback('[project]\nx = "unclosed\n'))
+
 
 if __name__ == "__main__":
     unittest.main()
