@@ -20,6 +20,10 @@ class TestGodotSignals(unittest.TestCase):
             'node.connect("hit", on_hit, "1".to_int() + flags)',
             'node.connect("hit", on_hit, "{0}".format([id]).to_int())',
             'node.connect("hit", Callable(self, "_ON_HIT".to_lower()), " 1 ".strip_edges().to_int())',
+            'connect("hit", Callable(self, "x_on_hit".substr(1, 7)), \\\n    "01".right(1).to_int())',
+            'node.connect("hit", on_hit, CONNECT_ONE_SHOT, \\\n)',
+            'node.connect("hit", on_hit, "flags".substr(1, 2).length())',
+            'node.connect("hit", on_hit, "one,two".get_slice_count(","))',
             'node.connect("hit", on_hit, flags + int("%s" % id))',
             'node.connect("hit", on_hit, CONNECT_ONE_SHOT if prefix + "_" + suffix == name else 0)',
             'log(connect("hit", on_hit, flags), [id])',
@@ -48,6 +52,27 @@ class TestGodotSignals(unittest.TestCase):
             "GODOT: menu.gd:3: legacy Godot 3 3-arg string connect()",
         ])
 
+    def test_legacy_line_continuations_preserve_call_lines(self) -> None:
+        code = (
+            'connect("hit", self, \\\n'
+            '    "_on_hit")\n'
+            'node.connect \\\r\n'
+            '    (\\\r\n'
+            '    "hit", self, "_on_%s" \\\r\n'
+            '    % name)\r\n'
+            'connect("miss", self, "_on_miss")\n'
+            'connect("hit", self, "_on_\\\r\n'
+            'hit")\r\n'
+            'connect("end", self, "_on_end")\n'
+        )
+        self.assertEqual(scan_gdscript_legacy("menu.gd", code), [
+            "menu.gd:1: legacy Godot 3 3-arg string connect()",
+            "menu.gd:3: legacy Godot 3 3-arg string connect()",
+            "menu.gd:7: legacy Godot 3 3-arg string connect()",
+            "menu.gd:8: legacy Godot 3 3-arg string connect()",
+            "menu.gd:10: legacy Godot 3 3-arg string connect()",
+        ])
+
     def test_legacy_string_method_expressions(self) -> None:
         for code in (
             'node.connect("hit", self, ("_on_hit"))',
@@ -59,6 +84,11 @@ class TestGodotSignals(unittest.TestCase):
             'node.connect("hit", self, "_on_{id}".format({"id": id}))',
             'node.connect("hit", self, ("_ON_HIT ").strip_edges().to_lower())',
             'node.connect("hit", self, "_on_X".replace("X", str(id)))',
+            'connect("hit", self, "x_on_hit".substr(1, 7))',
+            'node.connect("hit", self, ("_ON_HIT#".trim_suffix("#")).to_lower())',
+            'node.connect("xhit".right(3), self, "_".join(["", "on", get_name(a, b)]))',
+            'node.connect("hit", self, String(method).get_slice(":", 1).strip_edges())',
+            'node.connect("hit", self, String.chr(95) + method)',
             'node.connect("hit", self, str("_on_", id))',
             'node.connect("hit", self, String(method))',
             'node.connect("hit", self, "_on_hit" if enabled else ("_on_miss"))',
