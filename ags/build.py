@@ -132,7 +132,7 @@ def _updated_codex_plugin(existing: dict[str, Any]) -> dict[str, Any]:
     data["description"] = (
         "Agents Game Studio (AGS v4): universal creative multi-harness game studio workflows and project template."
     )
-    data.setdefault("author", {"name": _CODEX_AUTHOR})
+    data["author"] = {"name": _CODEX_AUTHOR}
     data["skills"] = "./skills/"
     iface = dict(data.get("interface") or {})
     iface.update(
@@ -140,7 +140,7 @@ def _updated_codex_plugin(existing: dict[str, Any]) -> dict[str, Any]:
             "displayName": _DISPLAY_NAME,
             "shortDescription": _SHORT_DESC,
             "longDescription": _LONG_DESC,
-            "developerName": iface.get("developerName") or _CODEX_AUTHOR,
+            "developerName": _CODEX_AUTHOR,
             "category": iface.get("category") or "Productivity",
             "capabilities": iface.get("capabilities") or ["Read", "Write"],
             "defaultPrompt": _DEFAULT_PROMPT,
