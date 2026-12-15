@@ -11,11 +11,11 @@ import re
 import shutil
 import struct
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from ags._media_codecs import clean_sprite_rgba, decode_png_rgba, encode_png_rgba, parse_palette_entries
+from ags._workshop_exports import staged_3d_export
 from ags.config import find_project_root
 from ags.media import check_audio, load_style_bible
 
@@ -328,6 +328,7 @@ def build_clean_3d_bpy_script(
         "bpy.ops.wm.read_factory_settings(use_empty=True)\n"
         "bpy.ops.import_scene.fbx(filepath=IN_PATH) if IN_PATH.lower().endswith('.fbx') else bpy.ops.import_scene.gltf(filepath=IN_PATH)\n"
         "meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']\n"
+        "if not meshes: raise RuntimeError('No meshes imported')\n"
         "has_armature = any(o.type == 'ARMATURE' for o in bpy.context.scene.objects)\n"
         "for obj in meshes:\n"
         "    bpy.ops.object.select_all(action='DESELECT')\n"
@@ -394,6 +395,7 @@ def build_clean_3d_bpy_script(
         "            m = obj.modifiers.new('AGS_LOD', 'DECIMATE'); m.ratio = ratio; m.delimit = {'UV', 'MATERIAL', 'SEAM'}\n"
         "            bpy.ops.object.modifier_apply(modifier=m.name)\n"
         "        _export_glb(f'{stem}{tag}{ext}')\n"
+        "elif MAKE_LODS: open(OUT_PATH + '.armature', 'x').close()\n"
     )
 
 
@@ -406,33 +408,29 @@ def clean_3d(
     if force_missing or not tools["available"]["blender"]:
         return {"status": "TOOL_MISSING", "operation": "clean-3d", "missing_tool": "blender", "install_hint": tools["install_hints"].get("clean-3d", "Install Blender 3.6+/4.x LTS")}
     proj_root = find_project_root(root)
-    src = Path(input_path) if Path(input_path).is_absolute() else (proj_root / input_path)
+    src = proj_root / input_path
     if not src.is_file():
         return {"status": "FAIL", "operation": "clean-3d", "error": f"Input not found: {input_path}"}
-    raw_dir = proj_root / "design" / "assets" / "raw"
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    backup = raw_dir / f"{src.stem}_raw{src.suffix}"
-    if not backup.exists():
-        shutil.copy2(src, backup)
-    dst = Path(out_path) if out_path else src.with_suffix(".glb")
-    if not dst.is_absolute():
-        dst = proj_root / dst
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst = proj_root / out_path if out_path else src.with_suffix(".glb")
     tt_path = proj_root / "production" / "qa" / "evidence" / f"{dst.stem}_turntable.png"
-    tt_path.parent.mkdir(parents=True, exist_ok=True)
     sb, _ = load_style_bible(proj_root)
     a3 = sb.get("assets_3d") if isinstance(sb.get("assets_3d"), dict) else {}
     max_tris = int(a3.get("env_chunk_max_tris" if category == "env" else f"{category}_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}.get(category, 3000)))
-    script = build_clean_3d_bpy_script(backup, dst, tt_path, max_tris=max_tris, pivot_rule=str(a3.get("pivot_rule", "bottom_center")), make_lods=make_lods)
-    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tf:
-        tf.write(script)
-        script_path = Path(tf.name)
     try:
-        proc = subprocess.run([str(tools["paths"]["blender"]), "--background", "--python-exit-code", "1", "--python", str(script_path)], capture_output=True, text=True, timeout=180, check=False)
-    finally:
-        script_path.unlink(missing_ok=True)
-    if proc.returncode != 0 or not dst.is_file():
-        return {"status": "FAIL", "operation": "clean-3d", "error": (proc.stderr or proc.stdout or f"Expected output not created: {dst}").strip()}
+        with staged_3d_export(src, dst, tt_path, proj_root / "design" / "assets" / "raw", make_lods) as (backup, model, image):
+            script = build_clean_3d_bpy_script(
+                src, model, image, max_tris=max_tris, pivot_rule=str(a3.get("pivot_rule", "bottom_center")), make_lods=make_lods,
+            )
+            script_path = model.parent / "clean.py"
+            script_path.write_text(script, encoding="utf-8")
+            proc = subprocess.run(
+                [str(tools["paths"]["blender"]), "--background", "--python-exit-code", "1", "--python", str(script_path)],
+                capture_output=True, text=True, timeout=180, check=False,
+            )
+            if proc.returncode:
+                raise ValueError((proc.stderr or proc.stdout or f"Blender exited with code {proc.returncode}").strip())
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return {"status": "FAIL", "operation": "clean-3d", "error": str(exc)}
     return {"status": "PASS", "operation": "clean-3d", "backup": str(backup).replace("\\", "/"), "path": str(dst).replace("\\", "/"), "turntable": str(tt_path).replace("\\", "/")}
 
 
