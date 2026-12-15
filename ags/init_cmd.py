@@ -100,6 +100,28 @@ def _atomic_write_bytes(dest: Path, data: bytes) -> None:
         raise
 
 
+def _strip_toml_comment(line: str) -> str:
+    """Strip a `# ...` TOML comment outside single- or double-quoted strings."""
+    quote: str | None = None
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if quote == '"' and ch == "\\":
+            escaped = True
+            continue
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "#":
+            return line[:idx].rstrip()
+    return line.rstrip()
+
+
 def _parse_simple_toml_sections(text: str) -> dict[str, list[str]]:
     """Parse non-empty, non-comment lines grouped by `[section]` header (root lines under `""`)."""
     sections: dict[str, list[str]] = {"": []}
@@ -108,10 +130,12 @@ def _parse_simple_toml_sections(text: str) -> dict[str, list[str]]:
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        if line.startswith("[") and line.endswith("]"):
-            current = line[1:-1].strip()
-            sections.setdefault(current, [])
-            continue
+        if line.startswith("["):
+            hdr = _strip_toml_comment(line).strip()
+            if hdr.endswith("]"):
+                current = hdr[1:-1].strip()
+                sections.setdefault(current, [])
+                continue
         sections.setdefault(current, []).append(line)
     return sections
 
