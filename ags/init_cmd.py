@@ -382,11 +382,14 @@ def _sync_mcp_json(
                 return "written", True
             return "preserved", False
 
-        servers = existing.get("mcpServers")
-        if servers is None:
-            servers = {}
-            existing["mcpServers"] = servers
-        servers["ags-studio"] = ags_entry
+        servers = existing.setdefault("mcpServers", {})
+        entry = servers.setdefault("ags-studio", {})
+        if isinstance(entry, dict):
+            entry.update(ags_entry)
+        elif force:
+            servers["ags-studio"] = ags_entry
+        else:
+            return "preserved", False
         merged_bytes = (json.dumps(existing, indent=2) + "\n").encode("utf-8")
         files.write(mcp_path, merged_bytes)
         return "merged", True
