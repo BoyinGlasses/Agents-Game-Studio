@@ -19,10 +19,11 @@ Completes an approved `In Progress` story, verifies receipts and criteria, enfor
    - **Traceability table**: Map each `AC-N` to unit test, integration test, retained screenshot (`production/qa/evidence/[story-slug]/`), or game-maker play confirmation (`PENDING` until confirmed). Unless `qa.level: minimal`, **`>50% UNTESTED` escalates to BLOCKING**; `<=50% UNTESTED` is ADVISORY.
 3. **4-Branch Story-Type & `testing.strict` evidence rules**:
    - Resolve `testing.strict.<key>` (`logic`, `integration`, `visual`, `ui`, `asset`, `audio`, `config`) and `creative.strict_visual_gate` from `preflight` output (`true` -> BLOCKING, `false` -> ADVISORY; defaults: `Logic`/`Integration`/`Visual/Feel`/`UI`/`Asset`/`Audio` BLOCKING, `Config/Data` ADVISORY in `story-done`). At `qa.level: minimal`, waive type-specific automated test files (still require executed technical evidence for `Technical`/`Mixed` technical criteria, and NEVER waive `Run result:` observation or game-maker play!).
-   - **Branch 1 (`Visual/Feel | UI` under any Handoff Class, OR `Handoff Class: Player-facing` under any Type)**: Require fresh `receipt.json` + fresh `.ags/state/media-receipt.json` (`scope: project`, `verdict in ("PASS", "WARN")`, matching `media_hash`) + `>= 1` `>= 320x180` viewport PNG on disk in `viewport_pngs` (not only `_contact`/`_turntable`) + evidence doc (`.ags/templates/test-evidence.md`) + independent read-only `visual-critic` (`VC-VISUAL-QA` or `LF-LOOKDEV-JUICE`, plus `AU-SOUND-BIBLE` if `Type: Audio`) citing `media_hash[:8]`.
-   - **Branch 2 (`Type: Asset` with `Handoff Class: Technical | Mixed`)**: Require fresh `receipt.json` + fresh `media-receipt.json` + `>= 1` `_contact.png` or `_turntable.png` (or `>= 128x128` asset sheet PNG) in `evidence_pngs` + `visual-critic` (`VC-VISUAL-QA`) citing `media_hash[:8]`.
-   - **Branch 3 (`Type: Audio` with `Handoff Class: Technical | Mixed`)**: Require fresh `receipt.json` + fresh `media-receipt.json` + `AU-SOUND-BIBLE` citing `media_hash[:8]` (no PNG screenshot required).
-   - **Branch 4 (`Logic | Integration | Config/Data` with `Technical | Mixed`)**: Require `receipt.json` + valid `Run result:` (`OBSERVED` with path, valid `N/A — <reason>`, or flagged `NOT VERIFIED`). `media-receipt.json` `verdict == "FAIL"` is ALWAYS non-waivable; `WAIVED_VISUAL: <reason>` applies ONLY after `receipt.json` passes.
+   - Run `python .ags/cli.py media check all` for branches 1–3 when `creative.strict_visual_gate` is active. Require a current project `media-receipt.json` with `PASS` or `WARN`. Keep the evidence document (`.ags/templates/test-evidence.md`). Store PNGs under `production/qa/evidence/<story-slug>/` or cite their exact retained paths in the story evidence.
+   - **Branch 1** covers `Visual/Feel`, `UI` and every `Player-facing` story. Require a live viewport PNG of at least 320×180 in `viewport_pngs` (exclude contact sheets and turntables). Require `VC-VISUAL-QA` or `LF-LOOKDEV-JUICE` from `visual-critic`. For `Audio` also require the branch 3 decision and audio check.
+   - **Branch 2** covers `Asset` with `Technical` or `Mixed` handoff. Require a `_contact.png` or `_turntable.png` of at least 32×32 or a sheet of at least 128×128 in `evidence_pngs`. Require `VC-VISUAL-QA` from `visual-critic`.
+   - **Branch 3** covers `Audio` with `Technical` or `Mixed` handoff. Require a successful audio check and `AU-SOUND-BIBLE` from the independent `audio-director` lens. No PNG is required.
+   - **Branch 4** covers `Logic`, `Integration` and `Config/Data` with `Technical` or `Mixed` handoff. Retain `Run result:` (`OBSERVED` with path, justified `N/A` or explicit `NOT VERIFIED`). Record the independent `code-reviewer` decision under `LP-CODE-REVIEW`. Use this decision for any story when the creative gate is disabled.
 
 ## 3. Deviation Checks & Optional Tier Gates
 
@@ -34,14 +35,28 @@ Resolve per-story `workflow` tier (`full` = GDD + ADR checks; `standard` = 5 GDD
 5. Scope check (extra files outside stated scope)
 
 - **Director gates** (per resolved `review_mode` & `creative.strict_visual_gate`):
-  - **`VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`** (`.ags/gates/vc-visual-qa.md` / `.ags/gates/lf-lookdev-juice.md` via strictly read-only `visual-critic`): mandatory for `Visual/Feel`, `UI`, `Asset`, and `Player-facing` stories when `creative.strict_visual_gate` is active (never self-graded by `art-ux-director` or `tech-artist`; must cite `media_hash[:8]`).
+  - **`VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`** (`.ags/gates/vc-visual-qa.md` / `.ags/gates/lf-lookdev-juice.md` via strictly read-only `visual-critic`) follow the branches above. The asset author cannot grade their own work. For audio use `.ags/gates/au-sound-bible.md`.
   - **`QL-TEST-COVERAGE`** (`.ags/gates/ql-test-coverage.md` via `qa-lead`): skipped if `qa.level: minimal`, `Config/Data`, `solo`, or `lean`. In `full`, `ADEQUATE` passes, `GAPS` = ADVISORY, `INADEQUATE` = BLOCKING.
-  - **`LP-CODE-REVIEW`** (`.ags/gates/lp-code-review.md` via `code-reviewer` with `lead-programmer` lens): skipped in `solo`; in `lean`, report `LP-CODE-REVIEW skipped — Lean mode` and fold the Phase 2 `code-review` verdict into Checkpoint #2 (`CHANGES REQUIRED`/`REJECT` -> `BLOCKED`).
+  - **`LP-CODE-REVIEW`** uses `.ags/gates/lp-code-review.md`. In `full`, include the `lead-programmer` lens. In `lean` and `solo`, skip the additional director panel. When this decision is required, obtain an explicit gate verdict from the independent Phase 2 `code-reviewer` after verification.
+
+### Story Review v1
+
+Collect the read-only decisions after refreshing receipts. At Checkpoint #2, place exactly one `Story Review: ` line followed by a single JSON object under `## Test Evidence` or `## Completion Notes`. Keep it outside comments and code fences. Replace old decisions on a new run and retain past findings in the evidence log. Use this shape with actual values from the current review.
+
+```text
+Story Review: {"schema_version":1,"story_id":"production/stories/story-hud.md","run_id":"<verify timestamp>","tree_hash":"<full tree_hash>","author_id":"<implementer>","evidence_hash":"<full media_hash>","reviews":[{"gate_id":"VC-VISUAL-QA","reviewer_id":"<reviewer>","reviewer_role":"visual-critic","independent":true,"verdict":"APPROVE","timestamp":"<review time>"}],"game_maker_acceptance":{"game_maker_id":"<human>","human":true,"played":true,"accepted":true,"timestamp":"<acceptance time>"}}
+```
+
+- `story_id` is the exact repository-relative path with `/` separators. Use `receipt.json`'s `run_id` when present, otherwise its UTC `timestamp`. Copy the complete `tree_hash`. `evidence_hash` is the full 64-character `media_hash` when media applies, including a visual waiver, or the full `tree_hash` otherwise. Short hashes are for display only.
+- Use one `reviews` entry per applicable story evidence gate. Record stable participant IDs using letters, numbers, underscores, dots, `@`, `+` or `-`. Start with a letter, number or underscore. Each reviewer must differ from the author. Use the exact gate and role above. Only `APPROVE` qualifies. `REJECT` outranks `CONCERNS`, then `NOT ASSESSED`, then `APPROVE`. Missing, malformed, duplicate, conflicting or stale decisions prevent closure.
+- `Player-facing` and `Mixed` always require `game_maker_acceptance`, even in minimal QA, with a waiver or with the creative gate disabled. Record it only after a distinct human game maker plays and accepts this run. Never infer play from screenshots or review. Omit this play object for `Technical`. Use UTC `YYYY-MM-DDTHH:MM:SSZ` throughout. Reviews must be at or after both applicable receipts and acceptance at or after the last review. Future dates are invalid.
+- A current `STATIC_ONLY` engineering pass in strict mode needs a named `STATIC_ONLY: <reason>` or `NOT VERIFIED: <reason>` in the evidence sections. A standalone `WAIVED_VISUAL: <reason>` there can cover missing viewport capture or a current zero-media `NOT_ASSESSED` receipt only after engineering passes without a gap. Record `LP-CODE-REVIEW` for the remaining work instead of claiming a visual pass. Preserve the gap, any required audio approval and human play. No waiver overrides a failed, corrupt or stale receipt, missing decision, negative verdict or outstanding play.
 
 ## 4. Verdict Precedence & Checkpoint #2 Report
 
 **Precedence (first match wins)**: `BLOCKED` > `NOT ASSESSED` > `COMPLETE WITH NOTES` > `COMPLETE`.
 - Emit `NOT ASSESSED` when approval extract drifted, a criterion lacks any observable outcome, evidence is corrupt/unreadable, `evidence` sub-mode returned `NOT ASSESSED`, governing GDD/ADR for a deviation check is missing, or required verification was `NOT VERIFIED`.
+- Treat `FAIL`, `REJECT`, `CONCERNS` or contradictory outcomes as `BLOCKED`. Missing or `NOT ASSESSED` review stays pending. Resolve the issue and request fresh review before closing.
 - Pending game-maker play on `Player-facing`/`Mixed` prevents `COMPLETE` and `COMPLETE WITH NOTES` — keep `Status: In Progress`.
 
 Present ONE Checkpoint #2 report before any completion write:
@@ -78,7 +93,7 @@ Present ONE Checkpoint #2 report before any completion write:
 
 - **On fixes/wait**: Leave `Status: In Progress`, append `Pending acceptance: [item]` to `active.md`, fix in-scope issues via `ags-dev` and return to Checkpoint #2.
 - **On acceptance** (requiring play confirmation for `Player-facing`/`Mixed`; named-gap acceptance preserves original `NOT VERIFIED`/failure in notes):
-  1. Write `Status: Complete`, `Last Updated: YYYY-MM-DD`, and `## Completion Notes` (Completed, Criteria, Deviations, Blocking Deviations Explicitly Accepted, Test Evidence, Code Review, Accepted By Game Maker, Game-maker Play, Verification Gaps Accepted).
+  1. Write `Status: Complete`, `Last Updated: YYYY-MM-DD`, the Story Review v1 record and `## Completion Notes` (Completed, Criteria, Deviations, Blocking Deviations Explicitly Accepted, Test Evidence, Code Review, Accepted By Game Maker, Game-maker Play, Verification Gaps Accepted). `PreToolUse` checks the proposal. `PostToolUse` checks the saved story. If it reports a block, correct the saved status before proceeding. Post-write feedback does not undo edits.
   2. Append to `docs/tech-debt-register.md` ONLY if user explicitly requested logging advisory deviations.
   3. Update `production/sprint-status.yaml` (`status: done`, `completed: YYYY-MM-DD`, `updated: YYYY-MM-DD`) if present.
   4. Suggest a Conventional Commit (`feat: [story title] ([TR-ID])`) and update `production/session-state/active.md`.

@@ -10,12 +10,12 @@ import os
 import re
 import shutil
 import subprocess
+import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from xml.etree import ElementTree
 
 from ags.config import (
     find_project_root,
@@ -559,8 +559,8 @@ def _smoke_fields(text: str) -> Iterator[tuple[str, str]]:
         columns = []
         if line.startswith("<test-run"):
             try:
-                run = ElementTree.fromstring(line)
-            except ElementTree.ParseError:
+                run = ET.fromstring(line)
+            except ET.ParseError:
                 yield "AUTOMATED TESTS", "INCOMPLETE"
                 continue
             if run.tag == "test-run":
@@ -2585,6 +2585,7 @@ def verify_project(
 
     receipt: dict[str, Any] = {
         "schema_version": 2,
+        "run_id": str(uuid.uuid4()),
         "tree_hash": tree_hash,
         "tree_hash_after": current_hash,
         "invalidated": invalidated,

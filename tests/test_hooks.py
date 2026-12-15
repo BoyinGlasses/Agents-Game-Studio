@@ -11,6 +11,7 @@ from unittest import mock
 
 from ags.checks import rotate_session_state, verify_project
 from ags.hooks import run_hook_cli
+from tests.test_story_review import review_record
 
 
 def _setup_game_project(root: Path) -> None:
@@ -347,7 +348,7 @@ class TestHooksUnified(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(json.loads(out)["decision"], "deny")
 
-            # 5) Explicit non-placeholder NOT VERIFIED rationale -> allowed with notice
+            # 5) A named gap may cover a missing verification, never a stale or failed receipt.
             rationale_payload = json.dumps({
                 "tool_name": "Write",
                 "tool_input": {
@@ -356,8 +357,18 @@ class TestHooksUnified(unittest.TestCase):
                 },
             })
             rc, out, err = run_hook_cli("claude", "story_gate", rationale_payload, root=root)
+            self.assertEqual(rc, 2)
+            self.assertIn("stale", err)
+            (root / ".ags/state/receipt.json").unlink()
+            rc, out, err = run_hook_cli("claude", "story_gate", rationale_payload, root=root)
             self.assertEqual(rc, 0, err)
             self.assertIn("NOT VERIFIED", out)
+
+            story.write_text("Status: In Progress\n## Completion Notes\nNOT VERIFIED: design-only spike\n", encoding="utf-8")
+            removed = json.loads(rationale_payload)
+            removed["tool_input"]["content"] = "Status: Complete\n## Completion Notes\n"
+            rc, _, _ = run_hook_cli("claude", "PreToolUse", json.dumps(removed), root=root)
+            self.assertEqual(rc, 2)
 
             # 6) EPIC.md is not treated as a story file, and production/ updates do not stale tree_hash
             with mock.patch("ags.checks.shutil.which", return_value=None):
@@ -402,6 +413,98 @@ class TestHooksUnified(unittest.TestCase):
             rc, out, _ = run_hook_cli("antigravity", "PreToolUse", inc_gd, root=root)
             self.assertEqual(json.loads(out)["decision"], "deny")
             self.assertIn("legacy Godot 3", json.loads(out)["reason"])
+
+    def test_story_gate_checks_only_visible_completion_before_and_after_write(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            path = "production/stories/story-hud.md"
+            story = root / path
+            story.parent.mkdir(parents=True)
+            wrapped = "- **Status**:\n  `Complete`\n"
+            for content, expected in (
+                (wrapped, 2),
+                ("- **Status:**\r\n  **Complete**\r\n", 2),
+                ("```html\n<!--\n```\nStatus: Complete\n", 2),
+                ("~~~~html\n<!--\n~~~\n~~~~\nStatus: Complete\n", 2),
+                ("<!--\n```html\n-->\nStatus: Complete\n", 2),
+                ("Status: <!-- template\nvalue -->`Complete`\n", 2),
+                ("```markdown\n" + wrapped + "```\nStatus: In Progress\n", 0),
+                ("<!--\n" + wrapped + "-->\nStatus: In Progress\n", 0),
+                ("<!-- Status: Complete -->\nStatus: In Progress\n", 0),
+            ):
+                payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": content}})
+                for event in ("PreToolUse", "PostToolUse"):
+                    with self.subTest(content=content, event=event):
+                        saved = content.replace("Complete", "In Progress") if event == "PreToolUse" else content
+                        story.write_text(saved, encoding="utf-8", newline="")
+                        rc, _, err = run_hook_cli("claude", event, payload, root=root)
+                        self.assertEqual(rc, expected, err)
+                        if expected == 2:
+                            self.assertIn("missing receipt.json", err)
+                with self.subTest(content=content, event="missing saved file"):
+                    story.unlink()
+                    rc, _, err = run_hook_cli("claude", "PostToolUse", payload, root=root)
+                    self.assertEqual(rc, expected, err)
+                    if expected == 2:
+                        self.assertIn("missing saved story", err)
+
+    def _approved_logic_story(self, root: Path) -> tuple[str, str, str]:
+        (root / "project.yaml").write_text(
+            "schema_version: 3\nproject:\n  stage: Production\nmodes:\n  rigor: standard\n"
+            "creative:\n  strict_visual_gate: true\n", encoding="utf-8",
+        )
+        path = "production/stories/story-hud.md"
+        (root / path).parent.mkdir(parents=True)
+        receipt = verify_project(root, fast=True)
+        self.assertEqual(receipt["verdict"], "PASS")
+        record = review_record(path, receipt, gate="LP-CODE-REVIEW")
+        current = "Status: In Progress\nType: Logic\nHandoff Class: Technical\n## Test Evidence\nStory Type: Logic\n"
+        approved = current.replace("In Progress", "Complete") + "Story Review: " + json.dumps(record)
+        return path, current, approved
+
+    def test_story_gate_blocks_conflicting_previous_metadata_on_completion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, current, approved = self._approved_logic_story(root)
+            story = root / path
+            payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": approved}})
+            for previous, expected in (
+                (current, 0),
+                (current.replace("Type: Logic", "Type: UI", 1), 2),
+                (current + "Handoff Class: Mixed\n", 2),
+                (current + "<!--\nType: UI\n-->\n```md\nHandoff Class: Mixed\n```\n", 0),
+                ("Status: In Progress\nType: [Logic | UI]\nHandoff Class: [Technical | Mixed]\n", 0),
+            ):
+                with self.subTest(previous=previous):
+                    story.write_text(previous, encoding="utf-8")
+                    rc, _, err = run_hook_cli("claude", "PreToolUse", payload, root=root)
+                    self.assertEqual(rc, expected, err)
+                    if expected == 2:
+                        self.assertIn("conflicting", err)
+
+    def test_story_gate_distinguishes_clean_review_summary_from_negative_decisions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, current, approved = self._approved_logic_story(root)
+            clean = "\nCode Review: No blocking findings"
+            for content, expected in (
+                (approved + clean, 0),
+                (approved + clean + ".\nAccepted By Game Maker: Yes\n", 0),
+                (current.replace("In Progress", "Complete") + clean, 2),
+                (approved + "\nCode Review: No", 2),
+                (approved + "\nCode Review: No approval", 2),
+                (approved + clean + " / REJECT", 2),
+                (approved + clean + "\nVerdict: REJECT", 2),
+                (approved + clean + "\nAccepted By Game Maker: No", 2),
+                (approved.replace("APPROVE", "REJECT") + clean, 2),
+            ):
+                payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": content}})
+                for event in ("PreToolUse", "PostToolUse"):
+                    with self.subTest(content=content[-85:], event=event):
+                        (root / path).write_text(current if event == "PreToolUse" else content, encoding="utf-8")
+                        rc, _, err = run_hook_cli("claude", event, payload, root=root)
+                        self.assertEqual(rc, expected, err)
 
     def test_checkpoint_sync_precompact_stop_dedup_and_off(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -559,6 +662,12 @@ class TestHooksUnified(unittest.TestCase):
             rc, _, err = run_hook_cli("claude", "PreToolUse", close_payload, root=root)
             self.assertEqual(rc, 2)
             self.assertIn("STATIC_ONLY", err)
+
+            story.write_text("Status: In Progress\n## Completion Notes\nSTATIC_ONLY: CI has no Godot binary\n", encoding="utf-8")
+            rc, out, err = run_hook_cli("claude", "PreToolUse", close_payload, root=root)
+            self.assertEqual(rc, 0, err)
+            self.assertIn("STATIC_ONLY", out)
+            story.write_text("# Story S-01\nStatus: In Progress\n", encoding="utf-8")
 
             # Upgrading receipt to FULL (e.g., commands.test passed) allows Status: Complete
             (root / "project.yaml").write_text(

@@ -55,6 +55,7 @@ from ags.media_workshop import (
     synth_sfx,
 )
 from ags.studio_checks import run_check_assets
+from tests.test_story_review import review_record
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -528,7 +529,12 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                 f"schema_version: 3\nproject:\n  stage: Production\nengine:\n  name: Web\nmodes:\n  rigor: full\ncommands:\n  test: \"\\\"{py_exe}\\\" -c \\\"print('ok')\\\"\"\n",
                 encoding="utf-8",
             )
-            verify_project(root=root, write_receipt=True)
+            synth_sfx("ui_hover", "assets/audio/hover.wav", root=root)
+            receipt = verify_project(root=root, write_receipt=True)
+
+            def close_with_review(path, media, *, gate="VC-VISUAL-QA", play=False):
+                record = review_record(path.relative_to(root).as_posix(), receipt, media, gate=gate, play=play)
+                return "- **Status**: `Complete`\n## Test Evidence\nStory Review: " + json.dumps(record) + "\n"
 
             # 3) Same-edit downgrade Type: UI -> Logic MUST still be BLOCKED!
             downgrade = json.dumps({
@@ -549,13 +555,12 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                 encode_png_rgba(128, 128, cs_buf)
             )
             mrec = check_media_all(root=root, write_receipt=True)
-            mh8 = mrec["media_hash"][:8]
             close_contact_only = json.dumps({
                 "tool_name": "edit_file",
                 "tool_input": {
                     "Path": "production/stories/story-hero-slash.md",
                     "Target": "- **Status**: `In Progress`",
-                    "Replacement": f"- **Status**: `Complete`\n## Test Evidence\nVC-VISUAL-QA: APPROVE ({mh8})\n",
+                    "Replacement": close_with_review(story, mrec, play=True),
                 },
             })
             _, out_co, _ = run_hook_cli("antigravity", "PreToolUse", close_contact_only, root=root)
@@ -567,17 +572,17 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             _fill_rect(vp_buf, 320, 130, 50, 290, 130, (60, 72, 102, 255))
             (root / "production" / "qa" / "evidence" / "hero-slash" / "hud_capture.png").write_bytes(encode_png_rgba(320, 180, vp_buf))
             mrec2 = check_media_all(root=root, write_receipt=True)
-            mh8_2 = mrec2["media_hash"][:8]
             self.assertEqual(mrec2["verdict"], "PASS")
             self.assertTrue(mrec2["viewport_pngs"])
+            approved = close_with_review(story, mrec2, play=True)
 
-            # Missing media_hash[:8] -> BLOCKED
+            # Missing media_hash -> BLOCKED
             close_no_hash = json.dumps({
                 "tool_name": "edit_file",
                 "tool_input": {
                     "Path": "production/stories/story-hero-slash.md",
                     "Target": "- **Status**: `In Progress`",
-                    "Replacement": "- **Status**: `Complete`\n## Test Evidence\nVC-VISUAL-QA: APPROVE\n",
+                    "Replacement": approved.replace(mrec2["media_hash"], ""),
                 },
             })
             _, out_nh, _ = run_hook_cli("antigravity", "PreToolUse", close_no_hash, root=root)
@@ -589,20 +594,20 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                 "tool_input": {
                     "edits": [
                         {"path": "production/qa/evidence/hero-slash/shot.png", "create": "fake"},
-                        {"path": "production/stories/story-hero-slash.md", "hunks": [{"target": "- **Status**: `In Progress`", "replacement": f"- **Status**: `Complete`\n## Test Evidence\nVC-VISUAL-QA: APPROVE ({mh8_2})"}]},
+                        {"path": "production/stories/story-hero-slash.md", "hunks": [{"target": "- **Status**: `In Progress`", "replacement": approved}]},
                     ]
                 },
             })
             _, out_sb, _ = run_hook_cli("antigravity", "PreToolUse", same_batch_ev, root=root)
             self.assertEqual(json.loads(out_sb)["decision"], "deny")
 
-            # Valid viewport_pngs + VC-VISUAL-QA + media_hash[:8] -> ALLOW!
+            # Valid viewport_pngs + VC-VISUAL-QA + media_hash + game-maker play -> ALLOW!
             close_ok = json.dumps({
                 "tool_name": "edit_file",
                 "tool_input": {
                     "Path": "production/stories/story-hero-slash.md",
                     "Target": "- **Status**: `In Progress`",
-                    "Replacement": f"- **Status**: `Complete`\n## Test Evidence\nVC-VISUAL-QA: APPROVE ({mh8_2})\n",
+                    "Replacement": approved,
                 },
             })
             _, out_ok, _ = run_hook_cli("antigravity", "PreToolUse", close_ok, root=root)
@@ -615,7 +620,6 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             (root / "production" / "qa" / "evidence" / "prop-crate").mkdir(parents=True)
             (root / "production" / "qa" / "evidence" / "prop-crate" / "hero_turntable.png").write_bytes(encode_png_rgba(128, 128, tt_buf))
             mrec3 = check_media_all(root=root, write_receipt=True)
-            mh8_3 = mrec3["media_hash"][:8]
             asset_story = root / "production" / "stories" / "story-prop-crate.md"
             asset_story.write_text("- **Status**: `In Progress`\n- **Type**: `Asset`\n- **Handoff Class**: `Technical`\n", encoding="utf-8")
             close_asset = json.dumps({
@@ -623,13 +627,13 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                 "tool_input": {
                     "Path": "production/stories/story-prop-crate.md",
                     "Target": "- **Status**: `In Progress`",
-                    "Replacement": f"- **Status**: `Complete`\n## Test Evidence\nVC-VISUAL-QA: APPROVE ({mh8_3})\n",
+                    "Replacement": close_with_review(asset_story, mrec3),
                 },
             })
             _, out_as, _ = run_hook_cli("antigravity", "PreToolUse", close_asset, root=root)
             self.assertEqual(json.loads(out_as)["decision"], "allow", out_as)
 
-            # 7) Branch 3 (Type: Audio + Technical) with AU-SOUND-BIBLE + media_hash[:8] -> ALLOW (no PNG required)!
+            # 7) Branch 3 (Type: Audio + Technical) with AU-SOUND-BIBLE + media_hash -> ALLOW (no PNG required)!
             audio_story = root / "production" / "stories" / "story-sfx-pack.md"
             audio_story.write_text("- **Status**: `In Progress`\n- **Type**: `Audio`\n- **Handoff Class**: `Technical`\n", encoding="utf-8")
             close_audio = json.dumps({
@@ -637,7 +641,7 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                 "tool_input": {
                     "Path": "production/stories/story-sfx-pack.md",
                     "Target": "- **Status**: `In Progress`",
-                    "Replacement": f"- **Status**: `Complete`\n## Test Evidence\nAU-SOUND-BIBLE: APPROVE ({mh8_3})\n",
+                    "Replacement": close_with_review(audio_story, mrec3, gate="AU-SOUND-BIBLE"),
                 },
             })
             _, out_au, _ = run_hook_cli("antigravity", "PreToolUse", close_audio, root=root)
@@ -653,7 +657,7 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                 "tool_input": {
                     "Path": "production/stories/story-hero-slash.md",
                     "Target": "- **Status**: `In Progress`",
-                    "Replacement": "- **Status**: `Complete`\n## Completion Notes\nWAIVED_VISUAL: headless CI runner",
+                    "Replacement": close_with_review(story, mrec3, play=True) + "WAIVED_VISUAL: headless CI runner\n",
                 },
             })
             _, out_wf, _ = run_hook_cli("antigravity", "PreToolUse", waive_on_fail, root=root)
@@ -882,14 +886,15 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
 
             # 8) Logic -> Audio upgrade while Player-facing enforces AU-SOUND-BIBLE alongside VC-VISUAL-QA
             (root / "project.yaml").write_text("schema_version: 3\nproject:\n  stage: Production\nmodes:\n  rigor: standard\ncreative:\n  strict_visual_gate: true\n", encoding="utf-8")
-            verify_project(root=root, write_receipt=True)
+            synth_sfx("ui_hover", "assets/audio/hover.wav", root=root)
+            receipt = verify_project(root=root, write_receipt=True)
             ev_vp = root / "production" / "qa" / "evidence" / "combat-sfx"
             ev_vp.mkdir(parents=True)
             vp_b = _make_rgba_canvas(320, 180, (24, 28, 44, 255))
             _fill_rect(vp_b, 320, 16, 20, 120, 160, (220, 200, 165, 255))
             (ev_vp / "hud_capture.png").write_bytes(encode_png_rgba(320, 180, vp_b))
             mrec_au = check_media_all(root=root, write_receipt=True)
-            mh8 = mrec_au["media_hash"][:8]
+            visual_only = review_record("production/stories/story-combat-sfx.md", receipt, mrec_au, play=True)
             st_au = root / "production" / "stories" / "story-combat-sfx.md"
             st_au.parent.mkdir(parents=True)
             st_au.write_text("- **Status**: `In Progress`\n- **Type**: `Logic`\n- **Handoff Class**: `Player-facing`\n", encoding="utf-8")
@@ -898,7 +903,7 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                 "tool_input": {
                     "Path": "production/stories/story-combat-sfx.md",
                     "Target": "- **Status**: `In Progress`\n- **Type**: `Logic`",
-                    "Replacement": f"- **Status**: `Complete`\n- **Type**: `Audio`\n## Test Evidence\nVC-VISUAL-QA: APPROVE ({mh8})\n",
+                    "Replacement": f"- **Status**: `Complete`\n- **Type**: `Audio`\n## Test Evidence\nStory Review: {json.dumps(visual_only)}\n",
                 },
             })
             _, out_no_au, _ = run_hook_cli("antigravity", "PreToolUse", up_no_au, root=root)
@@ -1044,26 +1049,26 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertEqual(cs["status"], "PASS")
             self.assertLess(cs["width"], 128)  # 72x72 real contact sheet for single 64x64 sprite
 
-            verify_project(root)
+            receipt = verify_project(root)
             mres = check_media_all(root, write_receipt=True)
-            mhash8 = mres["media_hash"][:8]
             st_rel = "production/epics/art/story-002-hero.md"
             st_p = root / st_rel
             st_p.parent.mkdir(parents=True, exist_ok=True)
             st_p.write_text("- **Type**: `Asset`\n- **Status**: `In Progress`\n- **Handoff Class**: `Technical`\n", encoding="utf-8")
 
             # Valid 72x72 *_contact.png recorded in media-receipt.json -> ALLOW
-            ok_txt = (
+            prefix = (
                 "- **Type**: `Asset`\n- **Status**: `Complete`\n- **Handoff Class**: `Technical`\n"
-                f"## Completion Notes\n- VC-VISUAL-QA: APPROVE ({mhash8}) — production/qa/evidence/story-002-hero/hero_contact.png\n"
+                "## Completion Notes\n- production/qa/evidence/story-002-hero/hero_contact.png\nStory Review: "
             )
+            ok_txt = prefix + json.dumps(review_record(st_rel, receipt, mres))
             out_ok, _ = evaluate_hook("claude", "PreToolUse", {"tool_name": "write_file", "tool_input": {"path": st_rel, "content": ok_txt}}, root=root)
             self.assertFalse(out_ok.blocked, out_ok.message)
 
             # Tiny 16x16 *_contact.png spoof -> BLOCKED
             cs_path.write_bytes(encode_png_rgba(16, 16, _make_rgba_canvas(16, 16, (217, 160, 91, 255))))
             mres2 = check_media_all(root, write_receipt=True)
-            bad_txt = ok_txt.replace(mhash8, mres2["media_hash"][:8])
+            bad_txt = prefix + json.dumps(review_record(st_rel, receipt, mres2))
             out_bad, _ = evaluate_hook("claude", "PreToolUse", {"tool_name": "write_file", "tool_input": {"path": st_rel, "content": bad_txt}}, root=root)
             self.assertTrue(out_bad.blocked)
 
