@@ -169,8 +169,11 @@ _STORY_PATH_RE = re.compile(
     r"(?:^|/)(?:production/stories/[^/]+\.md|production/epics/.+/story-[^/]+\.md|story-[^/]*\.md)$",
     re.I,
 )
-_STORY_STATUS = r"^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?Status(?:\*\*)?[ \t]*:[ \t`*]*"
-_STATUS_COMPLETE_RE = re.compile(_STORY_STATUS + r"(?:\r?\n[ \t`*]*)?Complete\b", re.I | re.M)
+# Scalar fields may wrap once after the delimiter. JSON evidence and waivers stay line-bound.
+_FIELD_WRAP = r"(?:[ \t`*]*\r?\n)?"
+_FIELD_PREFIX = r"^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?"
+_STORY_STATUS = rf"{_FIELD_PREFIX}Status(?:\*\*)?[ \t]*:{_FIELD_WRAP}[ \t`*]*"
+_STATUS_COMPLETE_RE = re.compile(_STORY_STATUS + r"Complete\b", re.I | re.M)
 _STATUS_IN_PROGRESS_RE = re.compile(_STORY_STATUS + r"In Progress\b", re.I | re.M)
 _RATIONALE_RE = re.compile(
     r"^\s*(?:[-*]\s+)?(?:\*\*)?(?:Verification(?:\*\*)?\s*:\s*)?"
@@ -1295,7 +1298,8 @@ def _has_active_story_or_hotfix(root: Path) -> bool:
             txt = md.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             continue
-        if _STATUS_IN_PROGRESS_RE.search(txt):
+        visible = _visible_story_text(txt)
+        if _STATUS_IN_PROGRESS_RE.search(visible) and not _STATUS_COMPLETE_RE.search(visible):
             return True
     return False
 
@@ -1637,7 +1641,10 @@ def _clean_story_field(raw: str) -> str:
 def _extract_story_meta(text: str) -> tuple[str, str]:
     """Return `(story_type, handoff_class)` stripped of Markdown formatting."""
     def field(name: str) -> str:
-        matches = re.findall(rf"^[ \t]*(?:[-*]\s*)?(?:\*\*)?{name}(?:\*\*)?[ \t]*:(.*)$", text, re.I | re.M)
+        label = rf"{_FIELD_PREFIX}{name}(?:\*\*)?[ \t]*:(?:\*\*)?"
+        # An empty field must not consume the next label as its value.
+        next_label = rf"{_FIELD_PREFIX}\w[\w -]*(?:\*\*)?[ \t]*:"
+        matches = re.findall(rf"{label}{_FIELD_WRAP}(?!{next_label})(.*)$", text, re.I | re.M)
         values = {_clean_story_field(raw) for raw in matches} - {""}
         if len(values) > 1:
             return "conflicting"
@@ -1673,6 +1680,7 @@ def _visible_story_text(text: str) -> str:
                 fence = ""
         elif opening := re.match(r"`{3,}|~{3,}", stripped):
             fence = opening[0]
+            visible.append("")  # A field cannot continue across a fenced block.
         else:
             while "<!--" in line:
                 before, _, after = line.partition("<!--")
@@ -1723,13 +1731,14 @@ _GATE_ROLES = {
     "VC-VISUAL-QA": "visual-critic", "LF-LOOKDEV-JUICE": "visual-critic",
     "AU-SOUND-BIBLE": "audio-director", "LP-CODE-REVIEW": "code-reviewer",
 }
+_DECISION_SEPARATOR = rf"[ \t*`\]]*[:—-]{_FIELD_WRAP}[ \t*`\[]*"
 _NEGATIVE_DECISION = re.compile(
     rf"\b(?:{'|'.join(_GATE_ROLES)}|Verdict|Review(?:er)?(?: Decision)?|"
     r"Game[- ]maker(?: (?:Play|Acceptance|Decision))?|Accepted By Game[- ]Maker)"
-    r"\b[ \t*`\]]*[:—-][ \t*`\[]*(?:APPROVE[ \t*/|,`\[\]]+)?"
+    rf"\b{_DECISION_SEPARATOR}(?:APPROVE[ \t*/|,`\[\]]+)?"
     r"(REJECT(?:ED)?|FAIL(?:ED)?|BLOCKED|CONCERNS|NOT[ _]ASSESSED|CHANGES REQUIRED|PENDING|WAIT(?:ING)?|"
     r"NO(?![ \t]+(?:CONCERNS|ISSUES|BLOCKERS|FINDINGS|CHANGES REQUIRED)\b)"
-    r"(?![ \t]+BLOCKING[ \t]+FINDINGS\.?[ \t]*$)|FALSE|DECLINED|"
+    r"(?![ \t]+BLOCKING[ \t]+FINDINGS(?:\.?[`*\]]*|[`*\]]+\.)[ \t]*$)|FALSE|DECLINED|"
     r"NOT (?:ACCEPTED|APPROVED|CONFIRMED|PLAYED|VERIFIED|YET)|"
     r"REQUEST FIXES)\b", re.I | re.M,
 )
@@ -1977,7 +1986,7 @@ def hook_story_gate(
             conflict = _NEGATIVE_DECISION.search(effective_text)
             if conflict:
                 raise ValueError(f"conflicting decision: {conflict[1]}")
-            if needs_play and re.search(r"\bGame[- ]maker Play[ \t*`\]]*:[ \t*`\[]*N/A\b", effective_text, re.I):
+            if needs_play and re.search(rf"\bGame[- ]maker Play{_DECISION_SEPARATOR}N/A\b", effective_text, re.I):
                 raise ValueError("game-maker play cannot be N/A for this story")
             if not receipt_path.is_file():
                 if legacy and _has_rationale(effective_text, "NOT VERIFIED"):
