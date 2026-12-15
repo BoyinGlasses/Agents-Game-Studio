@@ -1472,14 +1472,18 @@ def _preflight_story(root: Path, skill: str, target: str | None) -> tuple[str, s
     from ags.hooks import _STORY_PATH_RE, _extract_story_meta
 
     raw = re.sub(r"^(?:implement|readiness|story|evidence|code-review|qa|qa-plan)[\s:]+", "", target, flags=re.I)
-    if raw[0] in ("'", '"') and raw[-1] == raw[0]:
+    if len(raw) >= 2 and raw[0] in ("'", '"') and raw[-1] == raw[0]:
         raw = raw[1:-1]
-    path = root / raw.replace("\\", "/")
+    resolved_root = root.resolve()
+    raw_path = Path(raw.replace("\\", "/"))
     try:
-        if ".." in path.parts or not _STORY_PATH_RE.search(path.relative_to(root).as_posix()):
+        if ".." in raw_path.parts:
+            return "", ""
+        path = (raw_path.parent.resolve() / raw_path.name) if raw_path.is_absolute() else (resolved_root / raw_path)
+        if not _STORY_PATH_RE.search(path.relative_to(resolved_root).as_posix()):
             return "", ""
         story = path.resolve(strict=True)
-        if _STORY_PATH_RE.search(story.relative_to(root).as_posix()) and story.is_file():
+        if _STORY_PATH_RE.search(story.relative_to(resolved_root).as_posix()) and story.is_file():
             return _extract_story_meta(story.read_text(encoding="utf-8-sig", errors="replace"))
     except (OSError, RuntimeError, ValueError):
         pass
