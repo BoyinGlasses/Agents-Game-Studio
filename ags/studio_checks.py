@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from ags import __version__
+from ags.adapters.common import _project_mapping
 from ags.config import (
+    _preprocess_lines,
+    _split_key_value,
+    _split_top_level,
+    _strip_inline_comment,
+    _unquote,
     find_project_root,
     get_yaml_key,
     load_yaml,
@@ -376,41 +382,147 @@ def run_check_compliance(root: Path | None = None) -> tuple[int, str]:
     return (1 if errors else 0), "\n".join(lines) + "\n"
 
 
+def _migrate_yaml(text: str, target: int, version: str) -> str:
+    """Edit only migration-owned fields, retaining comments, quoting and line endings."""
+    fields, tabs = _preprocess_lines(text)
+    flow = ""
+    if fields and not tabs and fields[0][2].startswith("{"):
+        if len(fields) != 1:
+            raise ValueError("expected a single-line root flow mapping")
+        flow = _strip_inline_comment(fields[0][2])
+    data = _project_mapping(flow or text)
+    source = get_yaml_key(data, "schema_version")
+    if source not in ("1", "2", "3"):
+        raise ValueError("expected schema_version: 1, 2 or 3")
+    if int(source) >= target:
+        return text
+
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=True)
+    if flow:
+        # Expand only the outer map so block additions belong to the same YAML document.
+        number, indent, _ = fields[0]
+        entries = _split_top_level(flow[1:-1])
+        for index, entry in enumerate(entries):
+            if _split_key_value(entry) is None:
+                # Compact JSON-style pairs need a space after the colon in block YAML.
+                key, sep, value = entry.partition(":")
+                if not sep:
+                    raise ValueError("expected a key and value in the root flow mapping")
+                entries[index] = f"{key}: {value}"
+        block = (newline + " " * indent).join(entries)
+        lines[number - 1] = lines[number - 1].replace(flow, block, 1)
+        text = "".join(lines)
+        if _project_mapping(text) != data:
+            raise ValueError("cannot safely expand the root flow mapping")
+        fields, _ = _preprocess_lines(text)
+        lines = text.splitlines(keepends=True)
+
+    framework = data.get("framework")
+    if framework is not None and (
+        not isinstance(framework, dict) or isinstance(framework.get("version"), (dict, list))
+    ):
+        raise ValueError("project.yaml: expected a framework mapping with a scalar version")
+    old_version = get_yaml_key(data, "framework.version")
+    ct = get_yaml_key(data, "platform.cert_tier")
+    add_targets = (
+        source == "1" and ct in ("steam", "itch")
+        and "cert_targets" not in data and "cert_targets" not in data["platform"]
+    )
+
+    def replace_scalar(field: str, old: str, new: str) -> str:
+        key, _, value = field.partition(":")
+        raw = _strip_inline_comment(value).strip()
+        if raw.startswith(("&", "*", "!")):
+            raise ValueError(f"project.yaml: use a plain value without anchors, aliases or tags for {key.strip()}")
+        if raw not in (old, f"'{old}'", f'"{old}"'):
+            raise ValueError(f"cannot safely update {key.strip()}")
+        return key + ":" + value.replace(old, new, 1)
+
+    # Use the first child indentation to exclude nested maps, list entries and block scalars.
+    root_indent = fields[0][1]
+    section = ""
+    child_indent = None
+    for i, (number, indent, body) in enumerate(fields):
+        key, raw = _split_key_value(body) or ("", "")
+        key, _ = _unquote(key)
+        line = lines[number - 1]
+        if indent == root_indent:
+            section = key
+            child_indent = fields[i + 1][1] if i + 1 < len(fields) else None
+            value = _strip_inline_comment(raw).strip()
+            if key == "schema_version":
+                line = replace_scalar(line, source, str(target))
+            elif key == "framework" and old_version and value.startswith("{"):
+                offset = line.index("{") + 1
+                for part in _split_top_level(value[1:-1]):
+                    start = line.index(part, offset)
+                    if part.partition(":")[0].strip() in ("version", "'version'", '"version"'):
+                        line = line[:start] + replace_scalar(part, old_version, version) + line[start + len(part):]
+                        break
+                    offset = start + len(part)
+            elif key == "platform" and add_targets:
+                if value.startswith("{"):
+                    line = line.replace("{", f"{{cert_targets: [{ct}], ", 1)
+                elif child_indent is not None and child_indent > root_indent:
+                    line += " " * child_indent + f"cert_targets: [{ct}]" + newline
+        elif section == "framework" and indent == child_indent and key == "version" and old_version:
+            line = replace_scalar(line, old_version, version)
+        lines[number - 1] = line
+
+    # Chain v1 -> v2 structural additions if upgrading from v1
+    additions = []
+    if source == "1":
+        if "genres" not in data:
+            genres, _ = resolve_genres(data)
+            additions.append(f"genres: [{', '.join(genres)}]")
+        if get_yaml_key(data, "platform.online") == "true" and "network" not in data:
+            additions.extend(["network:", "  topology: dedicated-server"])
+    if target == 3 and "creative" not in data:
+        additions.extend([
+            "", "creative:",
+            '  # dimension: "2d"  # set to 2d | 2.5d | 3d',
+            '  style_bible: "design/art/style-bible.yaml"',
+            "  allow_placeholders_in_stages: [concept, systems-design, technical-setup, pre-production]",
+        ])
+    updated = "".join(lines)
+    if additions:
+        if not updated.endswith("\n"):
+            updated += newline
+        updated += newline.join(" " * root_indent + s if s else s for s in additions) + newline
+    result = _project_mapping(updated)
+    if (
+        get_yaml_key(result, "schema_version") != str(target)
+        or (old_version and get_yaml_key(result, "framework.version") != version)
+    ):
+        raise ValueError("cannot safely update schema_version and framework.version")
+    return updated
+
+
+def _migrate_config(target: int, dry_run: bool, root: Path | None) -> tuple[int, str]:
+    py_path = find_project_root(root) / "project.yaml"
+    label = f"MIGRATE_V{target}"
+    if not py_path.is_file():
+        return 1, f"{label}: project.yaml not found.\n"
+    version = "3.0.0" if target == 2 else __version__
+    try:
+        orig = py_path.read_bytes().decode("utf-8")
+        updated = _migrate_yaml(orig, target, version)
+        if dry_run:
+            return 0, f"DRY RUN — migrate-v{target} preview:\n" + updated
+        if updated == orig:
+            return 0, f"{label}: project.yaml already at schema_version: {target} or newer.\n"
+        from ags.init_cmd import _atomic_write_bytes
+
+        _atomic_write_bytes(py_path, updated.encode("utf-8"))
+    except (ValueError, OSError) as exc:
+        return 1, f"{label}: {exc}\n"
+    return 0, f"{label}: upgraded project.yaml to schema_version: {target} (AGS v{version}).\n"
+
+
 def migrate_v2_config(dry_run: bool = False, root: Path | None = None) -> tuple[int, str]:
     """Upgrade `project.yaml` from `schema_version: 1` (v2.0) to `schema_version: 2` (v3.0)."""
-    proj_root = find_project_root(root)
-    py_path = proj_root / "project.yaml"
-    if not py_path.is_file():
-        return 1, "MIGRATE_V2: project.yaml not found.\n"
-
-    orig = py_path.read_text(encoding="utf-8-sig", errors="replace")
-    diag = load_yaml(py_path)
-    data = diag.data
-
-    updated = re.sub(r"(?m)^schema_version:\s*1\s*$", "schema_version: 2", orig)
-    updated = re.sub(r"(?m)^(\s*version:\s*)2\.0\.0\s*$", r"\g<1>3.0.0", updated)
-    updated = updated.replace("AGS v2", "AGS v3")
-
-    canonical_genres, _ = resolve_genres(data)
-    if "genres:" not in updated:
-        g_val = "[" + ", ".join(canonical_genres) + "]" if canonical_genres else "[]"
-        updated = updated.rstrip() + f"\n\ngenres: {g_val}\n"
-
-    ct = get_yaml_key(data, "platform.cert_tier")
-    if ct in ("steam", "itch") and "cert_targets:" not in updated:
-        if "platform:" in updated:
-            updated = re.sub(r"(?m)^platform:\s*$", f"platform:\n  cert_targets: [{ct}]", updated, count=1)
-        else:
-            updated = updated.rstrip() + f"\nplatform:\n  cert_targets: [{ct}]\n"
-
-    if get_yaml_key(data, "platform.online") == "true" and "network:" not in updated:
-        updated = updated.rstrip() + "\nnetwork:\n  topology: dedicated-server\n"
-
-    if dry_run:
-        return 0, "DRY RUN — migrate-v2 preview:\n" + updated
-
-    py_path.write_text(updated, encoding="utf-8")
-    return 0, "MIGRATE_V2: upgraded project.yaml to schema_version: 2 (AGS v3.0.0).\n"
+    return _migrate_config(2, dry_run, root)
 
 
 def _has_valid_allow_placeholder(lines: list[str], idx0: int) -> bool:
@@ -719,45 +831,4 @@ def run_check_creativity(root: Path | None = None) -> tuple[int, str]:
 
 def migrate_v3_config(dry_run: bool = False, root: Path | None = None) -> tuple[int, str]:
     """Upgrade `project.yaml` idempotently from `schema_version: 1|2` to `schema_version: 3` (AGS v4.0.0)."""
-    proj_root = find_project_root(root)
-    py_path = proj_root / "project.yaml"
-    if not py_path.is_file():
-        return 1, "MIGRATE_V3: project.yaml not found.\n"
-
-    orig = py_path.read_text(encoding="utf-8-sig", errors="replace")
-    data = load_yaml(py_path).data
-    updated = orig
-
-    # Chain v1 -> v2 structural additions if upgrading from v1
-    if re.search(r"(?m)^schema_version:\s*1\s*$", updated):
-        canonical_genres, _ = resolve_genres(data)
-        if "genres:" not in updated:
-            g_val = "[" + ", ".join(canonical_genres) + "]" if canonical_genres else "[]"
-            updated = updated.rstrip() + f"\n\ngenres: {g_val}\n"
-        ct = get_yaml_key(data, "platform.cert_tier")
-        if ct in ("steam", "itch") and "cert_targets:" not in updated:
-            if "platform:" in updated:
-                updated = re.sub(r"(?m)^platform:\s*$", f"platform:\n  cert_targets: [{ct}]", updated, count=1)
-            else:
-                updated = updated.rstrip() + f"\nplatform:\n  cert_targets: [{ct}]\n"
-        if get_yaml_key(data, "platform.online") == "true" and "network:" not in updated:
-            updated = updated.rstrip() + "\nnetwork:\n  topology: dedicated-server\n"
-
-    updated = re.sub(r"(?m)^schema_version:\s*[12]\s*$", "schema_version: 3", updated)
-    updated = re.sub(r"(?m)^(\s*version:\s*)(?:2|3)\.0\.0\s*$", rf"\g<1>{__version__}", updated)
-    updated = updated.replace("AGS v2", "AGS v4").replace("AGS v3", "AGS v4")
-
-    if not re.search(r"(?m)^creative\s*:", updated):
-        updated = (
-            updated.rstrip()
-            + "\n\ncreative:\n"
-            + '  # dimension: "2d"  # set to 2d | 2.5d | 3d\n'
-            + '  style_bible: "design/art/style-bible.yaml"\n'
-            + "  allow_placeholders_in_stages: [concept, systems-design, technical-setup, pre-production]\n"
-        )
-
-    if dry_run:
-        return 0, "DRY RUN — migrate-v3 preview:\n" + updated
-
-    py_path.write_text(updated, encoding="utf-8")
-    return 0, f"MIGRATE_V3: upgraded project.yaml to schema_version: 3 (AGS v{__version__}).\n"
+    return _migrate_config(3, dry_run, root)

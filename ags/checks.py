@@ -10,7 +10,7 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1139,8 +1139,67 @@ def review_scope(root: Path | None = None) -> CheckResult:
 # 7. rotate-session-state
 # ---------------------------------------------------------------------------
 
+_STATE_MARKERS = ("<!-- STATUS -->", "<!-- /STATUS -->", "<!-- CHECKPOINT -->", "<!-- /CHECKPOINT -->")
+
+
+def _is_legacy_approval_card(texts: list[str], start: int) -> bool:
+    """An unmarked card needs its own scope and closing pending decision."""
+    has_scope = False
+    for index in range(start + 1, len(texts)):
+        text = texts[index]
+        if text.startswith("pending decision:"):
+            return has_scope
+        if text == "---" or text.startswith(("story:", "story path:", "<!--")) or re.match(r"^#{1,2}\s", text):
+            break
+        if text.startswith("scope:"):
+            has_scope = True
+        elif text and not has_scope and not text.startswith(("story approval:", "approval extract:", "approval date:")):
+            break
+    return False
+
+
+def _split_session_notes(lines: list[str]) -> tuple[list[str], list[str]]:
+    """Retain legacy approval sections, ags-dev cards and later pending decisions in order."""
+    approvals = []
+    notes = []
+    card_level = 0
+    end_marker = ""
+    texts = [line.strip().lower().replace("**", "").removeprefix("- ") for line in lines]
+    for index, line in enumerate(lines):
+        text = texts[index]
+        if re.fullmatch(r"<!-- /?(?:story[ _-])?approval(?:[ _-]extract)? -->", text):
+            if text == end_marker:
+                end_marker = ""
+            elif end_marker or text.startswith("<!-- /"):
+                raise ValueError("unexpected approval marker")
+            else:
+                end_marker = text.replace("<!-- ", "<!-- /")
+            approvals.append(line)
+            continue
+        if end_marker:
+            approvals.append(line)
+            continue
+        heading = re.match(r"^(#+)\s+(.+)", text)
+        if heading and re.match(r"(?:story )?approval\b", heading[2]):
+            card_level = len(heading[1])
+        elif text == "---" or (heading and len(heading[1]) <= card_level):
+            card_level = 0
+        elif not card_level and text.startswith(("story:", "story path:", "story approval:", "approval extract:")):
+            if _is_legacy_approval_card(texts, index):
+                card_level = 2
+        if card_level or text.startswith(("story approval:", "approval extract:", "pending decision:")):
+            approvals.append(line)
+        else:
+            notes.append(line)
+        if text.startswith("pending decision:"):
+            card_level = 0
+    if end_marker:
+        raise ValueError("unclosed approval marker")
+    return approvals, notes
+
+
 def rotate_session_state(dry_run: bool = False, root: Path | None = None) -> CheckResult:
-    """Move narrative below <!-- /CHECKPOINT --> in active.md into dated session log."""
+    """Archive narrative only after validating the complete standalone marker sequence."""
     proj_root = find_project_root(root)
     state_path = proj_root / "production" / "session-state" / "active.md"
     log_dir = proj_root / "production" / "session-logs"
@@ -1148,24 +1207,26 @@ def rotate_session_state(dry_run: bool = False, root: Path | None = None) -> Che
     if not state_path.is_file():
         return CheckResult(0, "no session state at production/session-state/active.md — nothing to rotate\n")
 
-    lines = state_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-    split_idx: int | None = None
-    for idx, ln in enumerate(lines, 1):
-        if "<!-- /CHECKPOINT -->" in ln:
-            split_idx = idx
-            break
-
-    if split_idx is None:
-        msg = (
-            f"REFUSED: production/session-state/active.md has no <!-- /CHECKPOINT --> marker.\n"
-            "  Rotation splits the file at that marker, so without it this command\n"
-            "  cannot tell the checkpoint from the narrative and would move both.\n"
-            "  Re-create the file from .ags/templates/session-state.md first.\n"
-        )
-        return CheckResult(3, msg)
-
-    total = len(lines)
-    narrative_count = total - split_idx
+    try:
+        text = state_path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeError) as exc:
+        return CheckResult(1, "", f"rotate-session-state: FAILED — {exc}\n")
+    lines = text.splitlines(keepends=True)
+    markers = []
+    for index, line in enumerate(lines, 1):
+        marker = line.removeprefix("\ufeff").strip()
+        if marker in _STATE_MARKERS:
+            markers.append((index, marker))
+    # Older active.md files have only the checkpoint pair.
+    if tuple(marker for _, marker in markers) not in (_STATE_MARKERS, _STATE_MARKERS[2:]):
+        return CheckResult(3, "REFUSED: active.md needs one standalone CHECKPOINT pair, optionally preceded "
+                              "by one STATUS pair. Check .ags/templates/session-state.md.\n")
+    split_idx = markers[-1][0]
+    try:
+        approvals, notes = _split_session_notes(lines[split_idx:])
+    except ValueError as exc:
+        return CheckResult(3, f"REFUSED: active.md has an {exc}.\n")
+    narrative_count = len(notes)
     if narrative_count <= 5:
         return CheckResult(0, f"narrative is {narrative_count} lines — nothing worth rotating\n")
 
@@ -1174,37 +1235,43 @@ def rotate_session_state(dry_run: bool = False, root: Path | None = None) -> Che
     archive_path = log_dir / f"session-state-{stamp}.md"
 
     if dry_run:
+        moved = "" if approvals else f"lines {split_idx + 1}-{len(lines)} "
         msg = (
             "DRY RUN — no changes written\n"
             f"  checkpoint kept : lines 1-{split_idx}\n"
-            f"  narrative moved : lines {split_idx + 1}-{total} ({narrative_count} lines)\n"
+            f"  approval kept   : {len(approvals)} lines\n"
+            f"  narrative moved : {moved}({narrative_count} lines)\n"
             f"  destination     : {archive_rel}\n"
         )
         return CheckResult(0, msg)
 
-    log_dir.mkdir(parents=True, exist_ok=True)
-    narrative_block = "\n".join(lines[split_idx:])
-    append_text = (
-        f"\n---\n\n## Rotated from active.md on {stamp} ({narrative_count} lines)\n\n"
-        f"{narrative_block}\n"
-    )
-    with archive_path.open("a", encoding="utf-8") as fh:
-        fh.write(append_text)
+    from ags.init_cmd import _atomic_write_bytes
 
-    kept = "\n".join(lines[:split_idx])
-    new_active = (
-        f"{kept}\n\n---\n\n## Notes\n\n"
-        f"_Narrative through {stamp} rotated to `{archive_rel}`._\n\n"
-    )
-    fd, tmp_name = tempfile.mkstemp(prefix=".ags-rotate-", dir=str(state_path.parent))
+    newline = "\r\n" if "\r\n" in text else "\n"
+    archive_header = f"\n---\n\n## Rotated from active.md on {stamp} ({narrative_count} lines)\n\n"
+    kept = "".join(lines[:split_idx] + approvals)
+    footer = f"\n---\n\n## Notes\n_Narrative through {stamp} rotated to `{archive_rel}`._\n"
+    new_active = kept + footer.replace("\n", newline)
+    archive_size = None
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as tmp_fh:
-            tmp_fh.write(new_active)
-        os.replace(tmp_name, state_path)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        archive_existed = archive_path.exists()
+        with archive_path.open("a", encoding="utf-8", newline="") as fh:
+            archive_size = os.fstat(fh.fileno()).st_size
+            fh.write(archive_header.replace("\n", newline))
+            fh.writelines(notes)
+        _atomic_write_bytes(state_path, new_active.encode("utf-8"))
     except OSError as exc:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        return CheckResult(1, "", f"rotate-session-state: FAILED — {exc}\n")
+        message = f"rotate-session-state: FAILED — {exc}"
+        if archive_size is not None:
+            try:
+                if archive_existed or archive_size:
+                    os.truncate(archive_path, archive_size)
+                else:
+                    archive_path.unlink(missing_ok=True)
+            except OSError as rollback_exc:
+                message += f" (archive rollback failed: {rollback_exc})"
+        return CheckResult(1, "", message + "\n")
 
     new_total = len(new_active.splitlines())
     out = f"rotated {narrative_count} lines -> {archive_rel}\nproduction/session-state/active.md is now {new_total} lines\n"
@@ -1748,80 +1815,128 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
 # 9. Tree hash + Engine-Aware Static Validators (`ags verify`)
 # ---------------------------------------------------------------------------
 
-_HASH_EXCLUDE_PREFIXES = (
-    ".git/",
-    ".ags/state/",
-    "production/",
-    "docs/tech-debt-register.md",
-    ".godot/",
-    ".vs/",
-    ".idea/",
-    ".internal/",
-    ".next/",
-    ".nuxt/",
-    "Library/",
-    "Temp/",
-    "Obj/",
-    "Logs/",
-    "UserSettings/",
-    "Build/",
-    "Builds/",
-    "build/",
-    "out/",
-    "coverage/",
-    "Binaries/",
-    "DerivedDataCache/",
-    "Intermediate/",
-    "Saved/",
-    "Cache/",
-    "node_modules/",
-    "target/",
-    "dist/",
-    ".vite/",
-    ".urc/",
-    "__pycache__/",
-)
+_SYNTAX_SUFFIXES = frozenset({".json", ".jsonc", ".yaml", ".yml", ".toml"})
 
 
-def _walk_project_files(root: Path, exclude_state_and_stories: bool = False) -> list[Path]:
+def _walk_project_files(root: Path, *, skip_production: bool = False) -> list[Path]:
     files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        rel_dir = _norm_path(Path(dirpath).relative_to(root))
-        if rel_dir == ".":
-            rel_dir = ""
-        excluded = IGNORED_DIRS | (ROOT_IGNORED_DIRS if not rel_dir else frozenset())
+        directory = Path(dirpath)
+        excluded = IGNORED_DIRS
+        if directory == root:
+            excluded |= ROOT_IGNORED_DIRS
+            if skip_production:
+                excluded |= {"production"}
+        elif directory == root / ".ags":
+            # AGS runtime state (including our previous receipt) is not static evidence.
+            excluded |= {"state"}
         dirnames[:] = sorted(d for d in dirnames if d not in excluded)
-        if exclude_state_and_stories and rel_dir:
-            rel_prefix = rel_dir + "/"
-            if any(rel_prefix.startswith(p) for p in _HASH_EXCLUDE_PREFIXES):
-                dirnames[:] = []
-                continue
-        for fname in sorted(filenames):
-            fpath = Path(dirpath) / fname
-            rel_file = f"{rel_dir}/{fname}" if rel_dir else fname
-            if exclude_state_and_stories and any(rel_file.startswith(p) for p in _HASH_EXCLUDE_PREFIXES):
-                continue
-            files.append(fpath)
+        files.extend(directory / name for name in sorted(filenames))
     return files
 
 
-def compute_tree_hash(root: Path | None = None) -> str:
-    """Compute a deterministic SHA-256 content hash of project source/asset/config files."""
-    proj_root = find_project_root(root)
-    hasher = hashlib.sha256()
-    for fpath in _walk_project_files(proj_root, exclude_state_and_stories=True):
+def _has_json_keys(data: bytes, *keys: str) -> bool:
+    try:
+        value = json.loads(data)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(value, dict) and all(key in value for key in keys)
+
+
+def _restored_csproj(root: Path, files: list[Path]) -> str | None:
+    """Only a NuGet manifest for a project in this tree identifies its SDK output roots."""
+    manifest = root / "obj/project.assets.json"
+    if manifest not in files:
+        return None
+    try:
+        assets = json.loads(manifest.read_bytes())
+        project = Path(assets["project"]["restore"]["projectPath"])
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return None
+    if "targets" not in assets or "libraries" not in assets:
+        return None
+    if project.parent == root and project.suffix == ".csproj" and project in files:
+        return project.stem
+    return None
+
+
+def _is_dotnet_output(rel: str, data: bytes, project: str) -> bool:
+    """Recognize SDK artifacts beside a root .csproj without hiding authored bin/obj files."""
+    if rel == "obj/project.nuget.cache":
+        return _has_json_keys(data, "dgSpecHash", "projectFilePath")
+    prefix = f"obj/{project}.csproj.nuget."
+    if rel == prefix + "dgspec.json":
+        return _has_json_keys(data, "restore", "projects")
+    if rel in (prefix + "g.props", prefix + "g.targets"):
+        return b'xmlns="http://schemas.microsoft.com/developer/msbuild/2003"' in data[:512]
+
+    match = re.fullmatch(r"(bin|obj)/(?:Debug|Release)/net(?:standard|coreapp)?\d[\w.-]*/(.+)", rel)
+    if not match:
+        return False
+    folder, name = match.groups()
+    if name == f"{project}.dll" or (folder == "obj" and name in (f"ref/{project}.dll", f"refint/{project}.dll")):
+        return data.startswith(b"MZ")
+    if name == f"{project}.pdb":
+        return data.startswith(b"BSJB")
+    if folder == "bin":
+        return name == f"{project}.deps.json" and _has_json_keys(data, "runtimeTarget", "targets", "libraries")
+    if re.fullmatch(r"\.NET\w+,Version=v[\d.]+\.AssemblyAttributes\.cs", name):
+        return data.startswith(b"// <autogenerated")
+    if name in (f"{project}.AssemblyInfo.cs", f"{project}.GlobalUsings.g.cs"):
+        return b"// <auto-generated" in data[:256]
+    if name in (f"{project}.AssemblyInfoInputs.cache", f"{project}.csproj.CoreCompileInputs.cache"):
+        return bool(re.fullmatch(rb"[0-9a-fA-F]{40,64}", data.strip()))
+    if name == f"{project}.assets.cache":
+        return data.startswith(b"PKGA")
+    if name == f"{project}.GeneratedMSBuildEditorConfig.editorconfig":
+        return data.startswith(b"is_global = true") and b"build_property.TargetFramework" in data
+    if name == f"{project}.csproj.FileListAbsolute.txt":
+        return any(line.endswith(f"{project}.dll".encode()) for line in data.splitlines())
+    return False
+
+
+def _input_hashes(proj_root: Path, files: list[Path]) -> tuple[str, str]:
+    """Return the receipt tree hash and a run-only hash of validated production config."""
+    tree = hashlib.sha256()
+    production = hashlib.sha256()
+    project = _restored_csproj(proj_root, files)
+    for fpath in files:
         rel = _norm_path(fpath.relative_to(proj_root))
+        if rel.startswith("production/"):
+            # Validated config must stay stable during commands, but story completion may update it later.
+            if fpath.suffix.lower() not in _SYNTAX_SUFFIXES:
+                continue
+            hasher = production
+        elif rel == "docs/tech-debt-register.md" or (project and rel == "obj/project.assets.json"):
+            continue
+        else:
+            hasher = tree
         try:
             data = fpath.read_bytes()
         except OSError:
             continue
+        if project and rel.startswith(("bin/", "obj/")) and _is_dotnet_output(rel, data, project):
+            continue
+        # JUnit and NUnit rewrite timings on every run. Keep other project files in the hash.
+        if rel.startswith(("test-results/", "reports/")) and rel.endswith(".xml"):
+            try:
+                if ET.fromstring(data).tag in {"testsuite", "testsuites", "test-run", "test-results"}:
+                    continue
+            except (ET.ParseError, LookupError, ValueError):
+                pass
         hasher.update(rel.encode("utf-8"))
         hasher.update(b"\0")
         hasher.update(str(len(data)).encode("ascii"))
         hasher.update(b"\0")
         hasher.update(data)
         hasher.update(b"\n")
-    return hasher.hexdigest()
+    return tree.hexdigest(), production.hexdigest()
+
+
+def compute_tree_hash(root: Path | None = None) -> str:
+    """Compute a deterministic SHA-256 content hash of project source/asset/config files."""
+    proj_root = find_project_root(root)
+    return _input_hashes(proj_root, _walk_project_files(proj_root, skip_production=True))[0]
 
 
 def _validate_toml_fallback(text: str) -> str | None:
@@ -1913,28 +2028,28 @@ def _strip_jsonc(text: str) -> str:
     return _JSONC_TRAILING_COMMA_RE.sub(lambda m: "" if m.group(1) else m.group(0), no_comments)
 
 
-def _validate_universal_syntax(proj_root: Path) -> tuple[list[str], int]:
+def _validate_universal_syntax(proj_root: Path, files: list[Path]) -> tuple[list[str], int]:
     errors: list[str] = []
     checked = 0
-    for fpath in _walk_project_files(proj_root):
-        rel = _norm_path(fpath.relative_to(proj_root))
+    for fpath in files:
         ext = fpath.suffix.lower()
+        if ext not in _SYNTAX_SUFFIXES:
+            continue
+        checked += 1
+        rel = _norm_path(fpath.relative_to(proj_root))
         if ext in (".json", ".jsonc"):
-            checked += 1
             try:
                 raw_json = fpath.read_text(encoding="utf-8-sig")
                 json.loads(_strip_jsonc(raw_json) if _is_jsonc_path(rel) else raw_json)
             except Exception as exc:
                 errors.append(f"{rel}: invalid JSON ({exc})")
         elif ext in (".yaml", ".yml"):
-            checked += 1
             try:
                 diag = load_yaml(fpath)
                 errors.extend(f"{rel}: {e}" for e in diag.errors)
             except Exception as exc:
                 errors.append(f"{rel}: invalid YAML ({exc})")
         elif ext == ".toml":
-            checked += 1
             try:
                 content = fpath.read_text(encoding="utf-8-sig")
                 if tomllib is not None:
@@ -2031,6 +2146,30 @@ def validate_file_content(
     return validate_single_engine_file(norm_rel, clean, root, eng)
 
 
+def _verification_capabilities(checks: list[dict[str, Any]]) -> dict[str, str]:
+    """Report only the evidence each check can provide, regardless of legacy tier labels."""
+    capabilities = dict.fromkeys(("static", "tests", "compilation", "game_run", "playtest"), "NOT VERIFIED")
+    check_types = {
+        "project_commands_test": "tests",
+        "godot_headless_check": "compilation",
+        "unity_dotnet_build": "compilation",
+        "web_tsc_check": "compilation",
+        "bevy_cargo_check": "compilation",
+        "love2d_luac_check": "compilation",
+        "custom_cmake_build": "compilation",
+    }
+    priority = {"NOT VERIFIED": 0, "PASS": 1, "WARN": 2, "FAIL": 3}
+    for check in checks:
+        capability = check_types.get(check["name"], "static")
+        check["capability"] = capability
+        status = "FAIL" if check.get("errors") else check["status"]
+        if status == "PASS" and check.get("files_checked") == 0:
+            continue
+        if priority.get(status, 0) > priority[capabilities[capability]]:
+            capabilities[capability] = status
+    return capabilities
+
+
 def verify_project(
     root: Path | None = None,
     engine_override: str | None = None,
@@ -2039,10 +2178,11 @@ def verify_project(
 ) -> dict[str, Any]:
     """Run universal, engine-aware, and optional test/compiler checks; emit two-tier receipt.json."""
     proj_root = find_project_root(root)
-    engine = _detect_engine(proj_root, engine_override)
     project_files = _walk_project_files(proj_root)
+    inputs = _input_hashes(proj_root, project_files)
+    engine = _detect_engine(proj_root, engine_override)
 
-    syntax_errors, syntax_count = _validate_universal_syntax(proj_root)
+    syntax_errors, syntax_count = _validate_universal_syntax(proj_root, project_files)
     checks: list[dict[str, Any]] = [
         {
             "name": "universal_syntax",
@@ -2053,7 +2193,7 @@ def verify_project(
     ]
 
     py_data = load_yaml(proj_root / "project.yaml").data if (proj_root / "project.yaml").is_file() else {}
-    build_cmd = get_yaml_key(py_data, "commands.build")
+    build_cmd = (get_yaml_key(py_data, "commands.build") or "").strip()
 
     if engine == "godot":
         checks.extend(validate_godot(proj_root, project_files, which_fn=shutil.which, fast=fast))
@@ -2074,7 +2214,10 @@ def verify_project(
     elif engine == "bevy":
         checks.extend(validate_bevy(proj_root, project_files, which_fn=shutil.which, fast=fast))
     elif engine in ("love2d", "defold", "love2d-defold"):
-        checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
+        try:
+            checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
+        except subprocess.TimeoutExpired as exc:
+            checks.append({"name": "love2d_luac_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
     elif engine == "gamemaker":
         checks.extend(validate_gamemaker(proj_root, project_files))
     elif engine == "custom":
@@ -2082,9 +2225,11 @@ def verify_project(
     elif engine in ("roblox", "uefn", "ugc"):
         checks.extend(validate_ugc(proj_root, project_files, engine=engine))
 
+    # Check compiler output before another command can undo an input change.
+    current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
     # Execute `commands.test` from project.yaml if configured (unless --fast)
-    test_cmd = get_yaml_key(py_data, "commands.test")
-    if test_cmd and not fast:
+    test_cmd = (get_yaml_key(py_data, "commands.test") or "").strip()
+    if test_cmd and not fast and current_inputs == inputs:
         try:
             proc = subprocess.run(
                 test_cmd,
@@ -2099,44 +2244,47 @@ def verify_project(
             checks.append(
                 {
                     "name": "project_commands_test",
-                    "tier": "compiler",
+                    "tier": "test",
                     "status": "PASS" if proc.returncode == 0 else "FAIL",
                     "errors": t_errs,
                 }
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "project_commands_test", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+            checks.append({"name": "project_commands_test", "tier": "test", "status": "FAIL", "errors": [str(exc)]})
+        current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
 
-    all_errors: list[str] = []
-    all_warnings: list[str] = []
-    full_tier_ran = False
-    for chk in checks:
-        all_errors.extend(chk.get("errors", []))
-        all_warnings.extend(chk.get("warnings", []))
-        if chk.get("tier") == "compiler" and chk.get("status") == "PASS":
-            full_tier_ran = True
+    capabilities = _verification_capabilities(checks)
+    all_errors = [error for check in checks for error in check.get("errors", [])]
+    all_warnings = [warning for check in checks for warning in check.get("warnings", [])]
+    invalidated = current_inputs != inputs
+    if invalidated:
+        detail = " (production/ configuration)" if current_inputs[1] != inputs[1] else ""
+        all_errors.append(f"Project inputs changed during verification{detail}. Receipt invalidated. Run verify again on stable inputs.")
 
-    verdict = "FAIL" if all_errors else "PASS"
+    verdict = "FAIL" if all_errors or "FAIL" in capabilities.values() else "PASS"
+    full_tier_ran = capabilities["tests"] == "PASS" or capabilities["compilation"] == "PASS"
     verification_tier = "FULL" if (verdict == "PASS" and full_tier_ran) else "STATIC_ONLY"
-    tree_hash = compute_tree_hash(proj_root)
     timestamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     receipt: dict[str, Any] = {
         "schema_version": 2,
-        "tree_hash": tree_hash,
+        "tree_hash": inputs[0],
+        "tree_hash_after": current_inputs[0],
+        "invalidated": invalidated,
         "timestamp": timestamp,
         "engine": engine,
         "verdict": verdict,
         "verification_tier": verification_tier,
+        "capabilities": capabilities,
         "checks": checks,
         "errors": all_errors,
         "warnings": all_warnings,
     }
 
     if write_receipt:
-        state_dir = proj_root / ".ags" / "state"
-        state_dir.mkdir(parents=True, exist_ok=True)
-        receipt_path = state_dir / "receipt.json"
-        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        from ags.init_cmd import _atomic_write_bytes
+
+        receipt_path = proj_root / ".ags" / "state" / "receipt.json"
+        _atomic_write_bytes(receipt_path, (json.dumps(receipt, indent=2) + "\n").encode("utf-8"))
 
     return receipt

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -54,6 +58,25 @@ class TestYamlParser(unittest.TestCase):
         self.assertEqual(data["engine"]["name"], "Godot")
         self.assertEqual(data["engine"]["version"], "4.3")
         self.assertEqual(data["tags"], ["core", "combat #v2"])
+
+    def test_root_flow_mapping_ignores_trailing_spaces_and_comments(self) -> None:
+        mapping = """{schema_version: 3, project: {name: "Game #1", tags: ['build #2']}}"""
+        for suffix in ("  ", "  # local", "  # local }"):
+            with self.subTest(suffix=suffix):
+                diag = parse_yaml_with_diagnostics(mapping + suffix + "\n")
+                self.assertEqual(diag.errors, [])
+                self.assertEqual(diag.data, {"schema_version": 3, "project": {"name": "Game #1", "tags": ["build #2"]}})
+
+    def test_malformed_root_flow_mapping_keeps_syntax_errors(self) -> None:
+        for raw, error in (
+            ("{schema_version: 3, engine: {name: Godot}  # missing brace", "unclosed '{'"),
+            ('{project: {name: "Game #1}}  # local', "unclosed quote"),
+            ("{genres: [shooter}  # local", "mismatched '}'"),
+        ):
+            with self.subTest(raw=raw):
+                diag = parse_yaml_with_diagnostics(raw)
+                self.assertIn(error, diag.errors[0])
+                self.assertEqual(diag.data, {})
 
     def test_tab_indentation_captured_in_diagnostics(self) -> None:
         raw = "modes:\n\tworkflow: full\n"
@@ -347,6 +370,129 @@ class TestConfigResolution(unittest.TestCase):
             self.assertIn("accessibility.target", pf["reserved_keys"])
             self.assertIn("modes.review_mode", pf["locally_overridable"])
             self.assertIn("modes.rigor", pf["enums"])
+
+    def test_sync_preserves_multiline_genres_and_following_mappings(self) -> None:
+        from ags.init_cmd import run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "project.yaml"
+            following = "project:\n  name: My Game\nnetwork:\n  topology: offline\n"
+            path.write_text("genres:\n  - fighting\n  - shooter\n  - rhythm\n" + following, encoding="utf-8")
+
+            run_sync(root)
+            first = path.read_bytes()
+            self.assertEqual(path.read_text(encoding="utf-8"), "genres:\n  - fighting\n  - shooter\n  - rhythm\n" + following)
+            result = run_sync(root)
+            self.assertEqual(result["genres"], ["fighting", "shooter", "rhythm"])
+            self.assertEqual(path.read_bytes(), first)
+            self.assertEqual(load_yaml(path).data["project"]["name"], "My Game")
+            self.assertEqual(load_yaml(path).data["network"]["topology"], "offline")
+
+    def test_sync_replaces_whole_genre_list_and_keeps_next_mapping(self) -> None:
+        from ags.init_cmd import run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "project.yaml"
+            path.write_text("genres:\n  - fighting\n  - rhythm\nmodes:\n  rigor: studio\n", encoding="utf-8")
+            run_sync(root, genres="shooter")
+            data = load_yaml(path).data
+            self.assertEqual(data["genres"], ["shooter"])
+            self.assertEqual(data.get("modes"), {"rigor": "studio"})
+            self.assertNotIn("- rhythm", path.read_text(encoding="utf-8"))
+
+    def test_sync_engine_none_persists_across_plain_sync(self) -> None:
+        from ags.init_cmd import run_init, run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_init(root, engine="godot")
+            run_sync(root, engine="none")
+            self.assertEqual(load_yaml(root / "project.yaml").data["engine"]["name"], "none")
+            before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            self.assertEqual(run_sync(root)["engine"], "none")
+            self.assertFalse((root / ".ags" / "roles" / "godot-specialist.md").exists())
+            self.assertEqual({p: p.read_bytes() for p in root.rglob("*") if p.is_file()}, before)
+
+    def test_sync_preserves_commented_root_flow_mapping(self) -> None:
+        from ags.init_cmd import run_init
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "game"
+            run_init(root, engine="none")
+            path = root / "project.yaml"
+            original = (
+                b'{schema_version: 3, framework: {version: "4.0.1"}, project: {name: "Game #1"}, '
+                b'engine: {name: Godot, version: "4.3"}}  # local\r\n'
+            )
+            for mode, cli, cwd in (
+                ("core", ["-m", "ags"], Path(__file__).resolve().parents[1]),
+                ("offline", ["-I", ".ags/cli.py"], root),
+            ):
+                with self.subTest(mode=mode):
+                    path.write_bytes(original)
+                    for flags in (["--engine", "none"], []):
+                        result = subprocess.run(
+                            [sys.executable, "-B", *cli, "sync", str(root), *flags], cwd=cwd,
+                            env=dict(os.environ, HOME=tmp, USERPROFILE=tmp), capture_output=True, timeout=60,
+                        )
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        report = json.loads(result.stdout)
+                        self.assertEqual(report["mode"], mode)
+                        self.assertEqual(report["engine"], "none")
+                        self.assertEqual(path.read_bytes(), original.replace(b"Godot", b"none"))
+
+    def test_sync_clears_legacy_genres_without_remounting_them(self) -> None:
+        from ags.init_cmd import run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "project.yaml"
+            path.write_text("project:\n  genres:\n    - rhythm\n  name: Studio\n", encoding="utf-8")
+            run_sync(root, genres=[])
+            self.assertEqual(run_sync(root)["genres"], [])
+            self.assertEqual(load_yaml(path).data["project"], {"genres": [], "name": "Studio"})
+
+    def test_sync_changes_only_direct_engine_and_mcp_fields(self) -> None:
+        from ags.init_cmd import run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "project.yaml"
+            original = (
+                b"\xef\xbb\xbfengine: # keep\n    tools:\n        name: Plugin\n    version: '4.0'\n"
+                b"    name: Godot  # old engine\nmcp:\n  server:\n    enabled: true\n"
+                b"project:\n  name: Studio\n  tags:\n    - demo\n"
+            )
+            path.write_bytes(original)
+            run_sync(root, engine="none", enable_mcp=False)
+            data = load_yaml(path).data
+            self.assertEqual(data["engine"], {"name": "none", "version": "4.0", "tools": {"name": "Plugin"}})
+            self.assertEqual(data["mcp"], {"enabled": False, "server": {"enabled": True}})
+            self.assertEqual(data["project"], {"name": "Studio", "tags": ["demo"]})
+            self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbfengine: # keep\n"))
+            self.assertIn(b"name: none  # old engine\n", path.read_bytes())
+            first = path.read_bytes()
+            run_sync(root)
+            self.assertEqual(path.read_bytes(), first)
+
+    def test_sync_engine_none_updates_inline_and_null_sections(self) -> None:
+        from ags.init_cmd import run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "project.yaml"
+            for text in (
+                "engine: null\nproject: {name: Studio}\n",
+                "{engine: {name: Godot}, project: {name: Studio}}\n",
+                "engine:\n  name: |\n    Godot\nproject: {name: Studio}\n",
+            ):
+                with self.subTest(text=text):
+                    path.write_text(text, encoding="utf-8")
+                    run_sync(root, engine="none")
+                    self.assertEqual(load_yaml(path).data, {"engine": {"name": "none"}, "project": {"name": "Studio"}})
+                    self.assertNotIn("Godot", path.read_text(encoding="utf-8"))
 
     def test_v3_genres_aliases_cert_targets_network_bridge_and_nested_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import csv
 import hashlib
 import json
 import os
@@ -13,12 +14,18 @@ import sys
 import tempfile
 import zlib
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from typing import Any
 
-from ags import __version__
+from ags import PACKAGE_NAME, __version__
 from ags.adapters import ENGINE_PACK_MAP
-from ags.config import normalize_genre, parse_frontmatter
+from ags.build import _snapshot_tree
+from ags.config import (
+    _BLOCK_SCALAR_RE, _parse_block, _preprocess_lines, _split_key_value, _split_top_level, _strip_inline_comment,
+    _unquote, get_nested, load_yaml, normalize_genre, parse_frontmatter, parse_yaml_with_diagnostics,
+)
+from ags.roles import CORE_ROLES
 
 _ENGINE_DISPLAY = {
     "godot": "Godot",
@@ -56,7 +63,7 @@ _DEFAULT_PROJECT_YAML = """\
 schema_version: 3
 
 framework:
-  version: 4.0.1
+  version: 4.1.0
 """
 
 _DEFAULT_GITIGNORE = """\
@@ -184,7 +191,7 @@ import zlib
 from types import ModuleType
 
 _BUNDLED_PAYLOAD: str = __MODULES_B85__
-_BUNDLED_MODULES: dict[str, str] = json.loads(
+_BUNDLED_MODULES, _CORE_FILES = json.loads(
     zlib.decompress(base64.b85decode(_BUNDLED_PAYLOAD.encode("ascii"))).decode("utf-8")
 )
 
@@ -236,6 +243,7 @@ def main() -> int:
     import ags
 
     ags._EMBEDDED_MODULES = _BUNDLED_MODULES  # type: ignore[attr-defined]
+    ags._EMBEDDED_CORE = _CORE_FILES  # type: ignore[attr-defined]
     from ags.__main__ import main as cli_main
 
     return cli_main()
@@ -352,7 +360,12 @@ def bundle_standalone_cli(dest_cli: Path) -> None:
     """Write a self-contained zlib+base85-compressed `.ags/cli.py` (<240 KB) runnable with zero external deps."""
     sources = collect_ags_sources()
     dest_cli.parent.mkdir(parents=True, exist_ok=True)
-    raw_json = json.dumps(sources, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    # Store each directory once, using only release metadata, never the supplied --core tree.
+    core: dict[str, list[str]] = {}
+    for path in sorted(_core_inventory()):
+        directory, slash, name = path.rpartition("/")
+        core.setdefault(directory + slash, []).append(name)
+    raw_json = json.dumps((sources, core), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     encoded = base64.b85encode(zlib.compress(raw_json, level=9)).decode("ascii")
     rendered = _BUNDLE_TEMPLATE.replace("__MODULES_B85__", repr(encoded))
     dest_cli.write_text(rendered, encoding="utf-8")
@@ -379,6 +392,149 @@ def _parse_role_file(md_path: Path, default_category: str = "lens") -> RoleSpec:
     )
 
 
+def _archive_inventory(files: dict[str, bytes]) -> set[str]:
+    # Archives lack an index. Pin sorted paths only, allowing content edits.
+    paths = files.keys() - {"project.yaml"}
+    digest = _sha256_bytes("\n".join(sorted(paths)).encode())
+    return paths if digest == "cc96116d0714639be87be3a985fc085bb53e8e36bcafb6476bab0ef651de433e" else set()
+
+
+def _core_inventory() -> set[str]:
+    """Use the release's tracked paths, independent of the supplied --core tree."""
+    if __file__.startswith("<ags-bundle:"):
+        import ags
+
+        return {prefix + name for prefix, names in ags._EMBEDDED_CORE.items() for name in names}
+    package = Path(__file__).resolve().parents[1]
+    packaged = package / "_core"
+    if packaged.is_dir():
+        # metadata.files() filters out missing files on Python 3.12+.
+        try:
+            record = distribution(PACKAGE_NAME).read_text("RECORD") or ""
+        except PackageNotFoundError:
+            record = ""
+        return {
+            row[0].removeprefix("ags/_core/") for row in csv.reader(record.splitlines())
+            if row and row[0].startswith("ags/_core/")
+        } or _archive_inventory(_snapshot_tree(packaged))
+    if (package.parent / ".git").exists() and shutil.which("git"):
+        result = subprocess.run(
+            ["git", "ls-tree", "-rz", "--name-only", "HEAD", "--", "core/"],
+            cwd=package.parent, capture_output=True, timeout=10,
+        )
+        if result.returncode == 0:
+            return {p.removeprefix("core/") for p in result.stdout.decode().split("\0") if p}
+    return _archive_inventory(_snapshot_tree(package.parent / "core"))
+
+
+def _mapping_pair(part: str) -> tuple[str, str]:
+    """Match the reader's key splitting, including compact JSON-style flow pairs."""
+    pair = _split_key_value(part)
+    if pair is not None:
+        return pair
+    key, _, value = part.partition(":")
+    return key, value.strip()
+
+
+def _check_engine_keys(rows: list[tuple[int, int, str]], source: str) -> None:
+    """The reader keeps the last occurrence, but the editor changes the first."""
+    seen: set[str] = set()
+
+    def check(number: int, field: str, key: str, value: str) -> None:
+        if _unquote(key)[0] != field:
+            return
+        if field in seen:
+            path = "engine.name" if field == "name" else "engine"
+            raise ValueError(f"{source}: line {number}: duplicate {path} key")
+        seen.add(field)
+        if field == "engine" and value.startswith("{"):
+            for part in _split_top_level(value[1:-1]):
+                check(number, "name", *_mapping_pair(part))
+
+    number, _, first = rows[0]
+    if first.startswith("{"):
+        for part in _split_top_level(_strip_inline_comment(first)[1:-1]):
+            check(number, "engine", *_mapping_pair(part))
+        return
+
+    # Only an empty value or a block scalar starts a child block in the reader.
+    child_indent = skip_indent = None
+    for index, (number, level, raw) in enumerate(rows):
+        if skip_indent is not None and level > skip_indent:
+            continue
+        skip_indent = None
+        if child_indent is not None and level < child_indent:
+            child_indent = None
+        key, value = _mapping_pair(raw)
+        value = _strip_inline_comment(value)
+        check(number, "engine" if child_indent is None else "name", key, value)
+        if index + 1 < len(rows) and rows[index + 1][1] > level:
+            if child_indent is None and _unquote(key)[0] == "engine" and not value:
+                child_indent = rows[index + 1][1]
+            elif not value or _BLOCK_SCALAR_RE.match(value):
+                skip_indent = level
+
+
+def _project_mapping(text: str, source: str = "project.yaml") -> dict[str, Any]:
+    """Reject YAML the reader cannot resolve before sync changes the project."""
+    parsed = parse_yaml_with_diagnostics(text)
+    if parsed.errors:
+        raise ValueError(f"{source}: {parsed.errors[0]}")
+    rows, _ = _preprocess_lines(text)
+    if rows:
+        # The reader stops silently at an indentless sequence, losing all following settings.
+        _, indent, first = rows[0]
+        end = 1 if first.startswith("{") else _parse_block(rows, 0, indent, text.splitlines())[1]
+        if end != len(rows) or (not parsed.data and first.strip() != "{}"):
+            raise ValueError(f"{source}: use a mapping and indent list items under their key")
+        _check_engine_keys(rows, source)
+        # The flow splitter treats quotes inside plain scalars as delimiters, hiding subsequent keys.
+        for number, level, raw in rows:
+            if level != indent:
+                continue
+            _, value = _split_key_value(raw) or ("", raw)
+            if value.startswith(("{", "[")):
+                plain = re.sub(r'''[{\[,:]\s*(?:'(?:''|[^'])*'|"(?:\\.|[^"\\])*")''', "", _strip_inline_comment(value))
+                if "'" in plain or '"' in plain:
+                    raise ValueError(f"{source}: line {number}: use quotes around the entire value in a flow collection")
+    for section in ("engine", "project", "mcp"):
+        value = parsed.data.get(section)
+        if value is not None and not isinstance(value, dict):
+            raise ValueError(f"{source}: use a mapping without anchors for {section}")
+    for field in ("engine.name", "mcp.enabled", "genres", "project.genres"):
+        value = get_nested(parsed.data, field)
+        values = value if field.endswith("genres") and isinstance(value, list) else [value]
+        if any(isinstance(v, (dict, list)) or str(v).startswith(("&", "*", "!")) for v in values):
+            raise ValueError(f"{source}: use plain values without anchors, aliases or tags for {field}")
+    return parsed.data
+
+
+def validate_core_dir(core_dir: Path) -> Path:
+    """Reject partial sources before their missing files can be treated as stale mounts."""
+    hint = f"Invalid AGS core at {core_dir}. Pass `--core <path-to-ags/core>`"
+    catalog = load_yaml(core_dir / "workflow-catalog.yaml")
+    steps = get_nested(catalog.data, "phases.concept.steps")
+    if catalog.errors or not isinstance(steps, list) or not steps:
+        raise ValueError(f"{hint}. Missing or invalid workflow-catalog.yaml")
+
+    try:
+        files = _snapshot_tree(core_dir)
+        required = _core_inventory() or _archive_inventory(files)
+        if not required:
+            raise ValueError(f"{hint}. Expected the complete AGS {__version__} layout")
+        if (core_dir / "project.yaml").exists():
+            required.add("project.yaml")
+        for rel in sorted(required):
+            text = files.get(rel, b"").decode("utf-8-sig")
+            if not text.strip():
+                raise ValueError(f"{hint}. Missing or empty {rel}")
+            if rel in ("project.yaml", "templates/project.yaml") and not _project_mapping(text, f"{hint}. {rel}"):
+                raise ValueError(f"{hint}. Invalid {rel}: expected a project mapping")
+    except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"{hint}. {exc}") from exc
+    return core_dir
+
+
 def load_roles(core_dir: Path, engine: str) -> list[RoleSpec]:
     """Load core agents, selected engine pack agents, and domain lenses."""
     agents_dir = core_dir / "agents"
@@ -403,20 +559,19 @@ def load_roles(core_dir: Path, engine: str) -> list[RoleSpec]:
 
 def load_roles_from_mounted(target_dir: Path) -> list[RoleSpec]:
     """Load RoleSpecs directly from already-mounted `.ags/roles/*.md` for offline sync."""
+    # Offline sync skips assemble_common and refreshes the CLI before editing project.yaml.
+    project = target_dir / "project.yaml"
+    if project.is_file():
+        _project_mapping(project.read_bytes().decode("utf-8"))
     roles_dir = target_dir / ".ags" / "roles"
     if not roles_dir.is_dir():
         return []
-    core_names = {
-        "scout", "creative-director", "technical-director", "qa-lead", "code-reviewer",
-        "visual-critic", "producer", "game-designer", "art-ux-director", "prototyper",
-        "gameplay-coder", "tech-artist", "test-engineer",
-    }
     roles: list[RoleSpec] = []
     for md_path in sorted(roles_dir.glob("*.md")):
         meta, _ = parse_frontmatter(md_path.read_text(encoding="utf-8-sig", errors="replace"))
         rkind = str(meta.get("role_kind") or "")
         if not rkind:
-            if md_path.stem in core_names:
+            if md_path.stem in CORE_ROLES:
                 rkind = "core"
             elif "core_parent" in meta or "core_parents" in meta:
                 rkind = "lens"
@@ -444,77 +599,110 @@ def _render_project_yaml(
             base_text = cand.read_text(encoding="utf-8-sig", errors="replace")
             break
 
-    if genres:
-        g_line = f"genres: [{', '.join(genres)}]"
-        if re.search(r"^genres:\s*.*$", base_text, re.M):
-            base_text = re.sub(r"^genres:\s*.*$", g_line, base_text, count=1, flags=re.M)
-        else:
-            base_text = base_text.rstrip() + f"\n\n{g_line}\n"
-
     lines = [base_text.rstrip()]
     if project_name:
         lines.extend(["", "project:", f'  name: "{project_name}"'])
-    if engine and engine != "none":
-        eng_disp = _ENGINE_DISPLAY.get(engine, engine.capitalize())
-        lines.extend(["", "engine:", f"  name: {eng_disp}"])
     if rigor:
         lines.extend(["", "modes:", f"  rigor: {rigor}"])
-    if explicit_mcp is not None:
-        lines.extend(["", "mcp:", f"  enabled: {'true' if explicit_mcp else 'false'}"])
-    return "\n".join(lines) + "\n"
+    return update_project_yaml("\n".join(lines) + "\n", engine if engine != "none" else None, genres, explicit_mcp)
 
 
-def _sync_project_yaml_fields(
-    py_path: Path,
-    engine: str,
+def _set_inline_field(mapping: str, path: tuple[str, ...], value: str) -> str:
+    """Keep the other fields of a flow mapping, including nested collections."""
+    if not path:
+        return value
+    parts = _split_top_level(mapping[1:-1]) if mapping.startswith("{") else []
+    for index, part in enumerate(parts):
+        name, old = _mapping_pair(part)
+        if _unquote(name)[0] == path[0]:
+            parts[index] = f"{name}: {_set_inline_field(old, path[1:], value)}"
+            break
+    else:
+        parts.append(f"{path[0]}: {_set_inline_field('', path[1:], value)}")
+    return "{" + ", ".join(parts) + "}"
+
+
+def _set_yaml_field(text: str, section: str, key: str | None, value: str) -> str:
+    """Edit one project field using the parser's indentation and source line numbers."""
+    lines = text.splitlines(keepends=True)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    rows, _ = _preprocess_lines(text)
+    indent = rows[0][1] if rows else 0
+    if rows and rows[0][2].startswith("{"):
+        number, _, raw = rows[0]
+        mapping = _strip_inline_comment(raw)
+        path = (section, key) if key else (section,)
+        lines[number - 1] = lines[number - 1].replace(mapping, _set_inline_field(mapping, path, value), 1)
+        return "".join(lines)
+
+    def matches(raw: str, name: str) -> bool:
+        pair = _split_key_value(raw)
+        return pair is not None and _unquote(pair[0])[0] == name
+
+    for index, (number, level, raw) in enumerate(rows):
+        if level == indent and matches(raw, section):
+            break
+    else:
+        gap = "" if not text or text.endswith("\n") else newline
+        child = newline + " " * (indent + 2) + key + ":" if key else ""
+        return text + gap + " " * indent + section + ":" + child + " " + value + newline
+
+    children = []
+    for row in rows[index + 1:]:
+        if row[1] <= indent:
+            break
+        children.append(row)
+
+    if key:
+        mapping = _strip_inline_comment(raw.partition(":")[2]).strip()
+        if mapping:
+            value = _set_inline_field(mapping, (key,), value)
+        else:
+            child_indent = children[0][1] if children else indent + 2
+            for index, (child_number, level, child_raw) in enumerate(children):
+                if level == child_indent and matches(child_raw, key):
+                    number = child_number
+                    indent = level
+                    children = children[index + 1:]
+                    break
+            else:
+                if not lines[number - 1].endswith("\n"):
+                    lines[number - 1] += newline
+                lines.insert(number, " " * child_indent + f"{key}: {value}" + newline)
+                return "".join(lines)
+
+    for child_number, level, _ in children:
+        if level <= indent:
+            break
+        lines[child_number - 1] = ""
+
+    prefix, _, rest = lines[number - 1].partition(":")
+    suffix = rest[len(_strip_inline_comment(rest)):]
+    lines[number - 1] = f"{prefix}: {value}{suffix}"
+    return "".join(lines)
+
+
+def update_project_yaml(
+    text: str,
+    engine: str | None,
     genres: list[str] | None = None,
     enable_mcp: bool | None = None,
-) -> None:
-    if not py_path.is_file():
-        return
-    text = py_path.read_text(encoding="utf-8-sig", errors="replace")
-    updated = text
-    if engine and engine != "none":
-        eng_disp = _ENGINE_DISPLAY.get(engine, engine.capitalize())
-        if re.search(r"^engine:\s*$", updated, re.M):
-            updated = re.sub(
-                r"(^engine:\s*\n(?:\s+[^\n]+\n)*?\s+name:\s*).*$",
-                rf"\1{eng_disp}",
-                updated,
-                flags=re.M,
-            )
-        elif "engine:" not in updated:
-            updated = updated.rstrip() + f"\n\nengine:\n  name: {eng_disp}\n"
+) -> str:
+    """Leave implicit selections and unrelated YAML exactly as written."""
+    data = _project_mapping(text)
+    if engine is not None:
+        text = _set_yaml_field(text, "engine", "name", _ENGINE_DISPLAY.get(engine, engine))
     if genres is not None:
-        g_line = f"genres: [{', '.join(genres)}]"
-        if re.search(r"^genres:\s*.*$", updated, re.M):
-            updated = re.sub(r"^genres:\s*.*$", g_line, updated, count=1, flags=re.M)
-        else:
-            updated = updated.rstrip() + f"\n\n{g_line}\n"
-    if enable_mcp is True:
-        if re.search(r"^mcp:\s*$", updated, re.M):
-            updated = re.sub(
-                r"(^mcp:\s*\n(?:\s+[^\n]+\n)*?\s+enabled:\s*).+$",
-                r"\1true",
-                updated,
-                count=1,
-                flags=re.M,
-            )
-        elif "mcp:" not in updated:
-            updated = updated.rstrip() + "\n\nmcp:\n  enabled: true\n"
-    elif enable_mcp is False:
-        if re.search(r"^mcp:\s*$", updated, re.M):
-            updated = re.sub(
-                r"(^mcp:\s*\n(?:\s+[^\n]+\n)*?\s+enabled:\s*).+$",
-                r"\1false",
-                updated,
-                count=1,
-                flags=re.M,
-            )
-        elif "mcp:" not in updated:
-            updated = updated.rstrip() + "\n\nmcp:\n  enabled: false\n"
-    if updated != text:
-        py_path.write_text(updated, encoding="utf-8")
+        value = f"[{', '.join(genres)}]"
+        legacy = get_nested(data, "project.genres") is not None
+        if not legacy or "genres" in data:
+            text = _set_yaml_field(text, "genres", None, value)
+        # An empty top-level list falls back to project.genres in resolve_genres.
+        if legacy and ("genres" not in data or not genres):
+            text = _set_yaml_field(text, "project", "genres", value)
+    if enable_mcp is not None:
+        text = _set_yaml_field(text, "mcp", "enabled", str(enable_mcp).lower())
+    return text
 
 
 def _read_manifest(target_dir: Path) -> dict[str, Any]:
@@ -619,14 +807,34 @@ def assemble_common(
     sync_only: bool = False,
     force: bool = False,
     preserved_out: list[str] | None = None,
+    *,
+    defer_config: bool = False,
 ) -> list[RoleSpec]:
     """Assemble engine- and genre-filtered AGS files into `target_dir` non-destructively."""
-    target_dir.mkdir(parents=True, exist_ok=True)
+    validate_core_dir(core_dir)
     norm_genres: list[str] = []
     for g in genres or []:
         ng = normalize_genre(g)
         if ng and ng not in norm_genres:
             norm_genres.append(ng)
+
+    py_dest = target_dir / "project.yaml"
+    if sync_only and py_dest.is_file():
+        original = py_dest.read_bytes().decode("utf-8")
+        if defer_config:
+            # run_sync owns explicit edits and rollback, but validation must precede mounting.
+            _project_mapping(original)
+        else:
+            updated = update_project_yaml(original, engine, norm_genres if genres is not None else None, explicit_mcp)
+            if updated != original:
+                py_dest.write_bytes(updated.encode("utf-8"))
+    else:
+        rendered = _render_project_yaml(
+            core_dir, engine, rigor=rigor, project_name=project_name,
+            genres=norm_genres or None, explicit_mcp=explicit_mcp,
+        )
+        target_dir.mkdir(parents=True, exist_ok=True)
+        py_dest.write_text(rendered, encoding="utf-8")
 
     prev_manifest = _read_manifest(target_dir)
     prev_managed: dict[str, str] = {
@@ -646,27 +854,6 @@ def assemble_common(
             preserved,
             sync_only,
             force,
-        )
-
-    py_dest = target_dir / "project.yaml"
-    if not sync_only or not py_dest.is_file():
-        py_dest.write_text(
-            _render_project_yaml(
-                core_dir,
-                engine,
-                rigor=rigor,
-                project_name=project_name,
-                genres=norm_genres or None,
-                explicit_mcp=explicit_mcp,
-            ),
-            encoding="utf-8",
-        )
-    else:
-        _sync_project_yaml_fields(
-            py_dest,
-            engine,
-            genres=norm_genres if genres is not None else None,
-            enable_mcp=explicit_mcp,
         )
 
     gi_dest = target_dir / ".gitignore"

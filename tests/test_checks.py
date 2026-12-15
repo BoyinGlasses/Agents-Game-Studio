@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from ags import __version__
 from ags.checks import (
     adr_dep_graph,
     artifact_check,
@@ -335,6 +336,211 @@ class TestPortedChecks(unittest.TestCase):
             logs = list((root / "production" / "session-logs").glob("session-state-*.md"))
             self.assertEqual(len(logs), 1)
             self.assertIn("Note 8", logs[0].read_text(encoding="utf-8"))
+
+    def test_rotation_keeps_checkpoint_and_approval_bytes_and_moves_only_notes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            active = root / "production/session-state/active.md"
+            active.parent.mkdir(parents=True)
+            logs = root / "production/session-logs"
+            header = (
+                "\ufeff# Active\r\nEverything after `<!-- /CHECKPOINT -->` is narrative.\r\n"
+                "<!-- STATUS -->\r\nEpic: Movement\r\n<!-- /STATUS -->\r\n"
+                "  <!-- CHECKPOINT -->  \r\nNext: Test jump\r\n<!-- /CHECKPOINT -->\r\n"
+            ).encode()
+            approval = (
+                b"## Approval Extract\r\nStory: production/epics/jump.md\r\n"
+                b"**Story Approval**: 2026-12-15\r\nScope: jump\r\nOut of Scope: dash\r\n"
+                b"Acceptance criteria:\r\n- Jump clears ledge\r\nHandoff Class: Mixed\r\n"
+                b"Verification Method: playtest\r\nPending decision: None\r\n"
+            )
+            notes = b"## Notes\r\n" + b"".join(f"Note {n}\r\n".encode() for n in range(241))
+            pending = b"Pending decision: production/epics/jump.md, add dash?\r\n"
+            original = header + approval + notes + pending
+            active.write_bytes(original)
+
+            preview = rotate_session_state(dry_run=True, root=root)
+            self.assertEqual(preview.returncode, 0, preview.stdout)
+            self.assertIn("242 lines", preview.stdout)
+            self.assertEqual(active.read_bytes(), original)
+            self.assertFalse(logs.exists())
+
+            result = rotate_session_state(root=root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("rotated 242 lines", result.stdout)
+            kept = active.read_bytes()
+            self.assertTrue(kept.startswith(header + approval))
+            self.assertIn(pending, kept)
+            self.assertNotIn(b"Note 0", kept)
+            archive, = logs.glob("session-state-*.md")
+            moved = archive.read_bytes()
+            self.assertIn(notes, moved)
+            for field in (b"CHECKPOINT", b"STATUS", b"Story Approval", b"Pending decision"):
+                self.assertNotIn(field, moved)
+            self.assertEqual(rotate_session_state(root=root).returncode, 0)
+            self.assertEqual(active.read_bytes(), kept)
+            self.assertEqual(archive.read_bytes(), moved)
+
+    def test_rotation_refuses_ambiguous_markers_without_writes(self) -> None:
+        status = "<!-- STATUS -->\nTask: Jump\n<!-- /STATUS -->\n"
+        checkpoint = "<!-- CHECKPOINT -->\nNext: Play\n<!-- /CHECKPOINT -->\n"
+        for layout in (
+            "See `<!-- /CHECKPOINT -->` in the template.\n",
+            "<!-- /CHECKPOINT -->\n",
+            checkpoint + checkpoint,
+            status + status + checkpoint,
+            checkpoint + status,
+            "<!-- STATUS -->\n" + checkpoint,
+            "<!-- /STATUS -->\n" + checkpoint,
+            "<!-- CHECKPOINT -->\n" + status + "<!-- /CHECKPOINT -->\n",
+            "<!-- /CHECKPOINT -->\n<!-- CHECKPOINT -->\n",
+            checkpoint + "<!-- /APPROVAL -->\n",
+            checkpoint + "<!-- APPROVAL -->\n",
+        ):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                active = root / "production/session-state/active.md"
+                active.parent.mkdir(parents=True)
+                original = (layout + "History\n" * 10).encode()
+                active.write_bytes(original)
+                for dry_run in (True, False):
+                    result = rotate_session_state(dry_run=dry_run, root=root)
+                    self.assertEqual(result.returncode, 3, result.stdout)
+                    self.assertIn("REFUSED:", result.stdout)
+                    self.assertEqual(active.read_bytes(), original)
+                    self.assertFalse((root / "production/session-logs").exists())
+
+    def test_rotation_keeps_legacy_approval_card_between_notes(self) -> None:
+        fields = (
+            b"Scope: Jump\nAcceptance criteria:\n- Reach the ledge\nHandoff Class: Mixed\n"
+            b"Verification Method: playtest\nPending decision: None\n"
+        )
+        for card in (
+            b"Story: production/epics/jump.md\n" + fields,
+            b"**Story Approval**: 2026-12-15\n" + fields,
+            b"Approval extract: S-12\n" + fields,
+            b"<!-- APPROVAL -->\nApproved S-12\n<!-- /APPROVAL -->\n",
+            b"## Story Approval Extract\nStory: S-12\n### Acceptance criteria\n- Play\nPending decision: None\n",
+        ):
+            with self.subTest(card=card), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                active = root / "production/session-state/active.md"
+                active.parent.mkdir(parents=True)
+                header = b"<!-- CHECKPOINT -->\nNext: S-12\n<!-- /CHECKPOINT -->\n"
+                active.write_bytes(header + b"Earlier note\n" * 8 + card + b"Later note\n" * 8)
+                result = rotate_session_state(root=root)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(card, active.read_bytes())
+                archive, = (root / "production/session-logs").glob("session-state-*.md")
+                self.assertIn(b"Earlier note\n" * 8 + b"Later note\n" * 8, archive.read_bytes())
+                self.assertNotIn(card, archive.read_bytes())
+
+    def test_rotation_keeps_inline_approval_but_archives_following_narrative(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            active = root / "production/session-state/active.md"
+            active.parent.mkdir(parents=True)
+            header = b"<!-- CHECKPOINT -->\nNext: S-12\n<!-- /CHECKPOINT -->\nApproval extract: S-12\n"
+            active.write_bytes(header + b"History\n" * 241)
+            result = rotate_session_state(root=root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(active.read_bytes().startswith(header))
+            self.assertNotIn(b"History", active.read_bytes())
+
+    def test_rotation_preserves_active_state_when_archive_is_unwritable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            active = root / "production/session-state/active.md"
+            active.parent.mkdir(parents=True)
+            original = b"<!-- CHECKPOINT -->\nNext: Play\n<!-- /CHECKPOINT -->\n" + b"History\n" * 8
+            active.write_bytes(original)
+            (root / "production/session-logs").write_bytes(b"file in the way")
+            result = rotate_session_state(root=root)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(active.read_bytes(), original)
+
+    def test_migration_preserves_already_current_or_newer_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "project.yaml"
+            original = b"schema_version: 3\nengine:\n  version: 2.0.0\nproject:\n  version: 3.0.0"
+            path.write_bytes(original)
+            for migrate in (migrate_v2_config, migrate_v3_config):
+                with self.subTest(migrate=migrate.__name__):
+                    rc, out = migrate(root=root)
+                    self.assertEqual(rc, 0, out)
+                    self.assertEqual(path.read_bytes(), original)
+
+    def test_migration_refuses_invalid_yaml_without_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "project.yaml"
+            original = b"schema_version: 1\nframework:\n  version: 2.0.0\nengine:\n  version: '3.0.0\n"
+            path.write_bytes(original)
+            for migrate in (migrate_v2_config, migrate_v3_config):
+                rc, out = migrate(root=root)
+                self.assertNotEqual(rc, 0, out)
+                self.assertEqual(path.read_bytes(), original)
+
+    def test_migration_updates_only_direct_inline_framework_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "project.yaml"
+            prefix = b'framework: {tools: {version: 3.0.0}, "version": "'
+            suffix = b'", name: "AGS v3, demo"} # local\nengine: {version: 3.0.0}\ncreative: {}\n'
+            path.write_bytes(b"schema_version: 2\n" + prefix + b"3.0.0" + suffix)
+            rc, out = migrate_v3_config(root=root)
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(path.read_bytes(), b"schema_version: 3\n" + prefix + __version__.encode() + suffix)
+
+    def test_migrations_only_rewrite_schema_and_direct_framework_version(self) -> None:
+        for migrate, source, target, old, new in (
+            (migrate_v2_config, 1, 2, "2.0.0", "3.0.0"),
+            (migrate_v3_config, 1, 3, "2.0.0", __version__),
+            (migrate_v3_config, 2, 3, "3.0.0", __version__),
+            (migrate_v3_config, 3, 3, __version__, __version__),
+        ):
+            with self.subTest(source=source, target=target), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                path = root / "project.yaml"
+                prefix = "\ufeff# AGS v2 / AGS v3 migration notes\nengine:\n  version: 2.0.0\n"
+                suffix = (
+                    "  # schema\nframework: # editor\n    tools:\n        version: 2.0.0\n"
+                    "    description: |\n        version: 3.0.0\n    version: '"
+                )
+                tail = (
+                    "'  # pinned\n\nversion: 3.0.0\nproject:\n  name: AGS v2 demo\n  version: 2.0.0\n"
+                    f'  schema_version: 1\n"framework: sandbox":\n  version: {old}\ngenres: []\ncreative: {{}}\n'
+                )
+                original = f'{prefix}schema_version: "{source}"{suffix}{old}{tail}'
+                expected = f'{prefix}schema_version: "{target}"{suffix}{new}{tail}'
+                path.write_bytes(original.encode())
+                rc, preview = migrate(dry_run=True, root=root)
+                self.assertEqual(rc, 0, preview)
+                self.assertEqual(path.read_bytes(), original.encode())
+                self.assertEqual(preview.split("\n", 1)[1], expected)
+                for _ in range(2):
+                    rc, out = migrate(root=root)
+                    self.assertEqual(rc, 0, out)
+                    self.assertEqual(path.read_bytes(), expected.encode())
+
+    def test_migration_keeps_engine_version_without_framework_and_chains_v1_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "project.yaml"
+            path.write_bytes(
+                b"schema_version: 1  # legacy\r\nengine:\r\n  version: 3.0.0\r\n"
+                b"platform: # store\r\n  cert_tier: steam\r\n  online: true\r\n"
+                b"# genres: []\r\n# network:\r\n# cert_targets: []\r\n"
+            )
+            rc, out = migrate_v3_config(root=root)
+            self.assertEqual(rc, 0, out)
+            result = path.read_bytes()
+            self.assertIn(b"schema_version: 3  # legacy\r\nengine:\r\n  version: 3.0.0\r\n", result)
+            self.assertIn(b"platform: # store\r\n  cert_targets: [steam]\r\n", result)
+            self.assertIn(b"\r\ngenres: []\r\n", result)
+            self.assertIn(b"\r\nnetwork:\r\n  topology: dedicated-server\r\n", result)
+            self.assertIn(b"\r\ncreative:\r\n", result)
 
     def test_migrate_v1_config_dry_run_migrate_and_finalize(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

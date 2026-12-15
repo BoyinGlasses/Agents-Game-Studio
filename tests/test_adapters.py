@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -387,6 +388,83 @@ class TestAdaptersInit(unittest.TestCase):
                             _loads_toml((proj / ".codex" / "config.toml").read_text(encoding="utf-8"))["mcp_servers"],
                         )
 
+    def test_sync_rejects_invalid_core_without_changing_mounted_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for explicit in (False, True):
+                with self.subTest(explicit=explicit):
+                    proj = Path(tmp) / ("explicit" if explicit else "standalone")
+                    self._run_init(proj, engine="godot", harness="codex", extra_args=["--genre", "fighting"])
+                    shadow = proj / "core"
+                    shadow.mkdir()
+                    if explicit:
+                        for name in ("skills", "agents", "gates", "templates"):
+                            (shadow / name).mkdir()
+                    before = {p: p.read_bytes() for p in proj.rglob("*") if p.is_file()}
+                    env = dict(os.environ, HOME=tmp, USERPROFILE=tmp)
+                    env.pop("PYTHONPATH", None)
+                    cmd = [sys.executable, "-B", str(CLI_PATH) if explicit else ".ags/cli.py", "sync", ".", "--force"]
+                    if explicit:
+                        cmd.extend(["--core", str(shadow)])
+                    proc = subprocess.run(cmd, cwd=proj, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60)
+                    self.assertEqual(proc.returncode, 2, proc.stdout)
+                    self.assertIn("core", proc.stderr)
+                    for path, original in before.items():
+                        self.assertTrue(path.is_file(), path)
+                        self.assertEqual(path.read_bytes(), original, path)
+
+    def test_incomplete_core_fails_before_init_or_sync_writes(self) -> None:
+        from ags.init_cmd import find_core_dir, run_init, run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "game"
+            run_init(project, engine="godot", genres="rhythm")
+            source = Path(tmp) / "core"
+            shutil.copytree(ROOT / "core", source)
+            before = {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
+            for name in (
+                "workflow-catalog.yaml", "rules/AGENTS.md", "skills/ags-start/SKILL.md",
+                "agents/core/scout.md", "gates/INDEX.md", "templates/project.yaml",
+                "engine-reference/godot/VERSION.md", "genres/rhythm.md",
+            ):
+                with self.subTest(name=name):
+                    path = source / name
+                    path.unlink()
+                    with self.assertRaisesRegex(ValueError, "core"):
+                        find_core_dir(source)
+                    path.write_bytes(b" \n")
+                    with self.assertRaisesRegex(ValueError, "core"):
+                        run_init(project, core_dir=source, force=True)
+                    with self.assertRaisesRegex(ValueError, "core"):
+                        run_sync(project, core_dir=source, force=True)
+                    self.assertEqual({p: p.read_bytes() for p in project.rglob("*") if p.is_file()}, before)
+                    shutil.copyfile(ROOT / "core" / name, path)
+
+    def test_offline_sync_requires_matching_manifest_and_mounted_roles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "game"
+            self._run_init(project, engine="godot", harness="codex")
+            env = dict(os.environ, HOME=tmp, USERPROFILE=tmp)
+            env.pop("PYTHONPATH", None)
+            for rel, data in (
+                ("project.yaml", b"engine:\n  name: Unity\n"),
+                (".ags/manifest.json", b"{}"),
+                (".ags/roles/scout.md", b""),
+                (".ags/rules/engine-code.md", b""),
+            ):
+                with self.subTest(rel=rel):
+                    path = project / rel
+                    original = path.read_bytes()
+                    path.write_bytes(data)
+                    before = {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
+                    proc = subprocess.run(
+                        [sys.executable, "-B", ".ags/cli.py", "sync", ".", "--force"],
+                        cwd=project, env=env, capture_output=True, text=True, timeout=60,
+                    )
+                    self.assertEqual(proc.returncode, 2, proc.stdout)
+                    self.assertIn("--core", proc.stderr)
+                    self.assertEqual({p: p.read_bytes() for p in project.rglob("*") if p.is_file()}, before)
+                    path.write_bytes(original)
+
     def test_non_destructive_sync_preserves_user_files_local_edits_and_offline_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proj = Path(tmp) / "sync_proj"
@@ -685,6 +763,47 @@ class TestAdaptersInit(unittest.TestCase):
                 timeout=60,
             )
             self.assertFalse((studio_proj / ".mcp.json").exists())
+
+    def test_claude_sync_refreshes_generated_mcp_fields_and_keeps_local_options(self) -> None:
+        from ags.init_cmd import run_init, run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            run_init(proj, harnesses="claude", enable_mcp=True)
+            path = proj / ".mcp.json"
+            generated = json.loads(path.read_bytes())["mcpServers"]["ags-studio"]
+            local = {"env": {"AGS_TEAM_MODE": "offline"}, "timeout": 30}
+            servers = {"team": {"command": "node"}, "ags-studio": {"command": "old", "args": ["old.py"], **local}}
+            config = {"mcpServers": servers, "custom": True}
+            path.write_text(json.dumps(config), encoding="utf-8")
+
+            run_sync(proj)
+            merged = path.read_bytes()
+            servers["ags-studio"] = {**generated, **local}
+            self.assertEqual(json.loads(merged), config)
+            run_sync(proj)
+            self.assertEqual(path.read_bytes(), merged)
+
+            run_sync(proj, enable_mcp=False)
+            del servers["ags-studio"]
+            self.assertEqual(json.loads(path.read_bytes()), config)
+
+    def test_claude_sync_preserves_malformed_mcp_entry_unless_forced(self) -> None:
+        from ags.init_cmd import run_init, run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            run_init(proj, harnesses="claude", enable_mcp=True)
+            path = proj / ".mcp.json"
+            expected = json.loads(path.read_bytes())
+            expected["mcpServers"]["team"] = {"command": "node"}
+            malformed = b'{"mcpServers":{"team":{"command":"node"},"ags-studio":null}}\r\n'
+            path.write_bytes(malformed)
+
+            self.assertIn(".mcp.json", run_sync(proj)["preserved_local_edits"])
+            self.assertEqual(path.read_bytes(), malformed)
+            run_sync(proj, force=True)
+            self.assertEqual(json.loads(path.read_bytes()), expected)
 
     def test_antigravity_glob_formatting_and_doctor_rejects_invalid_rule_frontmatter(self) -> None:
         from ags.adapters.antigravity import _format_agy_globs

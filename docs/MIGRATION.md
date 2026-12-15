@@ -5,6 +5,30 @@ Your game design documents (`design/`), architecture (`docs/architecture/`), epi
 
 ---
 
+## Upgrading AGS 4.0.x to 4.1.0 (`schema_version: 3`)
+
+No schema migration is needed. Run `python -m pip install -e .` in the AGS 4.1.0 checkout.
+Switch to the game repository root. Use the installed `ags` for both syncs. The first sync replaces the bundled 4.0.x `.ags/cli.py`.
+
+- If a local `core/` makes discovery ambiguous, use `ags sync . --core /path/to/Agents-Game-Studio/core` for the first sync. Point it at the 4.1.0 checkout.
+- To make the project engine-agnostic, add `--engine none` to the first sync. Confirm `project.yaml` saves `engine.name` as `none`.
+
+```bash
+ags --version                 # Confirm 4.1.0 before syncing
+ags sync .
+ags sync .                    # Repeat without flags to check saved settings
+python .ags/cli.py --version  # Confirm the bundle also reports 4.1.0
+python .ags/cli.py verify
+```
+
+Confirm the plain second sync preserves local edits and reports the same engine, including `"engine": "none"` if selected.
+Offline sync refuses an engine mismatch or missing genre packs. Retry with `--core` to mount the requested packs.
+
+If verification inputs change during the run, wait for them to stabilize and rerun `python .ags/cli.py verify`.
+Compilation alone can earn `FULL`. Check test results separately. `FULL` does not prove a playtest occurred.
+
+---
+
 ## Scenario 0A: Upgrading AGS v3.0 / v2.0 -> AGS v4.0 (`schema_version: 3`)
 
 If your repository already uses AGS v3.0 (`schema_version: 2`) or AGS v2.0 (`schema_version: 1`):

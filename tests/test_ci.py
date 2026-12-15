@@ -6,11 +6,14 @@ import hashlib
 import importlib.util
 import json
 import re
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ags import __version__
+from ags.adapters.common import bundle_standalone_cli, collect_ags_sources
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +29,26 @@ def _load_ci_check():
 
 
 ci_check = _load_ci_check()
+
+
+def _write_version_references(root: Path, version: str) -> None:
+    config = f'framework:\n  version: "{version}"\nengine:\n  version: 4.6.0\n'
+    hero = f'<svg><text fill="blue">v{version}</text></svg>'
+    files = {
+        "core/templates/project.yaml": config,
+        "core/skills/ags-start/references/onboard-flow.md": f"```yaml\nengine:\n  version: 4.6.0\n```\n```yaml\n{config}```\n",
+        "README.md": f"| `ags build [--check]` | Compile and sync `{version}` manifests |\nHistory v1.2.3\n",
+        "docs/PARITY-LEDGER.md": (
+            "History: `core/templates/project.yaml` (`version: 2.0.0`).\n"
+            f"- **Config template**: `core/templates/project.yaml` (`schema_version: 3`, `version: {version}`).\n"
+        ),
+        "docs/assets/hero-dark.svg": hero,
+        "docs/assets/hero-light.svg": hero,
+    }
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
 
 
 class TestCICheckHelper(unittest.TestCase):
@@ -56,6 +79,7 @@ class TestCICheckHelper(unittest.TestCase):
 
             # Fix manifest mismatch, then test tag mismatch and non-v tag
             (fake / "plugin.json").write_text(json.dumps({"version": "4.1.0"}), encoding="utf-8")
+            _write_version_references(fake, "4.1.0")
             rc_ok, _ = ci_check.check_version_parity(fake)
             self.assertEqual(rc_ok, 0)
 
@@ -91,8 +115,85 @@ class TestCICheckHelper(unittest.TestCase):
             (fake / "plugin.json").write_text(json.dumps({"version": ok_ver}), encoding="utf-8")
             (fake / ".codex-plugin" / "plugin.json").write_text(json.dumps({"version": ok_ver}), encoding="utf-8")
             (fake / "CHANGELOG.md").write_text(f"# Changelog\n\n## [{ok_ver}]\n\n- RC.\n", encoding="utf-8")
+            _write_version_references(fake, ok_ver)
             rc_pre, msg_pre = ci_check.check_version_parity(fake, tag=f"v{ok_ver}")
             self.assertEqual(rc_pre, 0, msg_pre)
+
+    def test_parity_checks_only_current_version_references_and_names_every_stale_file(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name in ("ags/__init__.py", "pyproject.toml", "plugin.json", ".codex-plugin/plugin.json"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, root / name)
+            _write_version_references(root, __version__)
+            rc, msg = ci_check.check_version_parity(root)
+            self.assertEqual(rc, 0, msg)
+
+            _write_version_references(root, "0.0.0")
+            (root / "docs/assets/hero-dark.svg").unlink()
+            with (root / "README.md").open("a", encoding="utf-8") as f:
+                f.write(f"Release history for v{__version__}\n")
+            rc, msg = ci_check.check_version_parity(root)
+            self.assertEqual(rc, 1, msg)
+            for name in (
+                "core/templates/project.yaml",
+                "core/skills/ags-start/references/onboard-flow.md",
+                "README.md",
+                "docs/PARITY-LEDGER.md",
+                "docs/assets/hero-dark.svg",
+                "docs/assets/hero-light.svg",
+            ):
+                self.assertIn(name, msg)
+
+    def test_installed_package_rejects_byte_drift_missing_and_extra_files(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            installed = root / "site-packages/ags"
+            (root / "ags/adapters").mkdir(parents=True)
+            (root / "ags/adapters/common.py").write_bytes(b"flag = True\r\n")
+            (root / "core/templates").mkdir(parents=True)
+            (root / "core/templates/project.yaml").write_bytes(b"schema_version: 3\n")
+            (root / "core/workflow-catalog.yaml").write_bytes(b"phases: []\n")
+            shutil.copytree(root / "ags", installed)
+            shutil.copytree(root / "core", installed / "_core")
+            (installed / "__pycache__").mkdir()
+            (installed / "__pycache__/runtime.pyc").write_bytes(b"cache")
+            rc, msg = ci_check.check_installed_package(root, installed)
+            self.assertEqual(rc, 0, msg)
+
+            (installed / "adapters/common.py").write_bytes(b"flag = True\n")
+            (installed / "_core/templates/project.yaml").write_bytes(b"schema_version: 2\n")
+            (installed / "_core/workflow-catalog.yaml").unlink()
+            (installed / "stale.py").write_bytes(b"old\n")
+            rc, msg = ci_check.check_installed_package(root, installed)
+            self.assertEqual(rc, 1, msg)
+            for name in ("adapters/common.py", "_core/templates/project.yaml", "_core/workflow-catalog.yaml", "stale.py"):
+                self.assertIn(name, msg)
+
+    def test_standalone_cli_rejects_changed_bundle_and_exact_budget_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cli = Path(td) / ".ags/cli.py"
+            bundle_standalone_cli(cli)
+            rc, msg = ci_check.check_standalone_cli(cli)
+            self.assertEqual(rc, 0, msg)
+            cli.write_bytes(cli.read_bytes() + b"# drift\n")
+            rc, msg = ci_check.check_standalone_cli(cli)
+            self.assertEqual(rc, 1, msg)
+            self.assertIn("bundle", msg)
+            cli.write_bytes(b" " * 245760)
+            rc, msg = ci_check.check_standalone_cli(cli)
+            self.assertEqual(rc, 1, msg)
+            self.assertIn("budget", msg)
+
+    def test_standalone_cli_catches_modules_missing_even_from_the_source_bundle(self) -> None:
+        sources = collect_ags_sources()
+        del sources["ags/build.py"]
+        with tempfile.TemporaryDirectory() as td, patch("ags.adapters.common.collect_ags_sources", return_value=sources):
+            cli = Path(td) / ".ags/cli.py"
+            bundle_standalone_cli(cli)
+            rc, msg = ci_check.check_standalone_cli(cli)
+            self.assertEqual(rc, 1, msg)
+            self.assertIn("ags/build.py", msg)
 
     def test_write_sha256sums_hashes_only_release_archives(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -140,6 +241,9 @@ class TestGitHubWorkflows(unittest.TestCase):
             "scripts/ci_check.py sha256 dist",
         ):
             self.assertIn(token, text, f"ci.yml missing required token {token!r}")
+        package_job = text.split("  package-e2e:", 1)[1]
+        self.assertIn("python -B -m ags.build --check", package_job)
+        self.assertIn("python -m build --outdir dist", package_job)
 
     def test_release_workflow_security_and_glob_invariants(self) -> None:
         rel_path = WORKFLOWS_DIR / "release.yml"

@@ -860,8 +860,10 @@ def parse_yaml_with_diagnostics(text: str) -> YamlDiagnostics:
         syn_err = _check_scalar_syntax(first_lineno, first_text)
         if syn_err:
             diag.errors.append(syn_err)
-        if first_text.startswith("{") and first_text.endswith("}"):
-            diag.data = _parse_inline_map(first_text)
+        elif first_text.startswith("{"):
+            mapping = _strip_inline_comment(first_text)
+            if mapping.endswith("}"):
+                diag.data = _parse_inline_map(mapping)
         return diag
     parsed, _ = _parse_block(lines, 0, first_indent, raw_lines, diag.errors)
     if isinstance(parsed, dict):
