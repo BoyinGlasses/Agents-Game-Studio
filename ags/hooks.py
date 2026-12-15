@@ -1639,7 +1639,9 @@ def _extract_story_meta(text: str) -> tuple[str, str]:
     def field(name: str) -> str:
         matches = re.findall(rf"^[ \t]*(?:[-*]\s*)?(?:\*\*)?{name}(?:\*\*)?[ \t]*:(.*)$", text, re.I | re.M)
         values = {_clean_story_field(raw) for raw in matches} - {""}
-        if len(values) == 1:
+        if len(values) > 1:
+            return "conflicting"
+        if values:
             return values.pop()
         return "ambiguous" if matches else ""
 
@@ -1967,6 +1969,8 @@ def hook_story_gate(
         try:
             if approved_handoff and approved_handoff != meta[1]:
                 raise ValueError(f"NOT ASSESSED — story approval drift: approved Handoff Class is {approved_handoff}")
+            if pre_write and "conflicting" in disk_meta:
+                raise ValueError("NOT ASSESSED — conflicting Type or Handoff Class in saved story")
             if batch_dirties_hash or (needs_media and batch_dirties_media):
                 raise ValueError("same tool call modifies verified inputs. Write changes first and refresh receipts")
             conflict = _NEGATIVE_DECISION.search(effective_text)

@@ -11,6 +11,7 @@ from unittest import mock
 
 from ags.checks import rotate_session_state, verify_project
 from ags.hooks import run_hook_cli
+from tests.test_story_review import review_record
 
 
 def _setup_game_project(root: Path) -> None:
@@ -447,6 +448,36 @@ class TestHooksUnified(unittest.TestCase):
                     self.assertEqual(rc, expected, err)
                     if expected == 2:
                         self.assertIn("missing saved story", err)
+
+    def test_story_gate_blocks_conflicting_previous_metadata_on_completion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nproject:\n  stage: Production\nmodes:\n  rigor: standard\n"
+                "creative:\n  strict_visual_gate: true\n", encoding="utf-8",
+            )
+            path = "production/stories/story-hud.md"
+            story = root / path
+            story.parent.mkdir(parents=True)
+            receipt = verify_project(root, fast=True)
+            self.assertEqual(receipt["verdict"], "PASS")
+            record = review_record(path, receipt, gate="LP-CODE-REVIEW")
+            current = "Status: In Progress\nType: Logic\nHandoff Class: Technical\n## Test Evidence\nStory Type: Logic\n"
+            approved = current.replace("In Progress", "Complete") + "Story Review: " + json.dumps(record)
+            payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": approved}})
+            for previous, expected in (
+                (current, 0),
+                (current.replace("Type: Logic", "Type: UI", 1), 2),
+                (current + "Handoff Class: Mixed\n", 2),
+                (current + "<!--\nType: UI\n-->\n```md\nHandoff Class: Mixed\n```\n", 0),
+                ("Status: In Progress\nType: [Logic | UI]\nHandoff Class: [Technical | Mixed]\n", 0),
+            ):
+                with self.subTest(previous=previous):
+                    story.write_text(previous, encoding="utf-8")
+                    rc, _, err = run_hook_cli("claude", "PreToolUse", payload, root=root)
+                    self.assertEqual(rc, expected, err)
+                    if expected == 2:
+                        self.assertIn("conflicting", err)
 
     def test_checkpoint_sync_precompact_stop_dedup_and_off(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
