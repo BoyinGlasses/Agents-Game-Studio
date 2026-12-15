@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg">
-  <img alt="Agents Game Studio v4.1.1, an end-to-end creative multi-harness AI game studio across 11 engines and 12 genres" src="docs/assets/hero-dark.svg" width="100%">
+  <img alt="Agents Game Studio v4.2.0, an end-to-end creative multi-harness AI game studio across 11 engines and 12 genres" src="docs/assets/hero-dark.svg" width="100%">
 </picture>
 
 <br/>
@@ -18,7 +18,7 @@
 [![11 Engines](https://img.shields.io/badge/engines-11_targets-334155?style=flat-square)](core/engine-reference/)
 
 <p>
-  <strong>Agents Game Studio v4.1.1</strong> turns a game repository into an end-to-end creative, verifiable studio workspace for AI coding agents.<br/>
+  <strong>Agents Game Studio v4.2.0</strong> turns a game repository into an end-to-end creative, verifiable studio workspace for AI coding agents.<br/>
   One canonical studio core and a zero-dependency Python 3.10+ runtime for <strong>Codex</strong>, <strong>Antigravity</strong>, <strong>OpenCode</strong>, <strong>Claude Code</strong>, and <strong><code>AGENTS.md</code></strong> agents.
 </p>
 
@@ -38,7 +38,7 @@
 
 ## Quick start
 
-You need **Python 3.10+** (pure standard library, zero PyPI packages) and optionally Git plus your target game engine.
+You need **Python 3.10+** with the standard library `bz2` module to build and run `.ags/cli.py`. No PyPI packages are required. Git and your target game engine are optional.
 
 ### 1. Install the CLI and scaffold a game repo
 
@@ -72,7 +72,7 @@ ags-ideate -> ags-gdd / ags-art-ux / ags-audio / ags-vfx / ags-world / ags-simul
 ```
 
 > [!TIP]
-> Every initialized game repo gets a compressed (`< 240 KB` `zlib+base85`), self-contained `.ags/cli.py` and `.ags/manifest.json`. Hooks, preflight, media QA & workshop, simulations, 8 MCP stdio tools, offline `ags sync`, and static validators all run locally with zero external dependencies.
+> Every initialized game repo gets a self-contained `.ags/cli.py` (`bz2+Base85`, `< 240 KB`) and `.ags/manifest.json`. Hooks, preflight, media QA & workshop, simulations, 8 MCP stdio tools, offline `ags sync`, and static validators all run locally with zero external dependencies.
 
 ## Why AGS v4
 
@@ -224,7 +224,7 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 
 | Command | Purpose |
 |---|---|
-| `ags init [dir] --engine <e> [--genre <g>] [--harness <h>] [--rigor <r>] [--lfs] [--mcp\|--no-mcp]` | Assemble a new AGS v4 game workspace from `core/` (`zlib+base85` `.ags/cli.py < 240 KB`) |
+| `ags init [dir] --engine <e> [--genre <g>] [--harness <h>] [--rigor <r>] [--lfs] [--mcp\|--no-mcp]` | Assemble a new AGS v4 game workspace from `core/` (`bz2+Base85` `.ags/cli.py < 240 KB`) |
 | `ags sync [dir] [--engine <e>] [--genre <g>] [--mcp\|--no-mcp] [--force]` | Non-destructively sync managed files via `.ags/manifest.json` (supports offline mode) |
 | `ags verify [dir] [--engine <e>] [--fast] [--json]` | Run universal, static, test, and compiler checks; write two-tier `receipt.json` |
 | `ags media <tools\|check\|synth-sfx\|process> ...` | Run zero-dep media QA (`media-receipt.json`), procedural SFX synthesis, SVG icons, contact sheets, and optional Pillow/FFmpeg/Blender cleanup |
@@ -234,7 +234,7 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 | `ags doctor [dir] [--json]` | Check harness configs, hook execution, 11 engine CLIs, creative workshop tools, MCP/bridge, and skills |
 | `ags preflight <skill> [target]` | Emit resolved `schema_version: 3` settings, deterministic persona `roles` (`primary`/`review`/`engine`/`lenses`), creative summary, genres, cert targets, and receipt status |
 | `ags hook --harness <h> <event>` | Execute lifecycle hooks for `codex`, `antigravity`, `opencode`, or `claude` |
-| `ags build [--check]` | Maintainer command: compile `core/skills/` -> `skills/` and sync `4.1.1` manifests |
+| `ags build [--check]` | Maintainer command: compile `core/skills/` -> `skills/` and sync `4.2.0` manifests |
 
 <details>
 <summary><strong>All 16 deterministic studio checks (<code>ags check &lt;subcommand&gt;</code>)</strong></summary>
@@ -268,7 +268,7 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 | [Parity and expansion ledger](docs/PARITY-LEDGER.md) | 1-to-1 mapping from 75 legacy `ccgs-*` skills and 49 agents plus v3/v4 expansions |
 | [Migration guide](docs/MIGRATION.md) | Upgrading CCGS v1.x, AGS v2.0, and AGS v3.0 repos (`migrate-v1`, `migrate-v2`, `migrate-v3`) |
 | [Eval suite guide](tests/eval/README.md) | Eval catalog (`26` skills, `84` roles) and quality rubric |
-| [Changelog](CHANGELOG.md) | Release history for v4.1.1, v4.1.0, v4.0.1, v4.0.0, v3.0.0, and v2.0.0 |
+| [Changelog](CHANGELOG.md) | Release history for v4.2.0, v4.1.1, v4.1.0, v4.0.1, v4.0.0, v3.0.0, and v2.0.0 |
 
 Run the test suite, build sync check, and diagnostics locally:
 
@@ -280,6 +280,6 @@ python ags_cli.py doctor --json
 
 ## Credits and license
 
-Agents Game Studio v4.1.1 builds on [Codex-Game-Studio](https://github.com/BoyinGlasses/Codex-Game-Studio) and adapts [Claude Code Game Studios](https://github.com/Donchitos/Claude-Code-Game-Studios) by Donchitos.
+Agents Game Studio v4.2.0 builds on [Codex-Game-Studio](https://github.com/BoyinGlasses/Codex-Game-Studio) and adapts [Claude Code Game Studios](https://github.com/Donchitos/Claude-Code-Game-Studios) by Donchitos.
 
 Licensed under MIT. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).

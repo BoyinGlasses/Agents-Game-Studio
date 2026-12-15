@@ -480,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if cmd == "simulate":
         try:
-            spec = load_sim_spec(args.input_file, args.params)
+            spec = load_sim_spec(args.input_file)
             root = Path(args.root) if args.root else None
             rec = run_simulation(
                 args.sim_engine,
@@ -488,6 +488,8 @@ def main(argv: list[str] | None = None) -> int:
                 seed=args.seed,
                 root=root,
                 write_receipt=not args.no_receipt,
+                source_spec=Path(args.input_file).resolve() if args.input_file else None,
+                overrides=load_sim_spec(inline_params=args.params),
             )
         except (ValueError, FileNotFoundError) as exc:
             sys.stderr.write(f"ags simulate error: {exc}\n")
