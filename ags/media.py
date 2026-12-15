@@ -73,7 +73,7 @@ def _sb_num(sb: dict[str, Any], path: str, default: float) -> float:
 
 
 def is_media_hash_path(rel: str) -> bool:
-    """Return True if repo-relative path contributes to two-speed `media_hash`."""
+    """Return True if repo-relative path contributes to the full-content `media_hash`."""
     low = rel.replace("\\", "/").lstrip("./").lower()
     if low == "design/art/style-bible.yaml" or low.startswith("design/art/anchors/"):
         return True
@@ -86,7 +86,7 @@ def is_media_hash_path(rel: str) -> bool:
 
 
 def compute_media_hash(root: Path | None = None) -> str:
-    """Compute <25ms deterministic two-speed SHA-256 over style-bible, anchors, evidence, and media."""
+    """Compute deterministic full-content SHA-256 over style-bible, anchors, evidence, and media."""
     proj_root = find_project_root(root)
     entries: list[str] = []
     if proj_root.is_dir():

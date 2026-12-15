@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import array
+import hashlib
+import io
 import json
 import math
 import os
@@ -12,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import wave
 import zlib
 from pathlib import Path
 from unittest import mock
@@ -22,6 +25,7 @@ from ags._media_codecs import (
     decode_png_stdlib,
     detect_sprite_grid,
     encode_png_rgba,
+    fast_file_digest,
     probe_image_dims,
     turntable_quadrant_occupancy,
 )
@@ -388,7 +392,7 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                 self.assertEqual(res_o["status"], "PASS", res_o)
                 self.assertTrue(res_o["metrics"]["ogg_container_verified"])
 
-    def test_shaders_fonts_workshop_bpy_script_tool_missing_and_fast_windowed_hash(self) -> None:
+    def test_shaders_fonts_workshop_bpy_script_tool_missing_and_fast_full_hash(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             # 1) Shaders (.gdshader, .usf, .ush, .wgsl)
@@ -460,7 +464,7 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertEqual(master_audio(root / "assets" / "audio" / "sfx_ui_hover_01.wav", root / "o.ogg", force_missing=True)["status"], "TOOL_MISSING")
             self.assertEqual(clean_3d(root / "in.glb", force_missing=True)["status"], "TOOL_MISSING")
 
-            # 5) > 4 MB synthetic binary hashes fast via windowed media_hash
+            # 5) > 4 MB synthetic binary hashes fast via full-content media_hash
             big_dir = root / "assets" / "models"
             big_dir.mkdir(parents=True, exist_ok=True)
             (big_dir / "hero_big.glb").write_bytes(b"\x01" * (5 * 1024 * 1024))
@@ -469,6 +473,78 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             dt_ms = (time.perf_counter() - t0) * 1000.0
             self.assertEqual(len(h1), 64)
             self.assertLess(dt_ms, 50.0)
+
+    def test_media_file_digest_matches_full_sha256_at_all_sizes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "clip.wav"
+            for size in (0, 128, 4 * 1024 * 1024, 4 * 1024 * 1024 + 1, 4_800_044):
+                with self.subTest(size=size):
+                    data = (bytes(range(256)) * ((size + 255) // 256))[:size]
+                    path.write_bytes(data)
+                    expected = (size, hashlib.sha256(data).hexdigest())
+                    self.assertEqual(fast_file_digest(path), expected)
+                    self.assertEqual(fast_file_digest(path), expected)
+
+    def test_media_file_digest_uses_bounded_reads_for_small_and_large_files(self) -> None:
+        class BoundedReader(io.BytesIO):
+            def read(self, size=-1):
+                if not 0 < size <= 1024 * 1024:
+                    raise AssertionError(f"Unbounded media digest read: {size}")
+                return super().read(size)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "clip.wav"
+            for size in (128, 4_800_044):
+                with self.subTest(size=size):
+                    data = b"x" * size
+                    path.write_bytes(data)
+                    with mock.patch.object(Path, "open", return_value=BoundedReader(data)):
+                        self.assertEqual(fast_file_digest(path), (size, hashlib.sha256(data).hexdigest()))
+
+    def test_audio_story_receipt_rejects_middle_edits_to_small_and_large_wavs(self) -> None:
+        for pairs in (1200, 1200000):
+            with self.subTest(pairs=pairs), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "project.yaml").write_text(
+                    "schema_version: 3\nproject:\n  stage: Production\nmodes:\n  rigor: standard\n"
+                    "creative:\n  strict_visual_gate: true\n", encoding="utf-8",
+                )
+                story_id = "production/stories/story-score-audio.md"
+                story = root / story_id
+                story.parent.mkdir(parents=True)
+                header = "Status: In Progress\nType: Audio\nHandoff Class: Technical\n## Test Evidence\n"
+                story.write_text(header, encoding="utf-8")
+                audio = root / "production/qa/evidence/score-audio/score.wav"
+                audio.parent.mkdir(parents=True)
+                with wave.open(str(audio), "wb") as wav:
+                    wav.setparams((1, 2, 48000, 0, "NONE", "NONE"))
+                    wav.writeframes(struct.pack("<hh", 4096, -4096) * pairs)
+                original_stat = audio.stat()
+                self.assertEqual(original_stat.st_size, 44 + pairs * 4)
+                receipt = verify_project(root, fast=True)
+                self.assertEqual(receipt["verdict"], "PASS", receipt)
+                media = check_media_all(root)
+                self.assertEqual(media["verdict"], "PASS", media)
+                record = review_record(story_id, receipt, media, gate="AU-SOUND-BIBLE")
+                body = header + "Story Review: " + json.dumps(record) + "\n"
+                payload = json.dumps({"tool_name": "Edit", "tool_input": {
+                    "file_path": story_id, "old_string": "In Progress", "new_string": "Complete",
+                }})
+                for state, sample in (("reviewed", 4096), ("changed", 32767), ("restored", 4096)):
+                    with self.subTest(state=state):
+                        with audio.open("r+b") as stream:
+                            stream.seek(44 + pairs)
+                            stream.write(struct.pack("<h", sample))
+                        os.utime(audio, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+                        self.assertEqual(audio.stat().st_size, original_stat.st_size)
+                        self.assertEqual(audio.stat().st_mtime_ns, original_stat.st_mtime_ns)
+                        for event in ("PreToolUse", "PostToolUse"):
+                            with self.subTest(event=event):
+                                story.write_text(body if event == "PreToolUse" else body.replace("In Progress", "Complete"), encoding="utf-8")
+                                code, out, err = run_hook_cli("claude", event, payload, root=root)
+                                self.assertEqual(code, 2 if state == "changed" else 0, out + err)
+                                if state == "changed":
+                                    self.assertIn("media_hash is stale", out + err)
 
     def test_red_team_4branch_dual_receipt_story_gate_and_expanded_hook_exts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
