@@ -5,6 +5,18 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.2.1] — 2026-12-15
+
+**Agents Game Studio v4.2.1** hardens media audio and viewport evidence validation, stages 3D workshop exports safely from the current source, and improves engine bridge, MCP, and doctor error fidelity.
+
+### Changed & Fixed
+
+- **Full-sample WAV & verified OGG audio QA (`ags/_media_codecs.py`, `ags/media.py`)**: Measures RMS across all frames and channels so left-only and right-only stereo channels report identical loudness, rejects truncated WAV chunks and incomplete frames, validates OggS page CRCs, page sequences, and Opus `pre_skip`, separates `probe_status` (`ffprobe`) from `decode_status` (`ffmpeg`), and reports `NOT_ASSESSED` honestly when external decoders are unavailable.
+- **Alpha-weighted viewport evidence & staged 3D workshop exports (`ags/media.py`, `ags/media_workshop.py`, `ags/_workshop_exports.py`)**: Weights viewport focal contrast and bloom clipping by pixel alpha, records capture provenance without authenticating filenames, preserves path-scoped full-content backups in `design/assets/raw/`, stages Blender exports and LOD/turntable sidecars to temporary destinations with validation and rollback before publishing, and aborts if the source changes mid-export.
+- **Bridge evidence fidelity, MCP tool errors & doctor readiness (`ags/bridge.py`, `ags/mcp.py`, `ags/doctor.py`)**: Enforces engine capability matrices and action-specific validators for metrics, scene trees, and decodable PNG screenshots, keeps editor and diagnostic captures out of runtime evidence paths, propagates failed `ags_bridge_call` probe results as MCP `isError: true`, and distinguishes enabled, registered, reachable, and ready states in `ags doctor` (including `--no-mcp` and preserved Claude hook configurations).
+
+---
+
 ## [4.2.0] — 2026-12-15
 
 **Agents Game Studio v4.2.0** strengthens the deterministic simulation lab, archives per-engine simulation evidence for phase gates, and switches standalone `.ags/cli.py` bundling to `bz2` level 9 compression.

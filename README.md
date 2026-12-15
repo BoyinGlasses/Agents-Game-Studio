@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg">
-  <img alt="Agents Game Studio v4.2.0, an end-to-end creative multi-harness AI game studio across 11 engines and 12 genres" src="docs/assets/hero-dark.svg" width="100%">
+  <img alt="Agents Game Studio v4.2.1, an end-to-end creative multi-harness AI game studio across 11 engines and 12 genres" src="docs/assets/hero-dark.svg" width="100%">
 </picture>
 
 <br/>
@@ -18,7 +18,7 @@
 [![11 Engines](https://img.shields.io/badge/engines-11_targets-334155?style=flat-square)](core/engine-reference/)
 
 <p>
-  <strong>Agents Game Studio v4.2.0</strong> turns a game repository into an end-to-end creative, verifiable studio workspace for AI coding agents.<br/>
+  <strong>Agents Game Studio v4.2.1</strong> turns a game repository into an end-to-end creative, verifiable studio workspace for AI coding agents.<br/>
   One canonical studio core and a zero-dependency Python 3.10+ runtime for <strong>Codex</strong>, <strong>Antigravity</strong>, <strong>OpenCode</strong>, <strong>Claude Code</strong>, and <strong><code>AGENTS.md</code></strong> agents.
 </p>
 
@@ -176,9 +176,14 @@ For live editor inspection, `ags bridge` connects over localhost without injecti
 ```bash
 python .ags/cli.py bridge status
 python .ags/cli.py bridge install           # Opt-in: writes editor bridge script only when asked
-python .ags/cli.py bridge probe --action metrics      # Writes .ags/state/perf-receipt.json
-python .ags/cli.py bridge probe --action screenshot   # Writes production/qa/evidence/bridge-capture-*.png
+python .ags/cli.py bridge probe --action metrics      # Godot or Unity
+python .ags/cli.py bridge probe --action screenshot   # Godot
 ```
+
+Runtime evidence requires `source: runtime`, a matching `engine`, and meaningful `run_id`, `scene`, `build`, and `device` values. Editor and synthetic samples do not qualify. The bridge rejects placeholders and nonfinite numbers.
+
+- **Metrics** write `.ags/state/perf-receipt.json` only for eligible runs with positive `duration_ms` and positive `fps` or `frame_time_ms`. The bundled editor plugins return diagnostics only, even in Unity Play Mode.
+- **Screenshots** save `bridge-capture-*.png` and matching `.json` metadata under `production/qa/evidence/` for eligible runs. Editor and other diagnostic captures go under `.ags/state/`.
 
 Default ports are chosen to avoid editor debugger collisions: `godot` `6077` (avoiding Godot 4's debugger port `6007`), `unity` `6078`, `unreal` `30010` (native Remote Control), `bevy` `15702` (native BRP), and `web` `9222` (CDP). Other Tier-2 engines report `BRIDGE_HEADLESS_ONLY`.
 
@@ -234,7 +239,7 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 | `ags doctor [dir] [--json]` | Check harness configs, hook execution, 11 engine CLIs, creative workshop tools, MCP/bridge, and skills |
 | `ags preflight <skill> [target]` | Emit resolved `schema_version: 3` settings, deterministic persona `roles` (`primary`/`review`/`engine`/`lenses`), creative summary, genres, cert targets, and receipt status |
 | `ags hook --harness <h> <event>` | Execute lifecycle hooks for `codex`, `antigravity`, `opencode`, or `claude` |
-| `ags build [--check]` | Maintainer command: compile `core/skills/` -> `skills/` and sync `4.2.0` manifests |
+| `ags build [--check]` | Maintainer command: compile `core/skills/` -> `skills/` and sync `4.2.1` manifests |
 
 <details>
 <summary><strong>All 16 deterministic studio checks (<code>ags check &lt;subcommand&gt;</code>)</strong></summary>
@@ -268,7 +273,7 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 | [Parity and expansion ledger](docs/PARITY-LEDGER.md) | 1-to-1 mapping from 75 legacy `ccgs-*` skills and 49 agents plus v3/v4 expansions |
 | [Migration guide](docs/MIGRATION.md) | Upgrading CCGS v1.x, AGS v2.0, and AGS v3.0 repos (`migrate-v1`, `migrate-v2`, `migrate-v3`) |
 | [Eval suite guide](tests/eval/README.md) | Eval catalog (`26` skills, `84` roles) and quality rubric |
-| [Changelog](CHANGELOG.md) | Release history for v4.2.0, v4.1.1, v4.1.0, v4.0.1, v4.0.0, v3.0.0, and v2.0.0 |
+| [Changelog](CHANGELOG.md) | Release history for v4.2.1, v4.2.0, v4.1.1, v4.1.0, v4.0.1, v4.0.0, v3.0.0, and v2.0.0 |
 
 Run the test suite, build sync check, and diagnostics locally:
 
@@ -280,6 +285,6 @@ python ags_cli.py doctor --json
 
 ## Credits and license
 
-Agents Game Studio v4.2.0 builds on [Codex-Game-Studio](https://github.com/BoyinGlasses/Codex-Game-Studio) and adapts [Claude Code Game Studios](https://github.com/Donchitos/Claude-Code-Game-Studios) by Donchitos.
+Agents Game Studio v4.2.1 builds on [Codex-Game-Studio](https://github.com/BoyinGlasses/Codex-Game-Studio) and adapts [Claude Code Game Studios](https://github.com/Donchitos/Claude-Code-Game-Studios) by Donchitos.
 
 Licensed under MIT. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).

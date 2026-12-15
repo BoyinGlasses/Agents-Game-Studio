@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
+from ags import PACKAGE_NAME, __version__
+from ags.adapters.common import _read_manifest
 from ags.bridge import bridge_status
 from ags.checks import tomllib, _validate_toml_fallback
-from ags.config import find_project_root, parse_frontmatter, resolve_config
-from ags.hooks import run_hook_cli
+from ags.config import find_project_root, get_nested, get_yaml_key, load_yaml, parse_frontmatter, resolve_config
+from ags.hooks import _canonical_event_name, run_hook_cli
 from ags.media_workshop import detect_workshop_tools
 
 
@@ -34,6 +37,162 @@ def _check_toml_file(path: Path) -> str | None:
         return f"{path.name}: invalid TOML ({err})" if err else None
     except Exception as exc:
         return f"{path.name}: invalid TOML ({exc})"
+
+
+def _hook_command(command: Any, harness: str, event: str) -> bool:
+    if not isinstance(command, str) or ".ags/cli.py" not in command.replace("\\", "/"):
+        return False
+    # Direct CLI arguments and the generated Python sys.argv list use different separators.
+    words = re.split(r"""[\s,'"]+""", command)
+    if "--harness" not in words:
+        return False
+    i = words.index("--harness")
+    return ("hook" in words[:i] and words[i + 1:i + 2] == [harness]
+            and any(_canonical_event_name(word) == event for word in words))
+
+
+def _hook_group(group: Any, harness: str, event: str, tool: str) -> bool:
+    if not isinstance(group, dict) or not isinstance(group.get("hooks", []), list):
+        return False
+    matcher = group.get("matcher")
+    if tool and matcher != "*":
+        try:
+            if not isinstance(matcher, str) or not re.fullmatch(matcher, tool):
+                return False
+        except (re.error, OverflowError):
+            return False
+    return any(
+        isinstance(cmd, dict) and cmd.get("type") == "command" and _hook_command(cmd.get("command"), harness, event)
+        and (harness != "codex" or "commandWindows" not in cmd or _hook_command(cmd["commandWindows"], harness, event))
+        for cmd in group.get("hooks", [group])
+    )
+
+
+def _check_hook_registration(root: Path, harness: str) -> str | None:
+    events = ["SessionStart", "PreToolUse", "PostToolUse", "Stop"]
+    if harness == "opencode":
+        plugin = root / ".opencode/plugins/ags-hooks.ts"
+        if not plugin.is_file():
+            return "opencode: missing .opencode/plugins/ags-hooks.ts"
+        ptxt = plugin.read_text(encoding="utf-8-sig", errors="replace")
+        if "export default" not in ptxt or "setup(" not in ptxt:
+            return "opencode/ags-hooks.ts: missing OpenCode v2 default { id, setup } export"
+        missing = [event for event in events if not re.search(rf"""\brunAgsHook\s*\(\s*(['"]){event}\1\s*,""", ptxt)]
+    else:
+        rel = {"claude": ".claude/settings.json", "codex": ".codex/hooks.json", "antigravity": ".agents/hooks.json"}[harness]
+        if not (root / rel).is_file():
+            return f"{harness}: missing {rel}"
+        try:
+            config = json.loads((root / rel).read_text(encoding="utf-8-sig"))
+        except (ValueError, OSError) as exc:
+            return f"{harness}/{rel}: invalid JSON ({exc})"
+        hooks = get_nested(config, "ags-hooks" if harness == "antigravity" else "hooks")
+        if harness != "antigravity":
+            events.extend(["PreCompact", "PostCompact"])
+        if get_nested(config, "disableAllHooks") is True:
+            return f"{harness}: hooks disabled"
+        missing = []
+        for event in events:
+            groups = get_nested(hooks, event)
+            tools = ("exec_command", "apply_patch") if harness == "codex" and event == "PreToolUse" else ("",)
+            if not isinstance(groups, list) or not all(
+                any(_hook_group(group, harness, event, tool) for group in groups) for tool in tools
+            ):
+                missing.append(event)
+    if missing:
+        return f"{harness}: missing AGS hook registration for {', '.join(missing)}"
+    return None
+
+
+def _mcp_command(root: Path, harness: str) -> tuple[tuple[str, ...], str] | None:
+    """Read the native registration without executing arbitrary config commands."""
+    try:
+        if harness == "codex":
+            text = (root / ".codex/config.toml").read_text(encoding="utf-8-sig")
+            if tomllib is None:
+                from ags.init_cmd import _parse_simple_toml_sections
+
+                lines = _parse_simple_toml_sections(text).get("mcp_servers.ags-studio", [])
+                entry = {key.strip(): json.loads(value) for key, value in (line.split("=", 1) for line in lines)}
+            else:
+                entry = get_nested(tomllib.loads(text), "mcp_servers.ags-studio")
+        else:
+            rel, section = (".mcp.json", "mcpServers") if harness == "claude" else ("opencode.json", "mcp")
+            config = json.loads((root / rel).read_text(encoding="utf-8-sig"))
+            entry = get_nested(config, f"{section}.ags-studio")
+    except (ValueError, OSError):
+        return None
+    if not isinstance(entry, dict) or entry.get("enabled", True) is not True or entry.get("disabled"):
+        return None
+    command = entry.get("command")
+    args = entry.get("args")
+    if harness == "opencode":
+        if entry.get("type") != "local" or not isinstance(command, list) or not command:
+            return None
+        command, *args = command
+    cwd = entry.get("cwd", ".")
+    if (isinstance(command, str) and command.strip() and isinstance(cwd, str) and cwd
+            and args in ([".ags/cli.py", "mcp"], [".ags/cli.py", "mcp", "--root", "."])):
+        return (command, *args), cwd
+    return None
+
+
+def _probe_mcp(root: Path, command: tuple[str, ...], cwd: str) -> tuple[bool, bool]:
+    """Distinguish a JSON-RPC reply from a usable AGS stdio server."""
+    from ags.mcp import MCP_PROTOCOL_VERSION
+
+    if command[0] not in ("python", "python3", "py", sys.executable) or not (root / ".ags/cli.py").is_file():
+        return False, False
+    init = {"protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {},
+            "clientInfo": {"name": "ags-doctor", "version": __version__}}
+    requests = [
+        {"id": 1, "method": "initialize", "params": init},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/list"},
+    ]
+    payload = "".join(json.dumps({"jsonrpc": "2.0", **req}) + "\n" for req in requests)
+    reachable = False
+    try:
+        if not (root / cwd).samefile(root):
+            return False, False
+        proc = subprocess.run(command, cwd=root, input=payload.encode(),
+                              capture_output=True, timeout=10, check=False)
+        lines = proc.stdout.splitlines()
+        hello = json.loads(lines[0])
+        reachable = (hello["jsonrpc"] == "2.0" and hello["id"] == 1 and ("result" in hello or "error" in hello))
+        if not reachable or proc.returncode or len(lines) != 2 or "error" in hello:
+            return reachable, False
+        listing = json.loads(lines[1])
+        ready = (
+            hello["result"]["serverInfo"]["name"] == PACKAGE_NAME
+            and hello["result"]["protocolVersion"] == MCP_PROTOCOL_VERSION
+            and listing["jsonrpc"] == "2.0" and listing["id"] == 2 and "error" not in listing
+            and any(t["name"] == "ags_bridge_call" for t in listing["result"]["tools"])
+        )
+        return True, ready
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError, IndexError):
+        return reachable, False
+
+
+def _mcp_status(root: Path, harnesses: list[str]) -> dict[str, Any]:
+    project = load_yaml(root / "project.yaml").data
+    setting = get_yaml_key(load_yaml(root / "project.local.yaml").data, "mcp.enabled") or get_yaml_key(project, "mcp.enabled")
+    rigor = get_yaml_key(project, "modes.rigor")
+    if setting is not None:
+        enabled = setting == "true"
+    elif rigor:
+        enabled = rigor.lower() in ("indie", "standard", "studio", "full")
+    else:
+        enabled = _read_manifest(root).get("mcp_enabled") is True
+
+    commands = {h: _mcp_command(root, h) for h in harnesses if h != "antigravity"}
+    registrations = {h: bool(cmd) for h, cmd in commands.items()}
+    registered = bool(commands) and all(registrations.values())
+    probes = [_probe_mcp(root, *cmd) for cmd in set(commands.values()) if enabled and cmd]
+    reachable = bool(probes) and all(reply for reply, _ in probes)
+    ready = registered and reachable and all(ok for _, ok in probes)
+    return {"mcp_enabled": enabled, "mcp_registrations": registrations, "mcp_registered": registered,
+            "mcp_reachable": reachable, "mcp_server_ready": ready}
 
 
 _VALID_AGY_TRIGGERS = frozenset({"always_on", "glob", "model_decision", "manual"})
@@ -173,23 +332,17 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
     )
 
     harnesses = _detect_enabled_harnesses(proj_root)
-    harness_issues: list[str] = []
+    registration_errors = [issue for h in harnesses if (issue := _check_hook_registration(proj_root, h))]
+    harness_issues = registration_errors.copy()
     for h in harnesses:
         if h == "codex":
             cfg_toml = proj_root / ".codex" / "config.toml"
-            hooks_json = proj_root / ".codex" / "hooks.json"
             if cfg_toml.is_file():
                 err = _check_toml_file(cfg_toml)
                 if err:
                     harness_issues.append(f"codex/{err}")
             else:
                 harness_issues.append("codex: missing .codex/config.toml")
-            if hooks_json.is_file():
-                err = _check_json_file(hooks_json)
-                if err:
-                    harness_issues.append(f"codex/{err}")
-            else:
-                harness_issues.append("codex: missing .codex/hooks.json")
             codex_agents_dir = proj_root / ".codex" / "agents"
             if codex_agents_dir.is_dir():
                 for apath in sorted(codex_agents_dir.glob("*.toml")):
@@ -197,40 +350,19 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
                     if err:
                         harness_issues.append(f"codex/agents/{err}")
         elif h == "antigravity":
-            hooks_json = proj_root / ".agents" / "hooks.json"
-            if hooks_json.is_file():
-                err = _check_json_file(hooks_json)
-                if err:
-                    harness_issues.append(f"antigravity/{err}")
-            else:
-                harness_issues.append("antigravity: missing .agents/hooks.json")
             harness_issues.extend(_check_antigravity_rules(proj_root / ".agents" / "rules"))
             agy_agent_errs, agy_agent_warns = _check_antigravity_agents(proj_root / ".agents" / "agents", proj_root)
             harness_issues.extend(agy_agent_errs)
             warnings.extend(agy_agent_warns)
         elif h == "opencode":
             oc_json = proj_root / "opencode.json"
-            plugin_ts = proj_root / ".opencode" / "plugins" / "ags-hooks.ts"
             if oc_json.is_file():
                 err = _check_json_file(oc_json)
                 if err:
                     harness_issues.append(f"opencode/{err}")
             else:
                 harness_issues.append("opencode: missing opencode.json")
-            if not plugin_ts.is_file():
-                harness_issues.append("opencode: missing .opencode/plugins/ags-hooks.ts")
-            else:
-                ptxt = plugin_ts.read_text(encoding="utf-8-sig", errors="replace")
-                if "export default" not in ptxt or "setup(" not in ptxt:
-                    harness_issues.append("opencode/ags-hooks.ts: missing OpenCode v2 default { id, setup } export")
         elif h == "claude":
-            settings_json = proj_root / ".claude" / "settings.json"
-            if settings_json.is_file():
-                err = _check_json_file(settings_json)
-                if err:
-                    harness_issues.append(f"claude/{err}")
-            else:
-                harness_issues.append("claude: missing .claude/settings.json")
             mcp_json = proj_root / ".mcp.json"
             if mcp_json.is_file():
                 err = _check_json_file(mcp_json)
@@ -256,40 +388,46 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
     # Hook execution test
     hook_errors: list[str] = []
     tested_harnesses = harnesses or ["codex", "antigravity", "opencode", "claude"]
+    cli_py = proj_root / ".ags" / "cli.py"
+    hook_probe = "standalone_cli" if cli_py.is_file() else "in_process"
+    if harnesses and not cli_py.is_file():
+        hook_errors.append("Missing .ags/cli.py hook launcher")
+        hook_probe = "unavailable"
+        tested_harnesses = []
+    payload = json.dumps({"cwd": str(proj_root)})
     for h in tested_harnesses:
-        rc, out, err = run_hook_cli(h, "session_start", json.dumps({"cwd": str(proj_root)}), root=proj_root)
+        # Standalone .ags/cli.py check if present
+        if cli_py.is_file():
+            try:
+                proc = subprocess.run(
+                    [sys.executable, str(cli_py), "hook", "--harness", h, "SessionStart"], cwd=proj_root,
+                    input=payload, capture_output=True, encoding="utf-8", timeout=10, check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired, UnicodeError) as exc:
+                hook_errors.append(f"{h} .ags/cli.py execution failed: {exc}")
+                continue
+            rc, out, err = proc.returncode, proc.stdout, proc.stderr
+        else:
+            rc, out, err = run_hook_cli(h, "session_start", payload, root=proj_root)
         if rc != 0:
             hook_errors.append(f"{h} session_start returned rc={rc}: {err.strip()}")
+        elif cfg["project_configured"] and "[AGS Compass]" not in out:
+            hook_errors.append(f"{h} SessionStart did not return the AGS Compass")
         elif h in ("codex", "antigravity", "opencode") and out.strip():
             try:
                 json.loads(out)
             except ValueError as exc:
                 hook_errors.append(f"{h} session_start emitted invalid JSON: {exc}")
 
-    # Standalone .ags/cli.py check if present
-    cli_py = proj_root / ".ags" / "cli.py"
-    if cli_py.is_file():
-        try:
-            proc = subprocess.run(
-                [sys.executable, str(cli_py), "--help"],
-                cwd=str(proj_root),
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-            if proc.returncode != 0:
-                hook_errors.append(f".ags/cli.py --help failed: {proc.stderr.strip()}")
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            hook_errors.append(f".ags/cli.py execution failed: {exc}")
-
     errors.extend(hook_errors)
     checks.append(
         {
             "name": "hook_execution",
-            "status": "FAIL" if hook_errors else "PASS",
+            "status": "FAIL" if hook_errors or registration_errors else ("PASS" if harnesses else "INFO"),
             "tested": tested_harnesses,
-            "errors": hook_errors,
+            "probe": hook_probe,
+            "registered": bool(harnesses) and not registration_errors,
+            "errors": registration_errors + hook_errors,
         }
     )
 
@@ -352,13 +490,22 @@ def run_doctor(root: Path | None = None) -> dict[str, Any]:
 
     # MCP & Engine Bridge status
     bst = bridge_status(root=proj_root)
+    mcp = _mcp_status(proj_root, harnesses)
+    mcp_status = "PASS" if mcp["mcp_server_ready"] else "INFO"
+    if mcp["mcp_enabled"] and mcp["mcp_registrations"] and not mcp["mcp_server_ready"]:
+        mcp_status = "WARN"
+        missing = [h for h, active in mcp["mcp_registrations"].items() if not active]
+        warnings.append("ags-studio MCP missing or disabled in " + ", ".join(missing) if missing
+                        else "ags-studio MCP stdio handshake failed")
     checks.append(
         {
             "name": "mcp_and_bridge",
-            "status": "PASS",
-            "mcp_server_ready": True,
+            "status": mcp_status,
+            **mcp,
             "bridge_status": bst["status"],
             "bridge_port": bst["port"],
+            "bridge_reachable": bst["online"],
+            "bridge_supported_actions": bst["supported_actions"],
         }
     )
 
@@ -405,6 +552,9 @@ def format_doctor_report(report: dict[str, Any]) -> str:
     lines = [f"AGS Doctor ({report['project_root']}) — {'OK' if report['ok'] else 'ISSUES FOUND'}"]
     for chk in report["checks"]:
         lines.append(f"  [{chk['status']}] {chk['name']}")
+        if chk["name"] == "mcp_and_bridge" and "mcp_enabled" in chk:
+            lines.append(f"    MCP enabled={chk['mcp_enabled']} registered={chk['mcp_registered']} "
+                         f"reachable={chk['mcp_reachable']} ready={chk['mcp_server_ready']} | {chk['bridge_status']}")
     if report["errors"]:
         lines.append("Errors:")
         lines.extend(f"  - {e}" for e in report["errors"])

@@ -242,7 +242,8 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
         if action == "status":
             return False, bridge_status(root=root, engine_override=eng)
         params = args.get("params") if isinstance(args.get("params"), dict) else None
-        return False, bridge_probe(action=action, params=params, root=root, engine_override=eng)
+        probe = bridge_probe(action=action, params=params, root=root, engine_override=eng)
+        return not probe["ok"], probe
 
     if name == "ags_media_check":
         kind = str(args.get("kind") or "").strip().lower()

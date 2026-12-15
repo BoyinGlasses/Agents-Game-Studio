@@ -10,7 +10,9 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
 import zlib
 from pathlib import Path
@@ -347,12 +349,19 @@ def parse_wav_samples(raw: bytes) -> tuple[int, int, int, int, array.array, floa
     """Parse RIFF WAV (8/16/24/32 PCM + 32-bit IEEE_FLOAT) into C-speed `array` + `(scale, bias)`."""
     if len(raw) < 44 or raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
         raise ValueError("Invalid RIFF/WAVE header")
+    end = 8 + struct.unpack_from("<I", raw, 4)[0]
+    if end > len(raw):
+        raise ValueError("Truncated RIFF/WAVE file")
     fmt_tag = channels = sample_rate = bits = 0
     pcm = b""
     pos = 12
-    while pos + 8 <= len(raw):
+    while pos < end:
+        if pos + 8 > end:
+            raise ValueError("Truncated WAV chunk header")
         cid = raw[pos : pos + 4]
         csz = struct.unpack_from("<I", raw, pos + 4)[0]
+        if pos + 8 + csz > end:
+            raise ValueError("Truncated WAV chunk")
         body = raw[pos + 8 : pos + 8 + csz]
         if cid == b"fmt " and len(body) >= 16:
             fmt_tag, channels, sample_rate, _, _, bits = struct.unpack_from("<HHIIHH", body, 0)
@@ -363,16 +372,18 @@ def parse_wav_samples(raw: bytes) -> tuple[int, int, int, int, array.array, floa
         pos += 8 + csz + (csz & 1)
     if not pcm or channels < 1 or sample_rate < 1:
         raise ValueError("Missing WAV fmt/data chunk")
+    if bits < 8 or len(pcm) % (channels * (bits // 8)):
+        raise ValueError("Incomplete WAV frame")
     swap = sys.byteorder != "little"
     if fmt_tag == 3 and bits == 32:
         arr = array.array("f")
-        arr.frombytes(pcm[: (len(pcm) // 4) * 4])
+        arr.frombytes(pcm)
         if swap:
             arr.byteswap()
         return fmt_tag, channels, sample_rate, bits, arr, 1.0, 0.0
     if fmt_tag == 1 and bits == 16:
         arr = array.array("h")
-        arr.frombytes(pcm[: (len(pcm) // 2) * 2])
+        arr.frombytes(pcm)
         if swap:
             arr.byteswap()
         return fmt_tag, channels, sample_rate, bits, arr, 1.0 / 32768.0, 0.0
@@ -382,14 +393,14 @@ def parse_wav_samples(raw: bytes) -> tuple[int, int, int, int, array.array, floa
         return fmt_tag, channels, sample_rate, bits, arr, 1.0 / 128.0, -128.0
     if fmt_tag == 1 and bits == 32:
         arr = array.array("i")
-        arr.frombytes(pcm[: (len(pcm) // 4) * 4])
+        arr.frombytes(pcm)
         if swap:
             arr.byteswap()
         return fmt_tag, channels, sample_rate, bits, arr, 1.0 / 2147483648.0, 0.0
     if fmt_tag == 1 and bits == 24:
         nsamp = len(pcm) // 3
         buf = bytearray(nsamp * 4)
-        mv = memoryview(pcm[: nsamp * 3])
+        mv = memoryview(pcm)
         buf[1::4], buf[2::4], buf[3::4] = mv[0::3], mv[1::3], mv[2::3]
         arr = array.array("i")
         arr.frombytes(buf)
@@ -587,29 +598,134 @@ def analyze_wav_metrics(raw: bytes) -> dict[str, Any]:
     """Compute peak/RMS dBFS, DC offset, duration, leading silence, and loop seam delta from WAV bytes."""
     fmt_tag, channels, sample_rate, bits, arr, scale, bias = parse_wav_samples(raw)
     n = len(arr)
-    if n == 0:
-        raise ValueError("Empty WAV data chunk")
     peak = max(abs((max(arr) + bias) * scale), abs((min(arr) + bias) * scale))
     dc = ((sum(arr) / n) + bias) * scale
-    step = max(1, n // 60000)
-    sub = arr[::step] if step > 1 else arr
-    rms = math.sqrt(sum(((v + bias) * scale) ** 2 for v in sub) / len(sub))
+    # Average energy across every frame and channel so a stride cannot skip a channel or lock onto a zero crossing.
+    centered = (v + bias for v in arr) if bias else arr
+    rms = math.sqrt(sum(v * v for v in centered) / n) * scale
     peak_dbfs = 20.0 * math.log10(peak) if peak > 1e-9 else -120.0
     rms_dbfs = 20.0 * math.log10(rms) if rms > 1e-9 else -120.0
-    dur_ms = (n / channels) * 1000.0 / sample_rate
+    dur_ms = (n // channels) * 1000.0 / sample_rate
     thresh = 0.005 / scale
     first_active = next((i for i, v in enumerate(arr) if abs(v + bias) >= thresh), n)
-    lead_ms = (first_active / channels) * 1000.0 / sample_rate
-    seam_delta = (
-        max(abs(((arr[c] + bias) - (arr[n - channels + c] + bias)) * scale) for c in range(channels))
-        if n >= channels
-        else 0.0
-    )
+    lead_ms = (first_active // channels) * 1000.0 / sample_rate
+    seam_delta = max(abs((arr[c] - arr[n - channels + c]) * scale) for c in range(channels))
     return {
         "format_tag": fmt_tag, "bits": bits, "channels": channels, "sample_rate_hz": sample_rate,
         "duration_ms": round(dur_ms, 2), "peak_dbfs": round(peak_dbfs, 2), "rms_dbfs": round(rms_dbfs, 2),
         "dc_offset": dc, "leading_silence_ms": round(lead_ms, 2), "loop_seam_delta": round(seam_delta, 4),
     }
+
+
+_REVERSE_BITS = bytes(int(f"{v:08b}"[::-1], 2) for v in range(256))
+
+
+def _ogg_page_metrics(tpath: Path) -> dict[str, Any]:
+    """Check complete pages even when a decoder silently accepts a playable prefix."""
+    expected: dict[int, tuple[int, bool]] = {}
+    audio_serial = None
+    rate = pre_skip = samples = 0
+    with tpath.open("rb") as source:
+        while header := source.read(27):
+            if len(header) != 27 or not header.startswith(b"OggS\x00"):
+                raise ValueError("Invalid OGG page header")
+            flags, granule, serial, sequence = struct.unpack_from("<BqII", header, 5)
+            lacing = source.read(header[26])
+            size = sum(lacing)
+            body = source.read(size)
+            if len(lacing) != header[26] or len(body) != size:
+                raise ValueError("Truncated OGG page")
+            # Ogg uses the unreflected CRC-32 polynomial with zero initial and final values.
+            page = header[:22] + bytes(4) + header[26:] + lacing + body
+            crc = zlib.crc32(page.translate(_REVERSE_BITS), 0xFFFFFFFF) ^ 0xFFFFFFFF
+            if crc.to_bytes(4, "big").translate(_REVERSE_BITS) != header[22:26]:
+                raise ValueError("OGG page CRC mismatch")
+            if flags & 2 and serial not in expected:
+                expected[serial] = (0, False)
+                if audio_serial is None:
+                    if body.startswith(b"OpusHead") and len(body) >= 19:
+                        # Opus granules include pre-skip and always use a 48 kHz clock.
+                        audio_serial, rate, pre_skip = serial, 48000, struct.unpack_from("<H", body, 10)[0]
+                    elif body.startswith(b"\x01vorbis") and len(body) >= 30:
+                        audio_serial, rate = serial, struct.unpack_from("<I", body, 12)[0]
+            if flags & ~7 or expected.get(serial) != (sequence, bool(flags & 1)):
+                raise ValueError("Invalid OGG page sequence or continuation")
+            expected[serial] = (sequence + 1, lacing.endswith(b"\xff"))
+            if flags & 4:
+                if lacing.endswith(b"\xff"):
+                    raise ValueError("Incomplete final OGG packet")
+                del expected[serial]
+                if serial == audio_serial:
+                    samples = granule - pre_skip
+    if expected or not rate or samples <= 0:
+        raise ValueError("Missing OGG end of stream or invalid audio duration")
+    return {"sample_rate_hz": rate, "duration_ms": round(samples * 1000.0 / rate, 2)}
+
+
+def _ogg_probe_rate(output: str) -> int:
+    data = json.loads(output)
+    streams = data.get("streams") if isinstance(data, dict) else None
+    if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
+        raise ValueError("no audio stream")
+    stream = streams[0]
+    rate = int(stream.get("sample_rate") or 0)
+    if rate <= 0:
+        raise ValueError("invalid audio sample rate")
+    return rate
+
+
+def check_ogg_audio(tpath: Path) -> dict[str, Any]:
+    """Report OGG header recognition, stream metadata and audio decode separately."""
+    with tpath.open("rb") as source:
+        header = source.read(128)
+    issues = []
+    if len(header) < 64 or not header.startswith(b"OggS"):
+        issues.append("Invalid OggS container header")
+    elif b"\x01vorbis" not in header and b"OpusHead" not in header:
+        issues.append("Missing Vorbis/Opus ID header in OGG stream")
+    metrics = {
+        "bytes": tpath.stat().st_size, "ogg_header_recognized": not issues, "ogg_container_verified": False,
+        "probe_status": "NOT_ASSESSED", "decode_status": "NOT_ASSESSED",
+    }
+    result = {"kind": "audio", "target": tpath.as_posix(), "status": "FAIL", "metrics": metrics, "issues": issues}
+    if issues:
+        return result
+
+    path = str(tpath.resolve())
+    probe = ["-select_streams", "a:0", "-show_entries", "stream=sample_rate", "-of", "json", path]
+    decode = ["-nostdin", "-xerror", "-abort_on", "empty_output", "-i", path, "-map", "0:a:0", "-f", "null", "-"]
+    for tool, key, args, timeout in (("ffprobe", "probe_status", probe, 5), ("ffmpeg", "decode_status", decode, 30)):
+        executable = shutil.which(tool)
+        if not executable:
+            if tool == "ffmpeg":
+                issues.append("OGG decode not assessed (ffmpeg unavailable)")
+            continue
+        try:
+            proc = subprocess.run([executable, "-v", "error", *args], capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
+            if proc.returncode or proc.stderr.strip():
+                raise ValueError(proc.stderr.strip() or f"exit {proc.returncode}")
+            if tool == "ffprobe":
+                metrics["sample_rate_hz"] = _ogg_probe_rate(proc.stdout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            issues.append(f"OGG validation not assessed ({tool}: {exc})")
+            result["status"] = "NOT_ASSESSED"
+            return result
+        except (ValueError, TypeError, OverflowError) as exc:
+            metrics[key] = "FAIL"
+            issues.append(f"OGG {tool} failed: {exc}")
+            return result
+        metrics[key] = "PASS"
+    if "PASS" in (metrics["probe_status"], metrics["decode_status"]):
+        try:
+            metrics.update(_ogg_page_metrics(tpath))
+        except ValueError as exc:
+            issues.append(str(exc))
+            if metrics["decode_status"] == "PASS":
+                metrics["decode_status"] = "FAIL"
+            return result
+    metrics["ogg_container_verified"] = metrics["decode_status"] == "PASS"
+    result["status"] = metrics["decode_status"]
+    return result
 
 
 def turntable_quadrant_occupancy(fpath: Path) -> list[float]:
@@ -923,8 +1039,13 @@ def iter_dir_files(tpath: Path, exts: frozenset[str], skip_dirs: frozenset[str])
     return found
 
 
+def media_verdict(checks: list[dict[str, Any]]) -> str:
+    statuses = {c["status"] for c in checks}
+    return next((s for s in ("FAIL", "NOT_ASSESSED", "WARN", "PASS") if s in statuses), "NOT_ASSESSED")
+
+
 def aggregate_dir_checks(kind: str, tpath: Path, checks: list[dict[str, Any]], extra_metrics: dict[str, int] | None = None) -> dict[str, Any]:
     """Aggregate per-file check dicts for directory/project sweeps into a consistent result shape."""
-    status = "NOT_ASSESSED" if not checks else ("FAIL" if any(c["status"] == "FAIL" for c in checks) else ("WARN" if any(c["status"] == "WARN" for c in checks) else "PASS"))
+    status = media_verdict(checks)
     issues = [msg if str(c["target"]) in msg else f"{c['target']}: {msg}" for c in checks for msg in c.get("issues", [])]
     return {"kind": kind, "target": str(tpath).replace("\\", "/"), "status": status, "metrics": {"checked": len(checks), **(extra_metrics or {})}, "issues": issues, "checks": checks}
