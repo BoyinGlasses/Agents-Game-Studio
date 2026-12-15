@@ -2535,21 +2535,72 @@ def compute_tree_hash(root: Path | None = None) -> str:
 def _validate_toml_fallback(text: str) -> str | None:
     """Lightweight TOML syntax check for Python 3.10 when tomllib is absent."""
     in_ml_quote: str | None = None
-    depth = 0
+    stack: list[str] = []
+    closers = {"[": "]", "{": "}"}
+
+    def _strip_toml_comment(segment: str) -> str:
+        quote: str | None = None
+        i = 0
+        n = len(segment)
+        while i < n:
+            ch = segment[i]
+            if quote:
+                if quote == '"' and ch == "\\":
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                i += 1
+                continue
+            if ch == "#":
+                return segment[:i]
+            if ch in ('"', "'"):
+                quote = ch
+            i += 1
+        return segment
+
+    def _find_top_level_eq(line: str) -> int:
+        quote: str | None = None
+        i = 0
+        n = len(line)
+        while i < n:
+            ch = line[i]
+            if quote:
+                if quote == '"' and ch == "\\":
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                i += 1
+                continue
+            if ch == "#":
+                return -1
+            if ch in ('"', "'"):
+                quote = ch
+            elif ch == "=":
+                return i
+            i += 1
+        return -1
 
     def _scan_value(segment: str, lineno: int) -> str | None:
-        nonlocal in_ml_quote, depth
+        nonlocal in_ml_quote
         i = 0
         n = len(segment)
         quote: str | None = None
         while i < n:
             if in_ml_quote:
-                if in_ml_quote == '"""' and segment[i] == "\\":
+                q = in_ml_quote[0]
+                if q == '"' and segment[i] == "\\":
                     i += 2
                     continue
                 if segment.startswith(in_ml_quote, i):
+                    run = 3
+                    while i + run < n and segment[i + run] == q:
+                        run += 1
+                    if run > 5:
+                        return f"line {lineno}: invalid quote run in multiline TOML string"
                     in_ml_quote = None
-                    i += 3
+                    i += run
                     continue
                 i += 1
                 continue
@@ -2574,12 +2625,12 @@ def _validate_toml_fallback(text: str) -> str | None:
                 continue
             if ch in ('"', "'"):
                 quote = ch
-            elif ch in ("[", "{"):
-                depth += 1
+            elif ch in closers:
+                stack.append(closers[ch])
             elif ch in ("]", "}"):
-                depth -= 1
-                if depth < 0:
+                if not stack or stack[-1] != ch:
                     return f"line {lineno}: unexpected '{ch}' in TOML"
+                stack.pop()
             i += 1
         if quote is not None:
             return f"line {lineno}: unclosed string in TOML"
@@ -2587,7 +2638,7 @@ def _validate_toml_fallback(text: str) -> str | None:
 
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
-        if in_ml_quote or depth > 0:
+        if in_ml_quote or stack:
             err = _scan_value(raw, lineno)
             if err:
                 return err
@@ -2595,18 +2646,22 @@ def _validate_toml_fallback(text: str) -> str | None:
         if not line or line.startswith("#"):
             continue
         if line.startswith("["):
-            if not (line.endswith("]") or re.match(r"^\[+[^\]]+\]+\s*(?:#.*)?$", line)):
+            hdr = _strip_toml_comment(line).strip()
+            if hdr.startswith("[["):
+                if not hdr.endswith("]]") or len(hdr) <= 4:
+                    return f"line {lineno}: unclosed TOML section header"
+            elif not hdr.endswith("]") or len(hdr) <= 2:
                 return f"line {lineno}: unclosed TOML section header"
             continue
-        if "=" not in line:
+        eq_idx = _find_top_level_eq(line)
+        if eq_idx < 0:
             return f"line {lineno}: expected '=' in TOML assignment"
-        _, _, rhs = line.partition("=")
-        err = _scan_value(rhs, lineno)
+        err = _scan_value(line[eq_idx + 1 :], lineno)
         if err:
             return err
     if in_ml_quote:
         return "unterminated multiline TOML string"
-    if depth > 0:
+    if stack:
         return "unclosed TOML array or inline table"
     return None
 
