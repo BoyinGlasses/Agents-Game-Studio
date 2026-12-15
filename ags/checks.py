@@ -110,17 +110,6 @@ IGNORED_DIRS = frozenset(
 
 ROOT_IGNORED_DIRS = frozenset({"Build", "Builds", "build", "out", "coverage"})
 
-_GDD_SECTIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("Overview", re.compile(r"^##+\s+(?:[0-9]+[.)]?\s*)?Overview", re.I | re.M)),
-    ("Player Fantasy", re.compile(r"^##+\s+(?:[0-9]+[.)]?\s*)?Player Fantasy", re.I | re.M)),
-    ("Detailed Rules", re.compile(r"^##+\s+(?:[0-9]+[.)]?\s*)?Detailed (?:Rules|Design)", re.I | re.M)),
-    ("Formulas", re.compile(r"^##+\s+(?:[0-9]+[.)]?\s*)?Formulas", re.I | re.M)),
-    ("Edge Cases", re.compile(r"^##+\s+(?:[0-9]+[.)]?\s*)?Edge Cases", re.I | re.M)),
-    ("Dependencies", re.compile(r"^##+\s+(?:[0-9]+[.)]?\s*)?Dependencies", re.I | re.M)),
-    ("Tuning Knobs", re.compile(r"^##+\s+(?:[0-9]+[.)]?\s*)?Tuning Knobs", re.I | re.M)),
-    ("Acceptance Criteria", re.compile(r"^##+\s+(?:[0-9]+[.)]?\s*)?Acceptance Criteria", re.I | re.M)),
-)
-
 _POSIX_CLASSES: dict[str, str] = {
     "[:space:]": r" \t\n\r\f\v",
     "[:blank:]": r" \t",
@@ -310,7 +299,7 @@ def adr_dep_graph(adr_dir: Path | str | None = None, root: Path | None = None) -
 # 2. gdd-structure-check
 # ---------------------------------------------------------------------------
 
-_GDD_SUMMARY_RE = re.compile(r"^##+\s+(?:[0-9]+[.)]?\s*)?Summary\b", re.I | re.M)
+_GDD_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(?:\d+(?:[.)][ \t]*|[ \t]+))?(.+)$")
 _GDD_PLACEHOLDER_RE = re.compile(r"\[To be designed\]|\bTODO\b|\bTBD\b", re.I)
 _GDD_STANDARD_REQUIRED = ("Overview", "Detailed Rules", "Edge Cases", "Dependencies", "Acceptance Criteria")
 _GDD_FULL_REQUIRED = (
@@ -325,15 +314,82 @@ _GDD_FULL_REQUIRED = (
 )
 
 
+def _gdd_sources(proj_root: Path) -> tuple[Path, ...]:
+    module_dir = Path(__file__).parent
+    return proj_root / ".ags", module_dir / "_core", module_dir.parent / "core"
+
+
+def _gdd_template_lines(proj_root: Path) -> set[str]:
+    """Exclude unchanged example rows and prose, even in partially filled drafts."""
+    for source in _gdd_sources(proj_root):
+        template = source / "templates" / "game-design-document.md"
+        if template.is_file():
+            return {line.strip() for line in template.read_text(encoding="utf-8-sig").splitlines()}
+    return set()
+
+
+def _gdd_sections(body: str, extensions: tuple[str, ...] = ()) -> dict[str, list[str]]:
+    """Keep subsection content under its parent, bounded by peer or higher headings."""
+    titles = (*_GDD_FULL_REQUIRED, "Detailed Design", "Summary", "Cross-References", *extensions)
+    patterns = [(name, re.compile(re.escape(name) + r"(?!\w)", re.I)) for name in titles]
+    sections: dict[str, list[str]] = {}
+    active: list[tuple[int, str]] = []
+    fence = ""
+    for raw in re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S).splitlines():
+        line = raw.strip()
+        if fence:
+            if line.startswith(fence) and not line.strip(fence[0]):
+                fence = ""
+                continue
+        elif line.startswith(("```", "~~~")):
+            fence = line[:3]
+            continue
+        elif heading := _GDD_HEADING_RE.match(raw):
+            depth = len(heading[1])
+            while active and active[-1][0] >= depth:
+                active.pop()
+            if depth >= 2:
+                for name, pattern in patterns:
+                    if pattern.match(heading[2]):
+                        label = "Detailed Rules" if name == "Detailed Design" else name
+                        sections.setdefault(label, [])
+                        active.append((depth, label))
+                        break
+            continue
+        if active:
+            # A nested required section owns its data. Ordinary subheadings keep the parent.
+            label = active[-1][1]
+            if label == "Summary" and re.match(r">\s*\*\*Quick reference\*\*", line, re.I):
+                continue
+            if not fence or label not in ("Dependencies", "Cross-References"):
+                sections[label].append(line)
+    return sections
+
+
+def _gdd_example(line: str, template: set[str]) -> bool:
+    return line in template or "[e.g." in line.casefold()
+
+
+def _gdd_has_content(lines: list[str], template: set[str]) -> bool:
+    # Bracketed author prompts can span multiple lines.
+    lines = re.sub(r"^\[[^\[\]]*\]$", "", "\n".join(lines), flags=re.M).splitlines()
+    for i, line in enumerate(lines):
+        if not line or _gdd_example(line, template) or _GDD_PLACEHOLDER_RE.search(line):
+            continue
+        if "|" in line and i + 1 < len(lines) and re.fullmatch(r"[| :\t-]+", lines[i + 1]):
+            continue  # A table header without data is still a skeleton.
+        text = re.sub(r"\[[^\]]*\](?!\()", "", line)
+        if re.search(r"[^\W_]", text):
+            return True
+    return False
+
+
 def _load_genre_gdd_extensions(proj_root: Path, genres: list[str]) -> dict[str, list[str]]:
     """Map `system_type` -> required genre section titles from mounted `.ags/genres/` (or `core/genres/`)."""
     ext_map: dict[str, list[str]] = {}
     if not genres:
         return ext_map
-    search_dirs = [proj_root / ".ags" / "genres"]
-    repo_genres = Path(__file__).resolve().parents[1] / "core" / "genres"
-    if repo_genres.is_dir():
-        search_dirs.append(repo_genres)
+    search_dirs = [source / "genres" for source in _gdd_sources(proj_root)]
 
     for slug in genres:
         gpath = next((d / f"{slug}.md" for d in search_dirs if (d / f"{slug}.md").is_file()), None)
@@ -355,30 +411,31 @@ def _load_genre_gdd_extensions(proj_root: Path, genres: list[str]) -> dict[str, 
 
 def _check_single_gdd(
     fpath: Path,
-    genre_exts: dict[str, list[str]] | None = None,
-    proj_root: Path | None = None,
-    project_configured: bool = False,
+    genre_exts: dict[str, list[str]],
+    proj_root: Path,
+    project_configured: bool,
+    template: set[str],
 ) -> list[str]:
     try:
         content = fpath.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         content = ""
     meta, body = parse_frontmatter(content)
-    present: list[str] = []
-    absent: list[str] = []
-    for label, pattern in _GDD_SECTIONS:
-        if pattern.search(content):
-            present.append(label)
-        else:
-            absent.append(label)
+    stype = str(meta.get("system_type") or "").strip().lower()
+    extensions = tuple(genre_exts.get(stype, ()))
+    sections = _gdd_sections(body, extensions)
+    filled = {name for name, rows in sections.items() if _gdd_has_content(rows, template)}
+    present = [name for name in _GDD_FULL_REQUIRED if name in filled]
+    absent = [name for name in _GDD_FULL_REQUIRED if name not in filled]
     lines = [f"{fpath.name} PRESENT: {','.join(present)}"]
     if absent:
         lines.append(f"{fpath.name} ABSENT:  {','.join(absent)}")
 
-    if project_configured and proj_root is not None:
+    if project_configured:
         eff_wf = resolve_config(proj_root, system=fpath.stem).get("effective_workflow") or "minimal"
-        if eff_wf != "minimal" and not _GDD_SUMMARY_RE.search(body):
-            lines.append(f"{fpath.name} SUMMARY_ABSENT: missing ## Summary section")
+        if eff_wf != "minimal" and "Summary" not in filled:
+            reason = "empty or template-only" if "Summary" in sections else "missing"
+            lines.append(f"{fpath.name} SUMMARY_ABSENT: {reason} ## Summary section")
         req_for_tier = (
             _GDD_FULL_REQUIRED
             if eff_wf == "full"
@@ -388,21 +445,17 @@ def _check_single_gdd(
         if tier_missing:
             lines.append(f"{fpath.name} TIER_MISSING ({eff_wf}): {','.join(tier_missing)}")
 
-    stype = str(meta.get("system_type") or "").strip().lower()
-    if stype and genre_exts and stype in genre_exts:
-        g_pres: list[str] = []
-        g_abs: list[str] = []
-        for req_h in genre_exts[stype]:
-            pat = re.compile(rf"^##+\s+(?:[0-9]+[.)]?\s*)?{re.escape(req_h)}\b", re.I | re.M)
-            if pat.search(body):
-                g_pres.append(req_h)
-            else:
-                g_abs.append(req_h)
+    if extensions:
+        g_pres = [name for name in extensions if name in filled]
+        g_abs = [name for name in extensions if name not in filled]
         if g_pres:
             lines.append(f"{fpath.name} GENRE_EXT_PRESENT ({stype}): {','.join(g_pres)}")
         if g_abs:
             lines.append(f"{fpath.name} GENRE_EXT_ABSENT ({stype}):  {','.join(g_abs)}")
 
+    empty = [name for name in sections if name not in filled]
+    if empty:
+        lines.append(f"{fpath.name} PLACEHOLDER: empty or template-only sections: {','.join(empty)}")
     if _GDD_PLACEHOLDER_RE.search(body):
         lines.append(f"{fpath.name} PLACEHOLDER: contains [To be designed] / TODO / TBD markers")
     return lines
@@ -414,13 +467,14 @@ def gdd_structure_check(target: Path | str | None = None, root: Path | None = No
     cfg = resolve_config(proj_root)
     is_cfg = bool(cfg.get("project_configured"))
     genre_exts = _load_genre_gdd_extensions(proj_root, list(cfg.get("genres") or []))
+    template = _gdd_template_lines(proj_root)
 
     if target is not None:
         tpath = Path(target)
         if not tpath.is_absolute():
             tpath = (Path.cwd() / tpath) if (Path.cwd() / tpath).exists() else (proj_root / tpath)
         if tpath.is_file():
-            return CheckResult(0, "\n".join(_check_single_gdd(tpath, genre_exts, proj_root, is_cfg)) + "\n")
+            return CheckResult(0, "\n".join(_check_single_gdd(tpath, genre_exts, proj_root, is_cfg, template)) + "\n")
         if not tpath.is_dir():
             return CheckResult(1, "", f"Not found: {target}\n")
         gdd_dir = tpath
@@ -439,7 +493,7 @@ def gdd_structure_check(target: Path | str | None = None, root: Path | None = No
 
     lines: list[str] = []
     for fpath in files:
-        lines.extend(_check_single_gdd(fpath, genre_exts, proj_root, is_cfg))
+        lines.extend(_check_single_gdd(fpath, genre_exts, proj_root, is_cfg, template))
     return CheckResult(0, "\n".join(lines) + "\n")
 
 
@@ -1077,6 +1131,15 @@ def project_coherence(root: Path | None = None) -> CheckResult:
         return summarise()
 
     engine_lc = engine.lower()
+
+    def version_series(value: str) -> str:
+        number = re.search(r"[0-9]+\.[0-9]+", value)
+        if not number:
+            return ""
+        series = number.group()
+        return re.sub(r"^6000\.", "6.", series) if engine_lc == "unity" else series
+
+    declared = version_series(version)
     verfile = proj_root / "docs" / "engine-reference" / engine_lc / "VERSION.md"
     verfile_rel = f"docs/engine-reference/{engine_lc}/VERSION.md"
 
@@ -1084,15 +1147,17 @@ def project_coherence(root: Path | None = None) -> CheckResult:
         skip(f"pinned-reference checks — {verfile_rel} does not exist")
     else:
         vtext = verfile.read_text(encoding="utf-8-sig", errors="replace")
-        pinned = ""
-        installed_row = ""
+        fields: dict[str, str] = {}
         for line in vtext.splitlines():
-            m_pin = re.match(r"^\|\s*\*\*Engine Version\*\*\s*\|\s*(.*?)\s*\|$", line)
-            if m_pin:
-                pinned = m_pin.group(1).strip()
-            m_inst = re.match(r"^\|\s*\*\*Installed at pin time\*\*\s*\|\s*(.*?)\s*\|$", line)
-            if m_inst:
-                installed_row = m_inst.group(1).strip()
+            row = re.fullmatch(r"\|\s*\*\*([^*|]+)\*\*\s*\|([^|]*)\|", line.strip())
+            if row:
+                fields[row.group(1).lower()] = row.group(2).strip()
+
+        pin_label = "Engine Version"
+        if any(key.startswith("engine version (") for key in fields):
+            pin_label += f" ({engine_lc})"
+        pinned = fields.get(pin_label.lower(), "")
+        installed_row = fields.get("installed at pin time", "")
 
         if not installed_row:
             diff(
@@ -1108,10 +1173,12 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             match(f"VERSION.md records the installed version at pin time: {installed_row}")
 
         if not pinned:
-            skip(f"project.yaml version vs pinned reference — no Engine Version row in {verfile_rel}")
+            skip(f"project.yaml version vs pinned reference — no {pin_label} row in {verfile_rel}")
+        elif pinned.upper() == "UNPINNED":
+            skip(f"project.yaml version vs pinned reference — {verfile_rel} marks {pin_label} as UNPINNED")
         elif not version:
             skip("project.yaml version vs pinned reference — project.yaml has no engine.version")
-        elif version in pinned:
+        elif version == pinned or (declared and declared == version_series(pinned)):
             match(f"engine.version ({version}) agrees with {verfile_rel} ({pinned})")
         else:
             diff(
@@ -1131,27 +1198,24 @@ def project_coherence(root: Path | None = None) -> CheckResult:
         if exe:
             try:
                 res = subprocess.run([exe, *bargs], capture_output=True, text=True, timeout=10, check=False)
-                first = (res.stdout or res.stderr or "").splitlines()
-                probe = first[0].strip() if first else ""
+                if res.returncode == 0:
+                    first = (res.stdout or res.stderr or "").splitlines()
+                    probe = first[0].strip() if first else ""
             except (OSError, subprocess.TimeoutExpired):
                 probe = ""
 
-    if not probe:
-        skip(f"declared version vs installed binary — no {engine} binary found on PATH.")
+    installed = version_series(probe)
+    if not installed:
+        skip(f"declared version vs installed binary — could not determine the {engine} version on PATH.")
     elif not version:
         skip("declared version vs installed binary — project.yaml has no engine.version")
+    elif declared == installed:
+        match(f"engine.version {version} matches the installed binary ({probe})")
     else:
-        want_m = re.match(r"^([0-9]+\.[0-9]+)", version)
-        got_m = re.search(r"([0-9]+\.[0-9]+)", probe)
-        want = want_m.group(1) if want_m else ""
-        got = got_m.group(1) if got_m else ""
-        if want and want == got:
-            match(f"engine.version {version} matches the installed binary ({probe})")
-        else:
-            diff(
-                f"engine.version is '{version}' but the binary on PATH is '{probe}'. "
-                "Build, test and smoke commands target the declared version."
-            )
+        diff(
+            f"engine.version is '{version}' but the binary on PATH is '{probe}'. "
+            "Build, test and smoke commands target the declared version."
+        )
 
     godot_file = proj_root / "project.godot"
     if engine_lc == "godot":
@@ -1219,10 +1283,7 @@ def project_coherence(root: Path | None = None) -> CheckResult:
                 m_ver = re.search(r"^m_EditorVersion:\s*(\S+)", pv_text, re.M)
                 editor_ver = m_ver.group(1) if m_ver else ""
                 if editor_ver:
-                    norm_decl = re.sub(r"^6\.([0-9]+)", r"6000.\1", version.strip())
-                    decl_mm = re.match(r"^([0-9]+\.[0-9]+)", norm_decl)
-                    ed_mm = re.match(r"^([0-9]+\.[0-9]+)", editor_ver)
-                    if decl_mm and ed_mm and decl_mm.group(1) == ed_mm.group(1):
+                    if declared and declared == version_series(editor_ver):
                         match(f"engine.version ({version}) agrees with ProjectVersion.txt ({editor_ver})")
                     else:
                         diff(f"engine.version is '{version}' but ProjectVersion.txt sets '{editor_ver}'.")
@@ -1255,9 +1316,7 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             if not assoc:
                 skip(f"project-file checks — {uprojects[0].name} has no EngineAssociation")
             else:
-                decl_mm = re.search(r"([0-9]+\.[0-9]+)", version)
-                assoc_mm = re.search(r"([0-9]+\.[0-9]+)", assoc)
-                if decl_mm and assoc_mm and decl_mm.group(1) == assoc_mm.group(1):
+                if declared and declared == version_series(assoc):
                     match(f"engine.version ({version}) agrees with {uprojects[0].name} ({assoc})")
                 elif assoc.startswith("{"):
                     skip(f"project-file checks — {uprojects[0].name} uses source-build GUID EngineAssociation")
@@ -1470,6 +1529,46 @@ def review_receipts(args: list[str], root: Path | None = None) -> CheckResult:
 # 6. review-scope
 # ---------------------------------------------------------------------------
 
+def _gdd_references(gdd: Path, names: dict[str, str], template: set[str]) -> set[str]:
+    """Read declared GDD targets, including legacy dependency lists and system names."""
+    _, body = parse_frontmatter(gdd.read_text(encoding="utf-8-sig", errors="replace"))
+    sections = _gdd_sections(body)
+    refs: set[str] = set()
+    for section, header in (("Dependencies", "system"), ("Cross-References", "target gdd")):
+        column = None
+        for line in sections.get(section, []):
+            system = ""
+            if "|" in line:
+                cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip("|"))]
+                labels = [cell.strip("*`").casefold() for cell in cells]
+                if header in labels:
+                    column = labels.index(header)
+                    continue
+                if section == "Cross-References":
+                    if column is None or column >= len(cells) or _gdd_example(line, template):
+                        continue
+                    line = cells[column]
+                elif column is not None and column < len(cells):
+                    system = cells[column]
+            elif section == "Cross-References":
+                continue
+            if _gdd_example(line, template):
+                continue
+
+            paths = re.findall(r"[\w.-]+\.md\b", line, re.I)
+            if system:
+                # The template's System column uses the display name of a kebab-case file.
+                filename = re.sub(r"\s+", "-", system.strip("*` ").casefold()) + ".md"
+                if filename in names:
+                    refs.add(names[filename])
+            for path in paths:
+                target = names.get(path.casefold(), path)
+                if _is_system_gdd(Path(target)):
+                    refs.add(target)
+    refs.discard(gdd.name)
+    return refs
+
+
 def review_scope(root: Path | None = None) -> CheckResult:
     """Compute incremental GDD review scope and declared dependencies."""
     proj_root = find_project_root(root)
@@ -1508,40 +1607,24 @@ def review_scope(root: Path | None = None) -> CheckResult:
     git_bin = shutil.which("git")
     if git_bin and (proj_root / ".git").exists():
         try:
-            log_proc = subprocess.run(
-                [git_bin, "log", "-1", "--format=%H", "--", last_rel],
-                cwd=str(proj_root),
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-            base_commit = log_proc.stdout.strip()
-            if base_commit:
-                used_git = True
+            log_proc = _run_cmd([git_bin, "log", "-1", "--format=%H", "--", last_rel], proj_root, timeout=10)
+            base_commit = log_proc.stdout.decode("ascii").strip()
+            if not log_proc.returncode and base_commit:
+                # Keep both names of a rename so unchanged consumers of the old path stay in scope.
                 glob_spec = ":(glob)design/gdd/*.md"
-                diff_proc = subprocess.run(
-                    [git_bin, "diff", "--name-only", base_commit, "--", glob_spec],
-                    cwd=str(proj_root),
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False,
+                diff = _run_cmd(
+                    [git_bin, "diff", "--no-renames", "--name-only", "-z", base_commit, "--", glob_spec],
+                    proj_root, timeout=10,
                 )
-                for p in diff_proc.stdout.splitlines():
-                    if p.strip():
-                        changed_rels.add(_norm_path(p.strip()))
-
-                stat_proc = subprocess.run(
-                    [git_bin, "status", "--porcelain", "-z", "--", glob_spec],
-                    cwd=str(proj_root),
-                    capture_output=True,
-                    timeout=10,
-                    check=False,
+                untracked = _run_cmd(
+                    [git_bin, "ls-files", "--others", "--exclude-standard", "-z", "--", glob_spec],
+                    proj_root, timeout=10,
                 )
-                for entry in stat_proc.stdout.decode("utf-8", errors="replace").split("\0"):
-                    if len(entry) > 3:
-                        changed_rels.add(_norm_path(entry[3:]))
+                if not diff.returncode and not untracked.returncode:
+                    used_git = True
+                    for path in (diff.stdout + untracked.stdout).decode("utf-8", errors="replace").split("\0"):
+                        if path and _is_system_gdd(Path(path)):
+                            changed_rels.add(path)
         except (OSError, subprocess.TimeoutExpired):
             used_git = False
 
@@ -1551,33 +1634,24 @@ def review_scope(root: Path | None = None) -> CheckResult:
             if g.stat().st_mtime > base_mtime:
                 changed_rels.add(_norm_path(g.relative_to(proj_root)))
 
-    scope: list[Path] = []
-    for rel in sorted(changed_rels):
-        cand = proj_root / rel
-        if cand.is_file() and _is_system_gdd(cand):
-            scope.append(cand)
-
     lines.append("CHANGED:")
-    if not scope:
+    if not changed_rels:
         lines.append("  (none — no GDDs modified since last review)")
         return CheckResult(0, "\n".join(lines) + "\n")
 
-    for g in scope:
-        lines.append(f"  {_norm_path(g.relative_to(proj_root))}")
+    for rel in sorted(changed_rels):
+        suffix = "" if (proj_root / rel).is_file() else " (removed or renamed)"
+        lines.append(f"  {rel}{suffix}")
 
-    lines.append("DEPS (declared in changed GDDs — include these in review scope too):")
-    for g in scope:
-        text = g.read_text(encoding="utf-8-sig", errors="replace")
-        in_deps = False
-        dep_refs: set[str] = set()
-        for raw_line in text.splitlines():
-            if raw_line.startswith("## "):
-                h = re.sub(r"^##\s+(?:[0-9]+[.)]?\s*)?", "", raw_line).strip().lower()
-                in_deps = h.startswith("dependencies")
-            elif in_deps:
-                dep_refs.update(re.findall(r"[A-Za-z0-9_-]+\.md", raw_line))
-        for dep in sorted(dep_refs):
-            lines.append(f"  {g.name} -> {dep}")
+    lines.append("DEPS (direct dependencies and reverse references — include both ends in review scope):")
+    changed = {Path(rel).name for rel in changed_rels}
+    names = {name.casefold(): name for name in changed}
+    names.update({g.name.casefold(): g.name for g in all_sys_gdds})
+    template = _gdd_template_lines(proj_root)
+    for g in all_sys_gdds:
+        for dep in sorted(_gdd_references(g, names, template)):
+            if g.name in changed or dep in changed:
+                lines.append(f"  {g.name} -> {dep}")
 
     return CheckResult(0, "\n".join(lines) + "\n")
 

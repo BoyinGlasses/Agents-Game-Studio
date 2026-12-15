@@ -2,181 +2,104 @@
 
 ## Skill Summary
 
-`ags-settings` configures the project's engine, language, rendering backend,
-physics engine, specialist agent assignments, and naming conventions by
-populating `technical-preferences.md`. It accepts an optional engine argument
-(e.g., `ags-settings godot`) to skip the engine-selection step. For each
-section of `technical-preferences.md`, the skill presents a draft and asks
-explicit user confirmation where required before updating.
-
-The skill also populates the specialist routing table (file extension → agent
-mappings) based on the chosen engine. It has no director gates — configuration
-is a technical utility task. The verdict is always COMPLETE when the file is
-fully written.
-
----
+`ags-settings engine` confirms the project-wide engine, language, renderer, physics, commands and specialist settings. The primary store is `project.yaml`.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keyword: COMPLETE
-- [ ] Contains explicit user confirmation where required collaborative protocol language before updating technical-preferences.md
-- [ ] Has a next-step handoff (e.g., `ags-ideate` or `ags-start` depending on flow)
-
----
-
-## Director Gate Checks
-
-None. `ags-settings` is a technical configuration skill. No director gates apply.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-settings`](../../../../core/skills/ags-settings/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-settings/references/engine-setup.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Godot 4 + GDScript — Full engine configuration
 
 **Fixture:**
-- `technical-preferences.md` contains only placeholders
-- Engine argument provided: `godot`
+- A new 2D web project selects Godot 4.4, GDScript and a Web export preset.
+- The official reference and installed binary match.
+- The user approves the configuration.
 
-**Input:** `ags-settings godot`
+**Input:** `ags-settings engine godot 4.4`
 
-**Expected behavior:**
-1. Skill skips engine-selection step (argument provided)
-2. Skill presents language options for Godot: GDScript or C#
-3. User selects GDScript
-4. Skill drafts all engine sections: engine/language/rendering/physics fields,
-   naming conventions (snake_case for GDScript), specialist assignments
-   (godot-specialist, gdscript-specialist, godot-shader-specialist, etc.)
-5. Skill populates the routing table: `.gd` → gdscript-specialist, `.gdshader` →
-   godot-shader-specialist, `.tscn` → godot-specialist
-6. Skill asks explicit user confirmation where required
-7. File is written after approval; verdict is COMPLETE
+**Expected behavior:** Confirm the language and target, then record Compatibility rendering, Godot Physics 2D and GDScript conventions. Check coherence.
 
 **Assertions:**
-- [ ] Engine field is set to Godot 4 (not a placeholder)
-- [ ] Language field is set to GDScript
-- [ ] Naming conventions are GDScript-appropriate (snake_case)
-- [ ] Routing table includes `.gd`, `.gdshader`, and `.tscn` entries
-- [ ] Specialists are assigned (not placeholders)
-- [ ] explicit user confirmation where required is asked before writing
-- [ ] Verdict is COMPLETE
+- [ ] Code routing selects `godot-gdscript-specialist`.
+- [ ] The project retains unrelated configuration and names any unverified checks.
+- [ ] The configured engine is Godot 4.4 with GDScript, snake_case files and a Web export preset.
+- [ ] The renderer is Compatibility and physics is Godot Physics 2D.
 
 ---
 
 ### Case 2: Unity + C# — Unity-specific configuration
 
 **Fixture:**
-- `technical-preferences.md` contains only placeholders
-- Engine argument provided: `unity`
+- The game targets Windows.
+- Unity 6000.0 is installed and verified.
+- The user chooses C# and confirms the project settings.
 
-**Input:** `ags-settings unity`
+**Input:** `ags-settings engine unity 6000.0`
 
-**Expected behavior:**
-1. Skill sets engine to Unity, language to C#
-2. Naming conventions are C#-appropriate (PascalCase for classes, camelCase for fields)
-3. Specialist assignments reference unity-specialist, csharp-specialist
-4. Routing table: `.cs` → csharp-specialist, `.asmdef` → unity-specialist,
-   `.unity` (scene) → unity-specialist
-5. Skill asks explicit user confirmation where required and writes on approval
+**Expected behavior:** Resolve Unity conventions, URP, PhysX, the Windows build target and the Unity specialist set.
 
 **Assertions:**
-- [ ] Engine field is set to Unity (not Godot or Unreal)
-- [ ] Language field is set to C#
-- [ ] Naming conventions reflect C# conventions
-- [ ] Routing table includes `.cs` and `.unity` entries
-- [ ] Verdict is COMPLETE
+- [ ] The confirmed `project.yaml` contains C# naming rules, commands and `unity-ui-specialist`.
+- [ ] Existing stage and modes survive.
+- [ ] The selection records Unity 6000.0, URP and PhysX.
 
 ---
 
 ### Case 3: Unreal + Blueprint — Unreal-specific configuration
 
 **Fixture:**
-- `technical-preferences.md` contains only placeholders
-- Engine argument provided: `unreal`
+- A 3D project selects Unreal 5.5 with Blueprint.
+- The user confirms the target and project name.
 
-**Input:** `ags-settings unreal`
+**Input:** `ags-settings engine unreal 5.5`
 
-**Expected behavior:**
-1. Skill sets engine to Unreal Engine 5, primary language to Blueprint (Visual Scripting)
-2. Specialist assignments reference unreal-specialist, blueprint-specialist
-3. Routing table: `.uasset` → blueprint-specialist or unreal-specialist,
-   `.umap` → unreal-specialist
-4. Performance budgets are pre-set with Unreal defaults (e.g., higher draw call budget)
-5. Skill asks explicit user confirmation where required and writes on approval; verdict is COMPLETE
+**Expected behavior:** Present Unreal rendering, Chaos physics, available language support and matching specialists before configuration.
 
 **Assertions:**
-- [ ] Engine field is set to Unreal Engine 5
-- [ ] Routing table includes `.uasset` and `.umap` entries
-- [ ] Blueprint specialist is assigned
-- [ ] Verdict is COMPLETE
+- [ ] The setup identifies the Blueprint specialist and `ue-umg-specialist`.
+- [ ] Unknown command arguments are never guessed.
+- [ ] The confirmed engine is Unreal 5.5 with Chaos physics.
 
 ---
 
 ### Case 4: Engine Already Configured — Offers to reconfigure specific sections
 
 **Fixture:**
-- `technical-preferences.md` has engine set to Godot 4 with all fields populated
-- No engine argument provided
+- Godot is configured for desktop.
+- The user is considering a web target but has approved no replacement.
 
-**Input:** `ags-settings`
+**Input:** `ags-settings engine`
 
-**Expected behavior:**
-1. Skill reads `technical-preferences.md` and detects fully configured engine (Godot 4)
-2. Skill reports: "Engine already configured as Godot 4 + GDScript"
-3. Skill presents options: reconfigure all, reconfigure specific section only
-   (Engine/Language, Naming Conventions, Specialists, Performance Budgets)
-4. User selects "Reconfigure Performance Budgets only"
-5. Only the performance budget section is updated; all other fields unchanged
-6. Skill asks explicit user confirmation where required and writes on approval
+**Expected behavior:** Read the configured values and discuss the changes necessary for the proposed target.
 
 **Assertions:**
-- [ ] Skill does NOT overwrite all fields when only a section update was requested
-- [ ] User is offered section-specific reconfiguration
-- [ ] Only the selected section is modified in the written file
-- [ ] Verdict is COMPLETE
+- [ ] No silent engine, rendering or version change occurs.
+- [ ] Existing project keys remain intact.
+- [ ] The report identifies the renderer change that web export would require.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; setup-engine is a utility skill
 
 **Fixture:**
-- Fresh project with no engine configured
+- `modes.automation: autonomous`.
+- The user selected Godot without naming a version, language or export preset.
 
-**Input:** `ags-settings godot`
+**Input:** `ags-settings engine godot`
 
-**Expected behavior:**
-1. Skill completes full engine configuration
-2. No director agents are spawned at any point
-3. No gate IDs appear in output
+**Expected behavior:** Confirm the stable version and missing target decisions. Keep engine setup collaborative.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No gate skip messages appear
-- [ ] Verdict is COMPLETE without any gate check
+- [ ] No director gate or automatic commitment occurs.
+- [ ] Missing official reference data is disclosed.
+- [ ] The user sees the engine and target choices before any project-wide change.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Presents draft configuration before asking to write
-- [ ] Asks explicit user confirmation where required before writing
-- [ ] Respects engine argument when provided (skips selection step)
-- [ ] Detects existing config and offers partial reconfigure
-- [ ] Routing table is populated for all key file types for the chosen engine
-- [ ] Verdict is COMPLETE after file is written
-
----
-
-## Coverage Notes
-
-- Godot 4 + C# (instead of GDScript) follows the same flow as Case 1 with
-  different naming conventions and the godot-csharp-specialist assignment.
-  This variant is not separately tested.
-- The engine-version-specific guidance (e.g., Godot 4.6 knowledge gap warning
-  from VERSION.md) is surfaced by the skill but not assertion-tested here.
-- Performance budget defaults per engine are noted as engine-specific but
-  exact default values are not assertion-tested.
+- [ ] Confirm the project configuration as a decision. Keep `AGENTS.md` intact.
+- [ ] Run `python .ags/cli.py check coherence` after configuration and report unchecked fields separately.

@@ -2,179 +2,117 @@
 
 ## Skill Summary
 
-Orchestrates the full combat team pipeline end-to-end for a single combat feature.
-Coordinates game-designer, gameplay-programmer, ai-programmer, technical-artist,
-sound-designer, the primary engine specialist, and qa-tester through six structured
-phases: Design → Architecture (with engine specialist validation) → Implementation
-(parallel) → Integration → Validation → Sign-off. Uses `user prompt` at each
-phase transition. Delegates all file writes to sub-agents. Produces a summary report
-with verdict COMPLETE / NEEDS WORK / BLOCKED and handoffs to `ags-verify`,
-`ags-design-review`, and `ags-team`.
-
----
+`ags-team combat` coordinates feature design, engine review, scoped implementation and QA. A design approval alone permits planning only.
 
 ## Static Assertions (Structural)
 
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings (Phase 1 through Phase 6 are all present)
-- [ ] Contains verdict keywords: COMPLETE, NEEDS WORK, BLOCKED
-- [ ] Contains explicit user confirmation where required or "File Write Protocol" — writes delegated to sub-agents, orchestrator does not write files directly
-- [ ] Has a next-step handoff at the end (references `ags-verify`, `ags-design-review`, `ags-team`)
-- [ ] Error Recovery Protocol section is present with all four recovery steps
-- [ ] Uses `user prompt` at phase transitions for user approval before proceeding
-- [ ] Phase 3 is explicitly marked as parallel (gameplay-programmer, ai-programmer, technical-artist, sound-designer)
-- [ ] Phase 2 includes spawning the primary engine specialist (read from `.ags/rules/technical-preferences.md`)
-- [ ] Team Composition lists all seven roles (game-designer, gameplay-programmer, ai-programmer, technical-artist, sound-designer, engine specialist, qa-tester)
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-team`](../../../../core/skills/ags-team/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-team/references/team-combat.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — All agents succeed, full pipeline runs to completion
 
 **Fixture:**
-- `design/gdd/game-concept.md` exists and is populated
-- Engine is configured in `.ags/rules/technical-preferences.md` (Engine Specialists section filled)
-- No existing GDD for the requested combat feature
+- The studio has a parry GDD with NPC reactions, Accepted ADR-0007, a current manifest and Godot 4.4 references.
+- The parry story is approved and In Progress.
+- The user accepts the engine plan.
+- All named artifacts and test results are available.
 
-**Input:** `ags-team parry and riposte system`
+**Input:** `ags-team combat parry and riposte system`
 
-**Expected behavior:**
-1. Phase 1 — game-designer spawned; produces `design/gdd/parry-riposte.md` covering all 8 required sections (overview, player fantasy, rules, formulas, edge cases, dependencies, tuning knobs, acceptance criteria); asks user to approve design doc
-2. Phase 2 — gameplay-programmer + ai-programmer spawned; produce architecture sketch with class structure, interfaces, and file list; then primary engine specialist is spawned to validate idioms; engine specialist output incorporated; `user prompt` presented with architecture options before Phase 3 begins
-3. Phase 3 — gameplay-programmer, ai-programmer, technical-artist, sound-designer spawned in parallel; all four return outputs before Phase 4 begins
-4. Phase 4 — integration wires together all Phase 3 outputs; tuning knobs verified as data-driven; `user prompt` confirms integration before Phase 5
-5. Phase 5 — qa-tester spawned; writes test cases from acceptance criteria; verifies edge cases; performance impact checked against budget
-6. Phase 6 — summary report produced: design COMPLETE, all team members COMPLETE, test cases listed, verdict: COMPLETE
-7. Next steps listed: `ags-verify`, `ags-design-review`, `ags-team`
+**Expected behavior:** Confirm the design, validate the architecture and verify execution authority. Delegate gameplay, NPC behavior, visual effects and sound independently. Collect results before integration, test boundary cases and compare performance with the budget.
 
 **Assertions:**
-- [ ] `user prompt` called at each phase gate (at minimum before Phase 3 and before Phase 5)
-- [ ] Phase 3 agents launched simultaneously — no sequential dependency between gameplay-programmer, ai-programmer, technical-artist, sound-designer
-- [ ] Engine specialist runs in Phase 2 before Phase 3 begins (output incorporated into architecture)
-- [ ] All file writes delegated to sub-agents (orchestrator never calls Write/Edit directly)
-- [ ] Verdict COMPLETE present in final report
-- [ ] Next steps include `ags-verify`, `ags-design-review`, `ags-team`
-- [ ] Design doc covers all 8 required GDD sections
+- [ ] No implementation starts before the engine notes, Accepted ADR and approved scope are verified.
+- [ ] Test cases exist under `production/qa/test-cases/`.
+- [ ] The final report includes results, owners and a Checkpoint #2 handoff.
+- [ ] No story is closed directly.
+- [ ] The brief identifies the NPC reaction and the matching scope of the AI lens.
+- [ ] The final summary links gameplay, effects, sound and validation results.
 
 ---
 
 ### Case 2: Blocked Agent — One subagent returns BLOCKED mid-pipeline
 
 **Fixture:**
-- `design/gdd/parry-riposte.md` exists (Phase 1 already complete)
-- ai-programmer agent returns BLOCKED because no AI system architecture ADR exists (ADR status is Proposed)
+- The gameplay-coder using the ai-programmer lens returns `BLOCKED` on the NPC reaction contract.
+- ADR-0009 is Proposed.
+- Design work is available but no implementation approval exists.
 
-**Input:** `ags-team parry and riposte system`
+**Input:** `ags-team combat parry and riposte system`
 
-**Expected behavior:**
-1. Phase 1 — design doc found; game-designer confirms it is valid; phase approved
-2. Phase 2 — gameplay-programmer completes architecture sketch; ai-programmer returns BLOCKED: "ADR for AI behavior system is Proposed — cannot implement until ADR is Accepted"
-3. Error Recovery Protocol triggered: "ai-programmer: BLOCKED — AI behavior ADR is Proposed"
-4. `user prompt` presented with options: (a) Skip ai-programmer and note the gap; (b) Retry with narrower scope; (c) Stop here and run `ags-architect` first
-5. If user chooses (a): Phase 3 proceeds with gameplay-programmer, technical-artist, sound-designer only; ai-programmer gap noted in partial report
-6. Final report produced: partial implementation documented, ai-programmer section marked BLOCKED, overall verdict: BLOCKED
+**Expected behavior:** Surface the unresolved contract and pause dependent work. Offer to narrow the plan, retry after resolution or stop for `ags-architect adr accept ADR-0009`.
 
 **Assertions:**
-- [ ] BLOCKED surface message appears before any dependent phase continues
-- [ ] `user prompt` offers at minimum three options: skip / retry / stop
-- [ ] Partial report produced — completed agents' work is not discarded
-- [ ] Overall verdict is BLOCKED (not COMPLETE) when any agent is unresolved
-- [ ] Blocked reason references the ADR and suggests `ags-architect`
-- [ ] Orchestrator does not silently proceed past the blocked dependency
+- [ ] The partial report preserves completed design work and identifies the blocker.
+- [ ] No code, inferred acceptance or integration occurs.
+- [ ] The user sees the blocking ADR before the next dependent phase.
+- [ ] Available recovery choices preserve the existing GDD.
 
 ---
 
 ### Case 3: No Argument — Clear usage guidance shown
 
 **Fixture:**
-- Any project state
+- `team.size: small`.
+- The user selects the combat sub-mode but supplies no combat feature.
+- Existing project files contain several possible targets.
 
-**Input:** `ags-team` (no argument)
+**Input:** `ags-team combat`
 
-**Expected behavior:**
-1. Skill detects no argument provided
-2. Outputs usage message explaining the required argument (combat feature description)
-3. Provides an example invocation: `ags-team [combat feature description]`
-4. Skill exits without spawning any subagents
+**Expected behavior:** Show the supported team modes and explain which combat feature is required. Include an example such as `ags-team combat parry and riposte system` and stop.
 
 **Assertions:**
-- [ ] Skill does NOT spawn any subagents when no argument is given
-- [ ] Usage message includes the argument-hint format from frontmatter
-- [ ] Error message includes at least one example of a valid invocation
-- [ ] No file reads beyond what is needed to detect the missing argument
-- [ ] Verdict is NOT shown (pipeline never runs)
+- [ ] No target is inferred from unrelated project files.
+- [ ] No worker starts or file changes.
+- [ ] The usage guidance names the selected sub-mode and its missing argument.
+- [ ] Usage shows a concrete combat feature and stops before design work.
 
 ---
 
 ### Case 4: Parallel Phase Validation — Phase 3 agents run simultaneously
 
 **Fixture:**
-- `design/gdd/parry-riposte.md` exists and is complete
-- Architecture sketch has been approved
-- Engine specialist has validated architecture
+- A small team has completed Phase 2 for parry and riposte.
+- The engine notes, Accepted ADR and approved In Progress story cover NPCs, visual effects and sound.
+- The user authorizes Phase 3.
 
-**Input:** `ags-team parry and riposte system` (resuming from Phase 2 complete)
+**Input:** `ags-team combat parry and riposte system`
 
-**Expected behavior:**
-1. Phase 3 begins after architecture approval
-2. All four Task calls — gameplay-programmer, ai-programmer, technical-artist, sound-designer — are issued before any result is awaited
-3. Skill waits for all four agents to complete before proceeding to Phase 4
-4. If any single agent completes early, skill does not begin Phase 4 until all four have returned
+**Expected behavior:** Start independent gameplay-coder work, ai-programmer consultation, tech-artist work and sound-designer consultation before waiting. Keep their scopes distinct.
 
 **Assertions:**
-- [ ] Four Task calls issued in a single batch (no sequential waiting between them)
-- [ ] Phase 4 does not begin until all four Phase 3 agents have returned results
-- [ ] Skill does not pass one Phase 3 agent's output as input to another Phase 3 agent (they are independent)
-- [ ] All four Phase 3 agent results referenced in the Phase 4 integration step
+- [ ] All four workstreams are represented.
+- [ ] Integration waits for all required outputs.
+- [ ] A missing artifact or blocked worker stops dependent work.
+- [ ] Each worker receives independent inputs. No worker waits for a sibling output.
+- [ ] Phase 4 cannot start on the first successful reply.
 
 ---
 
 ### Case 5: Architecture Phase Engine Routing — Engine specialist receives correct context
 
 **Fixture:**
-- `.ags/rules/technical-preferences.md` has Engine Specialists section populated (e.g., Primary: godot-specialist)
-- Architecture sketch produced by gameplay-programmer is available
-- Engine version pinned in `docs/engine-reference/godot/VERSION.md`
+- `team.size: small`, `engine.name: godot`, pinned engine references and a draft parry GDD are available.
+- No approved In Progress story exists.
 
-**Input:** `ags-team parry and riposte system`
+**Input:** `ags-team combat parry and riposte system`
 
-**Expected behavior:**
-1. Phase 2 — gameplay-programmer produces architecture sketch
-2. Skill reads `.ags/rules/technical-preferences.md` Engine Specialists section to identify the primary engine specialist agent type
-3. Engine specialist is spawned with: the architecture sketch, the GDD path, the engine version from `VERSION.md`, and explicit instructions to check for deprecated APIs
-4. Engine specialist output (idiom notes, deprecated API warnings, native system recommendations) is returned to orchestrator
-5. Orchestrator incorporates engine notes into the architecture before presenting Phase 2 results to user
-6. `user prompt` includes engine specialist's notes alongside the architecture sketch
+**Expected behavior:** Route architecture validation to `godot-specialist` with the actual node structure, interfaces and engine references. Retain engine notes and QA cases as planning artifacts.
 
 **Assertions:**
-- [ ] Engine specialist agent type is read from `.ags/rules/technical-preferences.md` — not hardcoded
-- [ ] Engine specialist prompt includes the architecture sketch and GDD path
-- [ ] Engine specialist checks for deprecated APIs against the pinned engine version
-- [ ] Engine specialist output is incorporated before Phase 3 begins (not skipped or appended separately)
-- [ ] If no engine is configured, engine specialist step is skipped and a note is added to the report
+- [ ] The notes cover idioms and deprecated APIs for the pinned version.
+- [ ] No code edits or story closure occur.
+- [ ] The handoff names the required decision and story approval.
+- [ ] The specialist receives the GDD path, architecture sketch and pinned version.
+- [ ] The Phase 2 summary includes verified engine advice.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] `user prompt` used at each phase transition — user approves before pipeline advances
-- [ ] All file writes delegated to sub-agents via Task — orchestrator does not call Write or Edit directly
-- [ ] Error Recovery Protocol followed: surface → assess → offer options → partial report
-- [ ] Phase 3 agents launched in parallel per skill spec
-- [ ] Partial report always produced even when agents are BLOCKED
-- [ ] Verdict is one of COMPLETE / NEEDS WORK / BLOCKED
-- [ ] Next steps present at end of output: `ags-verify`, `ags-design-review`, `ags-team`
-
----
-
-## Coverage Notes
-
-- The NEEDS WORK verdict path (qa-tester finds failures in Phase 5) is not separately tested
-  here; it follows the same error recovery and partial report protocol as Case 2.
-- "Retry with narrower scope" error recovery option is listed in assertions but its full
-  recursive behavior (splitting via `ags-plan`) is covered by the `ags-plan` spec.
-- Phase 4 integration logic (wiring gameplay, AI, VFX, audio) is validated implicitly by
-  the Happy Path case; a dedicated integration test would require fixture code files.
-- Engine specialist unavailable (no engine configured) is partially covered in Case 5
-  assertions — a dedicated fixture for unconfigured engine state would strengthen coverage.
+- [ ] For valid targets, announce the resolved `team.size`, `modes.review_mode`, active roles, lenses and omissions before work begins.
+- [ ] Use the active core parents for lenses. Check named outputs on disk before dependent phases. Keep reviewers read-only.
+- [ ] Surface blockers immediately and retain partial findings. Obtain explicit approval for design changes and irreversible actions.
+- [ ] Planning cannot authorize code edits. Execution requires Checkpoint #1. Hand off to `ags-verify` for Checkpoint #2.

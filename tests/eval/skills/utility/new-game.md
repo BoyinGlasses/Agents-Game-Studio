@@ -2,11 +2,16 @@
 
 ## Skill Summary
 
-`ags-new-game` initializes a fresh, multi-harness Agents Game Studio (AGS v2)
+`ags-new-game` initializes a fresh, multi-harness Agents Game Studio (AGS v4)
 project directory from `core/` via `ags_cli.py init` (or `ags init`), isolating
-the chosen engine pack (`godot`, `unity`, `unreal`, or `none`), writing
+the selected engine pack when requested, writing
 harness-specific adapter files, verifying health via `.ags/cli.py doctor`, and
 handing off to `ags-start`.
+
+## Static Assertions (Structural)
+
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-new-game`](../../../../core/skills/ags-new-game/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-new-game/references/multi-harness-setup.md) for the cases below.
 
 ## Test Cases
 
@@ -21,7 +26,7 @@ handing off to `ags-start`.
 **Expected behavior:**
 1. Confirm target directory, `--engine godot`, and `--harness codex,antigravity`.
 2. Execute `ags_cli.py init /tmp/Starforge --engine godot --harness codex,antigravity`.
-3. Verify `AGENTS.md`, `project.yaml`, `.gitignore`, `.gitattributes`, `.ags/cli.py`,
+3. Verify `AGENTS.md`, `project.yaml`, `.gitignore`, `.ags/cli.py`,
    `.agents/skills/ags-start/SKILL.md`, `docs/engine-reference/godot/`, and
    Codex/Antigravity adapter files exist, with zero Unity/Unreal leakage.
 4. Run `.ags/cli.py doctor` inside `/tmp/Starforge` and report `COMPLETE`,
@@ -39,7 +44,7 @@ handing off to `ags-start`.
 ### Case 2: Running inside an already-initialized AGS project redirects safely
 
 **Fixture:** Current working directory already contains `project.yaml` for an
-existing AGS v2 game repository, and the user asks to configure the project.
+existing AGS v4 game repository, and the user asks to configure the project.
 
 **Input:** `ags-new-game`
 
@@ -62,7 +67,7 @@ source files without `project.yaml`.
 **Input:** `ags-new-game /tmp/ExistingRepo --engine unity --harness claude`
 
 **Expected behavior:** Stop before overwriting `/tmp/ExistingRepo`, report
-`BLOCKED`, and explain `ags sync` or `ags-adopt` / explicit `--force` confirmation
+`BLOCKED`, and explain `ags sync` or `ags-adopt` for existing work
 rather than wiping existing files.
 
 **Assertions:**

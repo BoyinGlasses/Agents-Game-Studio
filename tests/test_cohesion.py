@@ -552,43 +552,100 @@ class TestCohesion(unittest.TestCase):
             rmeta, _ = _shared_parse_frontmatter(rtext)
             self.assertTrue(rmeta.get("paths"), f"{rfile.name} missing paths frontmatter")
 
-        # Eval catalog must cover all 26 skills and 84 roles with verified static status
-        eval_cat = load_yaml(ROOT / "tests" / "eval" / "catalog.yaml").data
-        cat_skills = eval_cat.get("skills") or []
-        self.assertEqual(len(cat_skills), 26)
-        for entry in cat_skills:
-            spec_rel = entry.get("spec")
-            self.assertTrue(spec_rel, f"Skill {entry.get('name')} has empty spec in catalog.yaml")
-            self.assertTrue((ROOT / spec_rel).is_file(), f"Missing spec: {spec_rel}")
-            self.assertTrue(entry.get("last_static"), f"Skill {entry.get('name')} missing last_static")
-            self.assertEqual(entry.get("last_static_result"), "COMPLIANT", f"Skill {entry.get('name')} not COMPLIANT")
-        cat_agents = eval_cat.get("agents") or []
-        self.assertEqual(len(cat_agents), 84)
+    def test_eval_catalog_covers_current_skills_and_roles(self) -> None:
+        """Check the current sources and behavioral specs independently of historical results."""
+        eval_dir = ROOT / "tests" / "eval"
+        catalog = load_yaml(eval_dir / "catalog.yaml")
+        self.assertEqual(catalog.errors, [])
+
+        role_cases: dict[str, str] = {}
+
+        def check_spec(spec: str, title: str, role_path: str | None = None) -> None:
+            path = ROOT / spec
+            self.assertTrue(path.is_file(), f"Missing spec: {spec}")
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(text.partition("\n")[0], f"# {title}", spec)
+            header, _, remainder = text.partition("\n## Test Cases\n")
+            section = remainder.partition("\n## ")[0]
+            cases = re.split(r"(?m)^### Case \d+\w*: .+\n", section)[1:]
+            self.assertGreaterEqual(len(cases), 2, spec)
+            for case in cases:
+                # Legacy roles list expected behavior directly. Newer cases use assertion checklists.
+                parts = re.split(r"\*\*(?:Expected|Assertions)\b", case, maxsplit=1)
+                self.assertEqual(len(parts), 2, f"Missing expectations in {spec}")
+                self.assertRegex(parts[0], r"\*\*(?:Fixture|Scenario|Input)\b[^\n]*?\*\*[^*]*\w", spec)
+                self.assertRegex(parts[1], r"(?m)^[ \t]*- [^\n]*\w", spec)
+            if role_path:
+                if "core/agents/" in header:
+                    self.assertIn(role_path, header, spec)
+                previous = role_cases.get(section.strip())
+                self.assertIsNone(previous, f"{spec} duplicates the cases in {previous}")
+                role_cases[section.strip()] = spec
+
+        skills = catalog.data["skills"]
+        self.assertEqual(len(skills), 26)
+        self.assertCountEqual([s["name"] for s in skills], EXPECTED_SKILLS)
+        skill_specs = set()
+        shared_legacy = {"ags-audio": "ags-team", "ags-simulate": "ags-design-review", "ags-gtm": "ags-release"}
+        for entry in skills:
+            name = entry["name"]
+            with self.subTest(skill=name):
+                path = SKILLS_DIR / name / "SKILL.md"
+                self.assertEqual(entry["skill_path"], path.relative_to(ROOT).as_posix())
+                meta, body = _parse_frontmatter(path.read_text(encoding="utf-8"))
+                self.assertEqual(set(meta), {"name", "description"})
+                self.assertEqual(meta["name"], name)
+                self.assertRegex(meta["description"], r"^Use when .+Do NOT use when .+")
+                self.assertEqual(re.findall(r"^## .+$", body, re.MULTILINE), list(REQUIRED_SKILL_SECTIONS))
+                preflight = body.partition("## Preflight")[2].partition("## Phases")[0]
+                self.assertIn(f"python .ags/cli.py preflight {name}", preflight)
+                self.assertIn("NOT ASSESSED", body.partition("## Gate & Verdict")[2])
+                for spec in {entry["spec"], *entry.get("legacy_specs", [])}:
+                    owner = name if spec == entry["spec"] else shared_legacy.get(name, name)
+                    check_spec(spec, f"Skill Test Spec: {owner}")
+                    skill_specs.add(spec)
+        self.assertEqual(skill_specs, {p.relative_to(ROOT).as_posix() for p in (eval_dir / "skills").rglob("*.md")})
+
+        agents = catalog.data["agents"]
+        role_paths = {p.stem: p for p in AGENTS_DIR.rglob("*.md")}
+        self.assertEqual(len(agents), 84)
+        self.assertCountEqual([a["name"] for a in agents], role_paths.keys())
+        self.assertCountEqual(
+            [a.get("spec") for a in agents],
+            [p.relative_to(ROOT).as_posix() for p in (eval_dir / "agents").rglob("*.md")],
+        )
+        spec_names = {"art-director": "art-director (lens)"}
         read_only_cores = {"scout", "creative-director", "technical-director", "qa-lead", "code-reviewer", "visual-critic"}
-        for aentry in cat_agents:
-            aname = aentry.get("name")
-            rpath = aentry.get("role_path")
-            self.assertTrue((ROOT / rpath).is_file(), f"Missing role_path: {rpath}")
-            if aentry.get("spec"):
-                self.assertTrue((ROOT / aentry["spec"]).is_file(), f"Missing agent spec: {aentry['spec']}")
-            rtxt = (ROOT / rpath).read_text(encoding="utf-8")
-            rmeta, _ = _shared_parse_frontmatter(rtxt)
-            self.assertEqual(rmeta.get("name"), aname)
-            self.assertTrue(rmeta.get("description"), f"Agent {aname} missing description")
-            if aentry.get("role_kind") == "core":
-                if aname in read_only_cores:
-                    self.assertEqual(rmeta.get("sandbox_mode"), "read-only", f"{aname} must be read-only")
+        for entry in agents:
+            name = entry["name"]
+            with self.subTest(role=name):
+                path = role_paths[name]
+                self.assertEqual(entry["role_path"], path.relative_to(ROOT).as_posix())
+                check_spec(entry["spec"], f"Agent Test Spec: {spec_names.get(name, name)}", entry["role_path"])
+                meta, body = _shared_parse_frontmatter(path.read_text(encoding="utf-8"))
+                self.assertEqual(meta["name"], name)
+                self.assertTrue(meta["description"].strip())
+                self.assertRegex(body, r"(?m)^(?:- |\d+\. )\S")
+                folder = path.relative_to(AGENTS_DIR).parts[0]
+                kind = {"core": "core", "engines": "engine", "lenses": "lens"}[folder]
+                self.assertEqual(meta["role_kind"], kind)
+                self.assertEqual(entry["role_kind"], kind)
+                self.assertIn(meta["model_reasoning_effort"], {"low", "medium", "high"})
+                if kind == "lens":
+                    self.assertNotIn("sandbox_mode", meta)
+                    self.assertNotIn("sandbox_mode", entry)
+                    self.assertTrue(meta["core_parents"])
+                    continue
+                sandbox = "read-only" if name in read_only_cores else "workspace-write"
+                self.assertEqual(meta["sandbox_mode"], sandbox)
+                self.assertEqual(entry["sandbox_mode"], sandbox)
+                if kind == "engine":
+                    self.assertEqual(meta["engine"], path.parent.name)
+                    self.assertEqual(entry["engine"], path.parent.name)
                 else:
-                    self.assertEqual(rmeta.get("sandbox_mode"), "workspace-write", f"{aname} must be workspace-write")
-                    self.assertIn("BLOCKED_ON_DECISION", rtxt, f"{aname} missing BLOCKED_ON_DECISION escalation")
-            elif aentry.get("role_kind") == "engine":
-                self.assertEqual(rmeta.get("sandbox_mode"), "workspace-write", f"{aname} must be workspace-write")
-            self.assertTrue(aentry.get("last_static"), f"Agent {aname} has null/missing last_static in catalog.yaml")
-            self.assertEqual(
-                aentry.get("last_static_result"),
-                "COMPLIANT",
-                f"Agent {aname} has non-COMPLIANT last_static_result in catalog.yaml",
-            )
+                    self.assertEqual(meta["model_reasoning_effort"], entry["model_reasoning_effort"])
+                    if sandbox == "workspace-write":
+                        self.assertIn("BLOCKED_ON_DECISION", body)
 
     def test_workflow_catalog_skills_and_modes_match_skill_specs(self) -> None:
         wf_cat = load_yaml(CORE / "workflow-catalog.yaml").data

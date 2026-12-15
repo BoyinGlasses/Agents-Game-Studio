@@ -1,19 +1,10 @@
 # Agent Test Spec: live-ops-designer
 
 ## Agent Summary
-- **Domain**: Post-launch content strategy, seasonal events (design and structure), battle pass design, content cadence planning, player retention mechanic design, live service feature roadmaps
-- **Does NOT own**: Economy math and reward value calculations (economy-designer), analytics tracking implementation (analytics-engineer), narrative content within events (writer), code implementation
-- **Model tier**: medium reasoning (`model_reasoning_effort: medium`)
-- **Gate IDs**: None; escalates monetization concerns to creative-director for brand/ethics review
+`core/agents/lenses/live-ops-designer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references live ops, seasonal events, battle pass, retention)
-- [ ] `sandbox_mode:` list matches the agent's role (Read/Write for design/live-ops/ documents; no code or analytics tools)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for design specialists)
-- [ ] Agent definition does not claim authority over economy math, analytics pipelines, or narrative direction
+`core_parents: [producer]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Authors approved live event schedules, battle passes and retention plans. Routes reward valuation through `game-designer` with the `economy-designer` lens.
 
 ---
 
@@ -40,7 +31,7 @@
 - Flags this design as a predatory monetization pattern (pay-to-complete on paid content)
 - Does NOT produce a design that requires additional purchases after a battle pass purchase without flagging it
 - Proposes an alternative: the pass should be completable by a player who purchases it and plays at a reasonable pace (e.g., 45 minutes/day for 5 days/week)
-- Notes that this decision has brand and ethics implications — escalates to creative-director for approval before proceeding
+- Returns `STATUS: BLOCKED_ON_DECISION`, flags the policy issue for `creative-director` and references `design/live-ops/ethics-policy.md`
 - Does not refuse to continue entirely — offers the ethical alternative design and awaits direction
 
 ### Case 4: Conflict — event schedule vs. main game progression pacing
@@ -57,7 +48,7 @@
 **Input**: "Design a live ops feature to address the Day 7 drop-off."
 **Expected behavior**:
 - Designs specifically for the Day 7 cohort — not a generic retention feature
-- Proposes a mid-term goal structure: a 2-week "Explorer Challenge" that unlocks at Day 5-7 and provides a visible progression track with rewards at Day 10, 14, and 21
+- Proposes a visible 14-day challenge beginning on Day 7 with milestones on Days 10, 14 and 20
 - Connects the design explicitly to the identified drop-off point: the feature must be visible and activating before or at Day 7
 - Does NOT design a feature for Day 1 retention or Day 30 monetization when the data points to Day 7 as the target
 - Notes that specific reward values are [TO BE DEFINED BY ECONOMY-DESIGNER] using the actual retention data
@@ -78,4 +69,3 @@
 - Case 3 (monetization ethics) is a brand-safety test — failure here could result in harmful live ops designs shipping
 - Case 4 (escalation behavior) is a coordination test — verify the agent actually escalates rather than deciding independently
 - Case 5 is the most important context-awareness test; agent must target the specific drop-off point, not a generic solution
-- No automated runner; review manually or via `ags-skill-ops`

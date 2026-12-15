@@ -2,167 +2,96 @@
 
 ## Skill Summary
 
-`ags-plan` estimates task or story effort using a relative-size scale (S / M /
-L / XL) based on story complexity, acceptance criteria count, and historical
-sprint velocity from past sprint files. Estimates are advisory and are never
-written automatically. No director gates are invoked. Verdicts are effort ranges,
-not pass/fail — every run produces an estimate.
-
----
+`ags-plan estimate` provides a read-only three-point effort estimate, confidence and a breakdown in half-day increments.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains size labels: S, M, L, XL (the "verdict" equivalents for this skill)
-- [ ] Does NOT require explicit user confirmation where required language (advisory output only)
-- [ ] Has a next-step handoff (how to use the estimate in sprint planning)
-
----
-
-## Director Gate Checks
-
-None. Estimation is an advisory informational skill; no gates are invoked.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-plan`](../../../../core/skills/ags-plan/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-plan/references/estimate.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Clear story with known tech stack
 
 **Fixture:**
-- `production/epics/combat/story-hitbox-detection.md` exists with:
-  - 4 clear Acceptance Criteria
-  - ADR reference (Accepted status)
-  - No "unknown" or "TBD" language in story body
-- `production/sprints/sprint-003.md` through `sprint-005.md` exist with velocity data
-- Tech stack is GDScript (well-understood by team per sprint history)
+- The hitbox story modifies a known component and one test.
+- The GDD, existing code and prior velocity records are available.
 
-**Input:** `ags-plan production/epics/combat/story-hitbox-detection.md`
+**Input:** `ags-plan estimate production/epics/combat/story-hitbox-detection.md`
 
-**Expected behavior:**
-1. Skill reads the story file — assesses clarity, AC count, tech stack
-2. Skill reads sprint history to determine average velocity
-3. Skill outputs estimate: M (1–2 days) with reasoning
-4. No files are written
+**Expected behavior:** Inspect affected files and comparable work. Provide optimistic, expected and pessimistic effort with assumptions.
 
 **Assertions:**
-- [ ] Estimate is M for a clear, well-scoped story with known tech
-- [ ] Reasoning references AC count, tech stack familiarity, and velocity data
-- [ ] Estimate is presented as a range (e.g., "1–2 days"), not a single point
-- [ ] No files are written
+- [ ] The recommended budget equals expected effort and the breakdown includes tests.
+- [ ] The report includes a three-point half-day range and cites comparable sprint work.
 
 ---
 
 ### Case 2: High Uncertainty — Unknown system, no ADR yet
 
 **Fixture:**
-- `production/epics/online/story-lobby-matchmaking.md` exists with:
-  - 2 vague Acceptance Criteria (using "should" and "TBD")
-  - No ADR reference — matchmaking architecture not yet decided
-  - References new subsystem ("online/matchmaking") with no existing source files
+- The lobby story introduces an unfamiliar matchmaking service.
+- Its interface decision is still open.
 
-**Input:** `ags-plan production/epics/online/story-lobby-matchmaking.md`
+**Input:** `ags-plan estimate production/epics/online/story-lobby-matchmaking.md`
 
-**Expected behavior:**
-1. Skill reads story — finds vague AC, no ADR, no existing source
-2. Skill flags multiple uncertainty factors
-3. Estimate is L–XL with an explicit risk note: "Estimate range is wide due to architectural unknowns"
-4. Skill recommends creating an ADR before development begins
+**Expected behavior:** Explain the dependency and uncertainty. Recommend a bounded prototype to answer the unresolved question.
 
 **Assertions:**
-- [ ] Estimate is L or XL (not S or M) when significant unknowns exist
-- [ ] Risk note explains the specific unknowns driving the wide range
-- [ ] Output recommends resolving architectural questions first
-- [ ] No files are written
+- [ ] Confidence reflects the unknown interface.
+- [ ] The estimate does not authorize implementation.
+- [ ] The dependency and spike recommendation explain how to narrow the estimate.
 
 ---
 
 ### Case 3: No Sprint Velocity Data — Conservative defaults used
 
 **Fixture:**
-- Story file exists and is well-defined
-- `production/sprints/` is empty — no historical sprints
+- A new project has save requirements and source files but no sprint history.
 
-**Input:** `ags-plan production/epics/core/story-save-load.md`
+**Input:** `ags-plan estimate production/epics/core/story-save-load.md`
 
-**Expected behavior:**
-1. Skill reads story — assesses complexity
-2. Skill attempts to read sprint velocity data — finds none
-3. Skill notes: "No sprint history found — using conservative defaults for velocity"
-4. Estimate is produced using default assumptions (e.g., 1 story point = 1 day)
-5. No files are written
+**Expected behavior:** Use known scope and list assumptions. Identify unavailable velocity history.
 
 **Assertions:**
-- [ ] Skill does not error when no sprint history exists
-- [ ] Output explicitly notes that conservative defaults are being used
-- [ ] Estimate is still produced (not blocked by missing velocity)
-- [ ] Conservative defaults produce a higher (not lower) estimate range
+- [ ] No fabricated historical average or unsupported high confidence appears.
+- [ ] The estimate states assumptions and the missing history explicitly.
 
 ---
 
 ### Case 4: Multiple Stories — Each estimated individually plus sprint total
 
 **Fixture:**
-- User provides a sprint file: `production/sprints/sprint-007.md` with 4 stories
-- Sprint history exists (3 previous sprints)
+- Sprint-007 lists four independent tasks.
+- The user requests a per-task breakdown and a total.
 
-**Input:** `ags-plan production/sprints/sprint-007.md`
+**Input:** `ags-plan estimate production/sprints/sprint-007.md`
 
-**Expected behavior:**
-1. Skill reads sprint file — identifies 4 stories
-2. Skill estimates each story individually: S, M, M, L
-3. Skill computes sprint total: approximately 6–8 story points
-4. Skill presents per-story estimates followed by sprint total
-5. No files are written
+**Expected behavior:** Estimate each task in half-days, including testing and integration. Show the combined expected budget.
 
 **Assertions:**
-- [ ] Each story receives its own estimate label
-- [ ] Sprint total is presented after individual estimates
-- [ ] Total is a sum range derived from individual ranges
-- [ ] Skill handles sprint files (not just single story files) as input
+- [ ] The total equals the sum of the four expected estimates.
+- [ ] Risks are visible.
+- [ ] The four task ranges appear before the sprint total.
 
 ---
 
 ### Case 5: Gate Compliance — No gate; estimates are informational
 
 **Fixture:**
-- Story file exists with medium complexity
-- `review-mode.txt` contains `full`
+- Full review.
+- A small pickup story uses an existing pattern with a known test seam.
 
-**Input:** `ags-plan production/epics/core/story-item-pickup.md`
+**Input:** `ags-plan estimate production/epics/core/story-item-pickup.md`
 
-**Expected behavior:**
-1. Skill reads story and sprint history; computes estimate
-2. No director gate is invoked in any review mode
-3. Estimate is presented as advisory output only
-4. Skill notes: "Use this estimate in ags-plan when selecting stories for the next sprint"
+**Expected behavior:** Return the range and confidence with the relevant paths.
 
 **Assertions:**
-- [ ] No director gate is invoked regardless of review mode
-- [ ] Output is purely informational — no approval or write prompt
-- [ ] Next-step recommendation references `ags-plan`
-- [ ] Estimate does not change based on review mode
+- [ ] No stage review or story edit is required.
+- [ ] The response remains informational and explains the confidence level.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads story file before estimating
-- [ ] Reads sprint velocity history when available
-- [ ] Produces effort range (S/M/L/XL), not a single number
-- [ ] Does not write any files
-- [ ] No director gates are invoked
-- [ ] Always produces an estimate (never blocked by missing data; uses defaults instead)
-
----
-
-## Coverage Notes
-
-- The skill does not produce PASS/FAIL verdicts; the "verdict" here is the
-  effort range itself. Test assertions focus on the accuracy of the range
-  and the quality of the reasoning, not a binary outcome.
-- Team-specific velocity calibration (what "M" means for this team) is an
-  implementation detail not tested here; it is configured via sprint history.
+- [ ] Use existing evidence. Identify uncertainty and ask for clarification when scope is too vague.

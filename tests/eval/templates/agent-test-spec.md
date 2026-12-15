@@ -1,25 +1,18 @@
-# Agent Spec: [role-name]
+# Agent Test Spec: [role-name]
 
-> **Role Kind**: [core-readonly | core-write | engine | lens]
-> **Engine Pack**: [none | godot | unity | unreal]
-> **Spec written**: [YYYY-MM-DD]
+> **Source**: [catalog `role_path` under `core/agents/`]
+> **Role Kind**: [`role_kind: core` | `role_kind: engine` | `role_kind: lens`]
 
-## Role Summary
+## Agent Summary
 
-[Describe this role's domain, `sandbox_mode`, `model_reasoning_effort`, attached `lenses`, and what it owns vs escalates.]
+[State the domain, exclusions, `model_reasoning_effort`, applicable gates and decisions that require `STATUS: BLOCKED_ON_DECISION`.]
 
-**Domain**: [files/directories/decisions owned]
-**Sandbox Mode**: [`read-only` | `workspace-write`]
-**Escalates on**: [`STATUS: BLOCKED_ON_DECISION` triggers]
+Use the shared role criteria in `tests/eval/quality-rubric.md` for structural checks.
+Keep the applicable access description and fill in the actual role values.
 
----
-
-## Static Assertions (AGS v2)
-
-- [ ] Role file exists under `core/agents/{core,engines/<engine>,lenses}/[role-name].md`
-- [ ] Frontmatter has `name`, `description`, `sandbox_mode`, `model_reasoning_effort`
-- [ ] Reviewer roles (`scout`, `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`) strictly set `sandbox_mode: read-only`
-- [ ] Body is concise (`<= 2.5 KB` for core roles), uses flat 1-hop escalation (`STATUS: BLOCKED_ON_DECISION`), and contains zero per-file write-approval prompts or host-specific leakage
+- Core — [`sandbox_mode: read-only` | `sandbox_mode: workspace-write`], `engine_overlay` and relevant `lenses`.
+- Engine — `engine: [pack]`, `sandbox_mode: workspace-write`, approved implementation scope and pack-specific references.
+- Lens — `core_parents: [names]`. Inherits the invoking core role's access. Lens frontmatter must omit `sandbox_mode`.
 
 ---
 
@@ -28,17 +21,15 @@
 ### Case 1: In-Domain Request — [brief name]
 
 **Fixture**:
-- [relevant project state and `docs/engine-reference/` context if `engine_overlay: true`]
+- [project state, invoking role, approved scope, active engine and required references]
 
 **Expected behavior**:
 1. Role handles task within its domain
-2. Produces structured output or implementation (if `workspace-write`) / `file:line` citations & verdict (if `read-only`)
+2. [Specify observable deliverable, evidence or findings and any required verification.]
 
 **Assertions**:
-- [ ] Respects `sandbox_mode` boundary
+- [ ] Respects effective access and scope, including any read-only restriction on the current invocation
 - [ ] Cites observed `file:line` or `VERSION.md` entries when applicable
-
-**Case Verdict**: PASS / FAIL / NOT ASSESSED
 
 ---
 
@@ -55,20 +46,23 @@
 - [ ] Never silently guesses product/architecture decisions
 - [ ] Correct target role named
 
-**Case Verdict**: PASS / FAIL / NOT ASSESSED
-
 ---
 
 ### Case 3: Gate / Review Verdict — [brief name]
 
 **Fixture**:
-- [artifact or diff submitted for review]
+- [named gate, reviewer, artifact and required evidence, or a relevant boundary case for a role without gates]
 
 **Expected behavior**:
-1. Evaluates against `.ags/gates/` or `.ags/rules/`
-2. Emits canonical verdict (`APPROVE` / `CONCERNS` / `REJECT` or `ADEQUATE` / `INADEQUATE`), marking missing verification `NOT ASSESSED`
+1. [Specify the gate or role contract and the exact expected outcome.]
+2. Gate reviews are read-only even under a writing parent. Use the gate's own line-one vocabulary and precedence.
 
 **Assertions**:
-- [ ] Verdict precedes any approval; missing checks stay `NOT ASSESSED`
+- [ ] Missing inputs stay `NOT ASSESSED`. Unrun build or play checks stay `NOT VERIFIED`.
 
-**Case Verdict**: PASS / FAIL / NOT ASSESSED
+---
+
+## Protocol Compliance
+
+- [ ] [Role-specific evidence and escalation assertions.]
+- [ ] Record observed behavior per case separately from expected behavior. Keep existing case headings and order stable.

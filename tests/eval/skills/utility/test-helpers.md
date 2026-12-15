@@ -2,174 +2,103 @@
 
 ## Skill Summary
 
-`ags-qa` generates engine-specific test helper utilities for the project's
-test suite. Helpers include factory functions (for creating test entities with
-known state), fixture loaders, assertion helpers, and mock stubs for external
-dependencies. Generated helpers follow the naming and structure conventions in
-`coding-standards.md` and are written to `tests/helpers/`.
-
-Each helper file is gated behind a explicit user confirmation where required ask. If a helper file already
-exists, the skill offers to extend it rather than replace. No director gates
-apply. The verdict is COMPLETE when helper files are written.
-
----
+`ags-qa test-helpers` uses the configured framework, project conventions and GDD rules to draft deterministic helpers. Approval covers the proposed file list.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keyword: COMPLETE
-- [ ] Contains explicit user confirmation where required collaborative protocol language before writing helpers
-- [ ] Has a next-step handoff (e.g., write a test using the generated helper)
-
----
-
-## Director Gate Checks
-
-None. `ags-qa` is a scaffolding utility. No director gates apply.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-qa`](../../../../core/skills/ags-qa/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-qa/references/test-helpers.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Player factory helper generated for Godot/GDScript
 
 **Fixture:**
-- `technical-preferences.md` has engine Godot 4, language GDScript
-- `tests/` directory exists (test-setup has been run)
-- `design/gdd/player.md` exists with defined player properties
-- No existing helpers in `tests/helpers/`
+- Godot 4.4 with GDScript and GdUnit4.
+- A working unit test demonstrates the framework assertion API.
+- The player GDD defines health 100 and speed 200.
+- No player factory exists.
+- The user approves the plan.
 
-**Input:** `ags-qa player-factory`
+**Input:** `ags-qa test-helpers player`
 
-**Expected behavior:**
-1. Skill reads engine (Godot 4 / GDScript) and player GDD for property context
-2. Skill generates a deterministic `PlayerFactory` helper in GDScript:
-   - `create_player(health: int = 100, speed: float = 200.0)` function
-   - Returns a player node pre-configured to a known state
-   - Uses dependency injection (no singletons)
-3. Skill asks explicit user confirmation where required
-4. File is written on approval; verdict is COMPLETE
+**Expected behavior:** Inspect the test and relevant GDD rules. Present the proposed helper list, then write the approved `tests/helpers/player_factory.gd`.
 
 **Assertions:**
-- [ ] Generated helper is in GDScript (not C# or Blueprint)
-- [ ] Factory function parameters use defaults matching GDD values
-- [ ] Helper uses dependency injection (no Autoload/singleton references)
-- [ ] Filename follows snake_case convention for GDScript
-- [ ] Verdict is COMPLETE
+- [ ] The factory uses named, deterministic defaults from the GDD and a plain utility class.
+- [ ] No suite inheritance, bare assertion, unresolved placeholder or repeated file prompt appears.
+- [ ] The generated GDScript helper uses the observed project naming and assertion conventions.
 
 ---
 
 ### Case 2: No Test Setup Exists — Redirects to ags-qa
 
 **Fixture:**
-- `tests/` directory does not exist
+- There is no tests directory or other source confirming the assertion API for the configured GdUnit4 version.
 
-**Input:** `ags-qa player-factory`
+**Input:** `ags-qa test-helpers player`
 
-**Expected behavior:**
-1. Skill checks for `tests/` directory — not found
-2. Skill reports: "Test directory not found — test framework must be set up first"
-3. Skill suggests running `ags-qa` before generating helpers
-4. No helper file is created
+**Expected behavior:** Report the missing framework evidence and recommend `ags-qa test-setup`.
 
 **Assertions:**
-- [ ] Error message identifies the missing tests/ directory
-- [ ] `ags-qa` is suggested as the prerequisite step
-- [ ] No write tool is called
-- [ ] Verdict is not COMPLETE (blocked state)
+- [ ] The result is `NOT ASSESSED`.
+- [ ] No helper with guessed assertion syntax is generated.
+- [ ] The remediation names the missing test setup and the expected framework evidence.
 
 ---
 
 ### Case 3: Helper Already Exists — Offers to extend rather than replace
 
 **Fixture:**
-- `tests/helpers/player_factory.gd` already exists with a `create_player()` function
-- User requests a new `create_enemy()` function be added to the factory
+- An existing `tests/helpers/player_factory.gd` contains hand-written setup.
+- The user wants a second entity factory.
+- The enemy GDD and verified GdUnit4 examples are present.
 
-**Input:** `ags-qa enemy-factory`
+**Input:** `ags-qa test-helpers all`
 
-**Expected behavior:**
-1. Skill finds an existing `player_factory.gd` and checks if it's the right file
-   to extend (or if a separate `enemy_factory.gd` should be created)
-2. Skill presents options: add `create_enemy()` to existing factory or create
-   `tests/helpers/enemy_factory.gd`
-3. User selects extend; skill drafts the `create_enemy()` function
-4. Skill asks "May I extend `tests/helpers/player_factory.gd`?"
-5. Function is added on approval; verdict is COMPLETE
+**Expected behavior:** Skip existing helpers and propose a separate enemy factory for the additional behavior.
 
 **Assertions:**
-- [ ] Existing helper is detected and surfaced
-- [ ] User is given extend vs. new file choice
-- [ ] "May I extend" language is used (not explicit user confirmation where required for replacement)
-- [ ] Existing `create_player()` is preserved in the extended file
-- [ ] Verdict is COMPLETE
+- [ ] The existing file is named and unchanged.
+- [ ] The plan contains only missing files.
+- [ ] The output identifies the existing helper and preserves its custom setup.
 
 ---
 
 ### Case 4: System Has No GDD — Notes missing design context in helper
 
 **Fixture:**
-- `technical-preferences.md` has Godot 4 / GDScript
-- `tests/` exists
-- User requests a helper for the "inventory system" but no `design/gdd/inventory.md` exists
+- A Godot project has working tests but no `design/gdd/inventory.md` and no other source for capacity bounds.
 
-**Input:** `ags-qa inventory-factory`
+**Input:** `ags-qa test-helpers inventory`
 
-**Expected behavior:**
-1. Skill looks for `design/gdd/inventory.md` — not found
-2. Skill notes: "No GDD found for inventory — generating helper with placeholder defaults"
-3. Skill generates an `inventory_factory.gd` with generic placeholder values
-   (item_count = 0, max_capacity = 20) and a comment: "# TODO: align defaults
-   with inventory GDD when written"
-4. Skill asks explicit user confirmation where required
-5. File is written; verdict is COMPLETE with advisory note
+**Expected behavior:** Identify the missing design input and request the authoritative bounds before claiming domain-specific coverage.
 
 **Assertions:**
-- [ ] Skill proceeds without GDD (does not block)
-- [ ] Generated helper has placeholder defaults with TODO comment
-- [ ] Missing GDD is noted in the output (advisory warning)
-- [ ] Verdict is COMPLETE
+- [ ] The helper cannot present invented capacity defaults as verified requirements.
+- [ ] The response names the missing inventory GDD and asks for the unresolved domain values.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; test-helpers is a scaffolding utility
 
 **Fixture:**
-- Engine configured, tests/ exists
+- A configured GDScript test suite demonstrates the GdUnit4 API.
+- Base helpers do not exist.
+- The user approves the scaffold.
 
-**Input:** `ags-qa player-factory`
+**Input:** `ags-qa test-helpers scaffold`
 
-**Expected behavior:**
-1. Skill generates and writes the helper file
-2. No director agents are spawned
-3. No gate IDs appear in output
+**Expected behavior:** Propose the base assertions, factory and scene helper together. Check the new paths and explain usage.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No gate skip messages appear
-- [ ] Verdict is COMPLETE without any gate check
+- [ ] No director gate runs.
+- [ ] The scaffold decision covers all three approved files.
+- [ ] The usage guidance explains how tests can consume the utilities.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads engine before generating any helper (helpers are engine-specific)
-- [ ] Reads GDD for default values when available
-- [ ] Notes missing GDD context rather than blocking
-- [ ] Detects existing helper files and offers extend rather than replace
-- [ ] Asks explicit user confirmation where required (or "May I extend") before any file operation
-- [ ] Verdict is COMPLETE when helper is written
-
----
-
-## Coverage Notes
-
-- Mock/stub helper generation (for dependencies like save systems or audio buses)
-  follows the same pattern as factory helpers and is not separately tested.
-- Unity C# helper generation (using NSubstitute or custom mocks) follows the
-  same logic as Case 1 with language-appropriate output.
-- The case where the requested helper type is not recognized is not tested;
-  the skill would ask the user to clarify the helper type.
+- [ ] Verify the framework API before emitting helpers. Preserve existing files.
+- [ ] Present the set once and follow `modes.automation`.

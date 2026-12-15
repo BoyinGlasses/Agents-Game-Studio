@@ -3,6 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Engine Version** | Godot 4.6 |
+| **Engine Version (godot)** | 4.6 |
 | **Installed at pin time** | NOT DETERMINED — `ags-settings` §3 probes the installed editor and records the result here. |
 | **Release Date** | January 2026 |
 | **Project Pinned** | 2026-02-12 |

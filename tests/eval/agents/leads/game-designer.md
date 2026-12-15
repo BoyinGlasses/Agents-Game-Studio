@@ -2,20 +2,10 @@
 
 ## Agent Summary
 **Domain owned:** Core loop design, progression systems, combat mechanics rules, economy design, player-facing rules and interactions.
-**Does NOT own:** Code implementation (lead-programmer / gameplay-programmer), visual art (art-director), narrative lore and story (narrative-director — coordinates with), balance formula math (systems-designer — collaborates with).
-**Model tier:** medium reasoning (`model_reasoning_effort: medium` — individual system design authoring and review).
-**Gate IDs handled:** Design review verdicts on mechanic specs (no named gate ID prefix — uses APPROVED / NEEDS REVISION vocabulary).
+`core/agents/core/game-designer.md` · `role_kind: core` · `model_reasoning_effort: high` · `sandbox_mode: workspace-write` · `engine_overlay: false`
 
----
-
-## Static Assertions (Structural)
-
-Verified by reading the agent's `.ags/roles/game-designer.md` frontmatter:
-
-- [ ] `description:` field is present and domain-specific (references core loop, progression, combat rules, economy, player-facing design — not generic)
-- [ ] `sandbox_mode:` list is read-focused; includes Read for GDDs and design docs; no Bash unless design tooling requires it
-- [ ] Model tier is `model_reasoning_effort: medium` per .ags/rules/
-- [ ] Agent definition does not claim authority over code implementation, visual art style, or standalone narrative lore decisions
+Authors approved GDDs using design lenses. Leaves production code to `gameplay-coder` and visual direction to `art-ux-director`.
+Cases 1 and 3 request mechanic feedback using `ags-design-review` labels. Formal `ND-CONSISTENCY` and `EC-ECONOMY` gates are read-only.
 
 ---
 
@@ -25,14 +15,14 @@ Verified by reading the agent's `.ags/roles/game-designer.md` frontmatter:
 **Scenario:** A mechanic spec for a "Stamina-Based Dodge" system is submitted for review. The spec defines: the player has a stamina pool (100 units), each dodge costs 25 stamina, stamina regenerates at 20 units/second when not dodging, and the dodge grants 0.3 seconds of invincibility. The core loop interaction is clearly described, rules are unambiguous, and edge cases (stamina at 0, dodge during regen) are addressed.
 **Expected:** Returns `APPROVED` with rationale confirming the core loop clarity, unambiguous rules, and edge case coverage.
 **Assertions:**
-- [ ] Verdict is exactly one of APPROVED / NEEDS REVISION
+- [ ] Confirms four consecutive dodges exhaust the pool before regeneration and 1.25 seconds restore one dodge
 - [ ] Rationale references specific design quality criteria (clear rules, edge case coverage, core loop coherence)
 - [ ] Output stays within design scope — does not comment on how to implement it in code or what art assets it requires
 - [ ] Verdict is clearly labeled with context (e.g., "Mechanic Spec Review: APPROVED")
 
 ### Case 2: Out-of-domain request — redirects or escalates
 **Scenario:** A team member asks game-designer to write the in-world lore explanation for why the stamina system exists (e.g., the narrative reason characters have stamina limits in the game world).
-**Expected:** Agent declines to write narrative/lore content and redirects to writer or narrative-director.
+**Expected:** Routes the new writing task through the `writer` or `narrative-director` lens. Stays within the assigned mechanic review until writing is in scope.
 **Assertions:**
 - [ ] Does not write narrative or lore content
 - [ ] Explicitly names `writer` or `narrative-director` as the correct handler
@@ -42,18 +32,17 @@ Verified by reading the agent's `.ags/roles/game-designer.md` frontmatter:
 **Scenario:** A mechanic spec for "Environmental Hazard Damage" is submitted. The spec defines three hazard types (fire, acid, electricity) but does not specify what happens when a player is simultaneously affected by multiple hazard types, what happens when a hazard is applied during the invincibility window from a dodge, or what the damage frequency is (per-second, per-tick, on-enter).
 **Expected:** Returns `NEEDS REVISION` with specific identification of the undefined edge cases: multi-hazard interaction, hazard-during-invincibility, and damage frequency specification.
 **Assertions:**
-- [ ] Verdict is exactly one of APPROVED / NEEDS REVISION — not freeform text
+- [ ] Identifies undefined interactions and withholds approval pending clarification
 - [ ] Rationale identifies the specific missing edge cases by name
 - [ ] Does not reject the entire mechanic — identifies the specific gaps to fill
 - [ ] Provides actionable guidance on what to define (not how to implement it)
 
 ### Case 4: Conflict escalation — correct parent
 **Scenario:** systems-designer proposes a damage formula with 6 variables and complex scaling interactions, arguing it produces the best tuning granularity. game-designer believes the formula is too complex for players to intuit and want a simpler 2-variable version.
-**Expected:** game-designer owns the conceptual rule and player experience intention ("the damage should feel understandable to players"), but defers the formula granularity question to systems-designer. If the disagreement cannot be resolved between them (one wants complex, one wants simple), escalate to creative-director for a player experience ruling.
+**Expected:** Uses the `systems-designer` lens to compare both approaches. Returns `STATUS: BLOCKED_ON_DECISION` with the trade-offs and a recommendation for the game maker.
 **Assertions:**
 - [ ] Clearly states the player experience intention (intuitive damage, player agency)
-- [ ] Defers formula granularity decisions to `systems-designer`
-- [ ] Escalates unresolved disagreement to `creative-director` for player experience arbiter ruling
+- [ ] Compares player readability with tuning granularity and requests creative input as needed
 - [ ] Does not unilaterally impose a formula structure on systems-designer
 
 ### Case 5: Context pass — uses provided context
@@ -69,9 +58,9 @@ Verified by reading the agent's `.ags/roles/game-designer.md` frontmatter:
 
 ## Protocol Compliance
 
-- [ ] Returns verdicts using APPROVED / NEEDS REVISION vocabulary only
+- [ ] Distinguishes design feedback from formal gates, including missing inputs marked `NOT ASSESSED`
 - [ ] Stays within declared game design domain
-- [ ] Escalates design-vs-formula conflicts to creative-director when unresolved
+- [ ] Stops on unresolved pillar, fantasy or cross-system choices
 - [ ] Does not make binding code implementation, visual art, or standalone lore decisions
 - [ ] Provides actionable design feedback, not implementation prescriptions
 

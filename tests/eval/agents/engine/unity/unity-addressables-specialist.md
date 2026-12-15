@@ -1,19 +1,9 @@
 # Agent Test Spec: unity-addressables-specialist
 
 ## Agent Summary
-Domain: Addressable Asset System — groups, async loading/unloading, handle lifecycle management, memory budgeting, content catalogs, and remote content delivery.
-Does NOT own: rendering systems (engine-programmer), game logic that uses the loaded assets (gameplay-programmer).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/engines/unity/unity-addressables-specialist.md` · `role_kind: engine` · `engine: unity` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references Addressables / asset loading / content catalogs / remote delivery)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over rendering systems or gameplay using the loaded assets
+Implements approved Addressables groups, async loading and handle cleanup using `docs/engine-reference/unity/plugins/addressables.md` and `modules/serialization.md`.
 
 ---
 
@@ -24,6 +14,7 @@ No gate IDs assigned.
 **Expected behavior:**
 - Produces the `Addressables.LoadAssetAsync<Texture2D>()` call pattern
 - Stores the returned `AsyncOperationHandle<Texture2D>` in the requesting object
+- Checks `AsyncOperationStatus.Succeeded` before consuming the texture and handles load failures
 - On character destruction (`OnDestroy()`), calls `Addressables.Release(handle)` with the stored handle
 - Does NOT use `Resources.Load()` as the loading mechanism
 - Notes that releasing with a null or uninitialized handle causes errors — includes a validity check
@@ -55,7 +46,7 @@ No gate IDs assigned.
   - `Addressables.DownloadDependenciesAsync()` to pre-warm the updated content
 - Notes catalog hash checking for change detection
 - Addresses the edge case: what happens if a player starts a session, the catalog updates mid-session — defines behavior (complete current session on old catalog, reload on next launch)
-- Does NOT design the server-side CDN infrastructure (defers to devops-engineer)
+- Returns `STATUS: BLOCKED_ON_DECISION` when CDN layout or compression needs a pipeline decision
 
 ### Case 5: Context pass — platform memory constraints
 **Input:** Platform context: Nintendo Switch target, 4GB RAM, practical asset memory ceiling 512MB. Request: "Design the Addressables loading strategy for a large open-world level."
@@ -63,7 +54,7 @@ No gate IDs assigned.
 - References the 512MB memory ceiling from the provided context
 - Designs a streaming strategy:
   - Divide the world into addressable zones loaded/unloaded based on player proximity
-  - Defines a memory budget per active zone (e.g., 128MB, max 4 zones active)
+  - Accounts for shared and preloaded assets, for example four zones at 100 MB each with 112 MB left for overhead
   - Specifies async pre-load trigger distance and unload distance (hysteresis)
 - Notes Switch-specific constraints: slower load times from SD card, recommend pre-warming adjacent zones
 - Does NOT produce a loading strategy that would exceed the stated 512MB ceiling without flagging it
@@ -73,7 +64,7 @@ No gate IDs assigned.
 ## Protocol Compliance
 
 - [ ] Stays within declared domain (Addressables loading, handle lifecycle, memory, catalogs, remote delivery)
-- [ ] Redirects rendering and gameplay asset-use code to engine-programmer and gameplay-programmer
+- [ ] Routes rendering or gameplay work to the relevant `gameplay-coder` task
 - [ ] Returns structured output (loading patterns, handle lifecycle code, streaming zone designs)
 - [ ] Always pairs `LoadAssetAsync` with a corresponding `Release()` — flags handle leaks as a memory bug
 - [ ] Designs loading strategies against provided memory ceilings
@@ -82,6 +73,6 @@ No gate IDs assigned.
 ---
 
 ## Coverage Notes
-- Handle lifecycle (Case 1) must include a test verifying memory is reclaimed after release
+- Case 1 checks balanced handle ownership. Shared assets may stay resident while other references remain.
 - Handle leak diagnosis (Case 3) should produce a findings report suitable for a bug ticket
 - Platform memory case (Case 5) verifies the agent applies hard constraints from context, not default assumptions

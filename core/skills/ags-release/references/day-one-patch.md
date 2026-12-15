@@ -48,20 +48,27 @@ For each approved fix:
 - **Code fix**: Delegate minimal fix + targeted tests to `.ags/roles/lead-programmer.md` / `gameplay-coder`, then delegate reproduction verification to `test-engineer` (`.ags/roles/test-engineer.md`).
 - **Config/data-only fix**: Apply directly, confirm value changed, and re-run relevant smoke tests.
 
+Track each bug ID against its changes so the team can remove one fix without dropping the others. Record the candidate build ID and included fixes for QA.
+
 ## Phase 5: Patch QA Gate
 
-Delegate to `qa-lead` (`.ags/roles/qa-lead.md`) with changed files, fixed bug statuses, and affected systems to choose:
-- **Targeted smoke check**: `ags-qa smoke-check [affected-systems]`
+Give `qa-lead` (`.ags/roles/qa-lead.md`) the candidate build ID, changed files, fixed bug statuses and affected systems. Choose the appropriate checks for that candidate.
+- **Targeted smoke check** — Run `ags-qa smoke-check` and cover the affected systems.
 - **Broader regression**: targeted unit/integration tests under `tests/unit/` and `tests/integration/` (plus `python .ags/cli.py verify`)
 
-**Strict `NOT ASSESSED` rule**:
-- QA verdict MUST be `PASS` or `PASS WITH WARNINGS`.
-- If `FAIL`, defer the failing fix to patch `1.1`.
-- If **`NOT ASSESSED`** (no build, no runner, or unconfirmed test execution), **treat as unmet (NOT a pass and NOT `PASS WITH WARNINGS`)**: obtain a real run result or defer the fix to `1.1`.
+Only `PASS` or `PASS WITH WARNINGS` for the current build ID permits Phase 6. A failed save/load or other data integrity check is always `FAIL`, even if evidence is missing.
+- On `FAIL`, defer the failing fix to `1.1`. If the cause is unclear, stop as `BLOCKED` until isolated.
+- On `NOT ASSESSED` (no build, missing runner or unconfirmed execution), obtain a real run result or defer the affected fix to `1.1`. Hold sign-off while QA remains unassessed.
+
+**Rollback after any deferral of an applied fix**
+1. Confirm the scope change with the user. Follow the rollback plan to revert the deferred fix, including associated config and data changes. Preserve unrelated work.
+2. Compare the remaining changes against gold master and confirm the retained fixes with the user. If no fixes remain, report the deferrals, apply the S1 escalation below and stop without a patch.
+3. Discard the previous sign-off, rebuild the release candidate and record its new build ID. Verify the rebuilt candidate includes only the retained fixes and excludes every deferred fix. Stop as `BLOCKED` if the rollback or contents cannot be verified.
+4. Have `qa-lead` repeat Phase 5 on that exact candidate, covering retained fixes and systems touched by the rollback. Repeat after every further deferral.
 
 ## Phase 6: Write Patch Record & Next Steps
 
-Compile `production/releases/day-one-patch-[version].md` (Bugs Fixed table, Deferred to 1.1 table, QA Sign-Off with explicit `Not assessed` field, Rollback Plan link & trigger condition, Approvals for `lead-programmer`, `qa-lead`, `producer`, `release-manager`, and Player-Facing Notes draft). Request user confirmation before writing.
+Compile `production/releases/day-one-patch-[version].md` (final build ID, Bugs Fixed table, Deferred to 1.1 table with rollback evidence for removed fixes, QA Sign-Off for that build with explicit `Not assessed` field, Rollback Plan link & trigger condition, Approvals for `lead-programmer`, `qa-lead`, `producer`, `release-manager`, and Player-Facing Notes draft). Request user confirmation before writing.
 
 **S1 Escalation**: If any `S1` bugs remain unpatched, warn and document them directly in the rollback trigger conditions.
 

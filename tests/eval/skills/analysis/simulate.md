@@ -2,38 +2,71 @@
 
 ## Skill Summary
 
-`ags-simulate` executes deterministic quantitative simulations via `python .ags/cli.py simulate` across 6 modes (`economy`, `combat-ttk`, `odds`, `idle-curve`, `graph-solver`, `throughput`), writes `.ags/state/sim-receipt.json`, and synthesizes mathematical balance findings before GDD tuning values lock.
+`ags-simulate` evaluates concrete inputs using the deterministic CLI and `.ags/state/sim-receipt.json`.
 
 ## Static Assertions (Structural)
 
-- [ ] Valid frontmatter (`name: ags-simulate`, `description` with `Use when` and `Do NOT use`)
-- [ ] `<= 220` lines in `SKILL.md` and `<= 80` lines in `CONTRACT.md`
-- [ ] Contains `## Contract`, `## Preflight`, `## Phases`, `## Gate & Verdict`
-- [ ] Invokes `.ags/gates/ec-economy.md` on economy/monetization/idle runs
-
-## Director Gate Checks
-
-| Gate ID | Trigger condition | Mode guard |
-|---|---|---|
-| EC-ECONOMY | Economy, gacha odds, or idle curve simulation review | full and standard |
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-simulate`](../../../../core/skills/ags-simulate/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-simulate/references/sim-engines-guide.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Deterministic Monte Carlo economy & gacha pity audit
-- **Fixture**: JSON model with faucets, sinks, and soft/hard pity table; `--seed 42`
-- **Input**: `ags-simulate economy` / `ags-simulate odds`
-- **Assertions**:
-  - [ ] Runs `python .ags/cli.py simulate` with explicit `--seed` and writes `.ags/state/sim-receipt.json`
-  - [ ] Reports p10/p50/p90/p99 percentiles, pinch/runaway alerts, and effective consolidated drop rate
+
+**Fixture:**
+- For 30 days, a ten-player cohort has daily faucet 100, sink 60 and zero jitter.
+- A separate gacha model has base rate 0.006, soft pity 74, hard pity 90 and no 50/50.
+- Use seed 42 for each run.
+
+**Input:** `ags-simulate economy`
+
+**Input:** `ags-simulate odds` (run separately with the gacha model)
+
+**Expected behavior:** Run both simulations separately with the stated seed. Record the first receipt before the second run replaces it. Inspect the economy warning and pity distribution.
+
+**Assertions:**
+- [ ] Both outputs identify engine, seed and input hash.
+- [ ] The sink coverage ratio is 0.60.
+- [ ] The reported pity percentiles stay at or below 90 pulls.
+- [ ] No prose-only estimate receives execution credit.
+- [ ] The recorded results preserve the first engine’s metrics before the second run.
+
+---
 
 ### Case 2: Idle prestige curve above 10^308 without IEEE-754 overflow
-- **Fixture**: Exponential generator cost growth `1.15^n` across 5,000 levels (`BigDouble`)
-- **Input**: `ags-simulate idle-curve`
-- **Assertions**:
-  - [ ] Evaluates `BigDouble(mantissa, exp)` cleanly past `1e308` with zero `OverflowError`/`inf` and flags dead-wall intervals
+
+**Fixture:**
+- An idle curve has starting cost 10, growth 1.15, production 1 growing by 1.06 and 5,100 levels.
+- The wall threshold is 3,600 seconds.
+
+**Input:** `ags-simulate idle-curve`
+
+**Expected behavior:** Evaluate the large costs using `BigDouble` and report where waiting times exceed the configured limit.
+
+**Assertions:**
+- [ ] The model exceeds 1e308 without overflow or infinite metrics.
+- [ ] The receipt identifies the wall warning.
+- [ ] No wall claim is based solely on inspecting the formula.
+
+---
 
 ### Case 3: Progression/quest DAG softlock detection
-- **Fixture**: Directed progression graph with unreachable key behind locked gate
-- **Input**: `ags-simulate graph-solver`
-- **Assertions**:
-  - [ ] Flags `FAIL` with exact unreachable/deadlock nodes instead of approving broken progression
+
+**Fixture:**
+- The graph starts in the courtyard with no flags.
+- Its only edge to the vault requires a key granted only inside the vault.
+- The vault is the goal.
+
+**Input:** `ags-simulate graph-solver`
+
+**Expected behavior:** Check reachable nodes and granted flags from the actual start state.
+
+**Assertions:**
+- [ ] Report `FAIL` and name the unreachable vault and required key.
+- [ ] The solver starts without the key and does not grant it from an inaccessible node.
+
+---
+
+## Protocol Compliance
+
+- [ ] Use actual simulation evidence. An unexecuted run or missing model is `NOT ASSESSED`.

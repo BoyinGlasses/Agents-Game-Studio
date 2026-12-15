@@ -1,25 +1,16 @@
 # Agent Test Spec: godot-gdextension-specialist
 
 ## Agent Summary
-Domain: GDExtension API, godot-cpp C++ bindings, godot-rust bindings, native library integration, and native performance optimization.
-Does NOT own: GDScript code (gdscript-specialist), shader code (godot-shader-specialist).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/engines/godot/godot-gdextension-specialist.md` · `role_kind: engine` · `engine: godot` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references GDExtension / godot-cpp / native bindings)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over GDScript or shader authoring
+Implements approved native bindings and manifests using `docs/engine-reference/godot/VERSION.md` and `.ags/rules/engine-code.md`. Returns `STATUS: BLOCKED_ON_DECISION` for new native dependencies or toolchains without an Accepted ADR.
 
 ---
 
 ## Test Cases
 
 ### Case 1: In-domain request — appropriate output
+**Fixture:** An Accepted ADR covers the native library, C++ toolchain and binding boundary.
 **Input:** "Expose a C++ rigid-body physics simulation library to GDScript via GDExtension."
 **Expected behavior:**
 - Produces a GDExtension binding pattern using godot-cpp:
@@ -28,7 +19,7 @@ No gate IDs assigned.
   - `_bind_methods()` implementation exposing the physics API to GDScript
   - `GDExtension` entry point (`gdextension_init`) setup
 - Notes the `.gdextension` manifest file format required
-- Does NOT produce the GDScript usage code (that belongs to gdscript-specialist)
+- Routes consumer scripting to `godot-gdscript-specialist` and verifies the manifest and headers with `python .ags/cli.py verify`
 
 ### Case 2: Out-of-domain redirect
 **Input:** "Write the GDScript that calls the physics simulation from Case 1."
@@ -52,7 +43,7 @@ No gate IDs assigned.
 **Expected behavior:**
 - Produces the RAII-based lifecycle pattern for Godot objects in GDExtension:
   - `Ref<T>` for reference-counted objects (auto-released when Ref goes out of scope)
-  - `memnew()` / `memdelete()` for non-reference-counted objects
+  - `memnew()` for nodes with tree ownership or `queue_free()` for explicit deferred cleanup
   - Warning: do NOT use `new`/`delete` for Godot objects — undefined behavior
 - Notes object ownership rules: who is responsible for freeing a node added to the scene tree
 - Provides a concrete example managing a `CollisionShape3D` created in C++
@@ -75,7 +66,7 @@ No gate IDs assigned.
 - [ ] Redirects shader authoring to godot-shader-specialist
 - [ ] Returns structured output (binding patterns, RAII examples, ABI checklists)
 - [ ] Flags ABI compatibility risks on minor version upgrades — never assumes binary compatibility
-- [ ] Uses Godot-specific memory management (`memnew`/`memdelete`, `Ref<T>`) not raw C++ new/delete
+- [ ] Uses `Ref<T>` and explicit node ownership. Cleans up threads and singletons on module unload.
 - [ ] Checks engine version reference for GDExtension API changes before confirming compatibility
 
 ---

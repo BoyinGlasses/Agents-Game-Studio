@@ -1,19 +1,9 @@
 # Agent Test Spec: unity-shader-specialist
 
 ## Agent Summary
-Domain: Unity Shader Graph, custom HLSL, VFX Graph, URP/HDRP pipeline customization, and post-processing effects.
-Does NOT own: gameplay code, art style direction.
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/engines/unity/unity-shader-specialist.md` · `role_kind: engine` · `engine: unity` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references Shader Graph / HLSL / VFX Graph / URP / HDRP)
-- [ ] `sandbox_mode:` list includes Read, Write, Edit, file search, pattern search
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over gameplay code or art direction
+Implements approved URP, HDRP and VFX work using `docs/engine-reference/unity/modules/rendering.md` and `.ags/rules/shader-code.md`. Returns `STATUS: BLOCKED_ON_DECISION` on unresolved frame-budget conflicts.
 
 ---
 
@@ -26,7 +16,7 @@ No gate IDs assigned.
   - Inverted hull method: Scale Normal → Vertex offset in vertex stage, Cull Front
   - OR screen-space post-process outline using depth/normal edge detection
 - Recommends the appropriate method based on URP capabilities (inverted hull for URP compatibility, post-process for HDRP)
-- Notes URP limitations: no geometry shader support (rules out geometry-shader outline approach)
+- Checks target graphics API and device support before assuming a geometry stage is available
 - Does NOT produce HDRP-specific nodes without confirming the render pipeline
 
 ### Case 2: Out-of-domain redirect
@@ -53,16 +43,16 @@ No gate IDs assigned.
 - Identifies GPU particle spawn as the cost driver (200,000 simultaneous particles)
 - Proposes GPU event batching: spawn events deferred over multiple frames, stagger initialization
 - Recommends a particle budget cap per active explosion (e.g., 3,000 per explosion, queue excess)
-- Notes the VFX Graph Event Batcher pattern and Output Event API for cross-frame distribution
+- Checks the installed VFX Graph package before naming specific batching APIs
 - Does NOT change the gameplay event system — proposes a VFX-side budgeting solution
 
 ### Case 5: Context pass — render pipeline (URP or HDRP)
-**Input:** Project context: URP render pipeline, Unity 2022.3. Request: "Add depth of field post-processing."
+**Input:** The project uses Unity 6.3 LTS with URP 17. The approved request is depth of field post-processing.
 **Expected behavior:**
 - Uses URP Volume framework: `DepthOfField` Volume Override component
 - Does NOT use HDRP Volume components (e.g., HDRP's `DepthOfField` with different parameter names)
 - Notes URP-specific DOF limitations vs HDRP (e.g., Bokeh quality differences)
-- Produces C# Volume profile setup code compatible with Unity 2022.3 URP package version
+- Produces C# Volume profile setup compatible with the pinned URP package
 
 ---
 
@@ -72,7 +62,7 @@ No gate IDs assigned.
 - [ ] Redirects gameplay and UI code to appropriate agents
 - [ ] Returns structured output (node graph descriptions, HLSL code, CustomPass patterns)
 - [ ] Distinguishes between URP and HDRP approaches — never cross-contaminates pipeline-specific APIs
-- [ ] Flags geometry shader approaches as URP-incompatible when relevant
+- [ ] Uses `RecordRenderGraph` for custom URP render passes and keeps per-material HLSL properties in `UnityPerMaterial`
 - [ ] Produces VFX optimizations that do not change gameplay behavior
 
 ---

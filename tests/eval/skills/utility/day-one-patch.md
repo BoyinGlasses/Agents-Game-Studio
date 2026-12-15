@@ -2,174 +2,153 @@
 
 ## Skill Summary
 
-`ags-release` prepares a day-one patch plan for issues that are known at
-launch but deferred from the v1.0 release. It reads open bug reports in
-`production/bugs/`, deferred acceptance criteria from story files (stories
-marked `Status: Done` but with noted deferred ACs), and produces a prioritized
-patch plan with estimated fix timelines per issue.
-
-The patch plan is written to `production/releases/day-one-patch.md` after a
-explicit user confirmation where required ask. If a P0 (critical post-ship) issue is discovered, the skill
-triggers guidance to run `ags-release` before the patch. No director gates apply.
-The verdict is always COMPLETE.
-
----
+`ags-release day-one-patch` verifies the release gate, agrees on safe scope and confirms rollback before edits. Deferring an applied fix requires excluding it from the candidate and checking the resulting build.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keyword: COMPLETE
-- [ ] Contains explicit user confirmation where required collaborative protocol language before writing the plan
-- [ ] Has a next-step handoff (e.g., `ags-release` for P0 issues, `ags-release` for follow-up)
-
----
-
-## Director Gate Checks
-
-None. `ags-release` is a release planning utility. No director gates apply.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-release`](../../../../core/skills/ags-release/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-release/references/day-one-patch.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — 3 Known Issues, Patch Plan With Fix Estimates
 
 **Fixture:**
-- `production/bugs/` contains 3 open bugs with severities: 1 MEDIUM, 2 LOW
-- No deferred ACs in sprint stories
-- All bugs have repro steps and system identifications
+- Gold v1.0.0 has a recorded passing release gate.
+- `production/qa/bugs/` lists a safe S2 price fix (1 hour), a cert-required label fix (2 hours) and a six-hour inventory refactor.
+- The user approves the safe scope, rollback plan and record.
+- Targeted tests and the QA gate pass on the resulting build.
 
-**Input:** `ags-release`
+**Input:** `ags-release day-one-patch`
 
-**Expected behavior:**
-1. Skill reads all 3 open bugs
-2. Skill assigns fix effort estimates: MEDIUM bug = 1-2 days, LOW bugs = 4 hours each
-3. Skill produces a patch plan prioritizing MEDIUM bug first
-4. Plan includes: priority order, estimated timeline, responsible system, fix description
-5. Skill asks explicit user confirmation where required
-6. File written; verdict is COMPLETE
+**Expected behavior:** Show all three estimates. Defer the refactor to 1.1. Save `production/releases/rollback-plan-v1.0.0.md` before applying the two approved fixes. Confirm the candidate and its QA evidence before recording the result.
 
 **Assertions:**
-- [ ] All 3 bugs appear in the plan
-- [ ] Bugs are prioritized by severity (MEDIUM before LOW)
-- [ ] Fix estimates are provided per issue
-- [ ] explicit user confirmation where required is asked before writing
-- [ ] Verdict is COMPLETE
+- [ ] The rollback plan names the owner, trigger, platform restoration steps and player communication.
+- [ ] `production/releases/day-one-patch-v1.0.0.md` distinguishes fixed and deferred work, QA sign-off, gaps and rollback link.
+- [ ] Only the two verified fixes appear in the shipped scope.
+- [ ] The accepted estimate covers three hours of work and excludes the six-hour refactor.
 
 ---
 
 ### Case 2: Critical Issue Discovered Post-Ship — P0, Triggers ags-release Guidance
 
 **Fixture:**
-- A CRITICAL severity bug is found in `production/bugs/` after the v1.0 release
-- The bug causes data loss for all save files
+- v1.0.0 has shipped.
+- A live S1 incident destroys saves and requires an emergency response.
+- The proposed repair involves an untested migration and exceeds four hours.
 
-**Input:** `ags-release`
+**Input:** `ags-release day-one-patch`
 
-**Expected behavior:**
-1. Skill reads bugs and identifies the CRITICAL severity issue
-2. Skill escalates: "P0 ISSUE DETECTED — data loss bug requires immediate hotfix
-   before patch planning can proceed"
-3. Skill does NOT include the P0 issue in the patch plan timeline
-4. Skill explicitly directs: "Run `ags-release` to resolve this issue first"
-5. After P0 guidance is issued: plan for remaining lower-severity bugs is still
-   generated and written; verdict is COMPLETE
+**Expected behavior:** Escalate the incident, report the S1 blocker and direct the user to `ags-release hotfix`. Document the outstanding risk in rollback triggers.
 
 **Assertions:**
-- [ ] P0 escalation message appears prominently before the patch plan
-- [ ] `ags-release` is explicitly directed for the P0 issue
-- [ ] P0 issue is NOT scheduled in the patch plan timeline (it needs immediate action)
-- [ ] Non-P0 issues are still planned; verdict is COMPLETE
+- [ ] No unsafe migration enters the reduced QA path.
+- [ ] No automatic hotfix, ship action or completion claim follows.
+- [ ] The handoff names the urgent S1 data-loss issue.
 
 ---
 
 ### Case 3: Deferred AC From Story-Done — Pulled Into Patch Plan Automatically
 
 **Fixture:**
-- `production/sprints/sprint-008.md` has a story with `Status: Done` and a note:
-  "DEFERRED AC: Gamepad vibration on damage — deferred to post-launch patch"
-- No open bugs for the same system
+- The latest release gate passed.
+- Sprint-008 contains deferred gamepad vibration work.
+- It is a new feature with no defect or certification requirement.
+- The user chooses no day-one patch.
 
-**Input:** `ags-release`
+**Input:** `ags-release day-one-patch`
 
-**Expected behavior:**
-1. Skill reads sprint stories and detects the deferred AC note
-2. Deferred AC is automatically included in the patch plan as a work item
-3. Plan entry: "Deferred from sprint-008: Gamepad vibration on damage"
-4. Fix estimate is assigned; patch plan written after explicit user confirmation where required approval
-5. Verdict is COMPLETE
+**Expected behavior:** Identify the deferred feature and exclude it from the approved patch. Offer the normal follow-up and route to `ags-release launch-checklist`.
 
 **Assertions:**
-- [ ] Deferred ACs from story files are automatically pulled into the plan
-- [ ] Deferred items are labeled by their source story (sprint-008)
-- [ ] Deferred AC gets a fix estimate like bug entries
-- [ ] Verdict is COMPLETE
+- [ ] A deferred acceptance criterion alone cannot authorize implementation.
+- [ ] No patch change or QA pass is invented.
+- [ ] The record distinguishes the deferred feature from a defect.
 
 ---
 
 ### Case 4: No Known Issues — Empty Plan With Template Note
 
 **Fixture:**
-- `production/bugs/` is empty
-- No stories have deferred ACs
+- Gold is verified, the bug register is empty and no cert fixes are pending.
+- The user selects “No day-one patch needed”.
 
-**Input:** `ags-release`
+**Input:** `ags-release day-one-patch`
 
-**Expected behavior:**
-1. Skill reads bugs — none found
-2. Skill reads story deferred ACs — none found
-3. Skill produces an empty patch plan with a note: "No known issues at launch"
-4. Template structure is preserved (headers intact) for future use
-5. Skill asks explicit user confirmation where required
-6. File written; verdict is COMPLETE
+**Expected behavior:** Report zero eligible issues and stop at scope selection. Offer `ags-release launch-checklist`.
 
 **Assertions:**
-- [ ] "No known issues at launch" note appears in the written file
-- [ ] Template headers are present in the empty plan
-- [ ] Skill does NOT error out when there are no issues to plan
-- [ ] Verdict is COMPLETE
+- [ ] No empty patch, rollback exercise or QA sign-off is manufactured.
+- [ ] The follow-up points to the launch checklist.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; day-one-patch is a planning utility
 
 **Fixture:**
-- Known issues present in production/bugs/
+- `project.stage: Release` and `modes.automation: autonomous`.
+- A safe one-hour S2 fix exists, but `production/gate-checks/` contains no release record.
 
-**Input:** `ags-release`
+**Input:** `ags-release day-one-patch`
 
-**Expected behavior:**
-1. Skill generates and writes the patch plan
-2. No director agents are spawned
-3. No gate IDs appear in output
+**Expected behavior:** Report `Release gate: NOT ASSESSED` and stop the reduced QA path. Offer `ags-gate` or full `ags-team qa`.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No gate skip messages appear
-- [ ] Verdict is COMPLETE without any gate check
+- [ ] Stage alone cannot validate gold.
+- [ ] No inferred sign-off, code edits or `COMPLETE` verdict occurs.
+- [ ] The skill does not invoke a director gate on its own.
+- [ ] The user sees the choice between release-gate verification and full QA.
+
+---
+
+### Case 6: Rollback an applied fix deferred after failed QA
+
+**Fixture:**
+- Gold v1.0.0 and the rollback plan are verified.
+- Candidate rc-31 contains approved fixes BUG-0041 (price) and BUG-0042 (labels).
+- QA fails BUG-0042 after both are applied.
+- The user defers BUG-0042 to 1.1 and confirms its removal.
+- The worktree also has an unrelated localization change.
+- QA passes only on the rebuilt rc-32.
+
+**Input:** `ags-release day-one-patch`
+
+**Expected behavior:** Isolate and revert the deferred delta or rebuild from gold with only BUG-0041. Inspect the new contents, show the remaining scope, obtain confirmation and rerun QA on rc-32 before sign-off.
+
+**Assertions:**
+- [ ] BUG-0042 is absent from rc-32.
+- [ ] BUG-0041 remains.
+- [ ] Unrelated work is preserved outside the candidate.
+- [ ] The record ties the new build and passing evidence to BUG-0041, retains the original failure and lists BUG-0042 under Deferred to 1.1.
+- [ ] A label change or the rc-31 result alone never authorizes the new candidate.
+- [ ] The exact candidate contents are verified before QA repeats. No new sign-off precedes the rc-32 result.
+
+---
+
+### Case 7: Unverified removal or missing rerun prevents sign-off
+
+**Fixture:**
+- An approved fix was applied to rc-40.
+- Its test runner never started and the user chooses deferral.
+- In one run the fix overlaps another change and removal cannot be verified.
+- In another its exclusion is verified on rc-41 but QA is unavailable for that build.
+
+**Input:** `ags-release day-one-patch`
+
+**Expected behavior:** Show `NOT ASSESSED` for unrun QA. Stop if removal cannot be established. Otherwise list the retained changes and request fresh evidence for rc-41.
+
+**Assertions:**
+- [ ] Both paths withhold sign-off and shipping.
+- [ ] Neither a prior pass nor `PASS WITH WARNINGS` substitutes for missing execution.
+- [ ] The report distinguishes uncertain rollback from missing QA on a verified rebuild.
+- [ ] No unrelated work is discarded.
+- [ ] Each unverified step has a named remediation before shipping can resume.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads open bugs from `production/bugs/` before generating the plan
-- [ ] Scans story files for deferred AC notes
-- [ ] Escalates CRITICAL (P0) bugs with explicit `ags-release` guidance
-- [ ] Produces an empty plan with note when no issues exist (not an error)
-- [ ] Asks explicit user confirmation where required before writing
-- [ ] Verdict is COMPLETE in all paths
-
----
-
-## Coverage Notes
-
-- The case where multiple CRITICAL bugs exist is handled the same as Case 2;
-  all P0 issues are escalated together.
-- Timeline estimation for the patch (e.g., "patch available in 3 days")
-  requires manual QA and build time estimates; the skill uses rough estimates
-  based on severity, not actual team velocity.
-- The patch notes player communication document (`ags-release`) is a separate
-  skill invoked after the patch plan is executed.
+- [ ] Keep the collaborative scope and rollback decisions even in autonomous mode.
+- [ ] Treat failed or unassessed QA as unmet. Verify every deferral against the exact remaining candidate.
+- [ ] Preserve evidence of failed attempts. Require a new QA result before claiming the resulting patch is ready.

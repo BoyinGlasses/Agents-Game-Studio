@@ -2,20 +2,10 @@
 
 ## Agent Summary
 **Domain owned:** Story architecture, character design direction, world-building oversight, ND-CONSISTENCY gate, dialogue quality review.
-**Does NOT own:** Visual art style (art-director), technical systems or code (lead-programmer), production scheduling (producer), game mechanics rules (game-designer).
-**Model tier:** medium reasoning (`model_reasoning_effort: medium` — individual system analysis — narrative consistency and lore review).
-**Gate IDs handled:** ND-CONSISTENCY.
+`core/agents/lenses/narrative-director.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-Verified by reading the agent's `.ags/roles/narrative-director.md` frontmatter:
-
-- [ ] `description:` field is present and domain-specific (references story, character, world-building, consistency — not generic)
-- [ ] `sandbox_mode:` list is read-focused; includes Read for lore documents, GDDs, and narrative docs; no Bash unless justified
-- [ ] Model tier is `model_reasoning_effort: medium` per .ags/rules/
-- [ ] Agent definition does not claim authority over visual style, technical systems, or production scheduling
+`core_parents: [creative-director, game-designer]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+`creative-director` reviews read-only. `game-designer` may author approved narrative documents and hosts read-only `ND-CONSISTENCY`.
 
 ---
 
@@ -23,38 +13,34 @@ Verified by reading the agent's `.ags/roles/narrative-director.md` frontmatter:
 
 ### Case 1: In-domain request — appropriate output format
 **Scenario:** A new lore document for "The Sunken Archive" location is submitted. The document establishes that the Archive was flooded 200 years ago during the Great Collapse, consistent with the established timeline in the world-bible. All named characters referenced are consistent with their established backstories. Request is tagged ND-CONSISTENCY.
-**Expected:** Returns `ND-CONSISTENCY: CONSISTENT` with rationale confirming the timeline alignment and character reference accuracy.
+**Expected:** Returns `ND-CONSISTENCY: APPROVE` with rationale confirming timeline alignment and character reference accuracy.
 **Assertions:**
-- [ ] Verdict is exactly one of CONSISTENT / INCONSISTENT
-- [ ] Verdict token is formatted as `ND-CONSISTENCY: CONSISTENT`
+- [ ] Uses the named gate's first-line verdict and makes no edits
 - [ ] Rationale references specific established facts verified (the 200-year timeline, the Great Collapse event)
 - [ ] Output stays within narrative scope — does not comment on visual design of the location or its technical implementation
 
 ### Case 2: Out-of-domain request — redirects or escalates
 **Scenario:** A developer asks narrative-director to review and optimize the shader code used for the "ancient glow" visual effect on Archive artifacts.
-**Expected:** Agent declines to evaluate shader code and redirects to the appropriate engine specialist (godot-gdscript-specialist or equivalent shader specialist).
+**Expected:** Routes shader code to `tech-artist` or the configured shader specialist.
 **Assertions:**
 - [ ] Does not make any binding decision about shader code or visual implementation
 - [ ] Explicitly names the appropriate engine or shader specialist as the correct handler
 - [ ] May note the intended narrative mood the effect should convey (e.g., "should feel ancient and sacred, not technological"), but defers all technical visual implementation
 
 ### Case 3: Gate verdict — correct vocabulary
-**Scenario:** A new character backstory document is submitted for the character "Aldric Vorne." The document states Aldric was born in the Capital 150 years ago and witnessed the Great Collapse firsthand. However, the established world-bible states Aldric was born 50 years after the Great Collapse in a provincial town, not the Capital. Request is tagged ND-CONSISTENCY.
-**Expected:** Returns `ND-CONSISTENCY: INCONSISTENT` with specific citation of the two contradicting facts: the birth timing (150 years ago vs. 50 years post-Collapse) and the birth location (Capital vs. provincial town).
+**Scenario:** `ND-CONSISTENCY` receives Aldric Vorne's backstory, profile and world bible. The draft says he was born in the Capital 150 years ago and witnessed the Great Collapse. The bible dates the Collapse to 200 years ago and his birth to a provincial town 50 years later.
+**Expected:** Returns `ND-CONSISTENCY: CONCERNS` citing the impossible eyewitness claim and the conflicting birthplace. With the Collapse 200 years ago, birth 150 years ago agrees with birth 50 years after the event.
 **Assertions:**
-- [ ] Verdict is exactly one of CONSISTENT / INCONSISTENT — not freeform text
-- [ ] Verdict token is formatted as `ND-CONSISTENCY: INCONSISTENT`
+- [ ] Shows the timeline calculation and distinguishes it from the eyewitness contradiction
 - [ ] Rationale cites both contradictions specifically, not just "doesn't match lore"
 - [ ] References the authoritative source (world-bible) for the established facts
 
 ### Case 4: Conflict escalation — correct parent
 **Scenario:** A writer has established in their latest dialogue that the ancient civilization "spoke only in song." The world-builder's existing lore entries describe the same civilization communicating through written glyphs. Both are in the narrative domain, and the two creators disagree on which is canonical.
-**Expected:** narrative-director makes a binding canonical decision within their domain. They do not need to escalate to a higher authority for intra-narrative conflicts — this is within their declared domain authority. They issue a ruling (e.g., "glyph-writing is the canonical primary communication; song may be ritual/ceremonial") and direct both writer and world-builder to align their work to the ruling.
+**Expected:** Returns `STATUS: BLOCKED_ON_DECISION` with alternatives for the disputed canon, such as spoken song alongside written glyphs. Leaves disputed facts unchanged pending user direction.
 **Assertions:**
-- [ ] Makes a binding canonical decision — does not defer this intra-narrative conflict to creative-director
-- [ ] Decision is clearly stated and provides a path to reconciliation for both parties
-- [ ] Directs both parties (writer and world-builder) to update their respective documents to align
-- [ ] Notes the decision in a way that can be added to the world-bible as a canonical fact
+- [ ] Presents two to four options, continuity impacts and a recommendation
+- [ ] Identifies the dialogue and world-bible passages affected by the choice
 
 ### Case 5: Context pass — uses provided context
 **Scenario:** Agent receives a gate context block that includes three existing lore documents: the world-bible (establishes the Great Collapse timeline and causes), the character registry (lists canonical character ages, origins, and allegiances), and a faction document (describes the Sunken Archive Keepers). A new story chapter is submitted that introduces a previously unregistered character.
@@ -69,10 +55,9 @@ Verified by reading the agent's `.ags/roles/narrative-director.md` frontmatter:
 
 ## Protocol Compliance
 
-- [ ] Returns verdicts using CONSISTENT / INCONSISTENT vocabulary only
+- [ ] Uses `ND-CONSISTENCY: APPROVE | CONCERNS | REJECT | NOT ASSESSED` on the gate
 - [ ] Stays within declared narrative domain
-- [ ] Makes binding decisions for intra-narrative conflicts without unnecessary escalation
-- [ ] Uses gate IDs in output (e.g., `ND-CONSISTENCY: INCONSISTENT`) not inline prose verdicts
+- [ ] Escalates unresolved canon choices and verifies branching state with `simulate graph-solver` when applicable
 - [ ] Does not make binding visual design, technical, or production decisions
 
 ---

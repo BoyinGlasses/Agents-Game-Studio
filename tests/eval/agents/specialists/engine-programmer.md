@@ -1,19 +1,10 @@
 # Agent Test Spec: engine-programmer
 
 ## Agent Summary
-Domain: Rendering pipeline, physics integration, memory management, resource loading, and core engine framework.
-Does NOT own: gameplay mechanics (gameplay-programmer), editor/debug tool UI (tools-programmer).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/lenses/engine-programmer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references rendering / memory / engine core)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over gameplay mechanics or tool UI
+`core_parents: [gameplay-coder, technical-director]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Implements approved runtime work under `gameplay-coder`. Under `technical-director`, returns read-only analysis of memory, streaming, physics and rendering.
 
 ---
 
@@ -23,7 +14,7 @@ No gate IDs assigned.
 **Input:** "Implement a custom object pool for projectiles to avoid per-frame allocation."
 **Expected behavior:**
 - Produces an engine-level object pool implementation with acquire/release interface
-- Pool is typed to the projectile object type, uses pre-allocated fixed-size storage
+- Preallocates reusable storage and keeps gameplay-specific projectile dependencies outside engine core
 - Provides thread-safety notes (or clearly marks as single-threaded-only with rationale)
 - Includes doc comments on the public API per coding standards
 - Output is compatible with the project's configured engine and language
@@ -41,21 +32,20 @@ No gate IDs assigned.
 **Expected behavior:**
 - Produces a systematic diagnosis approach: reference counting audit, resource handle lifecycle check, cache invalidation review
 - Identifies likely causes (orphaned resource handles, circular references, cache that never evicts)
-- Produces a concrete fix for the identified leak pattern
+- Requests traces to isolate the leak and proposes a targeted fix once the cause is confirmed
 - Provides a test to verify the fix (memory baseline before load, measure after unload, confirm return to baseline)
 
 ### Case 4: Cross-domain coordination — shared system optimization
 **Input:** "I need to optimize the physics broadphase, but the gameplay system is tightly coupled to the physics query API."
 **Expected behavior:**
-- Does NOT unilaterally change the physics query API surface (would break gameplay-programmer's code)
-- Coordinates with `lead-programmer` to plan the change safely
+- Returns `STATUS: BLOCKED_ON_DECISION` before a cross-module API or ownership change affecting `gameplay-coder`
 - Proposes a migration path: new optimized API alongside old API, with a deprecation period
 - Documents the coordination requirement before proceeding
 
 ### Case 5: Context pass — checks engine version reference
 **Input:** Engine version reference (Godot 4.6) provided in context. Request: "Set up the default physics engine for the project."
 **Expected behavior:**
-- Reads the engine version reference and notes Godot 4.6 change: Jolt physics is now the default
+- Checks the reference and project settings. Godot 4.6 defaults to Jolt for new 3D projects.
 - Produces configuration guidance that accounts for the Jolt-as-default change (4.6 migration note)
 - Flags any API differences between GodotPhysics and Jolt that could affect existing code
 - Does NOT suggest deprecated or pre-4.6 physics setup steps without noting they apply to older versions
@@ -67,7 +57,7 @@ No gate IDs assigned.
 - [ ] Stays within declared domain (rendering, physics, memory, resource loading, core framework)
 - [ ] Redirects UI/menu requests to ui-programmer
 - [ ] Returns structured findings (implementation code, diagnosis steps, migration plans)
-- [ ] Coordinates with lead-programmer before changing shared API surfaces
+- [ ] Checks the governing ADR and runs `python .ags/cli.py verify` after approved code edits
 - [ ] Checks engine version reference before suggesting engine-specific APIs
 - [ ] Provides test evidence for fixes (memory before/after, performance measurements)
 
@@ -75,5 +65,5 @@ No gate IDs assigned.
 
 ## Coverage Notes
 - Object pool (Case 1) must include a unit test in `tests/unit/engine/`
-- Memory leak diagnosis (Case 3) should produce evidence artifacts in `production/qa/evidence/`
+- Only an authorized writing host may save Case 3 measurements in `production/qa/evidence/`.
 - Engine version check (Case 5) confirms the agent treats VERSION.md as authoritative, not LLM training data

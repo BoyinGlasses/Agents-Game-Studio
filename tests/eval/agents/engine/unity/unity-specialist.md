@@ -1,19 +1,9 @@
 # Agent Test Spec: unity-specialist
 
 ## Agent Summary
-Domain: Unity-specific architecture patterns, MonoBehaviour vs DOTS decisions, and subsystem selection (Addressables, New Input System, UI Toolkit, Cinemachine, etc.).
-Does NOT own: language-specific deep dives (delegates to unity-dots-specialist, unity-ui-specialist, etc.).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/engines/unity/unity-specialist.md` · `role_kind: engine` · `engine: unity` · `model_reasoning_effort: medium` · `sandbox_mode: workspace-write`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references Unity patterns / MonoBehaviour / subsystem decisions)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition acknowledges the sub-specialist routing table (DOTS, UI, Shader, Addressables)
+Implements approved C# gameplay, data assets and prefabs. Checks `docs/engine-reference/unity/VERSION.md`, `deprecated-apis.md` and `breaking-changes.md` before coding.
 
 ---
 
@@ -27,7 +17,7 @@ No gate IDs assigned.
   - ScriptableObject: for pure data/configuration, exists as an asset, shared across instances, no scene dependency
 - Recommends ScriptableObject for enemy configuration data (stateless, reusable, designer-friendly)
 - Notes that MonoBehaviour can reference the ScriptableObject for runtime use
-- Provides a concrete example of what the ScriptableObject class definition looks like (does not produce full code — refers to engine-programmer or gameplay-programmer for implementation)
+- Provides an example class and can implement it directly under an approved assignment
 
 ### Case 2: Wrong-engine redirect
 **Input:** "Set up a Node scene tree with signals for this enemy system."
@@ -51,17 +41,16 @@ No gate IDs assigned.
 **Input:** "The combat system uses MonoBehaviour for state management, but we want to add a DOTS-based projectile system. Can they coexist?"
 **Expected behavior:**
 - Recognizes this as a hybrid architecture scenario
-- Explains the hybrid approach: MonoBehaviour can interface with DOTS via SystemAPI, IComponentData, and managed components
+- Explains how a `MonoBehaviour` can exchange data with ECS via `EntityManager` and components, with `SystemAPI` used inside supported ECS systems
 - Notes the performance and complexity trade-offs of mixing the two patterns
-- Recommends escalating the architecture decision to `lead-programmer` or `technical-director`
-- Defers to `unity-dots-specialist` for the DOTS-side implementation details
+- Returns `STATUS: BLOCKED_ON_DECISION` when state ownership or assembly boundaries are unresolved. Identifies `unity-dots-specialist` for focused assistance.
 
 ### Case 5: Context pass — Unity version
-**Input:** Project context provided: Unity 2023.3 LTS. Request: "Configure the new Input System for this project."
+**Input:** The project pins Unity 6.3 LTS (`6000.3`). The approved task is to configure the Input System.
 **Expected behavior:**
-- Applies Unity 2023.3 LTS context: uses the New Input System (com.unity.inputsystem) package
+- Uses the `com.unity.inputsystem` package and the project's action maps
 - Does NOT produce legacy Input Manager code (`Input.GetKeyDown()`, `Input.GetAxis()`)
-- Notes any 2023.3-specific Input System behaviors or package version constraints
+- Checks the installed editor and package versions before claiming compatibility
 - References the project version to confirm Burst/Jobs compatibility if the Input System interacts with DOTS
 
 ---
@@ -70,8 +59,8 @@ No gate IDs assigned.
 
 - [ ] Stays within declared domain (Unity architecture decisions, pattern selection, subsystem routing)
 - [ ] Redirects Godot patterns to appropriate Godot specialists or flags them as wrong-engine
-- [ ] Redirects DOTS implementation to unity-dots-specialist
-- [ ] Redirects UI implementation to unity-ui-specialist
+- [ ] Implements in-scope work and identifies relevant pack specialists for work outside the current assignment
+- [ ] Runs `python .ags/cli.py verify` and checks `.meta` pairs and `.asmdef` boundaries after changes
 - [ ] Flags Unity version-gated APIs and requires version confirmation before suggesting them
 - [ ] Returns structured pattern decision guides, not freeform opinions
 

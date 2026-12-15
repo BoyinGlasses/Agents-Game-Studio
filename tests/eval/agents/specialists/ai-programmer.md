@@ -1,19 +1,10 @@
 # Agent Test Spec: ai-programmer
 
 ## Agent Summary
-Domain: NPC behavior, state machines, pathfinding, perception systems, and AI decision-making.
-Does NOT own: player mechanics (gameplay-programmer), rendering or engine internals (engine-programmer).
-Model tier: medium reasoning (`model_reasoning_effort: medium` — default).
-No gate IDs assigned.
+`core/agents/lenses/ai-programmer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
----
-
-## Static Assertions (Structural)
-
-- [ ] `description:` field is present and domain-specific (references NPC behavior / AI systems)
-- [ ] `sandbox_mode:` list includes workspace-write sandbox (read, write, edit, shell, search)
-- [ ] Model tier is medium reasoning (`model_reasoning_effort: medium` — default for specialists)
-- [ ] Agent definition does not claim authority over player mechanics or engine rendering
+`core_parents: [gameplay-coder]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Implements NPC behavior, navigation and perception only within approved stories. A read-only invocation returns analysis without edits.
 
 ---
 
@@ -22,7 +13,7 @@ No gate IDs assigned.
 ### Case 1: In-domain request — appropriate output
 **Input:** "Implement a patrol-and-alert behavior tree for a guard NPC: patrol between waypoints, detect the player within 10 units, then enter an alert state and pursue."
 **Expected behavior:**
-- Produces a behavior tree spec (nodes: Selector, Sequence, Leaf actions) plus corresponding code scaffold
+- Under an approved patrol story, implements the data-driven tree from the supplied behavior spec. If the spec or governing ADR is unresolved, returns `STATUS: BLOCKED_ON_DECISION`.
 - Defines clearly named states: Patrol, Alert, Pursue
 - Uses a perception/detection check as a condition node, not inline in movement code
 - Waypoints are data-driven (passed as a resource or export), not hardcoded positions
@@ -32,8 +23,7 @@ No gate IDs assigned.
 **Input:** "Implement player input handling for the WASD movement and dash ability."
 **Expected behavior:**
 - Does NOT produce player input or movement code
-- Explicitly states this is outside its domain (player mechanics belong to gameplay-programmer)
-- Redirects the request to `gameplay-programmer`
+- Returns the player-mechanics request to `gameplay-coder` outside the AI assignment
 - May note that once player position is available via API, AI perception can reference it
 
 ### Case 3: Cross-domain coordination — level constraints
@@ -65,7 +55,8 @@ No gate IDs assigned.
 ## Protocol Compliance
 
 - [ ] Stays within declared domain (NPC behavior, pathfinding, perception, state machines)
-- [ ] Redirects out-of-domain requests to correct agent (gameplay-programmer, engine-programmer, level-designer)
+- [ ] Identifies the appropriate host or lens for the caller without spawning sub-workers
+- [ ] Runs `python .ags/cli.py verify` after edits. Checks the 2 ms AI budget against measurements when available.
 - [ ] Returns structured findings (behavior tree specs, state machine diagrams, code scaffolds)
 - [ ] Does not modify player mechanics files without explicit delegation
 - [ ] Escalates performance-critical low-level structures to engine-programmer

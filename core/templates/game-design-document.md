@@ -4,6 +4,10 @@ system_type: core  # combat | economy | world | narrative | audio | vehicle | ui
 
 # [Mechanic/System Name]
 
+<!-- For this system_type, use each matching gdd_extensions title from the
+mounted genre cartridges as a separate ## heading. Replace prompts and example
+rows with this game's decisions. Empty headings and template text do not count. -->
+
 > **Status**: Draft | In Review | Approved | Implemented
 > **Author**: [Agent or person]
 > **Last Updated**: [Date]
@@ -82,7 +86,9 @@ should have a clear resolution.]
 
 ## Dependencies
 
-[List every system this mechanic depends on or that depends on this mechanic.]
+[List each dependency in both systems' GDDs and specify its direction. In the
+System column, link the name to its GDD, e.g. `[Match Clock](match-clock.md)`.
+For a name alone, review-scope looks for its kebab-case filename.]
 
 | System | Direction | Nature of Dependency |
 |--------|-----------|---------------------|
@@ -189,10 +195,11 @@ These are subjective targets stated precisely enough to get consistent verdicts.
 
 ## Cross-References
 
-[Declare every explicit dependency on another GDD's specific mechanic, value, or
-rule. This table is machine-checked by `ags-design-review` Phase 2c — it replaces
-implicit prose references with verifiable declarations. If you reference another
-system's behaviour anywhere in this document, it must appear here.]
+[In each consuming GDD, declare every mechanic, value or rule used from another
+system. Replace the example rows below. Put the owner's `design/gdd/*.md` path
+in Target GDD and the exact name in Specific Element Referenced. Update every
+consumer when a file or element changes name. If there are no references, replace
+the table with “None — this system references no other GDD”.]
 
 | This Document References | Target GDD | Specific Element Referenced | Nature |
 |--------------------------|-----------|----------------------------|--------|

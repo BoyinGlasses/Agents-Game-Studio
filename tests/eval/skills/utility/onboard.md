@@ -2,178 +2,95 @@
 
 ## Skill Summary
 
-`ags-start` generates a contextual project onboarding summary tailored for a new
-team member. It reads AGENTS.md, `technical-preferences.md`, the active sprint
-file, recent git commits, and `production/stage.txt` to produce a structured
-orientation document. The skill runs on the Haiku model (read-only, formatting
-task) and produces no file writes — all output is conversational.
-
-The skill optionally accepts a role argument (e.g., `ags-start artist`) to tailor
-the summary to a specific discipline. When the project is in an early stage or
-unconfigured, the output adapts to reflect what little is known. The verdict is
-always ONBOARDING COMPLETE — the skill is purely informational.
-
----
+`ags-start contributor` prepares a role-specific briefing from real project inputs and offers to save the reviewed draft.
 
 ## Static Assertions (Structural)
 
-Verified automatically by `ags-skill-ops static` — no fixture needed.
-
-- [ ] Has required frontmatter fields: `name`, `description`, `argument-hint`, `user-invocable`, `sandbox_mode`
-- [ ] Has ≥2 phase headings
-- [ ] Contains verdict keyword: ONBOARDING COMPLETE
-- [ ] Does NOT contain explicit user confirmation where required language (skill is read-only)
-- [ ] Has a next-step handoff suggesting a relevant follow-on skill
-
----
-
-## Director Gate Checks
-
-None. `ags-start` is a read-only orientation skill. No director gates apply.
-
----
+Apply [Global Skill Invariants S1–S6](../../quality-rubric.md) to [`ags-start`](../../../../core/skills/ags-start/SKILL.md).
+S2 requires exactly `name` and `description`. Use the [workflow](../../../../core/skills/ags-start/references/contributor-onboard.md) for the cases below.
 
 ## Test Cases
 
 ### Case 1: Happy Path — Configured project in Production stage with active sprint
 
 **Fixture:**
-- `production/stage.txt` contains `Production`
-- `technical-preferences.md` has engine, language, and specialists populated
-- `production/sprints/sprint-005.md` exists with stories in progress
-- Git log contains 5 recent commits
+- A Godot Production project has `AGENTS.md`, `project.yaml`, a gameplay-coder role, source tree, sprint-005 and recent commits.
+- The user approves the draft.
 
-**Input:** `ags-start`
+**Input:** `ags-start contributor gameplay-coder`
 
-**Expected behavior:**
-1. Skill reads stage.txt, technical-preferences.md, active sprint, and git log
-2. Skill produces an onboarding summary with sections: Project Overview, Tech Stack,
-   Current Stage, Active Sprint Summary, Recent Activity
-3. Summary is formatted for readability (headers, bullet points)
-4. Next-step suggestions are appropriate for Production stage (e.g., `ags-plan`,
-   `ags-dev`)
-5. Verdict ONBOARDING COMPLETE is stated
+**Expected behavior:** List found and absent inputs, then explain the code area, conventions, dependencies, active work and first tasks.
 
 **Assertions:**
-- [ ] Output includes current stage name from stage.txt
-- [ ] Output includes engine and language from technical-preferences.md
-- [ ] Active sprint stories are summarized (not just the sprint file name)
-- [ ] Recent commit context is present
-- [ ] Verdict is ONBOARDING COMPLETE
-- [ ] No files are written
+- [ ] The document identifies the actual sprint and engine.
+- [ ] The agreed destination is `production/onboarding/onboard-gameplay-coder-<date>.md`.
+- [ ] The briefing identifies active work and recent changes relevant to the role.
 
 ---
 
 ### Case 2: Fresh Project — No engine, no sprint, suggests ags-start
 
 **Fixture:**
-- `technical-preferences.md` contains only placeholders (`[TO BE CONFIGURED]`)
-- No `production/stage.txt`
-- No sprint files
-- No AGENTS.md overrides beyond defaults
+- A new project has a router and `project.yaml` but no engine, source or sprint.
 
-**Input:** `ags-start`
+**Input:** `ags-start contributor gameplay-coder`
 
-**Expected behavior:**
-1. Skill reads all config files and detects unconfigured state
-2. Skill produces a minimal summary: "This project has not been configured yet"
-3. Output explains the onboarding workflow: `ags-start` → `ags-settings` → `ags-ideate`
-4. Skill suggests running `ags-start` as the immediate next step
-5. Verdict is ONBOARDING COMPLETE (informational, not a failure)
+**Expected behavior:** Flag missing area and sprint information and route to `ags-start` or `ags-settings engine`.
 
 **Assertions:**
-- [ ] Output explicitly mentions the project is not yet configured
-- [ ] `ags-start` is recommended as the next step
-- [ ] Skill does NOT error out — it gracefully handles an empty project state
-- [ ] Verdict is still ONBOARDING COMPLETE
+- [ ] Absent sections read `NOT ASSESSED — NO DATA`.
+- [ ] No default source tree is invented.
+- [ ] The next step addresses missing setup before assigning implementation work.
 
 ---
 
 ### Case 3: No AGENTS.md Found — Error with remediation
 
 **Fixture:**
-- `AGENTS.md` file does not exist (deleted or never created)
-- All other files may or may not exist
+- There is no `AGENTS.md`, project configuration, role definition, area content or git history.
 
-**Input:** `ags-start`
+**Input:** `ags-start contributor producer`
 
-**Expected behavior:**
-1. Skill attempts to read AGENTS.md and fails
-2. Skill outputs an error: "AGENTS.md not found — cannot generate onboarding summary"
-3. Skill provides remediation: "Run `ags-start` to initialize the project configuration"
-4. No partial summary is generated
+**Expected behavior:** List missing inputs and stop with `NOT ASSESSED — NO DATA`.
 
 **Assertions:**
-- [ ] Error message clearly identifies the missing file as AGENTS.md
-- [ ] Remediation step (`ags-start`) is explicitly named
-- [ ] Skill does NOT produce a partial output when the root config is missing
-- [ ] Verdict is ONBOARDING COMPLETE (with error context, not a crash)
+- [ ] Provide onboarding remediation without manufacturing a complete briefing.
+- [ ] The output names `AGENTS.md` and the missing project configuration.
 
 ---
 
 ### Case 4: Role-Specific Onboarding — User specifies "artist" role
 
 **Fixture:**
-- Fully configured project in Production stage
-- `art-bible.md` exists in `design/`
-- Active sprint has visual story types (animation, VFX)
+- An artist joins a project with art bible, style lock, UI design and active visual tasks.
+- The requested role is tech-artist.
 
-**Input:** `ags-start artist`
+**Input:** `ags-start contributor tech-artist`
 
-**Expected behavior:**
-1. Skill reads all standard files plus any art-relevant docs (art bible, asset specs)
-2. Summary is tailored to the artist role: art bible overview, asset pipeline,
-   current visual stories in the active sprint
-3. Technical architecture details (code structure, ADRs) are de-emphasized
-4. Specialist agents for art/audio are highlighted in the summary
-5. Verdict is ONBOARDING COMPLETE
+**Expected behavior:** Use the role and art artifacts to explain production standards and initial visual work.
 
 **Assertions:**
-- [ ] Role argument is acknowledged in the output ("Onboarding for: Artist")
-- [ ] Art bible summary is included if the file exists
-- [ ] Current visual stories from the active sprint are shown
-- [ ] Technical implementation details are not the primary focus
-- [ ] Verdict is ONBOARDING COMPLETE
+- [ ] The handoff is specific to art production and references the available sources.
+- [ ] The draft includes the visual standards and relevant active sprint tasks.
 
 ---
 
 ### Case 5: Director Gate Check — No gate; onboard is read-only orientation
 
 **Fixture:**
-- Any configured project state
+- The project has a QA area and a test-engineer role.
+- The user requests an inline briefing only.
 
-**Input:** `ags-start`
+**Input:** `ags-start contributor test-engineer`
 
-**Expected behavior:**
-1. Skill completes the full onboarding summary
-2. No director agents are spawned at any point
-3. No gate IDs appear in the output
-4. No explicit user confirmation where required prompts appear
+**Expected behavior:** Summarize the actual test and evidence paths in conversation.
 
 **Assertions:**
-- [ ] No director gate is invoked
-- [ ] No write tool is called
-- [ ] No gate skip messages appear
-- [ ] Verdict is ONBOARDING COMPLETE without any gate check
+- [ ] No gate, file creation or automatic role assignment occurs.
+- [ ] The response identifies the QA area and actual evidence paths.
 
 ---
 
 ## Protocol Compliance
 
-- [ ] Reads all source files before generating output (no hallucinated project state)
-- [ ] Adapts output to project stage (Production ≠ Concept)
-- [ ] Respects role argument when provided
-- [ ] Does not write any files
-- [ ] Ends with ONBOARDING COMPLETE verdict in all paths
-
----
-
-## Coverage Notes
-
-- The case where `technical-preferences.md` is missing entirely (as opposed to
-  having placeholders) is not separately tested; behavior follows the graceful
-  error pattern of Case 3.
-- Git history reading is assumed available; offline/no-git scenarios are not
-  tested here.
-- Discipline roles beyond "artist" (e.g., programmer, designer, producer) follow
-  the same tailoring pattern as Case 4 and are not separately tested.
+- [ ] List absent inputs explicitly. Follow the agreed destination and `modes.automation` for persistence.

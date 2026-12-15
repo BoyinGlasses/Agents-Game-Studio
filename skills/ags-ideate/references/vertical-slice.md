@@ -25,7 +25,7 @@ Apply `modes.review_mode` (`--review [full|lean|solo]` override) and `modes.auto
 
 ## Phase 4: Implement
 
-Confirm creating `prototypes/[concept-name]-vertical-slice/`. Prefix every code file with:
+Confirm a fresh directory for each iteration. Start with `prototypes/[concept-name]-vertical-slice/`, then use the next unused sibling (e.g., `prototypes/[concept-name]-r2-vertical-slice/`). Record the path in `active.md` and reuse it only to resume that iteration. Keep its build, report and pivot note together without overwriting prior iterations. Prefix every code file with:
 ```
 // VERTICAL SLICE - NOT FOR PRODUCTION
 // Validation Question: [What this build is proving]
@@ -49,14 +49,15 @@ Follow up on vague answers until concrete moments are captured.
 
 ## Phase 6 & Phase 7: Report, Velocity Log & Director Gate
 
-1. Populate `prototypes/[concept-name]-vertical-slice/REPORT.md` from `.ags/templates/vertical-slice-report.md` (fallback headings: `Executive Summary`, `Core Loop Validation`, `Feel Assessment`, `Technical Findings`, **`Velocity Log` (actual day-by-day progress, never estimates)**, `Recommended Next Steps`, `Lessons Learned`). Confirm write.
-2. Update `prototypes/index.md` (append name, date, verdict, `REPORT.md` link, and whether first run or post-`PIVOT` re-run).
-3. **Director review (`CD-PLAYTEST`)**: Apply `modes.review_mode`; in `full`, spawn `creative-director` reading `.ags/gates/cd-playtest.md` with `REPORT.md`, validation question, pillars, and core fantasy. Update `REPORT.md` if verdict changes.
+1. Populate this iteration's `REPORT.md` from `.ags/templates/vertical-slice-report.md` (fallback headings: `Executive Summary`, `Core Loop Validation`, `Feel Assessment`, `Technical Findings`, **`Velocity Log` (actual day-by-day progress, never estimates)**, `Recommendation`, `Recommended Next Steps`, `Lessons Learned`). Confirm write. Prepare the index entry but defer writing it until step 4.
+2. **Director review (`CD-PLAYTEST`)**: Apply `modes.review_mode`; in `full`, spawn `creative-director` reading `.ags/gates/cd-playtest.md` with `REPORT.md`, validation question, pillars, and core fantasy. Announce the skip in `lean` or `solo`.
+3. If review is skipped or confirms the debrief verdict, retain it. For a director override (e.g., `PROCEED` to `PIVOT`), the main session confirms the write and updates the `Recommendation` and rationale in this iteration's `REPORT.md`. Stop if the write is declined.
+4. Only after the final verdict is saved, update `prototypes/index.md` (create if absent). Append one row per iteration with name, date, the report's final verdict, a link to this `REPORT.md` and whether this is the first run or a post-`PIVOT` re-run. Link the prior pivot note if present. If the exact report link already exists, update only that row. Verify the link and matching verdict, then branch on that verdict.
 
 ## Phase 8: Branching & Next Steps
 
 - **`PROCEED`**: Production code is written from scratch using the slice as design reference only (never refactor slice code into production; never import from `prototypes/`). Route to `ags-plan` (`epics` for `layer:foundation` & `layer:core` -> `stories` -> `sprint` using slice velocity data) and `ags-gate` (`pre-production`; minimum 1 documented `PROCEED` `REPORT.md` required, 3+ sessions recommended).
-- **`PIVOT`**: Ask sequentially: (1) what worked at slice quality, (2) what failed (loop / architecture / pipeline / fun). Write `prototypes/[concept-name]-vertical-slice/PIVOT-NOTE.md` on confirmation, route to `ags-gdd` / `ags-architect` revisions, then re-run `ags-ideate vertical-slice`.
+- **`PIVOT`**: Ask sequentially: (1) what worked at slice quality, (2) what failed (loop / architecture / pipeline / fun). On confirmation, write `PIVOT-NOTE.md` beside this report and link it from this iteration's row. Route to `ags-gdd` / `ags-architect` revisions, then re-run `ags-ideate vertical-slice`.
 - **`KILL`**: Run 5-box confirmation checklist (>5 min loop, zero emotional high points, 50%+ testers stuck across 2+ attempts, >50% architecture rebuild needed, 3rd vertical slice attempt). >=2 checked confirms `KILL` -> append to `prototypes/GRAVEYARD.md`, route to `ags-ideate` (`brainstorm` or `prototype`).
 
 ## Constraints

@@ -18,10 +18,13 @@ recommended_lenses: [systems-designer, combat-feel-designer, balance-simulator, 
 
 # Genre Cartridge: Roguelike, Deckbuilder, Soulslike, Metroidvania & ARPG (`roguelike-arpg`)
 
-## Damage Math & Synergy Combinatorics (`system_type: combat`)
+## Damage Buckets, Synergy Matrix & Telegraph Cadence
 - Explicitly assign every buff, relic, card, or affix to a named math bucket (`Base * (1 + sum(Additive)) * prod(Multiplicative) + Flat`) with hard caps on cooldown reduction, dodge, and proc-chain recursion depth (preventing infinite proc-on-proc crashes).
 - Soulslike/ARPG combat must specify stamina costs, commitment recovery, i-frame windows, poise/stagger thresholds, and clear silhouette/audio boss telegraphs.
 
-## Run Generation & Metroidvania Reachability (`system_type: world`)
+## Run Topology / Lock-and-Key Graph
 - Deckbuilders & roguelites MUST isolate RNG streams (`map_rng`, `reward_rng`, `combat_rng`) and verify draw/drop curves via `ags simulate odds`.
 - Metroidvanias MUST model ability gates (`double_jump`, `dash`, `grapple`) as a directed state-flag graph verified softlock-free via `ags simulate graph-solver`.
+
+## Drop Odds, Pity & Meta-Progression Curve
+- Record drop weights, pity thresholds and reset rules. Compare expected rewards per run with permanent upgrade costs and verify the curve with `ags simulate odds`.
