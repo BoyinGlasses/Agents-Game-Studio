@@ -1071,3 +1071,25 @@ def load_anchor_frame_stats(
     if ast["empty"]:
         return None, f"Anchor PNG is fully transparent: {anchor}"
     return ast, None
+
+
+def detect_receipt_tools() -> dict[str, bool]:
+    """Return available optional media tools (including ffprobe) for media-receipt metadata."""
+    try:
+        from ags.media_workshop import detect_workshop_tools
+
+        tools = dict(detect_workshop_tools()["available"])
+    except Exception:
+        tools = {"pillow": False, "imagemagick": False, "ffmpeg": bool(shutil.which("ffmpeg")), "blender": bool(shutil.which("blender"))}
+    tools["ffprobe"] = bool(shutil.which("ffprobe"))
+    return tools
+
+
+def write_media_receipt(proj_root: Path, receipt: dict[str, Any]) -> None:
+    """Atomically write `.ags/state/media-receipt.json`."""
+    from ags.init_cmd import _atomic_write_bytes
+
+    _atomic_write_bytes(
+        proj_root / ".ags" / "state" / "media-receipt.json",
+        (json.dumps(receipt, indent=2) + "\n").encode("utf-8"),
+    )

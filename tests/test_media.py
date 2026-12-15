@@ -1817,6 +1817,50 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertEqual(r_empty["status"], "FAIL", r_empty)
             self.assertTrue(any("fully transparent" in i for i in r_empty["issues"]))
 
+    def test_check_media_all_invalidates_on_inflight_mutation_and_writes_atomically(self) -> None:
+        from ags import init_cmd as _ic
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            ev = root / "production" / "qa" / "evidence"
+            ev.mkdir(parents=True)
+            img = ev / "shot_capture.png"
+            buf = bytes((24, 28, 44, 255)) * 320 * 135 + bytes((220, 200, 165, 255)) * 320 * 45
+            img.write_bytes(encode_png_rgba(320, 180, buf))
+
+            atomic_calls: list[Path] = []
+            orig_atomic = _ic._atomic_write_bytes
+
+            def _spy_atomic(dest: Path, data: bytes) -> None:
+                atomic_calls.append(dest)
+                orig_atomic(dest, data)
+
+            with mock.patch.object(_ic, "_atomic_write_bytes", side_effect=_spy_atomic):
+                ok = check_media_all(root, write_receipt=True)
+            self.assertEqual(ok["verdict"], "PASS", ok)
+            self.assertFalse(ok["invalidated"])
+            self.assertEqual(ok["media_hash"], ok["media_hash_after"])
+            self.assertTrue(any(p.name == "media-receipt.json" for p in atomic_calls))
+
+            # Simulate an asset mutating between pre-scan and post-scan hash
+            orig_val = __import__("ags.media", fromlist=["check_value"]).check_value
+
+            def _mutate_during_scan(fp, *args, **kwargs):
+                res = orig_val(fp, *args, **kwargs)
+                (root / "design" / "art").mkdir(parents=True, exist_ok=True)
+                (root / "design" / "art" / "style-bible.yaml").write_text("style_bible_version: 1\n", encoding="utf-8")
+                return res
+
+            with mock.patch("ags.media.check_value", side_effect=_mutate_during_scan):
+                inv = check_media_all(root, write_receipt=True)
+            self.assertEqual(inv["verdict"], "FAIL", inv)
+            self.assertTrue(inv["invalidated"])
+            self.assertNotEqual(inv["media_hash"], inv["media_hash_after"])
+            self.assertEqual(inv["viewport_pngs"], [])
+            self.assertEqual(inv["evidence_pngs"], [])
+            self.assertTrue(inv.get("errors"))
+
 
 if __name__ == "__main__":
     unittest.main()

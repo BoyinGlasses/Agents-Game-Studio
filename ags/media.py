@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
-import json
 import math
 import os
 import re
-import shutil
 from itertools import accumulate
 from pathlib import Path
 from typing import Any
@@ -16,9 +14,9 @@ from typing import Any
 from ags._media_codecs import (
     LSTAR_LUT, SRGB_TO_LIN, aggregate_dir_checks, analyze_wav_metrics, check_contact_sheet_png,
     check_ogg_audio, check_pbr_data_map, check_turntable_png, compute_frame_stats, count_bright_halo_pixels,
-    decode_png_rgba, delta_e76, detect_sprite_grid, extract_gltf_summary, fast_file_digest,
+    decode_png_rgba, delta_e76, detect_receipt_tools, detect_sprite_grid, extract_gltf_summary, fast_file_digest,
     hex_to_lab, iter_dir_files, load_anchor_frame_stats, media_verdict, read_png_dimensions, rgb_to_lab,
-    strip_font_comments,
+    strip_font_comments, write_media_receipt,
 )
 from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
@@ -531,6 +529,7 @@ def check_shader(target: str | Path | None = None, root: Path | None = None) -> 
 def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dict[str, Any]:
     """Run whole-project media QA and emit `.ags/state/media-receipt.json` (scope='project')."""
     proj_root = find_project_root(root)
+    before_hash = compute_media_hash(proj_root)
     sb, _ = load_style_bible(proj_root)
     code_root, _ = resolve_code_root(proj_root)
     scan_roots = [d for d in (proj_root / "assets", proj_root / "Assets", proj_root / "Content", proj_root / "production" / "qa" / "evidence", (proj_root / code_root) if code_root else None) if d and d.is_dir()]
@@ -595,26 +594,22 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
             elif ext in SHADER_EXTS:
                 checks.append(check_shader_text(rel, fp.read_text(encoding="utf-8-sig", errors="replace")))
 
-    verdict = media_verdict(checks)
-    try:
-        from ags.media_workshop import detect_workshop_tools
-
-        tools = detect_workshop_tools()["available"]
-    except Exception:
-        tools = {"pillow": False, "imagemagick": False, "ffmpeg": bool(shutil.which("ffmpeg")), "blender": bool(shutil.which("blender"))}
-    tools["ffprobe"] = bool(shutil.which("ffprobe"))
-
+    after_hash = compute_media_hash(proj_root)
+    invalidated = after_hash != before_hash
+    verdict = "FAIL" if invalidated else media_verdict(checks)
     receipt: dict[str, Any] = {
         "schema_version": 1, "scope": "project",
         "generated_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "media_hash": compute_media_hash(proj_root), "verdict": verdict,
-        "evidence_pngs": sorted(set(evidence_pngs)), "viewport_pngs": sorted(set(viewport_pngs)),
-        "checks": checks, "workshop_tools": tools,
+        "media_hash": before_hash, "media_hash_after": after_hash, "invalidated": invalidated,
+        "verdict": verdict,
+        "evidence_pngs": [] if invalidated else sorted(set(evidence_pngs)),
+        "viewport_pngs": [] if invalidated else sorted(set(viewport_pngs)),
+        "checks": checks, "workshop_tools": detect_receipt_tools(),
     }
+    if invalidated:
+        receipt["errors"] = ["Media inputs changed during scan. Receipt invalidated. Run media check all again on stable inputs."]
     if write_receipt:
-        state_dir = proj_root / ".ags" / "state"
-        state_dir.mkdir(parents=True, exist_ok=True)
-        (state_dir / "media-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        write_media_receipt(proj_root, receipt)
     return receipt
 
 
