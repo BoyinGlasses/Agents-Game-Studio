@@ -5,6 +5,19 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.2.0] — 2026-12-15
+
+**Agents Game Studio v4.2.0** strengthens the deterministic simulation lab, archives per-engine simulation evidence for phase gates, and switches standalone `.ags/cli.py` bundling to `bz2` level 9 compression.
+
+### Added & Changed
+
+- **State-space `graph-solver`**: Searches `(node, acquired_flags)` states with bounded `max_states` (`1..100000`), returns concrete shortest `goal_paths` and `goal_edge_paths`, and catches forked-key splits and irreversible softlocks with a `softlock_witness` instead of global fixed-point flags.
+- **Per-outcome `combat-ttk` & mass-conserving `throughput`**: Computes expected DPS from per-outcome mitigated hit and critical damage, validates mass conservation and equilibrium convergence across shared inputs (reporting `target_deficits` and `resource_deficits` rather than clamping deficits into `PASS`), and flags missing, placeholder, or default specs with `sample_input: true` and `verdict: NOT_ASSESSED`.
+- **Per-engine simulation receipt archive & gate preflight**: Archives runs under `.ags/state/simulations/<engine>/<run_id>/receipt.json` with `run_id`, `seed`, `input_hash`, and `source_spec` while keeping `.ags/state/sim-receipt.json` compatible. `ags preflight ags-gate` checks active genre `required_simulations` (`simulations.unmet`, `unresolved_genres`), serializes cross-process receipt publication, and rejects stale, partial, or sample runs.
+- **YAML parser & standalone CLI budget**: Rejects duplicate YAML keys and misaligned mapping or sequence indentation in config and simulation specs, and compresses `.ags/cli.py` with standard-library `bz2` level 9 and Base85 to stay under the `240 KB` budget (requires Python 3.10+ with `bz2`).
+
+---
+
 ## [4.1.1] — 2026-12-15
 
 **Agents Game Studio v4.1.1** ties story approval and smoke reports to the build under review.
