@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -297,23 +298,35 @@ def run_check_assets(root: Path | None = None) -> tuple[int, str]:
     manifest = proj_root / "design" / "assets" / "asset-manifest.md"
     if manifest.is_file():
         txt = manifest.read_text(encoding="utf-8-sig", errors="replace")
-        rows = [ln for ln in txt.splitlines() if ln.strip().startswith("|") and not re.match(r"^\|\s*[-:]+", ln.strip())]
-        if len(rows) > 1:
-            header_low = rows[0].lower()
-            has_prov_col = "provenance" in header_low
-            if not has_prov_col:
+        tables: list[list[str]] = []
+        cur_table: list[str] = []
+        for ln in txt.splitlines():
+            s = ln.strip()
+            if s.startswith("|"):
+                if not re.match(r"^\|\s*[-:]+(?:\s*\|\s*[-:]+)*\s*\|?$", s):
+                    cur_table.append(s)
+            elif cur_table:
+                tables.append(cur_table)
+                cur_table = []
+        if cur_table:
+            tables.append(cur_table)
+        data_tables = [t for t in tables if len(t) > 1]
+        if data_tables:
+            prov_tables = [t for t in data_tables if "provenance" in t[0].lower()]
+            if not prov_tables:
                 errors.append("ASSET_MANIFEST: design/assets/asset-manifest.md is missing mandatory `Provenance` column")
             else:
-                cols = [c.strip().lower() for c in rows[0].strip("|").split("|")]
-                prov_idx = next((i for i, c in enumerate(cols) if "provenance" in c), -1)
-                for r_idx, row in enumerate(rows[1:], 2):
-                    cells = [c.strip() for c in row.strip("|").split("|")]
-                    if 0 <= prov_idx < len(cells):
-                        pval = cells[prov_idx].lower().strip("`*")
-                        if pval not in _VALID_PROVENANCE:
-                            errors.append(
-                                f"ASSET_PROVENANCE: row {r_idx} has invalid provenance '{cells[prov_idx]}' (expected: human | ai-assisted | ai-generated)"
-                            )
+                for tbl in prov_tables:
+                    cols = [c.strip().lower() for c in tbl[0].strip("|").split("|")]
+                    prov_idx = next((i for i, c in enumerate(cols) if "provenance" in c), -1)
+                    for r_idx, row in enumerate(tbl[1:], 2):
+                        cells = [c.strip() for c in row.strip("|").split("|")]
+                        if 0 <= prov_idx < len(cells):
+                            pval = cells[prov_idx].lower().strip("`*")
+                            if pval not in _VALID_PROVENANCE:
+                                errors.append(
+                                    f"ASSET_PROVENANCE: row {r_idx} has invalid provenance '{cells[prov_idx]}' (expected: human | ai-assisted | ai-generated)"
+                                )
 
     asset_dirs = [
         d for d in (proj_root / "assets", proj_root / "Assets" / "Art", proj_root / "Assets" / "Audio", proj_root / "Content")
@@ -322,6 +335,7 @@ def run_check_assets(root: Path | None = None) -> tuple[int, str]:
     cfg = resolve_config(proj_root)
     is_unreal_proj = (cfg["engine"].get("name") or "").strip().lower() == "unreal"
     checked = 0
+    seen_files: set[str] = set()
     media_exts = {
         ".png", ".jpg", ".webp", ".ogg", ".wav", ".mp3", ".fbx", ".glb",
         ".uasset", ".umap", ".gltf", ".hdr", ".exr", ".ktx2", ".ttf", ".otf", ".woff2",
@@ -330,6 +344,10 @@ def run_check_assets(root: Path | None = None) -> tuple[int, str]:
         for fpath in sorted(adir.rglob("*")):
             if not fpath.is_file() or fpath.suffix.lower() not in media_exts:
                 continue
+            fkey = os.path.normcase(str(fpath.resolve()))
+            if fkey in seen_files:
+                continue
+            seen_files.add(fkey)
             rel = str(fpath.relative_to(proj_root)).replace("\\", "/")
             low_rel = rel.lower()
             if low_rel.startswith(

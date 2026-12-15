@@ -1579,6 +1579,38 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual({c["name"]: c for c in wchks}["web_tsc_check"]["status"], "PASS")
             self.assertEqual(seen[-1][0], str(local_tsc))
 
+    def test_check_assets_parses_tables_individually_and_deduplicates_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Unity\n", encoding="utf-8")
+            aman = root / "design" / "assets" / "asset-manifest.md"
+            aman.parent.mkdir(parents=True)
+            aman.write_text(
+                "# Summary\n\n"
+                "| Category | Count |\n"
+                "|---|---|\n"
+                "| Sprites | 1 |\n\n"
+                "# Assets\n\n"
+                "| Asset | Provenance | Notes |\n"
+                "|---|---|---|\n"
+                "| spr_hero_idle_01.png | human | Hand-drawn |\n\n"
+                "# License Notes\n\n"
+                "| License | Scope |\n"
+                "|---|---|\n"
+                "| CC0 | Audio |\n",
+                encoding="utf-8",
+            )
+            art = root / "Assets" / "Art"
+            audio = root / "Assets" / "Audio"
+            art.mkdir(parents=True)
+            audio.mkdir(parents=True)
+            (art / "spr_hero_idle_01.png").write_bytes(b"png")
+            (audio / "sfx_ui_click_01.wav").write_bytes(b"wav")
+            rc, out = run_check_assets(root=root)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("media_checked=2", out)
+            self.assertNotIn("ASSET_PROVENANCE", out)
+
 
 if __name__ == "__main__":
     unittest.main()
