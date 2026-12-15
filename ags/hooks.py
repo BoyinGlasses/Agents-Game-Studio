@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ags.checks import _verification_capabilities, compute_tree_hash, validate_file_content
+from ags.checks import _is_tree_excluded_path, _verification_capabilities, compute_tree_hash, validate_file_content
 from ags.config import (
     find_project_root,
     load_yaml,
@@ -1560,31 +1560,9 @@ hook_post_tool_use = hook_post_edit
 
 def _batch_mutates_tree_hash(root: Path, edits: list[tuple[str, str]]) -> bool:
     """Return True if any edit in `edits` modifies a file included in `compute_tree_hash`."""
-    exclude_prefixes = (
-        ".git/",
-        ".ags/state/",
-        "production/",
-        "docs/tech-debt-register.md",
-        ".godot/",
-        "Library/",
-        "Temp/",
-        "Obj/",
-        "Logs/",
-        "UserSettings/",
-        "Binaries/",
-        "DerivedDataCache/",
-        "Intermediate/",
-        "Saved/",
-        "node_modules/",
-        "target/",
-        "dist/",
-        ".vite/",
-        ".urc/",
-        "__pycache__/",
-    )
     for raw_path, proposed_text in edits:
         rel = _rel_path_for_root(root, raw_path)
-        if any(rel == p.rstrip("/") or rel.startswith(p) for p in exclude_prefixes):
+        if _is_tree_excluded_path(rel):
             continue
         disk_path = Path(raw_path) if Path(raw_path).is_absolute() else (root / rel)
         if proposed_text == _DELETED_FILE_SENTINEL:
