@@ -5,6 +5,23 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.4.0] — 2026-12-15
+
+**Agents Game Studio v4.4.0** fixes a live behavioral gate-verdict formatting defect discovered during end-to-end verification and completes the v4.x hardening release series (`v4.1.0` through `v4.4.0`) across all 20 audit groups.
+
+### Changed & Fixed
+
+- **Unbracketed gate verdict templates (`core/agents/core/{visual-critic,art-ux-director,creative-director,producer,qa-lead,technical-director}.md`, `core/agents/lenses/{art-director,lead-programmer}.md`)**: Replaces literal `[GATE-ID]:` placeholders with unbracketed `<GATE-ID>:` templates and concrete examples (such as `VC-VISUAL-QA: REJECT`) so live harness runs emit parseable unbracketed line-1 gate headers instead of literal bracketed prefixes (`[VC-VISUAL-QA]: REJECT`). Confirmed on live Codex (`gpt-6.3-astra`, read-only) re-evaluation of `agents:core:visual-critic#case-2` while preserving the `2500 B` core-role budget (`visual-critic.md`: `2,491 B`).
+- **Cohesion regression coverage (`tests/test_cohesion.py`)**: Adds `test_role_and_gate_verdict_templates_use_unbracketed_gate_ids` to reject bracketed `[<GATE-ID>]:` templates across all `core/agents/**/*.md` and `core/gates/*.md` specs and require the unbracketed `VC-VISUAL-QA: REJECT` example in `visual-critic.md`.
+- **v4.4.0 release parity (`ags/__init__.py`, `pyproject.toml`, `plugin.json`, `.codex-plugin/plugin.json`, `README.md`, `docs/PARITY-LEDGER.md`, `docs/assets/hero-{dark,light}.svg`, `core/templates/project.yaml`, `core/skills/ags-start/references/onboard-flow.md`, `ags/adapters/common.py`)**: Synchronizes package, template, documentation, generated `skills/` (`142` files), and plugin manifests (`4` manifests) to `4.4.0`.
+
+### Verification Scope Note
+
+- End-to-end validation covers `12` engine targets (`11` engines + `none`), `5` harness surfaces (`codex`, `claude`, `opencode`, `antigravity`, `universal`), `525/525` role-routing matrix checks, `20/20` deterministic audit-group failure controls, and a playable Web vertical slice through build, receipt invalidation, rebuild, and independent review (`LP-CODE-REVIEW: APPROVE`, `VC-VISUAL-QA: APPROVE`; human playtest acceptance remains a separate manual step).
+- On the primary harness (`codex`, `gpt-6.3-astra`), `12/647` original high-risk behavioral catalog cases were executed live (`12 PASS / 0 FAIL` after the `visual-critic.md` fix); the remaining `635/647` cases remain `NOT ASSESSED`, and uninvoked or absent editors (`godot`, `unreal`, `blender`, `Unity`) remain `NOT VERIFIED`. AGS records and verifies harness orchestration rather than acting as a universal agent scheduler.
+
+---
+
 ## [4.3.1] — 2026-12-15
 
 **Agents Game Studio v4.3.1** aligns story sizing, ADR acceptance, and release workflows, strengthens GDD/genre/engine reference contract checks, and repairs the evaluation catalog and role/skill rubric across all 26 skills and 84 roles.

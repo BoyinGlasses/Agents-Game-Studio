@@ -854,6 +854,27 @@ class TestCohesion(unittest.TestCase):
             self.assertEqual(rc, 1, msg)
             self.assertIn("plugin.json", msg)
 
+    def test_role_and_gate_verdict_templates_use_unbracketed_gate_ids(self) -> None:
+        bracketed_gate_re = re.compile(r"\[[A-Z0-9]+-[A-Z0-9-]+\]:")
+        offenders: list[str] = []
+        for directory in (AGENTS_DIR, GATES_DIR):
+            for md_path in sorted(directory.rglob("*.md")):
+                rel = md_path.relative_to(ROOT).as_posix()
+                for lineno, line in enumerate(md_path.read_text(encoding="utf-8").splitlines(), 1):
+                    match = bracketed_gate_re.search(line)
+                    if match:
+                        offenders.append(f"{rel}:{lineno}: {match.group(0)}")
+        self.assertEqual(
+            offenders,
+            [],
+            "Role/gate verdict templates must use unbracketed <GATE-ID>: syntax, found:\n"
+            + "\n".join(offenders),
+        )
+
+        visual_critic = (AGENTS_DIR / "core" / "visual-critic.md").read_text(encoding="utf-8")
+        self.assertIn("<GATE-ID>: APPROVE | CONCERNS | REJECT | NOT ASSESSED", visual_critic)
+        self.assertIn("VC-VISUAL-QA: REJECT", visual_critic)
+
     def test_build_check_passes(self) -> None:
         result = subprocess.run(
             [sys.executable, "-B", "-m", "ags.build", "--check"],
