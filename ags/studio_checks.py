@@ -281,13 +281,14 @@ def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
                     )
 
     freeze_path = proj_root / ".ags" / "state" / "string-freeze.sha256"
-    if freeze_path.is_file() and base_bytes:
+    if freeze_path.is_file():
         tokens = freeze_path.read_text(encoding="utf-8-sig", errors="replace").strip().split()
         expected_sha = tokens[0] if tokens else ""
-        actual_sha = hashlib.sha256(base_bytes).hexdigest()
         if not expected_sha:
             errors.append("L10N_FREEZE_INVALID: `.ags/state/string-freeze.sha256` is empty")
-        elif expected_sha != actual_sha:
+        elif not base_bytes:
+            errors.append("L10N_FREEZE_BREACH: base locale strings missing while `.ags/state/string-freeze.sha256` is active")
+        elif expected_sha != hashlib.sha256(base_bytes).hexdigest():
             errors.append("L10N_FREEZE_BREACH: base locale strings changed while `.ags/state/string-freeze.sha256` is active")
 
     status = "FAIL" if errors else ("WARN" if warnings else "PASS")
