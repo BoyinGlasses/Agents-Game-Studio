@@ -330,11 +330,12 @@ def run_check_assets(root: Path | None = None) -> tuple[int, str]:
                     prov_idx = next((i for i, c in enumerate(cols) if "provenance" in c), -1)
                     for r_idx, row in enumerate(tbl[1:], 2):
                         cells = [c.strip() for c in row.strip("|").split("|")]
-                        if 0 <= prov_idx < len(cells):
-                            pval = cells[prov_idx].lower().strip("`*")
+                        if prov_idx >= 0:
+                            raw_prov = cells[prov_idx] if prov_idx < len(cells) else ""
+                            pval = raw_prov.lower().strip("`*")
                             if pval not in _VALID_PROVENANCE:
                                 errors.append(
-                                    f"ASSET_PROVENANCE: row {r_idx} has invalid provenance '{cells[prov_idx]}' (expected: human | ai-assisted | ai-generated)"
+                                    f"ASSET_PROVENANCE: row {r_idx} has invalid provenance '{raw_prov}' (expected: human | ai-assisted | ai-generated)"
                                 )
 
     asset_dirs = [
