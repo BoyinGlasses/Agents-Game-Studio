@@ -693,13 +693,17 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
 
     # Iterative mass-conserving flow solver across multi-pass DAG steps and shared inputs
     produced: dict[str, Fraction] = {}
+    first_output: dict[str, Fraction] = {}
+    candidate: dict[str, Fraction] | None = None
+    tried_candidate = False
+    last_net: dict[str, Fraction] = {}
     converged = False
     iteration_limit = len(recipes) + 256
     # Bound denominator growth in feedback loops while retaining even subnormal decimal inputs.
     max_denominator = 10**324
     for iteration in range(1, iteration_limit + 1):
         pool = dict(supply)
-        for item, qty in produced.items():
+        for item, qty in (candidate if candidate is not None else produced).items():
             pool[item] = pool.get(item, 0) + qty
 
         pending = []
@@ -749,6 +753,13 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
                 }
             pending = deferred
 
+        if candidate is not None:
+            if next_produced != candidate:
+                # Resume the unrounded iteration if the allocation disproves the proposed split.
+                candidate = None
+                continue
+            produced = candidate
+
         # The prior pool sets demand. Only this iteration's output can cover its consumption.
         net = {}
         for item in sorted(supply.keys() | next_produced.keys() | consumed.keys()):
@@ -758,16 +769,35 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
                 raise ValueError(f"Non-finite throughput for '{item}'")
             net[item] = available - used
         resource_deficits = {item: float(-rate) for item, rate in net.items() if rate < 0}
-        max_change = max((float(abs(v - produced.get(k, 0))) for k, v in next_produced.items()), default=0.0)
+        changes = {k: abs(v - produced.get(k, 0)) for k, v in next_produced.items()}
+        max_change = float(max(changes.values(), default=0))
+        for k, v in next_produced.items():
+            if v:
+                first_output.setdefault(k, v)
         if not resource_deficits:
             # The first plan spends only external supply and is always feasible.
             feasible = net, next_produced, consumed, stats
-        if all(math.isclose(v, produced.get(k, 0), rel_tol=1e-14) for k, v in next_produced.items()):
-            if not resource_deficits:
+        if all(changes[k] * 10**14 <= v for k, v in next_produced.items()):
+            if resource_deficits:
+                # Alternating roundoff can overdraw different intermediates on consecutive passes.
+                next_produced = {k: min(v, produced.get(k, 0)) for k, v in next_produced.items()}
+            # Resolve changes relative to the target gap, which can be far smaller than the rate.
+            elif next_produced == produced or all(
+                abs(net.get(k, 0) - last_net.get(k, 0)) * (1 << sys.float_info.mant_dig) <= abs(goal - net.get(k, 0))
+                for k, goal in targets.items()
+            ):
                 converged = True
                 break
-            # Alternating roundoff can overdraw different intermediates on consecutive passes.
-            next_produced = {k: min(v, produced.get(k, 0)) for k, v in next_produced.items()}
+            elif not tried_candidate and iteration < iteration_limit:
+                # Reconstruct simple ratios, preserving the exact input scale. Verify next pass.
+                tried_candidate = True
+                candidate = dict(next_produced)
+                for k, v in next_produced.items():
+                    if changes[k]:
+                        rate = (v / first_output[k]).limit_denominator() * first_output[k]
+                        if abs(rate - v) <= changes[k] * iteration_limit:
+                            candidate[k] = rate
+        last_net = net
         produced = {k: v.limit_denominator(max_denominator) for k, v in next_produced.items()}
 
     net, produced, consumed, recipe_stats = feasible

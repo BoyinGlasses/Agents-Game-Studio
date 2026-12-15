@@ -47,6 +47,66 @@ class TestSimulationBoundaries(unittest.TestCase):
                 self.assertEqual(metrics["net_items_per_min"], {**targets, "x": 0, "y": 0})
                 self.assertEqual((metrics["resource_deficits"], metrics["target_deficits"], run["verdict"]), ({}, {}, "PASS"))
 
+    def test_shared_ore_equilibrium_distinguishes_iteration_error_from_real_shortfalls(self) -> None:
+        # At equilibrium the ore split is 50:10. Just below 60 supply it scales as 5:1.
+        for ore, target, deficits in (
+            (60, 10, {}),
+            (60, math.nextafter(10, 0), {}),
+            (60, math.nextafter(10, math.inf), {"part": 2e-15}),
+            (math.nextafter(60, 0), 10, {"part": 1e-14 / 6}),
+            ("59." + "9" * 40, 10, {"part": 1 / (6 * 10**40)}),
+        ):
+            with self.subTest(ore=ore, target=target):
+                spec = {
+                    "external_supply": {"ore": ore}, "targets": {"part": target},
+                    "recipes": [
+                        {"inputs": {"ore": 1}, "outputs": {"plate": 6}},
+                        {"inputs": {"ore": 1, "plate": 25}, "outputs": {"part": 1}},
+                    ],
+                }
+                run = run_simulation("throughput", spec, write_receipt=False)
+                metrics = run["metrics"]
+                self.assertTrue(metrics["converged"])
+                self.assertEqual(metrics["target_deficits"], deficits)
+                self.assertEqual(run["verdict"], "CONCERNS" if deficits else "PASS")
+                self.assertEqual(metrics["consumed_per_min"]["ore"], float(ore))
+                self.assertEqual(metrics["net_items_per_min"]["ore"], 0)
+                self.assertEqual(metrics["max_change_per_min"], 0)
+                if ore == 60:
+                    self.assertEqual([r["crafts_per_min"] for r in metrics["recipes"]], [50, 10])
+                    self.assertEqual(metrics["net_items_per_min"], {"ore": 0, "plate": 50, "part": 10})
+
+    def test_nearby_shared_ore_ratios_must_satisfy_the_actual_recipe(self) -> None:
+        for yield_rate, verdict in (
+            (math.nextafter(6, 0), "CONCERNS"), (math.nextafter(6, math.inf), "PASS"),
+            ("5." + "9" * 40, "CONCERNS"), ("6." + "0" * 39 + "1", "PASS"),
+        ):
+            with self.subTest(yield_rate=yield_rate):
+                spec = {
+                    "external_supply": {"ore": 60}, "targets": {"part": 10},
+                    "recipes": [
+                        {"inputs": {"ore": 1}, "outputs": {"plate": yield_rate}},
+                        {"inputs": {"ore": 1, "plate": 25}, "outputs": {"part": 1}},
+                    ],
+                }
+                run = run_simulation("throughput", spec, write_receipt=False)
+                self.assertEqual(run["verdict"], verdict)
+                if verdict == "CONCERNS":
+                    self.assertGreater(run["metrics"]["target_deficits"]["part"], 0)
+
+    def test_recycling_can_settle_within_the_existing_iteration_budget(self) -> None:
+        for recycled, target, production in ((0.8, 5, 5), (0.887, 1, 1000 / 113)):
+            with self.subTest(recycled=recycled):
+                spec = {
+                    "external_supply": {"ore": 1}, "targets": {"part": target},
+                    "recipes": [{"inputs": {"ore": 1}, "outputs": {"ore": recycled, "part": 1}}],
+                }
+                run = run_simulation("throughput", spec, write_receipt=False)
+                self.assertEqual(run["verdict"], "PASS")
+                self.assertTrue(run["metrics"]["converged"])
+                self.assertLessEqual(run["metrics"]["iterations"], 257)
+                self.assertEqual(run["metrics"]["net_items_per_min"], {"ore": 0, "part": production})
+
     def test_net_target_preserves_small_shortfalls_but_ignores_cancellation(self) -> None:
         for ore, target, deficits in ((10.1, 0.1, {}), (10, 1e-16, {"ore": 1e-16})):
             with self.subTest(ore=ore, target=target):
