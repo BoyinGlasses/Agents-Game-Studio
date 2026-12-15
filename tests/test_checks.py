@@ -1668,7 +1668,11 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             "]\n"
         )
         self.assertIsNone(_validate_toml_fallback(valid))
+        self.assertIsNone(_validate_toml_fallback('[a."b]c"] # header comment\n"k=1" = [1, 2]\ns = """hello""""\nt = \'\'\'ok\'\'\'\'\n'))
         self.assertIsNotNone(_validate_toml_fallback("[project]\narr = [\n  1,\n"))
+        self.assertIsNotNone(_validate_toml_fallback("[project]\nmismatched = [1, 2}\n"))
+        self.assertIsNotNone(_validate_toml_fallback("[project]\nmismatched_ml = {\n  a = 1\n]\n"))
+        self.assertIsNotNone(_validate_toml_fallback("[[broken]\nk = 1\n"))
         self.assertIsNotNone(_validate_toml_fallback("[project]\nmissing_equals\n"))
         self.assertIsNotNone(_validate_toml_fallback('[project]\nx = "unclosed\n'))
 
