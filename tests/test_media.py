@@ -365,7 +365,7 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
             self.skipTest("ffmpeg unavailable")
-        encoders = subprocess.check_output([ffmpeg, "-v", "error", "-encoders"], text=True, timeout=10)
+        encoders = subprocess.check_output([ffmpeg, "-v", "error", "-encoders"], text=True, encoding="utf-8", errors="replace", timeout=10)
         with tempfile.TemporaryDirectory() as tmp:
             ogg = Path(tmp) / "sfx_tone.ogg"
             for codec, ms in (("libopus", 1495), ("libopus", 1990), ("libvorbis", 1990)):
@@ -929,7 +929,7 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                 ["check", "creativity", str(root)],
                 ["check", "migrate-v3", "--dry-run", str(root)],
             ):
-                p = subprocess.run([sys.executable, "-B", str(cli_path), *argv], cwd=ROOT, capture_output=True, text=True, timeout=30)
+                p = subprocess.run([sys.executable, "-B", str(cli_path), *argv], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=30)
                 self.assertEqual(p.returncode, 0, f"{argv} failed:\n{p.stdout}\n{p.stderr}")
             self.assertTrue((root / ".ags" / "state" / "media-receipt.json").is_file())
 
