@@ -15,8 +15,8 @@ from ags._media_codecs import (
     LSTAR_LUT, SRGB_TO_LIN, aggregate_dir_checks, analyze_wav_metrics, check_contact_sheet_png,
     check_ogg_audio, check_pbr_data_map, check_turntable_png, compute_frame_stats, count_bright_halo_pixels,
     decode_png_rgba, delta_e76, detect_receipt_tools, detect_sprite_grid, extract_gltf_summary, fast_file_digest,
-    hex_to_lab, iter_dir_files, load_anchor_frame_stats, media_verdict, read_png_dimensions, rgb_to_lab,
-    strip_font_comments, write_media_receipt,
+    file_identity, hex_to_lab, iter_dir_files, load_anchor_frame_stats, media_verdict, read_png_dimensions,
+    rgb_to_lab, strip_font_comments, write_media_receipt,
 )
 from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
@@ -535,13 +535,16 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
     sb, _ = load_style_bible(proj_root)
     code_root, _ = resolve_code_root(proj_root)
     scan_roots = [d for d in (proj_root / "assets", proj_root / "Assets", proj_root / "Content", proj_root / "production" / "qa" / "evidence", (proj_root / code_root) if code_root else None) if d and d.is_dir()]
-    seen: set[Path] = set()
+    seen: set[Any] = set()
     checks, evidence_pngs, viewport_pngs = [], [], []
     for sroot in scan_roots:
         for fp in sorted(sroot.rglob("*")):
-            if not fp.is_file() or fp in seen or any(d in _SKIP_DIRS for d in fp.relative_to(proj_root).parts):
+            if not fp.is_file() or any(d in _SKIP_DIRS for d in fp.relative_to(proj_root).parts):
                 continue
-            seen.add(fp)
+            fkey = file_identity(fp)
+            if fkey in seen:
+                continue
+            seen.add(fkey)
             rel = fp.relative_to(proj_root).as_posix()
             low, ext, stem_l = rel.lower(), fp.suffix.lower(), fp.stem.lower()
             if low.startswith(("design/art/anchors/", "design/assets/raw/")):

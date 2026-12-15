@@ -1093,3 +1093,14 @@ def write_media_receipt(proj_root: Path, receipt: dict[str, Any]) -> None:
         proj_root / ".ags" / "state" / "media-receipt.json",
         (json.dumps(receipt, indent=2) + "\n").encode("utf-8"),
     )
+
+
+def file_identity(fpath: Path) -> Any:
+    """Return cross-platform physical file identity (handles case-insensitive macOS APFS & Windows NTFS)."""
+    try:
+        st = fpath.stat()
+        if st.st_ino:
+            return (st.st_dev, st.st_ino)
+    except OSError:
+        pass
+    return os.path.normcase(str(fpath.resolve()))

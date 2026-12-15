@@ -343,7 +343,7 @@ def run_check_assets(root: Path | None = None) -> tuple[int, str]:
     cfg = resolve_config(proj_root)
     is_unreal_proj = (cfg["engine"].get("name") or "").strip().lower() == "unreal"
     checked = 0
-    seen_files: set[str] = set()
+    seen_files: set[Any] = set()
     media_exts = {
         ".png", ".jpg", ".webp", ".ogg", ".wav", ".mp3", ".fbx", ".glb",
         ".uasset", ".umap", ".gltf", ".hdr", ".exr", ".ktx2", ".ttf", ".otf", ".woff2",
@@ -352,7 +352,11 @@ def run_check_assets(root: Path | None = None) -> tuple[int, str]:
         for fpath in sorted(adir.rglob("*")):
             if not fpath.is_file() or fpath.suffix.lower() not in media_exts:
                 continue
-            fkey = os.path.normcase(str(fpath.resolve()))
+            try:
+                st = fpath.stat()
+                fkey: Any = (st.st_dev, st.st_ino) if st.st_ino else os.path.normcase(str(fpath.resolve()))
+            except OSError:
+                fkey = os.path.normcase(str(fpath.resolve()))
             if fkey in seen_files:
                 continue
             seen_files.add(fkey)
