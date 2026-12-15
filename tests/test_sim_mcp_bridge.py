@@ -1104,6 +1104,25 @@ class TestBridgeEvidence(unittest.TestCase):
             self.assertFalse(data["ok"])
             self.assertTrue(result["isError"])
 
+    def test_bridge_install_uses_configured_port_and_escapes_unity_backslashes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            groot = Path(tmp) / "godot_p"
+            groot.mkdir()
+            (groot / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Godot\nbridge:\n  port: 7177\n", encoding="utf-8")
+            gres = bridge_install(root=groot)
+            self.assertTrue(gres["ok"])
+            self.assertIn("const PORT := 7177", (groot / "addons" / "ags_bridge" / "ags_bridge.gd").read_text(encoding="utf-8"))
+            self.assertIn("127.0.0.1:7177", (groot / "addons" / "ags_bridge" / "plugin.cfg").read_text(encoding="utf-8"))
+
+            uroot = Path(tmp) / "unity_p"
+            uroot.mkdir()
+            (uroot / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Unity\nbridge:\n  port: 7178\n", encoding="utf-8")
+            ures = bridge_install(root=uroot)
+            self.assertTrue(ures["ok"])
+            cs = (uroot / "Assets" / "Editor" / "AgsBridge" / "AgsBridgeServer.cs").read_text(encoding="utf-8")
+            self.assertIn("http://127.0.0.1:7178/", cs)
+            self.assertIn(r'.Replace("\\", "\\\\")', cs)
+
 
 if __name__ == "__main__":
     unittest.main()
