@@ -488,7 +488,7 @@ def main(argv: list[str] | None = None) -> int:
                 seed=args.seed,
                 root=root,
                 write_receipt=not args.no_receipt,
-                source_spec=Path(args.input_file).absolute() if args.input_file else None,
+                source_spec=Path(args.input_file).resolve() if args.input_file else None,
                 overrides=load_sim_spec(inline_params=args.params),
             )
         except (ValueError, FileNotFoundError) as exc:
