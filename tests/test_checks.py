@@ -788,7 +788,7 @@ class TestSmokeArtifactTruth(unittest.TestCase):
         self.write("production/qa/smoke-2026-12-15.md", self.smoke_report() + "Platform checks: PENDING\n")
         cli = subprocess.run(
             [sys.executable, "-B", "-m", "ags", "check", "artifacts", "--phase", "qa", "--root", str(self.root)],
-            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=False,
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, encoding="utf-8", check=False,
         )
         self.assertEqual(cli.returncode, 0, cli.stderr)
         failed, mcp_result = _call_tool("ags_check", {"subcommand": "artifacts", "phase": "qa", "root": str(self.root)})
@@ -799,7 +799,7 @@ class TestSmokeArtifactTruth(unittest.TestCase):
             bundle_standalone_cli(standalone)
             bundled = subprocess.run(
                 [sys.executable, "-I", "-B", str(standalone), "check", "artifacts", "--phase", "qa", "--root", str(self.root)],
-                cwd=tmp, capture_output=True, text=True, check=False,
+                cwd=tmp, capture_output=True, text=True, encoding="utf-8", check=False,
             )
             self.assertEqual(bundled.returncode, cli.returncode, bundled.stderr)
             self.assertEqual(bundled.stdout, cli.stdout)
