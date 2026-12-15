@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 from ags.adapters.common import RoleSpec, resolve_python_command
@@ -98,10 +97,9 @@ export const AgsHooksPlugin = async ({ directory }: { directory: string }) => {
     },
     "experimental.chat.system.transform": async (input: any, output: any) => {
       if (!Array.isArray(output?.system)) return;
+      if (output.system.some((s: any) => String(s?.text ?? s).includes("[AGS Compass]"))) return;
       const res = runAgsHook("SessionStart", scope(input));
-      if (res.additionalContext && !output.system.some((s: any) => String(s?.text ?? s).includes("[AGS Compass]"))) {
-        output.system.push(res.additionalContext);
-      }
+      if (res.additionalContext) output.system.push(res.additionalContext);
     },
     "tool.execute.before": async (input: any, output: any) => {
       const res = runAgsHook("PreToolUse", { ...scope(input), tool: input?.tool, input: output?.args ?? input, deferRules: true });

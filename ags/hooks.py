@@ -2398,7 +2398,7 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
                 edits.append((rel, _DECLARED_PATH_SENTINEL))
         scope = HookScope(harness.lower(), *ids, tuple(paths))
     # The OpenCode plugin can only display advisories in the tool result.
-    defer_rules = harness.lower() == "opencode" and payload.get("deferRules") is True and bool(ids[0])
+    defer_rules = harness.lower() == "opencode" and payload.get("deferRules") is True
 
     if ev_low in ("session_start", "sessionstart"):
         return hook_session_start(proj_root, scope), canon_event
@@ -2440,9 +2440,10 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
             edit_out.scope = scope
             return edit_out, canon_event
         msgs = [m for m in (edit_out.message, gate_out.message) if m]
-        if defer_rules and scope:
-            rels = [p for p in scope.edited_paths if not _STORY_PATH_RE.search(p)]
-            msgs.extend(_collect_unseen_rule_reminders(proj_root, rels, scope.session))
+        if defer_rules:
+            edited_rels = scope.edited_paths if scope else tuple(dict.fromkeys(_rel_path_for_root(proj_root, p) for p, _ in edits))
+            rels = [p for p in edited_rels if not _STORY_PATH_RE.search(p)]
+            msgs.extend(_collect_unseen_rule_reminders(proj_root, rels, scope.session if scope else None))
         return HookOutcome(message="\n".join(msgs), scope=scope), canon_event
 
     if ev_low in ("checkpoint_sync", "precompact", "postcompact", "stop"):
