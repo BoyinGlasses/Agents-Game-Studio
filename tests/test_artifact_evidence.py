@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from ags.adapters.common import bundle_standalone_cli
 from ags.checks import artifact_check, compute_tree_hash, verify_project
 from ags.config import load_yaml
 from ags.media import compute_media_hash
@@ -78,6 +79,34 @@ class TestArtifactEvidence(unittest.TestCase):
         self.assertIn("status=PRESENT", self.row("pre-production", "create-stories"))
         self.assertIn("status=PRESENT count=3", self.row("technical-setup", "architecture-decision"))
 
+    def test_bundled_templates_with_and_without_installed_templates(self) -> None:
+        templates = (
+            ("game-concept", "design/gdd/game-concept.md", "game-concept"),
+            ("art-bible", "design/art/art-bible.md", "art-bible"),
+            ("sound-bible", "design/audio/sound-bible.md", "sound-bible"),
+            ("systems-index", "design/gdd/systems-index.md", "map-systems"),
+            ("epic", "production/epics/demo/EPIC.md", "create-epics"),
+            ("sprint-plan", "production/sprints/sprint-001.md", "sprint-plan"),
+            ("prototype-report", "prototypes/demo-concept/REPORT.md", "core-loop-prototype"),
+            ("vertical-slice-report", "prototypes/demo-vertical-slice/REPORT.md", "vertical-slice"),
+        )
+        for name, path, _ in templates:
+            self.write(path, (REPO / f"core/templates/{name}.md").read_text(encoding="utf-8"))
+        cli = self.root / ".ags/cli.py"
+        bundle_standalone_cli(cli)
+        for installed in (False, True):
+            if installed:
+                for name, path, _ in templates:
+                    self.write(f".ags/templates/{name}.md", (self.root / path).read_text(encoding="utf-8"))
+            output = subprocess.check_output(
+                [sys.executable, "-I", "-B", str(cli), "check", "artifacts"], cwd=self.root, text=True,
+            )
+            for name, _, step in templates:
+                with self.subTest(installed=installed, template=name):
+                    self.assertRegex(output, rf"STEP: {step} .*status=NOT_ASSESSED")
+        self.write("design/art/art-bible.md", "# Art Bible: Starfall\nUse ochre shadows and teal highlights.")
+        self.assertIn("status=PRESENT", self.row("concept", "art-bible"))
+
     def test_artifact_verdict_and_unreadable_content(self) -> None:
         path = "docs/architecture/architecture-review-2026-12-01.md"
         for text, status in (("**Verdict**: `NOT ASSESSED`", "NOT_ASSESSED"), ("Verdict: FAIL", "FAIL"),
@@ -97,6 +126,10 @@ class TestArtifactEvidence(unittest.TestCase):
                     self.write(f"{prefix}-2026-12-01.md", f"Verdict: {new}")
                     self.write(f"{prefix}-2026-11-30.md", f"Verdict: {old}")
                     self.assertIn(f"status={status}", self.row(phase, step))
+            for verdict in ("**Overall Verdict:** FAIL", "## Verdict: FAIL (3 critical conflicts)"):
+                with self.subTest(step=step, verdict=verdict):
+                    self.write(f"{prefix}-2026-12-15.md", f"# Review\n{verdict}\nInconsistent reward loops.")
+                    self.assertIn("status=FAIL", self.row(phase, step))
 
     def test_invalid_pattern_or_minimum_cannot_grant_presence(self) -> None:
         for rule in ('pattern: "["', 'min_count: "many"', 'min_count: 0'):
@@ -236,6 +269,16 @@ class TestArtifactEvidence(unittest.TestCase):
                 self.write(SMOKE, self.smoke_report() + detail)
                 self.assertIn(f"status={status}", self.row("production", "smoke-check"))
 
+    def test_smoke_requires_positive_manual_results(self) -> None:
+        for result, status in (("DID NOT PASS (0/5 restored)", "FAIL"), ("did not pass", "FAIL"),
+                               ("PASS (0/5 restored)", "FAIL"),
+                               ("N/A (implemented, out of scope)", "NOT_ASSESSED"),
+                               ("N/A (unimplemented)", "NOT_ASSESSED"),
+                               ("N/A (unimplemented and out of scope)", "PRESENT")):
+            with self.subTest(result=result):
+                self.write(SMOKE, self.smoke_report().replace("Save/load: PASS", f"Save/load: {result}"))
+                self.assertIn(f"status={status}", self.row("production", "smoke-check"))
+
     def test_smoke_requires_automated_counts(self) -> None:
         for result, status in (("Automated tests: 0/12 passed", "NOT_ASSESSED"),
                                ("Automated tests: 0 of 12 passed", "NOT_ASSESSED"),
@@ -248,6 +291,68 @@ class TestArtifactEvidence(unittest.TestCase):
             with self.subTest(result=result):
                 self.write(SMOKE, self.smoke_report().replace("Automated tests: PASS 12/12", result))
                 self.assertIn(f"status={status}", self.row("polish", "smoke-check"))
+
+    def test_smoke_counts_belong_to_the_automated_run(self) -> None:
+        table = "| Automated tests | Passed | Failed | Skipped |\n|---|---|---|---|\n| Web | 12 | 0 | 0 |"
+        for result, status in (
+            ("Automated tests: 0 passed\nPlatform checks: 3/3 passed", "NOT_ASSESSED"),
+            ("Automated tests: 0 passed\nOther: 3/3 passed", "NOT_ASSESSED"),
+            ("Automated tests: PASS\nManual tests: 3/3 passed", "NOT_ASSESSED"),
+            ("## Platform checks\n| Passed | 3 |", "NOT_ASSESSED"),
+            ("Platform checks: 3/3 passed\nPassed: 3", "NOT_ASSESSED"),
+            ("12 tests passed, 0 tests failed, 0 tests skipped", "PRESENT"),
+            ("## Automated Tests\n12 tests passed, 0 tests failed, 0 tests skipped", "PRESENT"),
+            ("Automated tests: PASS 12/12, coverage 90%", "PRESENT"),
+            ("Automated tests: 12 tests passed, 0 tests failed, 0 tests skipped", "PRESENT"),
+            ("Automated tests: 12 passed 0 failed 0 skipped.", "PRESENT"),
+            ("Automated tests: 12 tests passed, 1 test failed, 0 tests skipped", "FAIL"),
+            ("Automated tests: 12 tests passed, 0 tests failed, 1 test skipped", "NOT_ASSESSED"),
+            ('<test-run passed="12"/>', "NOT_ASSESSED"),
+            ('<test-run passed="12" failed="N/A"/>', "NOT_ASSESSED"),
+            (table, "PRESENT"), (table.replace("12 | 0", "11 | 1"), "FAIL"),
+            (table.replace("12 | 0 | 0", "11 | 0 | 1"), "NOT_ASSESSED"),
+            (table.replace("12 | 0 | 0", "12 | N/A | 0"), "NOT_ASSESSED"),
+            (table.replace("Automated tests", "Platform checks"), "NOT_ASSESSED"),
+            (table.replace("12 | 0 | 0", "12 | 0"), "NOT_ASSESSED"),
+        ):
+            with self.subTest(result=result):
+                self.write(SMOKE, self.smoke_report().replace("Automated tests: PASS 12/12", result))
+                self.assertIn(f"status={status}", self.row("polish", "smoke-check"))
+
+    def test_smoke_ci_must_identify_the_exact_candidate_and_its_own_result(self) -> None:
+        for local in ("", "Local runner: NOT RUN — missing binary\n"):
+            for details in ("(build 41, see ci.log)", "(build 42.1, see ci.log)", "(build 42-old, see ci.log)",
+                            "(build 42, see ci.log)\nCI results: NOT RUN", "(build 42)\nManual: see qa.log",
+                            "(build 41)\nCI Job: another (build 42, see ci.log)",
+                            "(build 42, see ci.log)\nCI platform: Xbox", "(build 42, see ci.log)\nCI results: 0 passed"):
+                with self.subTest(local=local, details=details):
+                    job = f"CI Job: editor-tests #819 {details}"
+                    self.write(SMOKE, self.smoke_report().replace("Runner: node --test (see run.log)", local + job))
+                    self.assertIn("status=NOT_ASSESSED", self.row("production", "smoke-check"))
+        report = self.smoke_report().replace("Runner: node --test (see run.log)",
+                                            "Local runner: NOT RUN\nCI Job: editor-tests #819 (build 42, see ci.log)")
+        self.write(SMOKE, report.replace("Automated tests:", "Automated tests (local):"))
+        self.assertIn("status=NOT_ASSESSED", self.row("production", "smoke-check"))
+        self.write(SMOKE, report.replace("NOT RUN", "NOT RUN — Tests timed out"))
+        self.assertIn("status=FAIL", self.row("production", "smoke-check"))
+
+    def test_smoke_rejects_unknown_or_ambiguous_candidate_and_performance(self) -> None:
+        for old, new in (("Build ID: 42", "Build ID: N/A"), ("42", "42\nBuild ID: 43"),
+                         ("Build ID: 42", "Build ID: <build>"), ("Runner: node", "Runner: node unavailable"),
+                         ("node --test (see run.log)", "PASS"), ("see run.log", "build 41, see run.log"),
+                         ("12/12", "12/12, build 41"), ("PC", "PC\nPlatform checks: 0 passed"),
+                         ("Batch 2: PASS", "Batch 2: PASS 0/3"), ("PC", "PC\nPlatform checks: N/A"),
+                         ("Platform: PC", "Platform: unavailable"), ("Environment: staging", "Environment: TBD"),
+                         ("60 FPS", "60 FPS, no measurement"),
+                         ("60 FPS", "target of 60 FPS"), ("60 FPS", "budget <= 16.67 ms"),
+                         ("60 FPS", "target of 60 FPS with no measurement")):
+            with self.subTest(new=new):
+                self.write(SMOKE, self.smoke_report().replace(old, new, 1))
+                self.assertIn("status=NOT_ASSESSED", self.row("polish", "smoke-check"))
+        for runner in ("Runner: node --test --fail-fast", "CI configured: yes\nRunner: node --test"):
+            with self.subTest(runner=runner):
+                self.write(SMOKE, self.smoke_report().replace("Runner: node --test", runner))
+                self.assertIn("status=PRESENT", self.row("polish", "smoke-check"))
 
     def test_smoke_only_verified_same_build_ci_can_cover_local_not_run(self) -> None:
         local = "Local runner: NOT RUN — missing binary\n"
