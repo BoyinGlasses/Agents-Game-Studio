@@ -360,18 +360,24 @@ def _check_scalar_syntax(lineno: int, raw: str) -> str | None:
     stack: list[str] = []
     pairs = {"[": "]", "{": "}"}
     closers = {"]": "[", "}": "{"}
-    for idx, ch in enumerate(cleaned):
+    idx = 0
+    while idx < len(cleaned):
+        ch = cleaned[idx]
         if escaped:
             escaped = False
+            idx += 1
             continue
         if quote == '"' and ch == "\\":
             escaped = True
+            idx += 1
             continue
         if quote is not None:
             if ch == quote:
                 if quote == "'" and idx + 1 < len(cleaned) and cleaned[idx + 1] == "'":
+                    idx += 2
                     continue
                 quote = None
+            idx += 1
             continue
         if ch in ('"', "'"):
             if idx == 0 or (
@@ -385,6 +391,7 @@ def _check_scalar_syntax(lineno: int, raw: str) -> str | None:
                 if not stack or stack[-1] != closers[ch]:
                     return f"line {lineno}: mismatched '{ch}' in inline YAML collection"
                 stack.pop()
+        idx += 1
     if quote is not None:
         return f"line {lineno}: unclosed quote ({quote}) in YAML scalar"
     if stack:
@@ -1469,7 +1476,7 @@ def _preflight_story(root: Path, skill: str, target: str | None) -> tuple[str, s
     """Read only the named story, using the same paths and fields as the story gate."""
     if not target or ".md" not in target.lower() or skill not in ("ags-dev", "ags-verify", "ags-qa", "ags-team"):
         return "", ""
-    from ags.hooks import _STORY_PATH_RE, _extract_story_meta
+    from ags.hooks import _STORY_PATH_RE, _extract_story_meta, _visible_story_text
 
     raw = re.sub(r"^(?:implement|readiness|story|evidence|code-review|qa|qa-plan)[\s:]+", "", target, flags=re.I)
     if len(raw) >= 2 and raw[0] in ("'", '"') and raw[-1] == raw[0]:
@@ -1484,7 +1491,7 @@ def _preflight_story(root: Path, skill: str, target: str | None) -> tuple[str, s
             return "", ""
         story = path.resolve(strict=True)
         if _STORY_PATH_RE.search(story.relative_to(resolved_root).as_posix()) and story.is_file():
-            return _extract_story_meta(story.read_text(encoding="utf-8-sig", errors="replace"))
+            return _extract_story_meta(_visible_story_text(story.read_text(encoding="utf-8-sig", errors="replace")))
     except (OSError, RuntimeError, ValueError):
         pass
     return "", ""
@@ -1513,19 +1520,22 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
             active_lines = 0
 
     receipt_path = resolved_root / ".ags" / "state" / "receipt.json"
-    receipt_info: dict[str, Any] = {"exists": False, "verdict": None, "tree_hash": None}
+    receipt_info: dict[str, Any] = {"exists": False, "verdict": None, "tree_hash": None, "run_id": None}
     if receipt_path.is_file():
         try:
             rdata = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(rdata, dict):
+                raise ValueError("receipt.json must be a JSON object")
             receipt_info = {
                 "exists": True,
                 "verdict": rdata.get("verdict"),
                 "verification_tier": rdata.get("verification_tier"),
                 "tree_hash": rdata.get("tree_hash"),
+                "run_id": rdata.get("run_id"),
                 "timestamp": rdata.get("timestamp"),
             }
         except (OSError, ValueError):
-            receipt_info = {"exists": True, "verdict": "INVALID", "tree_hash": None}
+            receipt_info = {"exists": True, "verdict": "INVALID", "tree_hash": None, "run_id": None}
 
     from ags.sim import simulation_preflight
 
@@ -1536,6 +1546,8 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
     if media_receipt_path.is_file():
         try:
             mdata = json.loads(media_receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(mdata, dict):
+                raise ValueError("media-receipt.json must be a JSON object")
             media_receipt_status = str(mdata.get("verdict") or "UNKNOWN")
         except (OSError, ValueError):
             media_receipt_status = "INVALID"

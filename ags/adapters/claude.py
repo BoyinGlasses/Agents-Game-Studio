@@ -26,7 +26,7 @@ _EFFORT_TO_CLAUDE_MODEL = {
 
 
 def _yaml_quote(text: str) -> str:
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "").replace("\n", " ") + '"'
 
 
 def _claude_hook_cmd(python_bin: str, event: str) -> str:

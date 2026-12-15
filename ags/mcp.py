@@ -28,7 +28,7 @@ from ags.config import find_project_root, preflight
 from ags.doctor import run_doctor
 from ags.media import MEDIA_CHECK_KINDS, run_media_check
 from ags.media_workshop import WORKSHOP_OPERATIONS, run_media_process
-from ags.sim import SIM_ENGINES, run_simulation
+from ags.sim import SIM_ENGINES, load_sim_spec, run_simulation
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 
@@ -96,6 +96,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "engine": {"type": "string", "enum": list(SIM_ENGINES)},
                 "seed": {"type": "integer"},
+                "input_file": {"type": "string"},
                 "spec": {"type": "object"},
                 "write_receipt": {"type": "boolean"},
                 "root": {"type": "string"},
@@ -138,7 +139,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "cols": {"type": "integer"},
                 "rows": {"type": "integer"},
                 "cell": {"type": "string"},
-                "category": {"type": "string"},
+                "category": {"type": "string", "enum": ["hero", "prop", "env"]},
                 "loop": {"type": "boolean"},
                 "allow_burst": {"type": "boolean"},
                 "write_receipt": {"type": "boolean"},
@@ -229,7 +230,18 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
         seed = int(args.get("seed", 42))
         spec = args.get("spec") if isinstance(args.get("spec"), dict) else {}
         wr = bool(args.get("write_receipt", True))
-        rec = run_simulation(eng, spec=spec, seed=seed, root=root, write_receipt=wr)
+        raw_in = args.get("input_file")
+        if isinstance(raw_in, str) and raw_in.strip():
+            in_path = Path(raw_in.strip())
+            if not in_path.is_absolute():
+                in_path = root / in_path
+            base_spec = load_sim_spec(input_path=in_path)
+            rec = run_simulation(
+                eng, spec=base_spec, seed=seed, root=root, write_receipt=wr,
+                source_spec=in_path, overrides=spec or None,
+            )
+        else:
+            rec = run_simulation(eng, spec=spec, seed=seed, root=root, write_receipt=wr)
         return rec["verdict"] == "FAIL", rec
 
     if name == "ags_doctor":
@@ -361,7 +373,17 @@ def serve_mcp_stdio(default_root: Path | None = None) -> int:
                     headers[hk.strip().lower()] = hv.strip()
             if b"content-length" in headers:
                 use_framing = True
-                length = int(headers[b"content-length"])
+                try:
+                    length = int(headers[b"content-length"].strip())
+                    if length < 0:
+                        raise ValueError("negative Content-Length")
+                except ValueError:
+                    encoded = json.dumps(
+                        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid Content-Length header"}}
+                    ).encode("utf-8")
+                    stdout.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
+                    stdout.flush()
+                    continue
                 chunks: list[bytes] = []
                 rem = length
                 while rem > 0:

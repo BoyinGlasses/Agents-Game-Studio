@@ -65,6 +65,8 @@ class BigDouble:
                 return BigDouble.from_float(float(val))
             top = aval // (10 ** (exp - 15))
             return BigDouble(sign * (float(top) / 1e15), exp).normalize()
+        if isinstance(val, (bool, list, tuple, set)) or val is None:
+            raise ValueError(f"BigDouble expects a numeric value, got {type(val).__name__}")
         return BigDouble.from_float(float(val))
 
     @staticmethod
@@ -173,6 +175,24 @@ def _gini(values: list[float]) -> float:
     return round(max(0.0, min(1.0, (2.0 * weighted) / (n * total) - (n + 1.0) / n)), 4)
 
 
+def _require_dict_list(value: Any, field: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise ValueError(f"Simulation '{field}' must be a list of objects")
+    return value
+
+
+def _require_dict(value: Any, field: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"Simulation '{field}' must be an object")
+    return value
+
+
+def _require_list(value: Any, field: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise ValueError(f"Simulation '{field}' must be a list")
+    return value
+
+
 def _sim_economy(spec: dict[str, Any], seed: int) -> tuple[dict[str, Any], str, list[str]]:
     rng = random.Random(seed)
     days = max(1, int(spec.get("days", 30)))
@@ -181,11 +201,16 @@ def _sim_economy(spec: dict[str, Any], seed: int) -> tuple[dict[str, Any], str, 
     min_sink_ratio = float(spec.get("min_sink_ratio", 0.70))
     max_gini = float(spec.get("max_gini", 0.65))
 
-    cohorts = spec.get("cohorts") or [
-        {"name": "casual", "count": 60, "daily_faucet": 120.0, "daily_sink": 95.0, "jitter": 0.15},
-        {"name": "core", "count": 30, "daily_faucet": 300.0, "daily_sink": 250.0, "jitter": 0.12},
-        {"name": "hardcore", "count": 10, "daily_faucet": 700.0, "daily_sink": 580.0, "jitter": 0.10},
-    ]
+    raw_cohorts = spec.get("cohorts")
+    cohorts = (
+        _require_dict_list(raw_cohorts, "cohorts")
+        if raw_cohorts is not None and raw_cohorts != []
+        else [
+            {"name": "casual", "count": 60, "daily_faucet": 120.0, "daily_sink": 95.0, "jitter": 0.15},
+            {"name": "core", "count": 30, "daily_faucet": 300.0, "daily_sink": 250.0, "jitter": 0.12},
+            {"name": "hardcore", "count": 10, "daily_faucet": 700.0, "daily_sink": 580.0, "jitter": 0.10},
+        ]
+    )
 
     agents: list[dict[str, Any]] = []
     for cohort in cohorts:
@@ -232,12 +257,14 @@ def _sim_economy(spec: dict[str, Any], seed: int) -> tuple[dict[str, Any], str, 
     if inflation_rate > max_inflation * 2:
         warnings.append(f"inflation_rate {inflation_rate:.2f} exceeds 2x threshold ({max_inflation * 2:.2f})")
         verdict = "FAIL"
-    elif inflation_rate > max_inflation and verdict == "PASS":
+    elif inflation_rate > max_inflation:
         warnings.append(f"inflation_rate {inflation_rate:.2f} > max_inflation_rate {max_inflation:.2f}")
-        verdict = "CONCERNS"
-    if gini > max_gini and verdict == "PASS":
+        if verdict == "PASS":
+            verdict = "CONCERNS"
+    if gini > max_gini:
         warnings.append(f"gini_index {gini:.2f} > max_gini {max_gini:.2f} (wealth concentration)")
-        verdict = "CONCERNS"
+        if verdict == "PASS":
+            verdict = "CONCERNS"
 
     peak = max(daily_means) if daily_means else 1.0
     stride = max(1, len(daily_means) // 6)
@@ -271,12 +298,18 @@ def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
     min_ttk = float(spec.get("min_ttk_sec", 0.5))
     max_ttk = float(spec.get("max_ttk_sec", 60.0))
 
-    attackers = spec.get("attackers") or [
-        {"id": "warrior_slash", "base_damage": 25.0, "attack_rate": 1.5, "additive_bonus": 0.2, "mult_bonus": 1.1, "crit_chance": 0.15, "crit_mult": 1.5}
-    ]
-    defenders = spec.get("defenders") or [
-        {"id": "grunt", "hp": 150.0, "armor": 25.0, "flat_dr": 0.0}
-    ]
+    raw_attackers = spec.get("attackers")
+    attackers = (
+        _require_dict_list(raw_attackers, "attackers")
+        if raw_attackers is not None and raw_attackers != []
+        else [{"id": "warrior_slash", "base_damage": 25.0, "attack_rate": 1.5, "additive_bonus": 0.2, "mult_bonus": 1.1, "crit_chance": 0.15, "crit_mult": 1.5}]
+    )
+    raw_defenders = spec.get("defenders")
+    defenders = (
+        _require_dict_list(raw_defenders, "defenders")
+        if raw_defenders is not None and raw_defenders != []
+        else [{"id": "grunt", "hp": 150.0, "armor": 25.0, "flat_dr": 0.0}]
+    )
 
     matrix: list[dict[str, Any]] = []
     warnings: list[str] = []
@@ -310,11 +343,13 @@ def _sim_combat_ttk(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
                 hits = int(math.ceil(hp / mitigated_hit))
                 ttk = round((hits - 1) / rate, 3) if hits > 1 else 0.0
                 dps = round(mitigated_hit * rate, 2)
-                if ttk < min_ttk and verdict != "FAIL":
-                    verdict = "CONCERNS"
+                if ttk < min_ttk:
+                    if verdict != "FAIL":
+                        verdict = "CONCERNS"
                     warnings.append(f"{atk.get('id')}->{dfn.get('id')}: TTK {ttk}s < min_ttk_sec {min_ttk}s (one-shot outlier)")
-                elif ttk > max_ttk and verdict != "FAIL":
-                    verdict = "CONCERNS"
+                elif ttk > max_ttk:
+                    if verdict != "FAIL":
+                        verdict = "CONCERNS"
                     warnings.append(f"{atk.get('id')}->{dfn.get('id')}: TTK {ttk}s > max_ttk_sec {max_ttk}s (sponge outlier)")
 
             matrix.append(
@@ -369,7 +404,10 @@ def _sim_odds(spec: dict[str, Any], seed: int) -> tuple[dict[str, Any], str, lis
 
     # 2. Markov Gacha Soft-Pity & 50/50
     base_rate = float(spec.get("base_rate", 0.006))
-    soft_start = int(spec.get("soft_pity_start", 74))
+    raw_soft = spec.get("soft_pity_start")
+    if raw_soft is None:
+        raw_soft = spec.get("soft_pity", 74)
+    soft_start = int(raw_soft)
     hard_pity = max(1, int(spec.get("hard_pity", 90)))
     step_rate = float(spec.get("step_rate", (1.0 - base_rate) / max(1, hard_pity - soft_start + 1)))
     fifty_fifty = bool(spec.get("fifty_fifty", False))
@@ -425,11 +463,16 @@ def _sim_odds(spec: dict[str, Any], seed: int) -> tuple[dict[str, Any], str, lis
     }
 
     # 3. Monte-Carlo Loot Drop Table
-    drops = spec.get("drops") or [
-        {"id": "common", "weight": 70.0},
-        {"id": "rare", "weight": 25.0},
-        {"id": "legendary", "weight": 5.0},
-    ]
+    raw_drops = spec.get("drops")
+    drops = (
+        _require_dict_list(raw_drops, "drops")
+        if raw_drops is not None and raw_drops != []
+        else [
+            {"id": "common", "weight": 70.0},
+            {"id": "rare", "weight": 25.0},
+            {"id": "legendary", "weight": 5.0},
+        ]
+    )
     trials = max(100, min(200_000, int(spec.get("trials", 10_000))))
     total_w = sum(max(0.0, float(d.get("weight", 0.0))) for d in drops)
     if total_w <= 0:
@@ -481,7 +524,7 @@ def _sim_idle_curve(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
     sample_step = max(1, levels // 10)
     for lvl in range(1, levels + 1):
         cost_lvl = base_cost.mul(growth_bd.pow_int(lvl - 1))
-        # Total production at level `lvl`: lvl * base_prod * (prod_growth ** ((lvl - 1) // 25))
+        # Total production at level `lvl`: lvl * base_prod * (prod_growth ** (lvl - 1))
         milestone_boost = prod_bd.pow_int(max(0, lvl - 1))
         rate_lvl = base_prod.mul(BigDouble.from_float(float(lvl))).mul(milestone_boost)
         wait_bd = cost_lvl.div(rate_lvl)
@@ -526,8 +569,10 @@ def _sim_graph_solver(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any],
     if type(max_states) is not int or not 1 <= max_states <= state_cap:
         raise ValueError(f"max_states must be an integer between 1 and {state_cap}")
 
-    raw_nodes = [str(n) for n in (spec.get("nodes") or [])]
-    edges = spec.get("edges") or []
+    raw_nodes_in = spec.get("nodes")
+    raw_nodes = [str(n) for n in _require_list(raw_nodes_in, "nodes")] if raw_nodes_in is not None else []
+    raw_edges_in = spec.get("edges")
+    edges = _require_dict_list(raw_edges_in, "edges") if raw_edges_in is not None else []
     if not any(k in spec for k in ("nodes", "edges", "start", "goals", "node_grants")):
         raw_nodes = ["start", "hub", "boss"]
         edges = [
@@ -536,14 +581,16 @@ def _sim_graph_solver(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any],
             {"from": "hub", "to": "boss", "requires": ["key_a"]},
         ]
     start = str(spec.get("start") or (raw_nodes[0] if raw_nodes else "start"))
-    goals = [str(g) for g in (spec.get("goals") or [raw_nodes[-1] if raw_nodes else "boss"])]
-    init_flags = frozenset(str(f) for f in (spec.get("initial_flags") or []))
+    raw_goals_in = spec.get("goals")
+    goals = [str(g) for g in (_require_list(raw_goals_in, "goals") if raw_goals_in is not None and raw_goals_in != [] else [raw_nodes[-1] if raw_nodes else "boss"])]
+    raw_flags_in = spec.get("initial_flags")
+    init_flags = frozenset(str(f) for f in (_require_list(raw_flags_in, "initial_flags") if raw_flags_in is not None else []))
 
     all_nodes: set[str] = set(raw_nodes) | {start} | set(goals)
     node_grants: dict[str, set[str]] = {}
-    if isinstance(spec.get("node_grants"), dict):
-        for node, grants in spec["node_grants"].items():
-            node_grants[str(node)] = {str(x) for x in (grants or [])}
+    if spec.get("node_grants") is not None:
+        for node, grants in _require_dict(spec["node_grants"], "node_grants").items():
+            node_grants[str(node)] = {str(x) for x in (_require_list(grants, f"node_grants.{node}") if grants is not None else [])}
 
     adj: dict[str, list[tuple[int, str, set[str], set[str]]]] = {}
     for index, e in enumerate(edges):
@@ -552,8 +599,10 @@ def _sim_graph_solver(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any],
         if not u or not v:
             continue
         all_nodes.update((u, v))
-        requires = {str(r) for r in (e.get("requires") or [])}
-        grants = {str(g) for g in (e.get("grants") or [])} | node_grants.get(v, set())
+        req_in = e.get("requires")
+        grt_in = e.get("grants")
+        requires = {str(r) for r in (_require_list(req_in, "edges[].requires") if req_in is not None else [])}
+        grants = {str(g) for g in (_require_list(grt_in, "edges[].grants") if grt_in is not None else [])} | node_grants.get(v, set())
         adj.setdefault(u, []).append((index, v, requires, grants))
 
     # First arrivals give shortest witnesses. Keep every incoming transition for the reverse search.
@@ -657,10 +706,15 @@ def _sim_graph_solver(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any],
 
 
 def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], str, list[str]]:
-    recipes = spec.get("recipes") or [
-        {"id": "smelt_iron", "inputs": {"iron_ore": 1}, "outputs": {"iron_plate": 1}, "craft_time_sec": 2.0, "machines": 2},
-        {"id": "craft_gear", "inputs": {"iron_plate": 2}, "outputs": {"gear": 1}, "craft_time_sec": 1.0, "machines": 1},
-    ]
+    raw_recipes = spec.get("recipes")
+    recipes = (
+        _require_dict_list(raw_recipes, "recipes")
+        if raw_recipes is not None and raw_recipes != []
+        else [
+            {"id": "smelt_iron", "inputs": {"iron_ore": 1}, "outputs": {"iron_plate": 1}, "craft_time_sec": 2.0, "machines": 2},
+            {"id": "craft_gear", "inputs": {"iron_plate": 2}, "outputs": {"gear": 1}, "craft_time_sec": 1.0, "machines": 1},
+        ]
+    )
 
     def quantity(value: int | float | str) -> Fraction:
         number = float(value)
@@ -668,11 +722,13 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
             raise ValueError("Throughput quantities must be finite and non-negative")
         return _fraction(value) if number else Fraction(0)
 
-    def quantities(values: dict[str, Any]) -> dict[str, Fraction]:
-        return {str(k): quantity(v) for k, v in values.items()}
+    def quantities(values: Any, field: str) -> dict[str, Fraction]:
+        return {str(k): quantity(v) for k, v in _require_dict(values, field).items()}
 
-    supply = quantities(spec.get("external_supply", {"iron_ore": 60.0}) or {})
-    targets = quantities(spec.get("targets", {"gear": 30.0}) or {})
+    raw_supply = spec.get("external_supply", {"iron_ore": 60.0})
+    raw_targets = spec.get("targets", {"gear": 30.0})
+    supply = quantities({} if raw_supply is None else raw_supply, "external_supply")
+    targets = quantities({} if raw_targets is None else raw_targets, "targets")
     parsed_recipes = []
     for rec in recipes:
         rid = str(rec.get("id", "recipe"))
@@ -682,8 +738,8 @@ def _sim_throughput(spec: dict[str, Any], _seed: int) -> tuple[dict[str, Any], s
             capacity = 60 * machines / ctime
         except (ValueError, ZeroDivisionError) as exc:
             raise ValueError(f"Invalid craft time or machine count for recipe '{rid}'") from exc
-        inputs = quantities(rec.get("inputs") or {})
-        outputs = quantities(rec.get("outputs") or {})
+        inputs = quantities({} if rec.get("inputs") is None else rec.get("inputs"), f"recipes[{rid}].inputs")
+        outputs = quantities({} if rec.get("outputs") is None else rec.get("outputs"), f"recipes[{rid}].outputs")
         if capacity > sys.float_info.max:
             raise ValueError(f"Non-finite capacity for recipe '{rid}'")
         parsed_recipes.append((rid, capacity, inputs, outputs))
@@ -896,25 +952,31 @@ def _has_sim_placeholder(value: Any) -> bool:
 def _has_sim_input(engine: str, spec: dict[str, Any], metrics: dict[str, Any]) -> bool:
     """Distinguish authored model data from settings that only tune the built-in demo."""
     if engine == "economy":
-        return bool(spec.get("cohorts")) and all(
-            key in cohort or key in spec for cohort in spec["cohorts"] for key in ("daily_faucet", "daily_sink")
+        cohorts = spec.get("cohorts")
+        return isinstance(cohorts, list) and bool(cohorts) and all(
+            isinstance(cohort, dict) and all(key in cohort or key in spec for key in ("daily_faucet", "daily_sink"))
+            for cohort in cohorts
         )
     if engine == "combat-ttk":
         return all(
-            spec.get(group) and all(key in row for row in spec[group])
+            isinstance(spec.get(group), list) and bool(spec[group])
+            and all(isinstance(row, dict) and key in row for row in spec[group])
             for group, key in (("attackers", "base_damage"), ("defenders", "hp"))
         )
     if engine == "odds":
         deck = {"deck_size", "successes_in_deck", "hand_size"} <= spec.keys() and "hypergeometric" in metrics
-        loot = bool(spec.get("drops")) and all("weight" in drop for drop in spec["drops"])
+        drops = spec.get("drops")
+        loot = isinstance(drops, list) and bool(drops) and all(isinstance(drop, dict) and "weight" in drop for drop in drops)
         return "base_rate" in spec or deck or loot
     if engine == "idle-curve":
         return {"base_cost", "cost_growth"} <= spec.keys() or {"base_production", "production_growth"} <= spec.keys()
     if engine == "graph-solver":
         return bool(spec.get("nodes") or spec.get("edges") or (spec.get("start") and spec.get("goals")))
+    recipes = spec.get("recipes")
     return (
-        isinstance(spec.get("external_supply"), dict) and bool(spec.get("targets"))
-        and bool(spec.get("recipes")) and all(row.get("outputs") for row in spec["recipes"])
+        isinstance(spec.get("external_supply"), dict) and isinstance(spec.get("targets"), dict) and bool(spec.get("targets"))
+        and isinstance(recipes, list) and bool(recipes)
+        and all(isinstance(row, dict) and isinstance(row.get("outputs"), dict) and bool(row["outputs"]) for row in recipes)
     )
 
 

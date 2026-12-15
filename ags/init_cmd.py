@@ -565,7 +565,7 @@ def run_init(
     core_dir: Path | str | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Assemble a new AGS v3 game project into `target`."""
+    """Assemble a new AGS v4 game project into `target`."""
     eng = engine.strip().lower()
     if eng not in ENGINE_CHOICES:
         raise ValueError(f"Unknown engine '{engine}'. Expected: {', '.join(ENGINE_CHOICES)}")
@@ -771,6 +771,7 @@ def run_sync(
                 core_path,
                 stage_root,
                 engine=eng,
+                rigor=eff_rigor or None,
                 genres=selected_genres,
                 enable_mcp=mcp_active,
                 explicit_mcp=enable_mcp,
@@ -786,7 +787,22 @@ def run_sync(
                 if files.read(target_path / rel) is None:
                     to_write[rel] = (stage_root / rel).read_bytes()
         else:
-            manifest = prev_manifest_data
+            manifest = dict(prev_manifest_data)
+            manifest["mcp_enabled"] = mcp_active
+            manifest["genres"] = selected_genres
+            managed = dict(prev_managed)
+            keep_genres = set(selected_genres)
+            for rel, prev_hash in list(prev_managed.items()):
+                if rel.startswith(".ags/genres/") and Path(rel).stem not in keep_genres:
+                    disk = files.read(target_path / rel)
+                    if disk is None:
+                        managed.pop(rel, None)
+                    elif not force and _sha256_bytes(disk) != prev_hash:
+                        preserved.append(rel)
+                    else:
+                        to_write[rel] = None
+                        managed.pop(rel, None)
+            manifest["managed_files"] = dict(sorted(managed.items()))
             bundle_standalone_cli(stage_root / ".ags/cli.py")
         to_write[".ags/cli.py"] = (stage_root / ".ags/cli.py").read_bytes()
 

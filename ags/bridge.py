@@ -159,7 +159,7 @@ namespace AgsBridge
                 for (int i = 0; i < roots.Length; i++)
                 {
                     if (i > 0) sb.Append(',');
-                    sb.Append('"').Append(roots[i].name.Replace("\\"", "\\\\\\"")).Append('"');
+                    sb.Append('"').Append(roots[i].name.Replace("\\\\", "\\\\\\\\").Replace("\\"", "\\\\\\"").Replace("\\r", " ").Replace("\\n", " ")).Append('"');
                 }
                 sb.Append(']');
                 _rootNodesJson = sb.ToString();
@@ -193,7 +193,7 @@ namespace AgsBridge
                         reqBody = sr.ReadToEnd();
                 }
                 string json;
-                string state = "{\\"ok\\":true,\\"engine\\":\\"unity\\",\\"source\\":\\"editor\\",\\"isPlaying\\":" + (_isPlaying ? "true" : "false") + ",\\"scene\\":\\"" + _sceneName.Replace("\\"", "\\\\\\"") + "\\",";
+                string state = "{\\"ok\\":true,\\"engine\\":\\"unity\\",\\"source\\":\\"editor\\",\\"isPlaying\\":" + (_isPlaying ? "true" : "false") + ",\\"scene\\":\\"" + _sceneName.Replace("\\\\", "\\\\\\\\").Replace("\\"", "\\\\\\"").Replace("\\r", " ").Replace("\\n", " ") + "\\",";
                 if (reqBody.Contains("\\"scene_tree\\""))
                 {
                     json = state + "\\"roots\\":" + _rootNodesJson + "}";
@@ -487,14 +487,15 @@ def bridge_install(root: Path | None = None, engine_override: str | None = None,
     files_to_write: list[tuple[Path, str]] = []
     notes: list[str] = []
 
+    port = int(ep["port"] or DEFAULT_BRIDGE_PORTS.get(eng, 0))
     if eng == "godot":
         addon_dir = proj_root / "addons" / "ags_bridge"
-        files_to_write.append((addon_dir / "plugin.cfg", _GODOT_PLUGIN_CFG))
-        files_to_write.append((addon_dir / "ags_bridge.gd", _GODOT_BRIDGE_GD))
-        notes.append("Enable 'AGS Bridge' under Project -> Project Settings -> Plugins in Godot 4.")
+        files_to_write.append((addon_dir / "plugin.cfg", _GODOT_PLUGIN_CFG.replace("127.0.0.1:6077", f"127.0.0.1:{port}")))
+        files_to_write.append((addon_dir / "ags_bridge.gd", _GODOT_BRIDGE_GD.replace("const PORT := 6077", f"const PORT := {port}")))
+        notes.append(f"Enable 'AGS Bridge' under Project -> Project Settings -> Plugins in Godot 4 (127.0.0.1:{port}).")
     elif eng == "unity":
         ed_dir = proj_root / "Assets" / "Editor" / "AgsBridge"
-        files_to_write.append((ed_dir / "AgsBridgeServer.cs", _UNITY_BRIDGE_CS))
+        files_to_write.append((ed_dir / "AgsBridgeServer.cs", _UNITY_BRIDGE_CS.replace("http://127.0.0.1:6078/", f"http://127.0.0.1:{port}/")))
         files_to_write.append(
             (
                 proj_root / "Assets" / "Editor.meta",
@@ -513,11 +514,11 @@ def bridge_install(root: Path | None = None, engine_override: str | None = None,
                 "fileFormatVersion: 2\nguid: a65b70bffb704c2c9d8f4a7c2e190003\nMonoImporter:\n  serializedVersion: 2\n",
             )
         )
-        notes.append("Unity Editor will compile Assets/Editor/AgsBridge/AgsBridgeServer.cs and listen on 127.0.0.1:6078.")
+        notes.append(f"Unity Editor will compile Assets/Editor/AgsBridge/AgsBridgeServer.cs and listen on 127.0.0.1:{port}.")
     elif eng == "unreal":
         py_dir = proj_root / "Content" / "Python"
-        files_to_write.append((py_dir / "ags_bridge.py", _UNREAL_BRIDGE_PY))
-        notes.append("Enable Unreal's built-in RemoteControl plugin (-RCWebControlEnable on 127.0.0.1:30010).")
+        files_to_write.append((py_dir / "ags_bridge.py", _UNREAL_BRIDGE_PY.replace("30010", str(port))))
+        notes.append(f"Enable Unreal's built-in RemoteControl plugin (-RCWebControlEnable on 127.0.0.1:{port}).")
     elif eng == "bevy":
         notes.append("Bevy 0.15+ includes native RemotePlugin (BRP) on 127.0.0.1:15702 — add RemotePlugin::default() + RemoteHttpPlugin::default() in Cargo dev feature; zero custom plugin files required.")
     elif eng == "web":

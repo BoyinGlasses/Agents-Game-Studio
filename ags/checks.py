@@ -472,7 +472,10 @@ def gdd_structure_check(target: Path | str | None = None, root: Path | None = No
     if target is not None:
         tpath = Path(target)
         if not tpath.is_absolute():
-            tpath = (Path.cwd() / tpath) if (Path.cwd() / tpath).exists() else (proj_root / tpath)
+            if root is not None:
+                tpath = (proj_root / tpath) if (proj_root / tpath).exists() else (Path.cwd() / tpath)
+            else:
+                tpath = (Path.cwd() / tpath) if (Path.cwd() / tpath).exists() else (proj_root / tpath)
         if tpath.is_file():
             return CheckResult(0, "\n".join(_check_single_gdd(tpath, genre_exts, proj_root, is_cfg, template)) + "\n")
         if not tpath.is_dir():
@@ -1358,9 +1361,9 @@ def project_coherence(root: Path | None = None) -> CheckResult:
                 match("commands.build names an export preset and export_presets.cfg exists")
             else:
                 diff(f"commands.build is '{build_cmd}' but there is no export_presets.cfg.")
-        runner_m = re.search(r"([A-Za-z0-9_/.-]+\.(?:gd|cs|py|sh))", test_cmd)
+        runner_m = re.search(r"(?:res://)?([A-Za-z0-9_/.-]+\.(?:gd|cs|py|sh))", test_cmd)
         if runner_m:
-            runner = runner_m.group(1)
+            runner = runner_m.group(1).lstrip("/")
             if (proj_root / runner).is_file():
                 match(f"commands.test runner exists ({runner})")
             else:
@@ -2532,11 +2535,62 @@ def compute_tree_hash(root: Path | None = None) -> str:
 def _validate_toml_fallback(text: str) -> str | None:
     """Lightweight TOML syntax check for Python 3.10 when tomllib is absent."""
     in_ml_quote: str | None = None
+    depth = 0
+
+    def _scan_value(segment: str, lineno: int) -> str | None:
+        nonlocal in_ml_quote, depth
+        i = 0
+        n = len(segment)
+        quote: str | None = None
+        while i < n:
+            if in_ml_quote:
+                if in_ml_quote == '"""' and segment[i] == "\\":
+                    i += 2
+                    continue
+                if segment.startswith(in_ml_quote, i):
+                    in_ml_quote = None
+                    i += 3
+                    continue
+                i += 1
+                continue
+            ch = segment[i]
+            if quote:
+                if quote == '"' and ch == "\\":
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                i += 1
+                continue
+            if ch == "#":
+                break
+            if segment.startswith('"""', i):
+                in_ml_quote = '"""'
+                i += 3
+                continue
+            if segment.startswith("'''", i):
+                in_ml_quote = "'''"
+                i += 3
+                continue
+            if ch in ('"', "'"):
+                quote = ch
+            elif ch in ("[", "{"):
+                depth += 1
+            elif ch in ("]", "}"):
+                depth -= 1
+                if depth < 0:
+                    return f"line {lineno}: unexpected '{ch}' in TOML"
+            i += 1
+        if quote is not None:
+            return f"line {lineno}: unclosed string in TOML"
+        return None
+
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
-        if in_ml_quote:
-            if in_ml_quote in line:
-                in_ml_quote = None
+        if in_ml_quote or depth > 0:
+            err = _scan_value(raw, lineno)
+            if err:
+                return err
             continue
         if not line or line.startswith("#"):
             continue
@@ -2547,13 +2601,13 @@ def _validate_toml_fallback(text: str) -> str | None:
         if "=" not in line:
             return f"line {lineno}: expected '=' in TOML assignment"
         _, _, rhs = line.partition("=")
-        rhs_s = rhs.strip()
-        if rhs_s.startswith('"""') and rhs_s.count('"""') == 1:
-            in_ml_quote = '"""'
-        elif rhs_s.startswith("'''") and rhs_s.count("'''") == 1:
-            in_ml_quote = "'''"
+        err = _scan_value(rhs, lineno)
+        if err:
+            return err
     if in_ml_quote:
         return "unterminated multiline TOML string"
+    if depth > 0:
+        return "unclosed TOML array or inline table"
     return None
 
 
@@ -2806,7 +2860,7 @@ def verify_project(
     elif engine in ("love2d", "defold", "love2d-defold"):
         try:
             checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
-        except subprocess.TimeoutExpired as exc:
+        except (OSError, subprocess.TimeoutExpired) as exc:
             checks.append({"name": "love2d_luac_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
     elif engine == "gamemaker":
         checks.extend(validate_gamemaker(proj_root, project_files))

@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
-import json
 import math
 import os
 import re
-import shutil
 from itertools import accumulate
 from pathlib import Path
 from typing import Any
@@ -16,8 +14,9 @@ from typing import Any
 from ags._media_codecs import (
     LSTAR_LUT, SRGB_TO_LIN, aggregate_dir_checks, analyze_wav_metrics, check_contact_sheet_png,
     check_ogg_audio, check_pbr_data_map, check_turntable_png, compute_frame_stats, count_bright_halo_pixels,
-    decode_png_rgba, delta_e76, detect_sprite_grid, extract_gltf_summary, fast_file_digest,
-    hex_to_lab, iter_dir_files, media_verdict, read_png_dimensions, rgb_to_lab, strip_font_comments,
+    decode_png_rgba, delta_e76, detect_receipt_tools, detect_sprite_grid, extract_gltf_summary, fast_file_digest,
+    file_identity, hex_to_lab, iter_dir_files, load_anchor_frame_stats, media_verdict, read_png_dimensions,
+    rgb_to_lab, strip_font_comments, write_media_receipt,
 )
 from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
@@ -187,12 +186,11 @@ def check_sprite(
         return {"kind": "sprite", "target": str(tpath), "status": "FAIL", "metrics": {"frames": 0}, "issues": ["All frames are fully transparent"]}
 
     geom_ref = color_ref = frames[0][1]
-    ap = (Path(root) / anchor if (root and not Path(anchor).is_absolute() and (Path(root) / anchor).is_file()) else Path(anchor)) if anchor else None
-    if ap and ap.is_file():
-        aw, ah, argba, _ = decode_png_rgba(ap, force_stdlib=force_stdlib)
-        ast = compute_frame_stats(argba, aw, 0, 0, aw, ah, pal_labs, max_de)
-        if not ast["empty"]:
-            color_ref = ast
+    if anchor:
+        anc_ref, anc_err = load_anchor_frame_stats(anchor, root, pal_labs, max_de, force_stdlib)
+        if anc_err or anc_ref is None:
+            return {"kind": "sprite", "target": str(tpath).replace("\\", "/"), "status": "FAIL", "metrics": {}, "issues": [anc_err or "Invalid anchor"]}
+        color_ref = anc_ref
 
     max_seen_drift = max_seen_scale = 0.0
     is_emissive = "_emissive" in tpath.stem.lower()
@@ -239,7 +237,7 @@ def check_value(target: str | Path, root: Path | None = None, style_bible: dict[
     """Check alpha-weighted BT.709 values. A filename can only hint at capture provenance."""
     tpath = Path(target)
     source = "viewport_filename" if _VIEWPORT_NAME_RE.search(tpath.stem) else "unknown"
-    if re.fullmatch(r"bridge-capture-[0-9]{8}_[0-9]{6}\.png", tpath.name, re.I):
+    if re.fullmatch(r"bridge-capture-[0-9]{8}_[0-9]{6}(?:_[0-9]{6})?\.png", tpath.name, re.I):
         source = "bridge_filename"
     metrics: dict[str, Any] = {"evidence_source": source, "source_verified": False}
     result = {"kind": "value", "target": tpath.as_posix(), "status": "FAIL", "metrics": metrics}
@@ -344,7 +342,9 @@ def check_gltf(target: str | Path, root: Path | None = None, category: str | Non
         return {"kind": "gltf", "target": str(tpath), "status": "FAIL", "metrics": {}, "issues": [str(exc)]}
 
     stem_l = tpath.stem.lower()
-    cat = category or ("hero" if stem_l.startswith(("char_", "hero_", "enemy_", "boss_", "npc_")) else ("env" if stem_l.startswith(("env_", "lvl_", "terrain_", "tile_")) else "prop"))
+    cat = str(category).strip().lower() if (category is not None and str(category).strip()) else ("hero" if stem_l.startswith(("char_", "hero_", "enemy_", "boss_", "npc_")) else ("env" if stem_l.startswith(("env_", "lvl_", "terrain_", "tile_")) else "prop"))
+    if cat not in ("hero", "prop", "env"):
+        return {"kind": "gltf", "target": str(tpath).replace("\\", "/"), "status": "FAIL", "metrics": {}, "issues": [f"Invalid glTF category '{category}' (expected: hero, prop, env)"]}
     issues: list[str] = []
     warns: list[str] = list(info["unapplied_scales"])
     tri_cap = int(_sb_num(sb, f"assets_3d.{cat}_max_tris" if cat != "env" else "assets_3d.env_chunk_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}[cat]))
@@ -436,7 +436,7 @@ def check_font(target: str | Path, root: Path | None = None, style_bible: dict[s
     banned = _sb_val(sb, "typography.banned_defaults", list(DEFAULT_BANNED_DEFAULT_FONTS))
     issues: list[str] = []
     checked = 0
-    files = [tpath] if tpath.is_file() else [p for p in sorted(tpath.rglob("*")) if p.is_file() and not any(d in _SKIP_DIRS for d in p.parts)]
+    files = [tpath] if tpath.is_file() else [p for p in sorted(tpath.rglob("*")) if p.is_file() and not any(d in _SKIP_DIRS for d in p.relative_to(tpath).parts)]
     for fp in files:
         ext = fp.suffix.lower()
         if ext in FONT_EXTS:
@@ -531,16 +531,20 @@ def check_shader(target: str | Path | None = None, root: Path | None = None) -> 
 def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dict[str, Any]:
     """Run whole-project media QA and emit `.ags/state/media-receipt.json` (scope='project')."""
     proj_root = find_project_root(root)
+    before_hash = compute_media_hash(proj_root)
     sb, _ = load_style_bible(proj_root)
     code_root, _ = resolve_code_root(proj_root)
     scan_roots = [d for d in (proj_root / "assets", proj_root / "Assets", proj_root / "Content", proj_root / "production" / "qa" / "evidence", (proj_root / code_root) if code_root else None) if d and d.is_dir()]
-    seen: set[Path] = set()
+    seen: set[Any] = set()
     checks, evidence_pngs, viewport_pngs = [], [], []
     for sroot in scan_roots:
         for fp in sorted(sroot.rglob("*")):
-            if not fp.is_file() or fp in seen or any(d in _SKIP_DIRS for d in fp.relative_to(proj_root).parts):
+            if not fp.is_file() or any(d in _SKIP_DIRS for d in fp.relative_to(proj_root).parts):
                 continue
-            seen.add(fp)
+            fkey = file_identity(fp)
+            if fkey in seen:
+                continue
+            seen.add(fkey)
             rel = fp.relative_to(proj_root).as_posix()
             low, ext, stem_l = rel.lower(), fp.suffix.lower(), fp.stem.lower()
             if low.startswith(("design/art/anchors/", "design/assets/raw/")):
@@ -595,26 +599,22 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
             elif ext in SHADER_EXTS:
                 checks.append(check_shader_text(rel, fp.read_text(encoding="utf-8-sig", errors="replace")))
 
-    verdict = media_verdict(checks)
-    try:
-        from ags.media_workshop import detect_workshop_tools
-
-        tools = detect_workshop_tools()["available"]
-    except Exception:
-        tools = {"pillow": False, "imagemagick": False, "ffmpeg": bool(shutil.which("ffmpeg")), "blender": bool(shutil.which("blender"))}
-    tools["ffprobe"] = bool(shutil.which("ffprobe"))
-
+    after_hash = compute_media_hash(proj_root)
+    invalidated = after_hash != before_hash
+    verdict = "FAIL" if invalidated else media_verdict(checks)
     receipt: dict[str, Any] = {
         "schema_version": 1, "scope": "project",
         "generated_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "media_hash": compute_media_hash(proj_root), "verdict": verdict,
-        "evidence_pngs": sorted(set(evidence_pngs)), "viewport_pngs": sorted(set(viewport_pngs)),
-        "checks": checks, "workshop_tools": tools,
+        "media_hash": before_hash, "media_hash_after": after_hash, "invalidated": invalidated,
+        "verdict": verdict,
+        "evidence_pngs": [] if invalidated else sorted(set(evidence_pngs)),
+        "viewport_pngs": [] if invalidated else sorted(set(viewport_pngs)),
+        "checks": checks, "workshop_tools": detect_receipt_tools(),
     }
+    if invalidated:
+        receipt["errors"] = ["Media inputs changed during scan. Receipt invalidated. Run media check all again on stable inputs."]
     if write_receipt:
-        state_dir = proj_root / ".ags" / "state"
-        state_dir.mkdir(parents=True, exist_ok=True)
-        (state_dir / "media-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        write_media_receipt(proj_root, receipt)
     return receipt
 
 

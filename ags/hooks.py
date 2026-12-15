@@ -192,6 +192,9 @@ _GIT_ADD_SEGMENT_RE = re.compile(
 )
 _RECEIPT_FILE_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:media-|sim-|perf-)?receipt\.json\b", re.I)
 _SESSION_FILES_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:session-rules-seen\.json|hook-sessions\.sqlite3)\b", re.I)
+_SIM_ARCHIVE_REF_RE = re.compile(r"\.ags/state/simulations(?:/|\b)", re.I)
+_IN_STATE_SIM_REF_RE = re.compile(r"(?<![A-Za-z0-9_.-])simulations(?:/|\b)", re.I)
+_SIM_LOCK_FILE_RE = re.compile(r"(?<![A-Za-z0-9_.-])sim-receipt\.lock\b", re.I)
 _DESTRUCTIVE_VERBS = r"(?:rm(?:\s+-[A-Za-z]+)*|rmdir|rd|remove-item|ri|del|erase|mv|move-item|mi|ren|rename-item|rni)"
 _STATE_DIR_TAIL = r"(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]|/\.{1,2}(?:/|\s|[\"'`;|&]|$)|/[^\s;&|]*[*?\[{])"
 _STATE_DIR_WIPE_RE = re.compile(
@@ -692,6 +695,8 @@ def hook_session_start(root: Path, scope: HookScope | None = None) -> HookOutcom
     if receipt_path.is_file():
         try:
             rdata = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(rdata, dict):
+                raise ValueError("receipt.json must be a JSON object")
             receipt_status = f"{rdata.get('verdict', 'UNKNOWN')} ({str(rdata.get('tree_hash', ''))[:8]})"
         except (OSError, ValueError):
             receipt_status = "INVALID"
@@ -763,6 +768,20 @@ def _is_protected_state_dir(vdir: str) -> bool:
         or p.endswith(("/.ags", "/.ags/state"))
         or "/.ags/state/" in p
         or p.startswith(".ags/state/")
+    )
+
+
+def _is_simulations_state_dir(vdir: str | None) -> bool:
+    """Return True if normalized virtual directory is `.ags/state/simulations` or inside it."""
+    if not vdir:
+        return False
+    norm = posixpath.normpath(vdir.replace("\\", "/").strip() or ".")
+    p = norm.rstrip("/").lower()
+    return (
+        p == ".ags/state/simulations"
+        or p.endswith("/.ags/state/simulations")
+        or "/.ags/state/simulations/" in p
+        or p.startswith(".ags/state/simulations/")
     )
 
 
@@ -923,7 +942,7 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
         _INLINE_EVAL_RE.search(norm) or _INLINE_EVAL_RE.search(deobf) or _INLINE_EVAL_RE.search(deobf_no_bs)
     ) and any(
         rx.search(cand)
-        for rx in (_RECEIPT_FILE_RE, _SESSION_FILES_RE, _STATE_DIR_REF_RE)
+        for rx in (_RECEIPT_FILE_RE, _SESSION_FILES_RE, _STATE_DIR_REF_RE, _SIM_LOCK_FILE_RE)
         for cand in (deobf, deobf_no_bs)
     ):
         return (
@@ -942,11 +961,15 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
     old_s: tuple[str | None, bool] | None = None
     prot_s = False
     fail_s = False
+    in_sim_s = False
+    sim_fail_s = False
     vdir_b: str | None = "."
     stack_b: list[tuple[str | None, bool]] = []
     old_b: tuple[str | None, bool] | None = None
     prot_b = False
     fail_b = False
+    in_sim_b = False
+    sim_fail_b = False
     group_depth = 0
     for seg_raw, sep_before, sep_after in seg_triples:
         seg = seg_raw.replace("\\", "/")
@@ -956,16 +979,26 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
         in_group = group_depth > 0 or s_unq.startswith(("(", "{"))
         seg_deobf = _deobfuscate_shell(seg).strip()
         seg_no_bs = _deobfuscate_shell(seg_bs).strip()
+        prev_sim_s, prev_sim_b = in_sim_s, in_sim_b
         vdir_s, stack_s, old_s, prot_s, fail_s, is_cd_s = _step_virtual_dir(
             vdir_s, stack_s, old_s, prot_s, fail_s, seg, sep_before=sep_before, sep_after=sep_after, in_group=in_group
         )
         vdir_b, stack_b, old_b, prot_b, fail_b, is_cd_b = _step_virtual_dir(
             vdir_b, stack_b, old_b, prot_b, fail_b, seg_bs, sep_before=sep_before, sep_after=sep_after, in_group=in_group
         )
+        in_sim_s = _is_simulations_state_dir(vdir_s) or (prev_sim_s and prot_s and vdir_s is None)
+        in_sim_b = _is_simulations_state_dir(vdir_b) or (prev_sim_b and prot_b and vdir_b is None)
+        if sim_fail_s and sep_before != "&&":
+            in_sim_s = True
+        if sim_fail_b and sep_before != "&&":
+            in_sim_b = True
+        sim_fail_s = sim_fail_s or (prev_sim_s and not in_sim_s)
+        sim_fail_b = sim_fail_b or (prev_sim_b and not in_sim_b)
         group_depth = max(
             0, group_depth + s_unq.count("(") - s_unq.count(")") + s_unq.count("{") - s_unq.count("}")
         )
         in_state_dir = prot_s or prot_b
+        in_sim_dir = in_sim_s or in_sim_b
         if (is_cd_s or is_cd_b) and not _SEGMENT_UNSAFE_RE.search(seg):
             continue
         if in_state_dir and (
@@ -974,6 +1007,21 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
             return (
                 "BLOCKED: Wildcard or directory deletion inside `.ags/state` is prohibited. "
                 "Use explicit collaborative commands (e.g., `rm .ags/state/hotfix.lock`) for non-receipt locks."
+            )
+        if (
+            in_sim_dir
+            or _SIM_ARCHIVE_REF_RE.search(seg_deobf)
+            or _SIM_ARCHIVE_REF_RE.search(seg_no_bs)
+            or (in_state_dir and (_IN_STATE_SIM_REF_RE.search(seg_deobf) or _IN_STATE_SIM_REF_RE.search(seg_no_bs)))
+        ) and not _is_readonly_protected_segment(seg):
+            return (
+                "BLOCKED: Direct shell modification or deletion of `.ags/state/simulations/` is prohibited. "
+                "Run `python .ags/cli.py simulate` to update simulation receipts."
+            )
+        if (_SIM_LOCK_FILE_RE.search(seg_deobf) or _SIM_LOCK_FILE_RE.search(seg_no_bs)) and not _is_readonly_protected_segment(seg):
+            return (
+                "BLOCKED: Direct shell modification or deletion of `.ags/state/sim-receipt.lock` is prohibited. "
+                "Run `python .ags/cli.py simulate` to manage simulation receipts."
             )
         if (_RECEIPT_FILE_RE.search(seg_deobf) or _RECEIPT_FILE_RE.search(seg_no_bs)) and not _is_readonly_protected_segment(seg):
             return (
@@ -1993,11 +2041,14 @@ def _story_media(
         raise ValueError(f"non-waivable media-receipt.json verdict is {verdict}")
     if data.get("scope") != "project" or type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         raise ValueError("media-receipt.json must be a project receipt from `media check all`")
+    if data.get("invalidated") or data.get("media_hash_after", data.get("media_hash")) != data.get("media_hash"):
+        raise ValueError("media-receipt.json was invalidated during scan")
     if data.get("media_hash") != compute_media_hash(root):
         raise ValueError("media-receipt.json media_hash is stale")
     checks = data.get("checks")
-    if (not isinstance(checks, list) or (not checks) != (verdict == "NOT_ASSESSED")
-            or any(not isinstance(c, dict) or c.get("status") not in ("PASS", "WARN") for c in checks)):
+    if (not isinstance(checks, list)
+            or any(not isinstance(c, dict) or c.get("status") not in ("PASS", "WARN", "NOT_ASSESSED") for c in checks)
+            or (not checks or any(c["status"] == "NOT_ASSESSED" for c in checks)) != (verdict == "NOT_ASSESSED")):
         raise ValueError("missing or contradictory media checks")
 
     required: list[tuple[str, ...]] = []
@@ -2010,8 +2061,8 @@ def _story_media(
             raise ValueError(f"invalid {key} in media-receipt.json")
         matches = _find_matching_evidence_pngs(root, rel, evidence, pngs, require_viewport=viewport)
         if matches:
-            if not any(c.get("target") in matches for c in checks):
-                raise ValueError("no matching media check for recorded PNG")
+            if not any(c.get("target") in matches and c.get("status") in ("PASS", "WARN") for c in checks):
+                raise ValueError("no passing media check for recorded PNG")
             required.append(("VC-VISUAL-QA", "LF-LOOKDEV-JUICE") if viewport else ("VC-VISUAL-QA",))
         elif can_waive and _has_rationale(evidence, "WAIVED_VISUAL") and (viewport or not checks):
             waived = "NOT_ASSESSED — zero media" if not checks else "missing viewport screenshot"
@@ -2019,8 +2070,8 @@ def _story_media(
         else:
             raise ValueError(f"missing valid story PNG in {key} ({verdict})")
     if audio:
-        if not any(c.get("kind") == "audio" for c in checks):
-            raise ValueError("AU-SOUND-BIBLE requires an audio check in media-receipt.json")
+        if not any(c.get("kind") == "audio" and c.get("status") in ("PASS", "WARN") for c in checks):
+            raise ValueError("AU-SOUND-BIBLE requires a PASS/WARN audio check in media-receipt.json")
         required.append(("AU-SOUND-BIBLE",))
     return data, required, waived
 
@@ -2347,7 +2398,7 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
                 edits.append((rel, _DECLARED_PATH_SENTINEL))
         scope = HookScope(harness.lower(), *ids, tuple(paths))
     # The OpenCode plugin can only display advisories in the tool result.
-    defer_rules = harness.lower() == "opencode" and payload.get("deferRules") is True and bool(ids[0])
+    defer_rules = harness.lower() == "opencode" and payload.get("deferRules") is True
 
     if ev_low in ("session_start", "sessionstart"):
         return hook_session_start(proj_root, scope), canon_event
@@ -2389,9 +2440,10 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
             edit_out.scope = scope
             return edit_out, canon_event
         msgs = [m for m in (edit_out.message, gate_out.message) if m]
-        if defer_rules and scope:
-            rels = [p for p in scope.edited_paths if not _STORY_PATH_RE.search(p)]
-            msgs.extend(_collect_unseen_rule_reminders(proj_root, rels, scope.session))
+        if defer_rules:
+            edited_rels = scope.edited_paths if scope else tuple(dict.fromkeys(_rel_path_for_root(proj_root, p) for p, _ in edits))
+            rels = [p for p in edited_rels if not _STORY_PATH_RE.search(p)]
+            msgs.extend(_collect_unseen_rule_reminders(proj_root, rels, scope.session if scope else None))
         return HookOutcome(message="\n".join(msgs), scope=scope), canon_event
 
     if ev_low in ("checkpoint_sync", "precompact", "postcompact", "stop"):

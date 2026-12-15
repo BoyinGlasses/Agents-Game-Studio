@@ -1865,6 +1865,65 @@ class TestHooksUnified(unittest.TestCase):
                 self.assertEqual(obj_c["hookSpecificOutput"]["hookEventName"], ev)
                 self.assertEqual(obj_c["hookSpecificOutput"]["additionalContext"], "remember rule")
 
+    def test_shell_tamper_blocks_simulations_archive_and_sim_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Godot\n", encoding="utf-8")
+
+            blocked_cmds = (
+                'echo "{}" > .ags/state/simulations/economy/latest.json',
+                r'echo "{}" > .ags\state\simulations\economy\latest.json',
+                r"echo '{}' > .ags/state/sim\ulations/economy/latest.json",
+                "cp fake.json .ags/state/simulations/economy/latest.json",
+                "rm -rf .ags/state/simulations",
+                "mv .ags/state/simulations /tmp/sim_bak",
+                "cd .ags/state && rm -rf simulations",
+                "cd .ags/state && mv simulations bak",
+                'cd .ags/state/simulations/economy && echo "{}" > latest.json',
+                "cd .ags/state/simulations/economy && rm latest.json",
+                "cd .ags/state/simulations/economy && cd /nonexistent || rm latest.json",
+                "rm .ags/state/sim-receipt.lock",
+                "Set-Content .ags/state/simulations/economy/latest.json '{}'",
+            )
+            for cmd in blocked_cmds:
+                rc, _, err = run_hook_cli(
+                    "claude", "PreToolUse", json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}), root=root
+                )
+                self.assertEqual(rc, 2, f"Expected BLOCKED for {cmd!r}, got rc={rc} err={err!r}")
+
+            allowed_cmds = (
+                "rm .ags/state/hotfix.lock",
+                "touch .ags/state/hotfix.lock",
+                "cd .ags/state && rm hotfix.lock",
+                "rm .ags/state/string-freeze.sha256",
+                "cat .ags/state/simulations/economy/latest.json",
+                "cd .ags/state/simulations/economy && cat latest.json",
+                "rm -rf simulations",
+            )
+            for cmd in allowed_cmds:
+                rc, _, err = run_hook_cli(
+                    "claude", "PreToolUse", json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}), root=root
+                )
+                self.assertEqual((rc, err), (0, ""), f"Expected ALLOW for {cmd!r}, got rc={rc} err={err!r}")
+
+    def test_opencode_sessionless_defer_rules_emits_reminder_in_post_tool_use(self) -> None:
+        from ags.hooks import evaluate_hook
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Godot\n", encoding="utf-8")
+            rules = root / ".ags" / "rules"
+            rules.mkdir(parents=True)
+            (rules / "engine-code.md").write_text("---\npaths:\n  - \"src/**/*.gd\"\n---\nRule.\n", encoding="utf-8")
+            src = root / "src" / "player.gd"
+            src.parent.mkdir(parents=True)
+            src.write_text("extends Node\n", encoding="utf-8")
+            payload = {"tool": "write", "input": {"filePath": "src/player.gd", "content": "extends Node\n"}, "deferRules": True}
+            pre, _ = evaluate_hook("opencode", "PreToolUse", payload, root=root)
+            self.assertNotIn("AGS Rule Reminder", pre.message)
+            post, _ = evaluate_hook("opencode", "PostToolUse", payload, root=root)
+            self.assertIn("AGS Rule Reminder: consult `.ags/rules/engine-code.md`", post.message)
+
 
 if __name__ == "__main__":
     unittest.main()

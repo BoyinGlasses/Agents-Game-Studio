@@ -21,7 +21,7 @@ _LONG_DESC = (
 _DEFAULT_PROMPT = "Initialize or advance a game project with Agents Game Studio."
 _PLUGIN_LOGO = "assets/logo.png"
 _CODEX_LOGO = "./assets/logo.png"
-_CODEX_AUTHOR = "Donchitos / Codex port"
+_CODEX_AUTHOR = "BoyinGlasses"
 _BRAND_COLOR = "#38BDF8"
 
 
@@ -82,7 +82,7 @@ def _updated_root_plugin(existing: dict[str, Any]) -> dict[str, Any]:
     data["name"] = PACKAGE_NAME
     data["version"] = __version__
     data["description"] = (
-        "Agents Game Studio (AGS v4): universal 9-engine, 12-genre creative multi-harness game studio OS, "
+        "Agents Game Studio (AGS v4): universal 11-engine (9 engine packs), 12-genre creative multi-harness game studio OS, "
         "pure-stdlib media QA & workshop, simulation lab, MCP server, specialist roles, project scaffold, and validation hooks."
     )
     data.setdefault("author", {"name": "BoyinGlasses"})
@@ -132,7 +132,7 @@ def _updated_codex_plugin(existing: dict[str, Any]) -> dict[str, Any]:
     data["description"] = (
         "Agents Game Studio (AGS v4): universal creative multi-harness game studio workflows and project template."
     )
-    data.setdefault("author", {"name": _CODEX_AUTHOR})
+    data["author"] = {"name": _CODEX_AUTHOR}
     data["skills"] = "./skills/"
     iface = dict(data.get("interface") or {})
     iface.update(
@@ -140,7 +140,7 @@ def _updated_codex_plugin(existing: dict[str, Any]) -> dict[str, Any]:
             "displayName": _DISPLAY_NAME,
             "shortDescription": _SHORT_DESC,
             "longDescription": _LONG_DESC,
-            "developerName": iface.get("developerName") or _CODEX_AUTHOR,
+            "developerName": _CODEX_AUTHOR,
             "category": iface.get("category") or "Productivity",
             "capabilities": iface.get("capabilities") or ["Read", "Write"],
             "defaultPrompt": _DEFAULT_PROMPT,

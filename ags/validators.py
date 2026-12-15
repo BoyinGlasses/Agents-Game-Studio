@@ -1,4 +1,4 @@
-"""Multi-engine static & headless validators for all 9 AGS v3 engine packs."""
+"""Multi-engine static & headless validators for all 9 AGS v4 engine packs."""
 
 from __future__ import annotations
 
@@ -446,6 +446,8 @@ def validate_godot(
                 [godot_bin, "--headless", "--path", str(godot_root), "--check-only", "--quit"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=30,
                 check=False,
             )
@@ -638,6 +640,8 @@ def validate_unity(
                 shell=True,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=90,
                 check=False,
             )
@@ -678,6 +682,8 @@ def validate_unity(
                     cwd=str(proj_root),
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=60,
                     check=False,
                 )
@@ -774,6 +780,8 @@ def validate_web(
                 cwd=str(proj_root),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=45,
                 check=False,
             )
@@ -888,6 +896,8 @@ def validate_bevy(
                 cwd=str(proj_root),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=60,
                 check=False,
             )
@@ -941,9 +951,20 @@ def validate_love2d_defold(
     if lua_files and luac_bin:
         luac_errs: list[str] = []
         for lf in lua_files:
-            proc = subprocess.run([luac_bin, "-p", str(lf)], capture_output=True, text=True, timeout=10, check=False)
-            if proc.returncode != 0:
-                luac_errs.append(f"{_norm_path(lf.relative_to(proj_root))}: {(proc.stderr or proc.stdout).strip()}")
+            try:
+                proc = subprocess.run(
+                    [luac_bin, "-p", str(lf)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=10,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    luac_errs.append(f"{_norm_path(lf.relative_to(proj_root))}: {(proc.stderr or proc.stdout).strip()}")
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                luac_errs.append(f"{_norm_path(lf.relative_to(proj_root))}: {exc}")
         checks.append(
             {
                 "name": "love2d_luac_check",
@@ -1031,6 +1052,8 @@ def validate_custom(
                 cwd=str(proj_root),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=60,
                 check=False,
             )

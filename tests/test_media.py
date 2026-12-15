@@ -1777,6 +1777,153 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertEqual(r_ok["verdict"], "PASS", r_ok)
             self.assertIn("production/qa/evidence/story-prop/prop_contact.png", r_ok["evidence_pngs"])
 
+    def test_check_font_scans_inside_temp_or_library_ancestor_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "Temp" / "Library" / "my_game"
+            ui_dir = proj / "assets" / "ui"
+            ui_dir.mkdir(parents=True)
+            (ui_dir / "hud.css").write_text("body { font-family: Arial, sans-serif; }\n", encoding="utf-8")
+            skip_dir = proj / "Temp"
+            skip_dir.mkdir()
+            (skip_dir / "ignored.css").write_text("body { font-family: Arial; }\n", encoding="utf-8")
+
+            res = check_font(proj, root=proj)
+            self.assertEqual(res["status"], "FAIL", res)
+            self.assertEqual(res["metrics"]["checked"], 1, res)
+            self.assertTrue(any("Arial" in iss for iss in res["issues"]), res)
+            self.assertFalse(any("ignored.css" in iss for iss in res["issues"]), res)
+
+    def test_check_sprite_fails_cleanly_on_missing_corrupt_or_transparent_anchor(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            spr = root / "spr_hero.png"
+            buf = _make_rgba_canvas(32, 32, (0, 0, 0, 0))
+            _fill_rect(buf, 32, 8, 6, 24, 30, (200, 120, 80, 255))
+            spr.write_bytes(encode_png_rgba(32, 32, buf))
+
+            r_missing = check_sprite(spr, root=root, anchor=root / "does_not_exist.png")
+            self.assertEqual(r_missing["status"], "FAIL", r_missing)
+            self.assertTrue(any("Anchor file not found" in i for i in r_missing["issues"]))
+
+            corrupt_anc = root / "corrupt_anchor.png"
+            corrupt_anc.write_bytes(b"not a png at all")
+            r_corrupt = check_sprite(spr, root=root, anchor=corrupt_anc)
+            self.assertEqual(r_corrupt["status"], "FAIL", r_corrupt)
+            self.assertTrue(any("Anchor PNG decode failed" in i for i in r_corrupt["issues"]))
+
+            empty_anc = root / "empty_anchor.png"
+            empty_anc.write_bytes(encode_png_rgba(32, 32, _make_rgba_canvas(32, 32, (0, 0, 0, 0))))
+            r_empty = check_sprite(spr, root=root, anchor=empty_anc)
+            self.assertEqual(r_empty["status"], "FAIL", r_empty)
+            self.assertTrue(any("fully transparent" in i for i in r_empty["issues"]))
+
+    def test_check_media_all_invalidates_on_inflight_mutation_and_writes_atomically(self) -> None:
+        from ags import init_cmd as _ic
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            ev = root / "production" / "qa" / "evidence"
+            ev.mkdir(parents=True)
+            img = ev / "shot_capture.png"
+            buf = bytes((24, 28, 44, 255)) * 320 * 135 + bytes((220, 200, 165, 255)) * 320 * 45
+            img.write_bytes(encode_png_rgba(320, 180, buf))
+
+            atomic_calls: list[Path] = []
+            orig_atomic = _ic._atomic_write_bytes
+
+            def _spy_atomic(dest: Path, data: bytes) -> None:
+                atomic_calls.append(dest)
+                orig_atomic(dest, data)
+
+            with mock.patch.object(_ic, "_atomic_write_bytes", side_effect=_spy_atomic):
+                ok = check_media_all(root, write_receipt=True)
+            self.assertEqual(ok["verdict"], "PASS", ok)
+            self.assertFalse(ok["invalidated"])
+            self.assertEqual(ok["media_hash"], ok["media_hash_after"])
+            self.assertTrue(any(p.name == "media-receipt.json" for p in atomic_calls))
+
+            # Simulate an asset mutating between pre-scan and post-scan hash
+            orig_val = __import__("ags.media", fromlist=["check_value"]).check_value
+
+            def _mutate_during_scan(fp, *args, **kwargs):
+                res = orig_val(fp, *args, **kwargs)
+                (root / "design" / "art").mkdir(parents=True, exist_ok=True)
+                (root / "design" / "art" / "style-bible.yaml").write_text("style_bible_version: 1\n", encoding="utf-8")
+                return res
+
+            with mock.patch("ags.media.check_value", side_effect=_mutate_during_scan):
+                inv = check_media_all(root, write_receipt=True)
+            self.assertEqual(inv["verdict"], "FAIL", inv)
+            self.assertTrue(inv["invalidated"])
+            self.assertNotEqual(inv["media_hash"], inv["media_hash_after"])
+            self.assertEqual(inv["viewport_pngs"], [])
+            self.assertEqual(inv["evidence_pngs"], [])
+            self.assertTrue(inv.get("errors"))
+
+    def test_check_gltf_normalizes_and_validates_category(self) -> None:
+        from ags.mcp import MCP_TOOLS
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            glb = root / "prop_crate.glb"
+            glb.write_bytes(_build_glb({
+                "asset": {"version": "2.0"},
+                "scenes": [{"nodes": [0]}],
+                "nodes": [{"mesh": 0}],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3}]}],
+                "accessors": [{"count": 24, "min": [-0.5, 0.0, -0.5], "max": [0.5, 1.5, 0.5]}, {"count": 24}, {"count": 24}, {"count": 36}],
+            }))
+            r_upper = check_gltf(glb, root=root, category=" HERO ")
+            self.assertEqual(r_upper["metrics"]["category"], "hero")
+            self.assertEqual(r_upper["status"], "PASS", r_upper)
+
+            r_bad = check_gltf(glb, root=root, category="character")
+            self.assertEqual(r_bad["status"], "FAIL", r_bad)
+            self.assertTrue(any("Invalid glTF category" in i for i in r_bad["issues"]))
+
+        mc_tool = next(t for t in MCP_TOOLS if t["name"] == "ags_media_check")
+        self.assertEqual(mc_tool["inputSchema"]["properties"]["category"]["enum"], ["hero", "prop", "env"])
+
+    def test_workshop_subprocesses_enforce_utf8_and_catch_oserror_timeout(self) -> None:
+        from ags.media_workshop import clean_sprite, master_audio
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src_png = root / "in.png"
+            src_png.write_bytes(encode_png_rgba(16, 16, _make_rgba_canvas(16, 16, (200, 100, 50, 255))))
+            src_wav = root / "in.wav"
+            _write_wav(src_wav, [0.3 * math.sin(2.0 * math.pi * 440.0 * i / 48000) for i in range(4800)], sr=48000)
+
+            fake_tools_im = {
+                "available": {"pillow": False, "imagemagick": True, "ffmpeg": True, "blender": False},
+                "paths": {"imagemagick": "magick", "ffmpeg": "ffmpeg", "blender": None},
+                "install_hints": {},
+            }
+            for exc in (OSError("spawn failed"), subprocess.TimeoutExpired("tool", 1)):
+                with self.subTest(exc=type(exc).__name__):
+                    with mock.patch("ags.media_workshop.detect_workshop_tools", return_value=fake_tools_im):
+                        with mock.patch("ags.media_workshop.subprocess.run", side_effect=exc):
+                            r_sp = clean_sprite(src_png, root / "out.png", root=root)
+                            r_au = master_audio(src_wav, root / "out.wav", root=root)
+                    self.assertEqual(r_sp["status"], "FAIL")
+                    self.assertEqual(r_au["status"], "FAIL")
+
+            seen_kw: list[dict] = []
+
+            def _capture(cmd, **kw):
+                seen_kw.append(kw)
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch("ags.media_workshop.detect_workshop_tools", return_value=fake_tools_im):
+                with mock.patch("ags.media_workshop.subprocess.run", side_effect=_capture):
+                    self.assertEqual(clean_sprite(src_png, root / "out.png", root=root)["status"], "PASS")
+                    self.assertEqual(master_audio(src_wav, root / "out.wav", root=root)["status"], "PASS")
+            self.assertEqual(len(seen_kw), 2)
+            for kw in seen_kw:
+                self.assertEqual(kw.get("encoding"), "utf-8")
+                self.assertEqual(kw.get("errors"), "replace")
+
 
 if __name__ == "__main__":
     unittest.main()

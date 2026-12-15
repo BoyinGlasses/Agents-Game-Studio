@@ -128,6 +128,7 @@ class TestViewportEvidence(unittest.TestCase):
         png = encode_png_rgba(320, 180, self.scene)
         names = {
             "bridge-capture-20261215_012345.png": "bridge_filename",
+            "bridge-capture-20261215_012345_654321.png": "bridge_filename",
             "menu_capture.png": "viewport_filename",
             "shot.png": "unknown",
         }

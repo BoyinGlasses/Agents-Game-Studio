@@ -1579,6 +1579,135 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual({c["name"]: c for c in wchks}["web_tsc_check"]["status"], "PASS")
             self.assertEqual(seen[-1][0], str(local_tsc))
 
+    def test_check_assets_parses_tables_individually_and_deduplicates_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Unity\n", encoding="utf-8")
+            aman = root / "design" / "assets" / "asset-manifest.md"
+            aman.parent.mkdir(parents=True)
+            aman.write_text(
+                "# Summary\n\n"
+                "| Category | Count |\n"
+                "|---|---|\n"
+                "| Sprites | 1 |\n\n"
+                "# Assets\n\n"
+                "| Asset | Provenance | Notes |\n"
+                "|---|---|---|\n"
+                "| spr_hero_idle_01.png | human | Hand-drawn |\n\n"
+                "# License Notes\n\n"
+                "| License | Scope |\n"
+                "|---|---|\n"
+                "| CC0 | Audio |\n",
+                encoding="utf-8",
+            )
+            art = root / "Assets" / "Art"
+            audio = root / "Assets" / "Audio"
+            art.mkdir(parents=True)
+            audio.mkdir(parents=True)
+            (art / "spr_hero_idle_01.png").write_bytes(b"png")
+            (audio / "sfx_ui_click_01.wav").write_bytes(b"wav")
+            rc, out = run_check_assets(root=root)
+            self.assertEqual(rc, 0, out)
+            self.assertIn("media_checked=2", out)
+            self.assertNotIn("ASSET_PROVENANCE", out)
+
+    def test_check_l10n_empty_string_freeze_and_consistent_base_locale(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            loc = root / "locales"
+            loc.mkdir()
+            (loc / "en_US.json").write_text('{"play": "Play", "quit": "Quit"}\n', encoding="utf-8")
+            (loc / "de.json").write_text('{"play": "Spielen"}\n', encoding="utf-8")
+            freeze = root / ".ags" / "state" / "string-freeze.sha256"
+            freeze.parent.mkdir(parents=True)
+            freeze.write_text("   \n", encoding="utf-8")
+            rc, out = run_check_l10n(root=root)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("L10N_FREEZE_INVALID", out)
+            self.assertIn("locale 'de' missing 1 key(s): quit", out)
+
+    def test_validate_love2d_catches_oserror_timeout_and_uses_utf8(self) -> None:
+        from ags.validators import validate_love2d_defold
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lua = root / "main.lua"
+            lua.write_text("function love.update(dt)\nend\n", encoding="utf-8")
+
+            seen_kw: list[dict] = []
+
+            def _ok_run(cmd, **kw):
+                seen_kw.append(kw)
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch("ags.validators.subprocess.run", side_effect=_ok_run):
+                chks = validate_love2d_defold(root, [lua], which_fn=lambda _: "luac")
+            self.assertEqual({c["name"]: c for c in chks}["love2d_luac_check"]["status"], "PASS")
+            self.assertEqual(seen_kw[0].get("encoding"), "utf-8")
+            self.assertEqual(seen_kw[0].get("errors"), "replace")
+
+            for exc in (OSError("bad binary"), subprocess.TimeoutExpired("luac", 10)):
+                with self.subTest(exc=type(exc).__name__):
+                    with mock.patch("ags.validators.subprocess.run", side_effect=exc):
+                        chks_err = validate_love2d_defold(root, [lua], which_fn=lambda _: "luac")
+                    luac_chk = {c["name"]: c for c in chks_err}["love2d_luac_check"]
+                    self.assertEqual(luac_chk["status"], "FAIL")
+                    self.assertTrue(luac_chk["errors"])
+
+    def test_validate_toml_fallback_accepts_multiline_arrays_and_rejects_unclosed(self) -> None:
+        from ags.checks import _validate_toml_fallback
+
+        valid = (
+            "[project]\n"
+            'name = "demo"\n'
+            "dependencies = [\n"
+            '    "foo [bar]", # inline comment with ]\n'
+            '    """\n'
+            "    multiline entry\n"
+            '    """,\n'
+            "]\n"
+        )
+        self.assertIsNone(_validate_toml_fallback(valid))
+        self.assertIsNotNone(_validate_toml_fallback("[project]\narr = [\n  1,\n"))
+        self.assertIsNotNone(_validate_toml_fallback("[project]\nmissing_equals\n"))
+        self.assertIsNotNone(_validate_toml_fallback('[project]\nx = "unclosed\n'))
+
+    def test_project_coherence_strips_godot_res_prefix_for_test_runner(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                'schema_version: 3\nengine:\n  name: Godot\n  version: "4.4"\n'
+                'commands:\n  test: "godot --headless -s res://tests/run.gd"\n',
+                encoding="utf-8",
+            )
+            (root / "project.godot").write_text('config_version=5\nconfig/features=PackedStringArray("4.4")\n', encoding="utf-8")
+            (root / "tests").mkdir()
+            (root / "tests" / "run.gd").write_text("extends SceneTree\n", encoding="utf-8")
+            res = project_coherence(root=root)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("commands.test runner exists (tests/run.gd)", res.stdout)
+
+    def test_gdd_structure_check_prefers_explicit_root_over_cwd(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd_dir = Path(tmp) / "cwd_proj"
+            root_dir = Path(tmp) / "target_proj"
+            for d, content in (
+                (cwd_dir, "# Wrong CWD GDD\n\n## Summary\nTODO\n"),
+                (root_dir, "# Right Root GDD\n\n## Summary\nReal combat rules.\n"),
+            ):
+                g = d / "design" / "gdd" / "combat.md"
+                g.parent.mkdir(parents=True)
+                (d / "project.yaml").write_text("schema_version: 3\nmodes:\n  workflow: minimal\n", encoding="utf-8")
+                g.write_text(content, encoding="utf-8")
+            old_cwd = Path.cwd()
+            try:
+                os.chdir(cwd_dir)
+                res = gdd_structure_check(target="design/gdd/combat.md", root=root_dir)
+            finally:
+                os.chdir(old_cwd)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertNotIn("PLACEHOLDER", res.stdout, res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -533,3 +533,37 @@ class StoryReviewTests(unittest.TestCase):
             post, _ = evaluate_hook("claude", "PostToolUse", payload, root=self.root)
             self.assertEqual(pre.blocked, not blocked, pre.message)
             self.assertEqual(post.blocked, blocked, post.message)
+
+    def test_unrelated_not_assessed_media_does_not_block_visual_story_but_blocks_audio_story(self):
+        ogg = self.root / "assets/audio/bgm_menu.ogg"
+        ogg.parent.mkdir(parents=True, exist_ok=True)
+        ogg.write_bytes(b"OggS" + b"\x00" * 24 + b"OpusHead" + b"\x00" * 40)
+        with patch("ags._media_codecs.shutil.which", return_value=None):
+            media = check_media_all(self.root)
+        self.assertEqual(media["verdict"], "NOT_ASSESSED")
+        self.receipt = verify_project(self.root, fast=True)
+        # Visual/UI story with valid PASS viewport PNG passes despite unrelated NOT_ASSESSED .ogg
+        ui_record = review_record(self.story_id, self.receipt, media, play=True)
+        res_ui = self.proposed("Story Review: " + json.dumps(ui_record))
+        self.assertFalse(res_ui.blocked, res_ui.message)
+        # Forged verdict=PASS when a check is NOT_ASSESSED is still rejected
+        forged = dict(media, verdict="PASS")
+        (self.root / ".ags/state/media-receipt.json").write_text(json.dumps(forged), encoding="utf-8")
+        self.assertTrue(self.proposed("Story Review: " + json.dumps(ui_record)).blocked)
+        (self.root / ".ags/state/media-receipt.json").write_text(json.dumps(media), encoding="utf-8")
+        # Audio story MUST block when the only audio check is NOT_ASSESSED
+        audio_header = self.header.replace("UI", "Audio").replace("Player-facing", "Technical")
+        self.story.write_text(audio_header, encoding="utf-8")
+        audio_record = review_record(self.story_id, self.receipt, media, gate="AU-SOUND-BIBLE")
+        res_audio = self.proposed("Story Review: " + json.dumps(audio_record) + "\nAccepted By Game Maker: Yes", audio_header)
+        self.assertTrue(res_audio.blocked, res_audio.message)
+        self.assertIn("PASS/WARN audio check", res_audio.message)
+        # Adding a passing WAV allows the Audio story while unrelated .ogg stays NOT_ASSESSED
+        synth_sfx("ui_hover", "assets/audio/sfx_ui_hover.wav", root=self.root)
+        with patch("ags._media_codecs.shutil.which", return_value=None):
+            media2 = check_media_all(self.root)
+        self.assertEqual(media2["verdict"], "NOT_ASSESSED")
+        self.receipt = verify_project(self.root, fast=True)
+        audio_record2 = review_record(self.story_id, self.receipt, media2, gate="AU-SOUND-BIBLE")
+        res_audio2 = self.proposed("Story Review: " + json.dumps(audio_record2) + "\nAccepted By Game Maker: Yes", audio_header)
+        self.assertFalse(res_audio2.blocked, res_audio2.message)

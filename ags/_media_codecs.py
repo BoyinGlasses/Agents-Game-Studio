@@ -1049,3 +1049,58 @@ def aggregate_dir_checks(kind: str, tpath: Path, checks: list[dict[str, Any]], e
     status = media_verdict(checks)
     issues = [msg if str(c["target"]) in msg else f"{c['target']}: {msg}" for c in checks for msg in c.get("issues", [])]
     return {"kind": kind, "target": str(tpath).replace("\\", "/"), "status": status, "metrics": {"checked": len(checks), **(extra_metrics or {})}, "issues": issues, "checks": checks}
+
+
+def load_anchor_frame_stats(
+    anchor: str | Path,
+    root: Path | None,
+    pal_labs: list[tuple[float, float, float]],
+    max_de: float,
+    force_stdlib: bool = False,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Resolve and decode an explicit sprite Master Anchor PNG, returning `(stats, error)`."""
+    ap_raw = Path(anchor)
+    ap = (Path(root) / ap_raw) if (root and not ap_raw.is_absolute() and (Path(root) / ap_raw).is_file()) else ap_raw
+    if not ap.is_file():
+        return None, f"Anchor file not found: {anchor}"
+    try:
+        aw, ah, argba, _ = decode_png_rgba(ap, force_stdlib=force_stdlib)
+    except Exception as exc:
+        return None, f"Anchor PNG decode failed ({anchor}): {exc}"
+    ast = compute_frame_stats(argba, aw, 0, 0, aw, ah, pal_labs, max_de)
+    if ast["empty"]:
+        return None, f"Anchor PNG is fully transparent: {anchor}"
+    return ast, None
+
+
+def detect_receipt_tools() -> dict[str, bool]:
+    """Return available optional media tools (including ffprobe) for media-receipt metadata."""
+    try:
+        from ags.media_workshop import detect_workshop_tools
+
+        tools = dict(detect_workshop_tools()["available"])
+    except Exception:
+        tools = {"pillow": False, "imagemagick": False, "ffmpeg": bool(shutil.which("ffmpeg")), "blender": bool(shutil.which("blender"))}
+    tools["ffprobe"] = bool(shutil.which("ffprobe"))
+    return tools
+
+
+def write_media_receipt(proj_root: Path, receipt: dict[str, Any]) -> None:
+    """Atomically write `.ags/state/media-receipt.json`."""
+    from ags.init_cmd import _atomic_write_bytes
+
+    _atomic_write_bytes(
+        proj_root / ".ags" / "state" / "media-receipt.json",
+        (json.dumps(receipt, indent=2) + "\n").encode("utf-8"),
+    )
+
+
+def file_identity(fpath: Path) -> Any:
+    """Return cross-platform physical file identity (handles case-insensitive macOS APFS & Windows NTFS)."""
+    try:
+        st = fpath.stat()
+        if st.st_ino:
+            return (st.st_dev, st.st_ino)
+    except OSError:
+        pass
+    return os.path.normcase(str(fpath.resolve()))

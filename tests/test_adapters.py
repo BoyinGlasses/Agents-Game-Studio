@@ -1344,6 +1344,73 @@ class TestAdaptersInit(unittest.TestCase):
                 doc_pre["warnings"],
             )
 
+    def test_offline_sync_updates_manifest_mcp_and_prunes_stock_removed_genres(self) -> None:
+        from unittest import mock
+
+        from ags.init_cmd import run_init, run_sync
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "offline_proj"
+            run_init(proj, engine="godot", genres=["roguelike-arpg", "shooter", "fighting"], harnesses=["codex"], enable_mcp=False)
+            # Locally edit fighting.md, keep shooter.md stock
+            fighting_path = proj / ".ags" / "genres" / "fighting.md"
+            shooter_path = proj / ".ags" / "genres" / "shooter.md"
+            fighting_path.write_text(fighting_path.read_text(encoding="utf-8") + "\n<!-- custom note -->\n", encoding="utf-8")
+
+            with mock.patch("ags.init_cmd.find_core_dir", side_effect=FileNotFoundError("offline")):
+                res = run_sync(proj, genres=["roguelike-arpg"], enable_mcp=True)
+
+            self.assertEqual(res["mode"], "offline")
+            self.assertEqual(res["genres"], ["roguelike-arpg"])
+            self.assertFalse(shooter_path.exists(), "Unmodified removed stock genre must be pruned")
+            self.assertTrue(fighting_path.is_file(), "Locally edited removed genre must be preserved")
+            self.assertIn(".ags/genres/fighting.md", res["preserved_local_edits"])
+            manifest = json.loads((proj / ".ags" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertIs(manifest["mcp_enabled"], True)
+            self.assertEqual(manifest["genres"], ["roguelike-arpg"])
+            self.assertNotIn(".ags/genres/shooter.md", manifest["managed_files"])
+            self.assertIn(".ags/genres/fighting.md", manifest["managed_files"])
+
+    def test_render_project_yaml_escapes_special_chars_in_project_name(self) -> None:
+        from ags.adapters.claude import _yaml_quote as claude_quote
+        from ags.adapters.opencode import _yaml_quote as opencode_quote
+        from ags.config import parse_yaml_with_diagnostics
+        from ags.init_cmd import run_init
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "escaped_proj"
+            run_init(proj, engine="godot", name='Sky "Forge" \\ DX\r\n2', harnesses=["universal"])
+            diag = parse_yaml_with_diagnostics((proj / "project.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(diag.errors, [], diag.errors)
+            self.assertEqual(diag.data["project"]["name"], 'Sky "Forge" \\ DX  2')
+        for fn in (claude_quote, opencode_quote):
+            self.assertNotIn("\r", fn("line1\r\nline2"))
+            self.assertNotIn("\n", fn("line1\r\nline2"))
+
+    def test_doctor_mcp_command_py310_toml_fallback_handles_comments_single_quotes_multiline(self) -> None:
+        from unittest import mock
+
+        from ags import doctor as _doc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / ".codex" / "config.toml"
+            cfg.parent.mkdir(parents=True)
+            cfg.write_text(
+                '[mcp_servers."ags-studio"]\n'
+                "# literal string and inline comment\n"
+                "command = 'python' # interpreter\n"
+                "args = [\n"
+                "  '.ags/cli.py', # launcher\n"
+                '  "mcp",\n'
+                "]\n"
+                "enabled = true # keep enabled\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(_doc, "tomllib", None):
+                parsed = _doc._mcp_command(root, "codex")
+            self.assertEqual(parsed, (("python", ".ags/cli.py", "mcp"), "."))
+
 
 if __name__ == "__main__":
     unittest.main()
