@@ -18,12 +18,15 @@ from ags.init_cmd import find_core_dir, run_init, run_sync
 
 CORE = Path(__file__).resolve().parents[1] / "core"
 AMBIGUOUS_ENGINE = "engine: {path: C:/Users/O'Neil/bin, name: Godot, version: 4.4}"
+# A custom 4.0.1 template could retain its own engine before the one appended by init.
+DUPLICATE_ENGINE = "engine:\n  name: Web\n  version: 4.0\n\nengine:\n  name: Godot\n"
 
 
 class TestSyncSource(unittest.TestCase):
     def test_default_sync_rejects_partial_config_before_pruning_mounts(self) -> None:
         for filename, text in (
             ("project.yaml", "genres:\n- shooter\nengine:\n  name: Godot\n"),
+            ("project.yaml", DUPLICATE_ENGINE),
             ("project.yaml", AMBIGUOUS_ENGINE + "\n"),
             ("project.yaml", "{" + AMBIGUOUS_ENGINE + ", genres: [shooter]}\n"),
             ("project.local.yaml", "mcp: {server: O'Neil, enabled: false}\n"),
@@ -72,6 +75,14 @@ class TestSyncSource(unittest.TestCase):
             run_init(game, engine="godot", genres="shooter")
             (game / "AGENTS.md").write_bytes(b"local rules\n")
             for text in (
+                DUPLICATE_ENGINE,
+                "'engine': {name: Web}\nengine: {name: Godot}\n",
+                "engine: {name: Web}\n  engine: {name: Godot}\n",
+                'engine: # selected\n    name: Web\n    "name": Godot\n',
+                "engine:\n  name: Web\n    name: Godot\n",
+                "engine: {name: Web, 'name': Godot}\n",
+                '{engine: {name: Web}, "engine":{"name":"Godot"}}\n',
+                '{"engine":{"name":"Web","name":"Godot"}}\n',
                 AMBIGUOUS_ENGINE + "\n",
                 "engine: {path: O'Neil, name: Godot, author: D'Arcy}\n",
                 "engine: &settings\n  name: Godot\n  version: 4.3.9\nsaved: *settings\n",
@@ -89,6 +100,20 @@ class TestSyncSource(unittest.TestCase):
                     self.assertEqual(_snapshot_tree(game), before)
                     with self.assertRaisesRegex(ValueError, "project.yaml"):
                         update_project_yaml(text, "none", ["rhythm"], False)
+
+    def test_flow_engine_edit_preserves_names_in_distinct_mappings(self) -> None:
+        original = (
+            '{engine:profile: local, "engine": {name:alias: demo, tools: {name: Export}, "name": Godot, version: 4.0}, '
+            'project: {name: Studio, engine: {name: Web}}, notes: "engine: Web, name: Demo"}\n'
+        )
+        self.assertEqual(update_project_yaml(original, "none"), original.replace("Godot", "none"))
+
+    def test_engine_edit_ignores_keys_in_block_text_and_sequences(self) -> None:
+        original = (
+            "example: |\n  engine: {name: Web}\nengine:\n  notes: >-\n    name: Demo\n"
+            "  tools:\n    - name: Export\n    - name: Build\n  name: Godot\nproject:\n  name: Studio\n"
+        )
+        self.assertEqual(update_project_yaml(original, "none"), original.replace("Godot", "none"))
 
     def test_quoted_flow_path_preserves_engine_mapping_across_sync(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -132,7 +157,9 @@ class TestSyncSource(unittest.TestCase):
             before = _snapshot_tree(game)
             for rel in ("project.yaml", "templates/project.yaml"):
                 path = source / rel
-                for malformed in ("schema_version: 3\nmalformed yaml line\n", "framework: [broken\n", "- item\n"):
+                for malformed in (
+                    "schema_version: 3\nmalformed yaml line\n", "framework: [broken\n", "- item\n", DUPLICATE_ENGINE,
+                ):
                     with self.subTest(rel=rel, malformed=malformed):
                         path.write_text(malformed, encoding="utf-8")
                         with self.assertRaisesRegex(ValueError, "project.yaml"):

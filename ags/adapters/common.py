@@ -22,7 +22,7 @@ from ags import PACKAGE_NAME, __version__
 from ags.adapters import ENGINE_PACK_MAP
 from ags.build import _snapshot_tree
 from ags.config import (
-    _parse_block, _preprocess_lines, _split_key_value, _split_top_level, _strip_inline_comment,
+    _BLOCK_SCALAR_RE, _parse_block, _preprocess_lines, _split_key_value, _split_top_level, _strip_inline_comment,
     _unquote, get_nested, load_yaml, normalize_genre, parse_frontmatter, parse_yaml_with_diagnostics,
 )
 from ags.roles import CORE_ROLES
@@ -427,6 +427,54 @@ def _core_inventory() -> set[str]:
     return _archive_inventory(_snapshot_tree(package.parent / "core"))
 
 
+def _mapping_pair(part: str) -> tuple[str, str]:
+    """Match the reader's key splitting, including compact JSON-style flow pairs."""
+    pair = _split_key_value(part)
+    if pair is not None:
+        return pair
+    key, _, value = part.partition(":")
+    return key, value.strip()
+
+
+def _check_engine_keys(rows: list[tuple[int, int, str]], source: str) -> None:
+    """The reader keeps the last occurrence, but the editor changes the first."""
+    seen: set[str] = set()
+
+    def check(number: int, field: str, key: str, value: str) -> None:
+        if _unquote(key)[0] != field:
+            return
+        if field in seen:
+            path = "engine.name" if field == "name" else "engine"
+            raise ValueError(f"{source}: line {number}: duplicate {path} key")
+        seen.add(field)
+        if field == "engine" and value.startswith("{"):
+            for part in _split_top_level(value[1:-1]):
+                check(number, "name", *_mapping_pair(part))
+
+    number, _, first = rows[0]
+    if first.startswith("{"):
+        for part in _split_top_level(_strip_inline_comment(first)[1:-1]):
+            check(number, "engine", *_mapping_pair(part))
+        return
+
+    # Only an empty value or a block scalar starts a child block in the reader.
+    child_indent = skip_indent = None
+    for index, (number, level, raw) in enumerate(rows):
+        if skip_indent is not None and level > skip_indent:
+            continue
+        skip_indent = None
+        if child_indent is not None and level < child_indent:
+            child_indent = None
+        key, value = _mapping_pair(raw)
+        value = _strip_inline_comment(value)
+        check(number, "engine" if child_indent is None else "name", key, value)
+        if index + 1 < len(rows) and rows[index + 1][1] > level:
+            if child_indent is None and _unquote(key)[0] == "engine" and not value:
+                child_indent = rows[index + 1][1]
+            elif not value or _BLOCK_SCALAR_RE.match(value):
+                skip_indent = level
+
+
 def _project_mapping(text: str, source: str = "project.yaml") -> dict[str, Any]:
     """Reject YAML the reader cannot resolve before sync changes the project."""
     parsed = parse_yaml_with_diagnostics(text)
@@ -439,6 +487,7 @@ def _project_mapping(text: str, source: str = "project.yaml") -> dict[str, Any]:
         end = 1 if first.startswith("{") else _parse_block(rows, 0, indent, text.splitlines())[1]
         if end != len(rows) or (not parsed.data and first.strip() != "{}"):
             raise ValueError(f"{source}: use a mapping and indent list items under their key")
+        _check_engine_keys(rows, source)
         # The flow splitter treats quotes inside plain scalars as delimiters, hiding subsequent keys.
         for number, level, raw in rows:
             if level != indent:
@@ -564,9 +613,9 @@ def _set_inline_field(mapping: str, path: tuple[str, ...], value: str) -> str:
         return value
     parts = _split_top_level(mapping[1:-1]) if mapping.startswith("{") else []
     for index, part in enumerate(parts):
-        name, _, old = part.partition(":")
+        name, old = _mapping_pair(part)
         if _unquote(name)[0] == path[0]:
-            parts[index] = f"{name}: {_set_inline_field(old.strip(), path[1:], value)}"
+            parts[index] = f"{name}: {_set_inline_field(old, path[1:], value)}"
             break
     else:
         parts.append(f"{path[0]}: {_set_inline_field('', path[1:], value)}")
