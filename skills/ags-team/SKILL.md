@@ -9,29 +9,32 @@ Routes multi-discipline feature, content, QA, polish, UI, and release pipelines 
 
 ## Contract
 - **Inputs**: Domain sub-mode (`audio`, `combat`, `level`, `live-ops`, `narrative`, `polish`, `qa`, `release`, `ui`), target feature/area/sprint/version, `project.yaml`, and relevant `design/` or `production/` artifacts.
-- **Roles**: `producer`, `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`, `visual-critic`, `game-designer`, `art-ux-director`, `gameplay-coder`, `tech-artist`, `test-engineer`, `godot-specialist`, `unity-specialist`, `unreal-specialist`
-- **Outputs**: Domain artifacts under `design/`, `docs/architecture/`, `production/`, or `docs/patch-notes/`, plus active-roster disclosure and final pipeline verdict.
+- **Roles**: `producer`, `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`, `visual-critic`, `game-designer`, `art-ux-director`, `gameplay-coder`, `tech-artist`, `test-engineer`, plus the lenses and engine specialists selected by preflight.
+- **Outputs**: Domain artifacts under `design/`, `docs/architecture/`, `production/`, or `docs/patch-notes/`, plus planned roster, actual calls and returns, skipped checks and final pipeline verdict.
 - **Verification**: Every phase naming a concrete output file checks disk existence before advancing; run `python .ags/cli.py verify`, `python .ags/cli.py media check all` (for creative/visual/asset/audio domains), and `python .ags/cli.py check artifacts` after code or deliverable writes ([CONTRACT.md](CONTRACT.md)).
 - **Next Skill**: `ags-design-review`, `ags-audio`, `ags-vfx`, `ags-world`, `ags-simulate`, `ags-dev`, `ags-verify`, `ags-gate`, `ags-localize`, `ags-gtm`, or `ags-release` per domain playbook.
 
 ## Preflight
 
-Run config resolution once before Phase 1:
+Resolve `ags-team <domain> <target>` before Phase 1. Two domains allow an omitted target. For `qa`, infer the active sprint from `production/session-state/active.md` and `production/sprint-status.yaml`. For `release`, check session state and `production/milestones/` and confirm the inferred version with the user. If inference fails, ask for the target before dispatch.
+
+Run preflight once from the project root with `"<domain> <target>"` as **one quoted argument**. Adapt one of these examples. Preflight plans the roster and never dispatches workers.
 
 ```bash
-python .ags/cli.py preflight ags-team
+python .ags/cli.py preflight ags-team "ui HUD"
+python .ags/cli.py preflight ags-team "audio main menu --review lean"
 ```
 
-Inspect `team.size` (`individual` | `small` | `studio`), `modes.review_mode` (`full` | `lean` | `solo`), `modes.automation` (`collaborative` | `guided` | `autonomous`), `engine.name`, `specialists.*`, and `project.stage`. Treat `null` or `""` values (including `specialists.ui: null`) as unset — never spawn `"null"` as a role. Inline `--review <mode>` overrides `modes.review_mode` for the current run.
+Keep `--review <mode>` or `--review=<mode>` inside the same argument. It overrides `modes.review_mode` for this run only. Use `roles.review_mode` (`full` | `lean` | `solo`) and `roles.team_size` (`individual` | `small` | `studio`) for dispatch. Check `values.automation`, `values["project.stage"]`, `engine.name` and `specialists` in the JSON.
 
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+For story-specific QA, pass the existing project story path, e.g. `"qa production/epics/menu/story-01.md --review=solo"`. Only the named story supplies type and handoff metadata. A sprint name alone cannot establish per-story sign-offs.
 
 ## Phases
 
 ### Phase 0: Sub-Mode Routing & Active-Set Announcement
 
-1. Parse the domain sub-mode and target argument. If the domain or required target argument is missing (except `qa` inferring active sprint or `release` inferring target version from `production/session-state/active.md` and `production/milestones/`), output usage guidance for the 9 sub-modes and stop without spawning roles.
-2. Read the matching domain playbook completely before orchestrating:
+1. Check `roles.domain` and `roles.protocol` first. A missing or unknown domain gives an empty preview. A missing required target can still list roles. On `Usage` / `Preview only`, show usage for the nine domains and **stop without spawning**, even on exit code 0.
+2. Read the matching domain playbook completely. Use the resolved plan in `preflight.roles` for assignments and the playbook for phase order and deliverables.
 
 | Sub-mode | Playbook Reference | Core Lead Anchor |
 |---|---|---|
@@ -45,34 +48,42 @@ Inspect `team.size` (`individual` | `small` | `studio`), `modes.review_mode` (`f
 | `release` | `references/team-release.md` | `producer` |
 | `ui` | `references/team-ui.md` | `gameplay-coder` / `art-ux-director` |
 
-3. **Active-Set Announcement (mandatory before Phase 1)**: Compute the active roster from the playbook's `team.size` matrix (`individual` | `small` | `studio`) and `modes.review_mode` (`full` | `lean` | `solo`), plus `engine.name` availability. Emit this block verbatim in the run output before spawning any worker:
+3. **Announce the planned active set before Phase 1 and before spawning any worker.** `roles.roster.requested` lists planned names before mount checks. `roles.roster.active` lists the mounted subset. Account for every playbook role and lens, including `roles.roster.skipped`. Use the following block verbatim, filling in the placeholders.
 
 ```markdown
-Active set (team.size: <resolved>, review_mode: <resolved>): <roles/lenses spawned this run>.
-Not spawned this run (skipped by team.size): <every unspawned role/lens named in the playbook> — routed through <nearest active core role>. Raise team.size or modes.rigor to widen.
-Skipped checks / engine status: <list missing engine specialist or absent input as NOT ASSESSED, or "none">.
+Active set (team.size: <resolved>, review_mode: <resolved>): planned <mounted roles, lenses with core parents, engine specialists>.
+Not spawned this run (skipped by team.size): <every size-excluded role/lens or "none"> — routed through <nearest active core role>. Raise team.size or modes.rigor to widen.
+Skipped checks / engine status: <review-mode and feature exclusions with reasons, missing roles, engine checks or inputs as NOT ASSESSED, or "none">.
 ```
 
-4. **Role-to-Core & Lens Mapping**: Dispatch core and engine roles from `.ags/roles/<role>.md`. When a playbook invokes a domain lens (`.ags/roles/<lens>.md`), route it according to `team.size` using its core parent:
+   - List `roles.roster.required_review` and `roles.phase_panel` separately. Keep every required name even when its file is missing. Report each `roles.missing` entry as `NOT ASSESSED`, recommend `ags sync` and rerun preflight after repair. Never substitute another vote.
+   - Read the returned `roles.primary` paths and relevant `roles.lenses` and `roles.engine` files before Phase 1. Emit `Active Persona(s): <primary> [+ <lens/engine>]` for the personas loaded. Neither disclosure proves a call occurred.
+
+4. **Respect each `.ags/roles/<role>.md` charter and `sandbox_mode`.** Apply a lens through one of its declared `core_parents`, including for a required lens vote. Lenses never run as standalone workers or grant extra permissions. Workers never delegate further.
    - `game-designer` lenses: `systems-designer`, `economy-designer`, `balance-simulator`, `combat-feel-designer`, `camera-designer`, `narrative-director`, `level-designer`, `world-builder`, `pcg-world-specialist`, `writer`
    - `art-ux-director` lenses: `art-director`, `ux-designer`, `accessibility-specialist`, `cinematic-director`, `lighting-artist`, `asset-pipeline-artist`, `xr-specialist`
    - `visual-critic` (strictly read-only independent review) lenses: `art-director`, `ux-designer`, `lighting-artist`, `asset-pipeline-artist`, `vfx-specialist`, `camera-designer`, `cinematic-director`
    - `tech-artist` lenses: `audio-director`, `sound-designer`, `audio-tech-designer`, `tech-animator`, `vfx-specialist`, `lighting-artist`, `asset-pipeline-artist`
    - `gameplay-coder` lenses: `ai-programmer`, `network-programmer`, `engine-programmer`, `tools-programmer`, `ui-programmer`, `analytics-engineer`, `camera-designer`, `tech-animator`, `audio-tech-designer`, `pcg-world-specialist`, `modding-ugc-architect`, `xr-specialist`
-   - `code-reviewer` / `technical-director` lenses: `lead-programmer`, `security-engineer`, `platform-cert-engineer`, `modding-ugc-architect`
-   - `test-engineer` / `qa-lead` lenses: `performance-analyst`, `balance-simulator`, `accessibility-specialist`
+   - `code-reviewer` and `technical-director` share `lead-programmer` and `security-engineer`. Only `technical-director` of these two carries `platform-cert-engineer` or `modding-ugc-architect`.
+   - `test-engineer` and `qa-lead` share `performance-analyst`. `qa-lead` also carries `balance-simulator` and `accessibility-specialist`.
    - `producer` lenses: `live-ops-designer`, `community-manager`, `localization-lead`, `release-manager`, `devops-engineer`, `platform-cert-engineer`, `analytics-engineer`
 
 ### Phase 1-N: Execute Domain Playbook
 
 Follow the phases, parallel steps, decision gates, and exact output paths defined in the loaded `references/team-<domain>.md` playbook.
 
+- Route `roles.consult` through the primary for advice only. `roles.review` includes candidates. Never count `roles.skipped_review` or a consultation as a vote.
+- At each applicable gate, obtain explicit votes for `roles.roster.required_review`. `roles.active_review` and `roles.required_review` contain only mounted entries. Delegate independent reviews through native harness subagents without writes, even for a role that can write during authoring. A primary assignment alone supplies no vote.
+- Convene `roles.phase_panel` only at phases ending in a user decision. For `audio` and `qa` outside `solo`, call `creative-director`, `technical-director` and `producer` there even if absent from `roles.roster.active`. Follow the playbook for other phase gates.
+- Run independent work in parallel where supported. Whether scheduled in parallel or serially, record actual calls and returns in the final or partial report. For each call, identify the phase, role, lens or engine, call reference and returned artifact, verdict or error. Name each skipped assignment and reason. Missing delegation support, a missing return or a missing required vote leaves the affected check `NOT ASSESSED`.
+
 **Shared Orchestration Rules (apply to every playbook):**
 - **Distilled briefing**: Read shared inputs once and pass only the distilled lines each worker needs; pass file paths only for unread role-specific files.
-- **Return contract**: Every delegated worker writes its full output to the concrete path named in the playbook and returns `(1) path written`, `(2) <=5 decision bullets`, and `(3) one-line BLOCKED/CONCERNS items`.
+- **Respect write permissions when returning results.** Authorized writers save full output to the concrete playbook path and return the path, up to five decision bullets and one-line `BLOCKED`/`CONCERNS` items. Read-only roles return findings and verdicts without edits. An authorized writer records them when the playbook requires a file.
 - **Planning vs Execution Governance (Zero Rogue Code Edits)**: In **Planning Mode** (no approved `Status: In Progress` story), workers author design, ADR, QA, live-ops, or story specs ONLY and never mutate `code_root`. Any `code_root` implementation (**Execution Mode**) requires Story Checkpoint #1 approval (`Status: In Progress` via `ags-dev`) before coding and closes through `ags-verify` Checkpoint #2 (`receipt.json`). Delegated workers write directly only to newly named artifacts under `production/`, `docs/`, or `tests/` within a phase gated by a user decision point; request explicit user confirmation before writing under `design/` or running irreversible actions (tags, deploys, storefront updates).
-- **Review-mode gate depth**: At `solo`, skip director/lead gates outside explicit user approvals. At `lean`, run `PHASE-GATE` checks (`cd-phase-gate.md`, `td-phase-gate.md`, `pr-phase-gate.md`, `ad-phase-gate.md` under `.ags/gates/`) and skip per-step director gates. At `full`, run all gates. A "phase gate" applies only to phases that end in a user decision point before advancing.
-- **Engine specialist validation**: Derive `<engine>-specialist` from `engine.name` in `project.yaml` (or `specialists.ui` for UI). If `engine.name` is unset or `null`, skip the spawn and record `Engine validation: NOT ASSESSED — no engine configured (engine.name unset in project.yaml)`.
+- **Apply the resolved review mode.** At `solo`, skip routine director/lead gates. At `lean`, run applicable `PHASE-GATE` checks (`cd-phase-gate.md`, `td-phase-gate.md`, `pr-phase-gate.md`, `ad-phase-gate.md` under `.ags/gates/`) and skip per-step director gates. At `full`, run all applicable gates. Always retain explicit user approvals and required sign-offs, including strict QA and release votes in `solo`.
+- **Use `roles.engine` for `audio`, `combat`, `polish` and `ui`.** Only `studio` adds domain sub-specialists. Treat `null` or `""` (including `specialists.ui: null`) as unset and honor any resolved fallback. Never spawn `"null"`. If validation requires an unset engine, record `Engine validation: NOT ASSESSED — no engine configured (engine.name unset in project.yaml)`.
 - **Trigger 0 & Error Recovery**: Before advancing past any phase with a named output path, verify that file exists on disk; an absent artifact is a failed phase regardless of response prose—resume the worker citing the unmet contract. If any worker reports `BLOCKED` or errors, surface it immediately, halt dependent phases, offer retry/narrow/stop options, and emit a partial report.
 
 ## Gate & Verdict

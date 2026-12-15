@@ -206,99 +206,43 @@ SKILL_ROLES: dict[str, dict[str, Any]] = {
     },
 }
 
+
+def _team(individual: str, small: str, studio: str, *, review: str = "", other: str = "", engine: bool = False):
+    tiers = [group.split() for group in (individual, small, studio)]
+    members = [*tiers[0], *tiers[1], *tiers[2], *other.split()]
+    reviewers = tuple(review.split())
+    return {
+        "primary": tuple(n for n in members if n in CORE_ROLES and n not in reviewers),
+        "review": reviewers,
+        "lenses": tuple(n for n in members if n not in CORE_ROLES),
+        "engine_specialist": engine,
+        "tiers": tiers,
+        "members": members,
+    }
+
+
 # All 9 ags-team domain playbooks matching core/skills/ags-team/references/team-*.md.
 TEAM_DOMAIN_ROLES: dict[str, dict[str, Any]] = {
-    "audio": {
-        "primary": ("tech-artist", "gameplay-coder"),
-        "review": ("creative-director", "qa-lead"),
-        "lenses": ("audio-director", "sound-designer", "audio-tech-designer", "accessibility-specialist"),
-        "engine_specialist": True,
-    },
-    "combat": {
-        "primary": ("gameplay-coder", "game-designer", "tech-artist"),
-        "review": ("code-reviewer", "visual-critic", "test-engineer"),
-        "lenses": ("combat-feel-designer", "ai-programmer", "vfx-specialist", "sound-designer"),
-        "engine_specialist": True,
-    },
-    "level": {
-        "primary": ("game-designer", "gameplay-coder", "art-ux-director"),
-        "review": ("visual-critic", "test-engineer"),
-        "lenses": (
-            "level-designer",
-            "systems-designer",
-            "art-director",
-            "lighting-artist",
-            "narrative-director",
-            "world-builder",
-            "accessibility-specialist",
-        ),
-        "engine_specialist": True,
-    },
-    "live-ops": {
-        "primary": ("producer", "game-designer"),
-        "review": ("creative-director", "technical-director"),
-        "lenses": (
-            "live-ops-designer",
-            "economy-designer",
-            "analytics-engineer",
-            "community-manager",
-            "narrative-director",
-            "writer",
-        ),
-        "engine_specialist": False,
-    },
-    "narrative": {
-        "primary": ("game-designer", "art-ux-director"),
-        "review": ("creative-director",),
-        "lenses": (
-            "narrative-director",
-            "writer",
-            "world-builder",
-            "art-director",
-            "level-designer",
-            "localization-lead",
-        ),
-        "engine_specialist": False,
-    },
-    "polish": {
-        "primary": ("test-engineer", "tech-artist", "gameplay-coder"),
-        "review": ("visual-critic", "code-reviewer"),
-        "lenses": (
-            "performance-analyst",
-            "engine-programmer",
-            "lighting-artist",
-            "vfx-specialist",
-            "sound-designer",
-            "asset-pipeline-artist",
-        ),
-        "engine_specialist": True,
-    },
-    "qa": {
-        "primary": ("qa-lead", "test-engineer"),
-        "review": ("gameplay-coder", "visual-critic"),
-        "lenses": ("performance-analyst", "accessibility-specialist"),
-        "engine_specialist": True,
-    },
-    "release": {
-        "primary": ("producer", "qa-lead"),
-        "review": ("code-reviewer", "technical-director"),
-        "lenses": (
-            "release-manager",
-            "devops-engineer",
-            "security-engineer",
-            "localization-lead",
-            "performance-analyst",
-            "analytics-engineer",
-            "community-manager",
-        ),
-        "engine_specialist": True,
-    },
-    "ui": {
-        "primary": ("gameplay-coder", "art-ux-director"),
-        "review": ("visual-critic", "code-reviewer"),
-        "lenses": ("ui-programmer", "ux-designer", "accessibility-specialist", "art-director", "asset-pipeline-artist"),
-        "engine_specialist": True,
-    },
+    "audio": _team("tech-artist sound-designer", "audio-director", "localization-lead",
+                   other="accessibility-specialist gameplay-coder art-ux-director", engine=True),
+    "combat": _team("gameplay-coder", "game-designer tech-artist test-engineer sound-designer vfx-specialist "
+                    "lighting-artist asset-pipeline-artist technical-director", "code-reviewer visual-critic",
+                    review="technical-director code-reviewer visual-critic", other="ai-programmer", engine=True),
+    "level": _team("game-designer gameplay-coder level-designer", "systems-designer art-ux-director art-director lighting-artist",
+                   "narrative-director world-builder accessibility-specialist asset-pipeline-artist visual-critic test-engineer",
+                   review="visual-critic"),
+    "live-ops": _team("producer game-designer live-ops-designer economy-designer", "analytics-engineer community-manager",
+                      "writer narrative-director"),
+    "narrative": _team("game-designer writer", "narrative-director localization-lead world-builder creative-director",
+                       "art-ux-director art-director level-designer", review="creative-director"),
+    "polish": _team("test-engineer tech-artist performance-analyst", "sound-designer visual-critic",
+                    "gameplay-coder lighting-artist asset-pipeline-artist vfx-specialist code-reviewer",
+                    review="visual-critic code-reviewer", other="engine-programmer tools-programmer", engine=True),
+    "qa": _team("test-engineer", "qa-lead", "", review="qa-lead visual-critic"),
+    "release": _team("producer release-manager", "devops-engineer qa-lead", "analytics-engineer localization-lead technical-director",
+                     review="qa-lead technical-director", other="security-engineer network-programmer performance-analyst community-manager"),
+    "ui": _team("gameplay-coder art-ux-director ui-programmer ux-designer", "accessibility-specialist art-director visual-critic",
+                "asset-pipeline-artist code-reviewer", review="visual-critic code-reviewer", engine=True),
 }
 
 # Ordered from most specific to broadest; patterns are matched case-insensitively on POSIX paths.
@@ -560,13 +504,7 @@ _TARGET_LENS_HINTS: dict[str, tuple[str, ...]] = {
 def normalize_skill_name(skill: str) -> str:
     """Normalize a skill name such as 'gdd', '/ags-gdd', or 'AGS-GDD' -> 'ags-gdd'."""
     cleaned = str(skill or "").strip().lstrip("/").lower().replace("_", "-")
-    if not cleaned:
-        return ""
-    if cleaned in SKILL_ROLES:
-        return cleaned
-    if not cleaned.startswith("ags-") and f"ags-{cleaned}" in SKILL_ROLES:
-        return f"ags-{cleaned}"
-    return cleaned
+    return f"ags-{cleaned}" if f"ags-{cleaned}" in SKILL_ROLES else cleaned
 
 
 def _normalize_engine(engine: str | None) -> str | None:
@@ -588,147 +526,128 @@ def _normalize_engine(engine: str | None) -> str | None:
     return aliases.get(norm, norm)
 
 
-def _truncate_charter(text: str, limit: int = 140) -> str:
-    clean = " ".join(str(text or "").split())
-    if len(clean) <= limit:
-        return clean
-    return clean[: limit - 3].rstrip() + "..."
-
-
-def _locate_role_file(root: Path, name: str) -> Path | None:
-    roles_dir = root / ".ags" / "roles"
-    mounted = roles_dir / f"{name}.md"
-    if mounted.is_file():
-        return mounted
-    # Repo dev-mode fallback ONLY when project has no mounted .ags/roles/ directory.
-    if not roles_dir.is_dir():
-        agents_dir = root / "core" / "agents"
-        if agents_dir.is_dir():
-            for sub in ("core", "lenses"):
-                cand = agents_dir / sub / f"{name}.md"
-                if cand.is_file():
-                    return cand
-            eng_dir = agents_dir / "engines"
-            if eng_dir.is_dir():
-                for cand in sorted(eng_dir.glob(f"*/{name}.md")):
-                    if cand.is_file():
-                        return cand
-    return None
-
-
 def _load_role_metadata(root: Path, name: str) -> dict[str, Any] | None:
-    md_path = _locate_role_file(root, name)
-    if md_path is None:
-        return None
+    roles_dir = root / ".ags" / "roles"
+    md_path = roles_dir / f"{name}.md"
+    # Repo dev-mode fallback ONLY when project has no mounted .ags/roles/ directory.
+    if not roles_dir.is_dir() and not (root / "project.yaml").exists():
+        agents = root / "core/agents"
+        md_path = next(agents.glob(f"*/{name}.md"), None) or next(agents.glob(f"engines/*/{name}.md"), md_path)
     try:
-        text = md_path.read_text(encoding="utf-8-sig", errors="replace")
-    except OSError:
+        meta, body = parse_frontmatter(md_path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError):
         return None
-    meta, _ = parse_frontmatter(text)
-    rel_path = md_path.relative_to(root).as_posix()
-    category = str(meta.get("role_kind") or "")
-    if category not in ("core", "engine", "lens"):
-        if name in CORE_ROLES:
-            category = "core"
-        elif meta.get("engine") or name.endswith("-specialist"):
-            category = "engine"
-        else:
-            category = "lens"
-    sandbox = "read-only" if category == "lens" else str(meta.get("sandbox_mode") or "workspace-write")
-    desc = str(meta.get("description") or f"{name} specialist role")
+    category = meta.get("role_kind")
+    if meta.get("name") != name or not body.strip() or category not in ("core", "engine", "lens"):
+        return None
+    desc = " ".join(str(meta.get("description") or name).split())
     return {
-        "name": str(meta.get("name") or name),
-        "path": rel_path,
+        "name": name,
+        "path": md_path.relative_to(root).as_posix(),
         "category": category,
-        "sandbox_mode": sandbox,
-        "charter": _truncate_charter(desc, 140),
+        "sandbox_mode": "read-only" if category == "lens" else meta.get("sandbox_mode", "read-only"),
+        "charter": desc if len(desc) <= 140 else desc[:137].rstrip() + "...",
     }
 
 
 def _dedupe(items: list[str]) -> list[str]:
-    out: list[str] = []
-    seen: set[str] = set()
-    for item in items:
-        if item and item not in seen:
-            seen.add(item)
-            out.append(item)
-    return out
+    return list(dict.fromkeys(items))
 
 
-def _parse_team_domain(target: str | None) -> str | None:
-    if not target:
-        return None
-    token = re.split(r"[\s:/]+", str(target).strip().lower())[0].replace("_", "-")
-    return token if token in TEAM_DOMAIN_ROLES else None
+_PANEL = ["creative-director", "technical-director", "producer", "visual-critic"]
 
 
-def _extract_target_lenses(target: str | None) -> list[str]:
-    if not target:
-        return []
-    tokens = [t.replace("_", "-") for t in re.split(r"[\s:/,-]+", str(target).strip().lower()) if t]
-    found: list[str] = []
-    for tok in tokens:
-        found.extend(_TARGET_LENS_HINTS.get(tok, ()))
-    return _dedupe(found)
+def _team_members(spec, domain, size, mode, target, multiplayer, online, player_data):
+    width = {"studio": 3, "small": 2}.get(size, 1)
+    members = [role for tier in spec["tiers"][:width] for role in tier]
+    if domain == "combat" and re.search(r"\b(ai|npcs?|enem(?:y|ies))\b", target):
+        members.append("ai-programmer")
+    if domain == "narrative":
+        if "pillar conflict" in target:
+            members.append("narrative-director")
+        if width == 2 and mode != "full":
+            members = [n for n in members if n not in ("localization-lead", "world-builder")]
+    if domain == "polish" and width == 3:
+        if re.search(r"engine|allocator|low.level", target):
+            members.append("engine-programmer")
+        if re.search(r"tools?|pipeline", target):
+            members.append("tools-programmer")
+    if domain == "release" and width == 3:
+        if multiplayer or online or player_data:
+            members.append("security-engineer")
+        if multiplayer:
+            members.append("network-programmer")
+    return members
 
 
-def _engine_domains_for_skill(
-    skill: str,
-    domain: str | None,
-    lenses: list[str],
-    target: str | None,
-) -> list[str]:
-    domains: list[str] = []
-    t_low = str(target or "").lower()
-    lens_set = set(lenses)
-    if skill == "ags-vfx" or "vfx-specialist" in lens_set or "lighting-artist" in lens_set or "shader" in t_low or "vfx" in t_low:
-        domains.append("shader")
-    if skill in ("ags-art-ux", "ags-localize") or domain == "ui" or "ui-programmer" in lens_set or re.search(r"\b(?:ui|hud|menu)\b", t_low):
-        domains.append("ui")
-    if domain == "combat" or "combat-feel-designer" in lens_set or "combat" in t_low:
-        domains.append("combat")
-    if "network-programmer" in lens_set or re.search(r"\b(?:net|netcode|network|multiplayer)\b", t_low):
-        domains.append("network")
-    if skill == "ags-audio" or domain == "audio" or "sound-designer" in lens_set or "audio-tech-designer" in lens_set:
-        domains.append("audio")
-    if skill in ("ags-diagnose", "ags-arch-review") or domain == "polish" or "performance-analyst" in lens_set:
-        domains.append("perf")
-    if skill in ("ags-dev", "ags-verify", "ags-architect", "ags-bugs"):
-        domains.append("dev")
-    return _dedupe(domains)
+def _engine_domains_for_skill(skill, domain, lenses, target):
+    if domain in ("ui", "audio"):
+        return [domain]
+    signals = {
+        "shader": "vfx-specialist" in lenses or "lighting-artist" in lenses or "shader" in target,
+        "ui": "ui-programmer" in lenses or "ux-designer" in lenses or "menu" in target,
+        "combat": domain == "combat" or "combat" in target,
+        "network": "network-programmer" in lenses,
+        "audio": "sound-designer" in lenses,
+        "perf": "performance-analyst" in lenses,
+        "dev": skill in ("ags-dev", "ags-verify", "ags-architect", "ags-bugs"),
+    }
+    return [key for key in signals if signals[key]]
 
 
-def _build_protocol(
-    primary: list[dict[str, Any]],
-    active_review: list[dict[str, Any]],
-    skipped_review: list[dict[str, Any]],
-    missing: list[str],
-    review_mode: str | None,
-) -> str:
-    p_names = ", ".join(r["name"] for r in primary)
-    if not primary and missing:
-        return (
-            "Run 'ags sync' to mount .ags/roles/*.md, then read primary and relevant lenses/engine "
-            ".ags/roles/*.md before Phase 1, emit 'Active Persona(s): ...', and delegate read-only review via native subagents."
-        )
-    p_clause = f"primary ({p_names})" if p_names else "primary"
-    emit_clause = f"Active Persona(s): {p_names} [+ lens/engine]" if p_names else "Active Persona(s): <primary> [+ lens/engine]"
-    ro_review = [r["name"] for r in active_review if r.get("sandbox_mode") == "read-only"]
-    rw_review = [r["name"] for r in active_review if r.get("sandbox_mode") != "read-only"]
-    if review_mode == "solo" and skipped_review:
-        tail = "review roles optional/skipped (review_mode=solo)."
-    elif ro_review and rw_review:
-        tail = (
-            f"delegate read-only review ({', '.join(ro_review)}) "
-            f"and review ({', '.join(rw_review)}) via native subagents."
-        )
-    elif ro_review:
-        tail = f"delegate read-only review ({', '.join(ro_review)}) via native subagents."
-    elif rw_review:
-        tail = f"delegate review ({', '.join(rw_review)}) via native subagents."
-    else:
-        tail = "delegate read-only review roles via native subagents when configured."
-    return f"Read {p_clause} and relevant lenses/engine .ags/roles/*.md before Phase 1; emit '{emit_clause}'; {tail}"
+def _engine_names(engine, domains, language, specialists, target):
+    names = list(_ENGINE_GENERALISTS.get(engine, ()))
+    lang = (language or "").strip().lower()
+    for domain in domains:
+        override = (specialists or {}).get("code" if domain == "dev" else domain)
+        if domain == "dev" and engine == "godot" and target.endswith((".gd", ".cs")):
+            override = None
+            lang = "gdscript" if target.endswith(".gd") else "c#"
+        if isinstance(override, str) and re.fullmatch(r"[a-z0-9-]+-specialist", override):
+            names.append(override)
+            continue
+        choices = _ENGINE_DOMAIN_SPECIALISTS[domain].get(engine, ())
+        if domain == "dev" and engine == "godot":
+            if "gdscript" in lang or lang == "both":
+                names.append(choices[0])
+            if "c#" in lang or lang in ("csharp", "both"):
+                names.append(choices[1])
+            if lang in ("gdextension", "c++"):
+                names.append("godot-gdextension-specialist")
+        elif domain != "dev" or engine != "unreal" or "blueprint" in lang + target:
+            names.extend(choices)
+    return _dedupe(names)
+
+
+def _build_protocol(result, needs_engine, needs_target):
+    roster = result["roster"]
+    mode = result["review_mode"]
+    active = ", ".join(roster["active"]) or "none"
+    if needs_target:
+        return f"Usage: ags-team <domain> <target>. Preview only ({active}). Do not spawn."
+    lines = [f"Active set (planned, team.size: {result['team_size']}, review_mode: {mode}): {active}",
+             "Read roles before Phase 1. Use lenses via core parents. Emit 'Active Persona(s):' for roles used."]
+    if result["skill"] == "ags-gate":
+        lines.append(f"Panel: {len(result['phase_panel'])} of 4 required.")
+    if result["domain"] and mode != "solo":
+        lines.append("PHASE-GATE at user decisions only: " + (", ".join(result["phase_panel"]) or "see playbook"))
+    if roster["required_review"]:
+        lines.append("Required votes: " + ", ".join(roster["required_review"]))
+    reviewers = [r for r in result["active_review"] if r["category"] == "core"]
+    if reviewers:
+        label = "read-only " if all(r["sandbox_mode"] == "read-only" for r in reviewers) else ""
+        lines.append(f"At gate, delegate {label}review ({', '.join(r['name'] for r in reviewers)}) without writes.")
+    lines.append("Not spawned: " + (", ".join(roster["skipped"]) or "none"))
+    if result["consult"]:
+        lines.append("Consult via primary: " + ", ".join(r["name"] for r in result["consult"]))
+    gaps = list(result["missing"])
+    if gaps:
+        gaps.append("run 'ags sync'")
+    if needs_engine and not result["engine"]:
+        gaps.append("engine")
+    lines.append("Skipped checks: " + ("NOT ASSESSED — " + ", ".join(gaps) if gaps else "pending"))
+    lines.append("Record calls and returns. Missing votes: NOT ASSESSED.")
+    return "\n".join(lines)
 
 
 def resolve_skill_roles(
@@ -737,73 +656,228 @@ def resolve_skill_roles(
     target: str | None = None,
     engine: str | None = None,
     review_mode: str | None = None,
+    *,
+    workflow: str = "standard",
+    team_size: str = "individual",
+    language: str | None = None,
+    story_type: str | None = None,
+    handoff_class: str | None = None,
+    qa_level: str | None = None,
+    strict_visual_gate: bool = True,
+    specialists: dict[str, Any] | None = None,
+    multiplayer: bool = False,
+    online: bool = False,
+    player_data: bool = False,
 ) -> dict[str, Any]:
-    """Resolve primary, review, engine, and lens role metadata for a skill invocation."""
-    root_path = Path(root)
-    norm_skill = normalize_skill_name(skill)
-    domain = _parse_team_domain(target) if norm_skill == "ags-team" else None
+    """Resolve planned roles before checking mounts."""
+    skill = normalize_skill_name(skill)
+    target = str(target or "").lower().strip()
+    override = re.search(r"(?<!\S)--review(?:=|\s+)(solo|lean|full)(?!\S)", target)
+    if override:
+        review_mode = override[1]
+        target = (target[:override.start()] + target[override.end():]).strip()
+    mode = (review_mode or "full").strip().lower()
+    sub, *args = re.split(r"[\s:/]+", target, maxsplit=1)
+    sub = sub.replace("_", "-")
+    domain = sub if skill == "ags-team" and sub in TEAM_DOMAIN_ROLES else None
+    spec = TEAM_DOMAIN_ROLES.get(domain, {}) if skill == "ags-team" else SKILL_ROLES.get(skill, {})
+    kind = (story_type or "").strip().lower()
+    primary = list(spec.get("primary", ()))
+    review = list(spec.get("review", ()))
+    lenses = list(spec.get("lenses", ()))
+    needs_engine = spec.get("engine_specialist", False)
+    consult, required, panel = [], [], []
+    if domain:
+        members = _team_members(spec, domain, team_size, mode, target, multiplayer, online, player_data)
+        if mode != "solo" and domain in ("audio", "qa"):
+            panel = _PANEL[:3]
+        primary = [n for n in primary if n in members]
+        lenses = [n for n in lenses if n in members]
+        consult = [n for n in spec["members"] if n not in members and n not in review
+                   and n not in ("security-engineer", "network-programmer", "ai-programmer")]
+        required = [n for n in review if n in members and (mode == "full" or n == "qa-lead" and mode != "solo")]
+        if domain == "qa":
+            if team_size != "individual":
+                primary.append("qa-lead")
+            elif mode != "solo":
+                required.append("qa-lead")  # Decision points only.
+        if domain == "narrative" and mode == "full" and "narrative-director" in lenses:
+            required.append("game-designer")
+        if domain == "release":
+            required.extend(n for n in lenses if n in ("release-manager", "devops-engineer", "security-engineer", "network-programmer"))
+    elif skill == "ags-gate":
+        primary, review = ["producer"], _PANEL
+        if mode != "solo":
+            panel = {"minimal": ["producer"], "standard": _PANEL[1:3]}.get(workflow, _PANEL.copy())
+        required = list(panel)
+        if "visual-critic" not in panel:
+            lenses = []
+    elif skill == "ags-gtm":
+        review = ["technical-director"] if sub == "compliance" else []
+        lenses = {"compliance": ["platform-cert-engineer"], "playtest-demo": ["analytics-engineer", "release-manager"],
+                  "press-trailer": ["community-manager", "cinematic-director"]}.get(sub, ["community-manager"])
+        if sub == "compliance":
+            primary = ["producer"]
+    elif skill == "ags-simulate":
+        primary, review = ["game-designer"], ["qa-lead"]
+        lenses = ["balance-simulator", "systems-designer"]
+        if sub in ("economy", "monetization", "odds", "idle-curve"):
+            lenses.append("economy-designer")
+            if sub != "idle-curve":
+                review.append("game-designer")
+        if sub == "graph-solver":
+            lenses.append("pcg-world-specialist")
+    elif skill == "ags-dev":
+        if kind:
+            primary = ["tech-artist" if kind in ("audio", "asset", "visual/feel") else "gameplay-coder"]
+        if kind == "config/data":
+            needs_engine = False
+        else:
+            consult = ["test-engineer", "scout"]
+    elif skill == "ags-verify":
+        review = []
+        if sub == "evidence":
+            primary, lenses, needs_engine = ["test-engineer"], [], False
+        else:
+            primary, consult = ["code-reviewer"], ["test-engineer", "scout"]
+            if sub != "code-review":
+                if qa_level != "minimal" and kind != "config/data":
+                    review.append("qa-lead")
+                review.append("code-reviewer")
+    elif skill == "ags-qa":
+        review = ["creative-director"] if sub == "playtest-report" else []
+        if sub in ("test-setup", "test-helpers", "smoke-check", "soak-test", "playtest-report"):
+            primary = ["test-engineer"]
+        lenses = []
+    elif skill == "ags-audio":
+        primary, review, consult = ["tech-artist"], ["tech-artist"], ["creative-director"]
+    elif skill == "ags-art-ux":
+        review = [] if sub in ("ux-design", "asset-audit") else ["visual-critic"]
+        if sub.startswith("ux-"):
+            primary, lenses = ["art-ux-director"], ["ux-designer", "accessibility-specialist"]
+        if sub == "art-bible":
+            review = ["art-ux-director"]
+        elif sub == "asset-spec":
+            review = ["art-ux-director"] if mode == "lean" else ["visual-critic", "tech-artist"]
+            if mode == "lean":
+                required = review
+        elif sub in ("asset-produce", "style-lock"):
+            required = review
+    elif skill == "ags-plan":
+        review = ["qa-lead"] if sub == "stories" else ["producer"] if sub in ("epics", "sprint", "milestone") else []
+    elif skill == "ags-architect":
+        if sub in ("manifest", "adr"):
+            review = ["technical-director"]
+        else:
+            review = ["technical-director", "code-reviewer"]
+    elif skill == "ags-gdd":
+        if sub in ("map", "map-systems", "next"):
+            review.append("producer")
+        else:
+            review = [] if sub in ("quick", "quick-design") else ["creative-director", "qa-lead"]
+    elif skill == "ags-design-review":
+        review = ["technical-director"] if sub == "propagate" else []
+    elif skill == "ags-ideate":
+        if sub in ("prototype", "vertical-slice", "--spike"):
+            primary, review = ["prototyper"], [] if "--spike" in target else ["creative-director"]
+        else:
+            review = [] if workflow == "minimal" else ["creative-director", "art-ux-director", "technical-director", "producer"]
+    elif skill == "ags-world":
+        review = ["visual-critic"] if sub in ("camera-system", "cutscene-director") else ["creative-director"]
+    elif skill == "ags-localize":
+        review = []
+        if sub in ("cultural-review", "qa"):
+            required = ["producer"]
+    elif skill == "ags-release":
+        review = []
+        if sub in ("release-checklist", "launch-checklist"):
+            required = ["qa-lead", "technical-director", "producer", "creative-director"]
+            if sub == "launch-checklist":
+                required.append("release-manager")
+        elif sub in ("hotfix", "day-one-patch"):
+            lenses = ["release-manager", "lead-programmer"]
+            primary = ["gameplay-coder"]
+            required = ["code-reviewer", "test-engineer" if sub == "hotfix" else "release-manager", "producer", "qa-lead"]
+        else:
+            primary, lenses, needs_engine = ["producer"], ["community-manager"], False
+    elif skill == "ags-diagnose":
+        if sub in ("perf", "security"):
+            primary = ["test-engineer" if sub == "perf" else "code-reviewer"]
+            review = ["technical-director" if sub == "perf" else "code-reviewer"]
+            lenses = []
+        else:
+            review.append("code-reviewer")
+    elif skill in ("ags-new-game", "ags-start", "ags-settings", "ags-skill-ops"):
+        primary, review = [], []
+        if skill == "ags-start" and sub == "contributor" and args and args[0] in CORE_ROLES:
+            consult = args
+        if skill == "ags-skill-ops":
+            consult = ["scout", "qa-lead"]
+        if skill == "ags-settings":
+            needs_engine = sub == "engine"
+            if "upgrade" in target:
+                consult = ["technical-director"]
+    elif skill == "ags-arch-review" and sub == "scope":
+        primary, review, lenses, needs_engine = ["producer"], [], [], False
+    elif skill in ("ags-adopt", "ags-bugs", "ags-arch-review"):
+        consult, review = review, []
 
-    if domain is not None:
-        spec = TEAM_DOMAIN_ROLES[domain]
-    else:
-        spec = SKILL_ROLES.get(norm_skill) or {
-            "primary": (),
-            "review": (),
-            "lenses": (),
-            "engine_specialist": False,
-        }
+    if not domain and skill != "ags-gate" and mode == "full":
+        required = list(review) + required
+    if (skill in ("ags-qa", "ags-verify") or domain == "qa") and sub != "code-review":
+        signoff = required if strict_visual_gate else consult
+        if kind in ("visual/feel", "visual", "ui", "asset") or (handoff_class or "").lower() == "player-facing":
+            signoff.append("visual-critic")
+        if kind == "audio":
+            signoff.append("tech-artist")
+            lenses.append("audio-director")
+    if kind != "config/data" and skill in (
+        "ags-dev", "ags-verify", "ags-bugs", "ags-gdd", "ags-architect", "ags-qa", "ags-diagnose", "ags-design-review"
+    ):
+        for token in re.split(r"[\W_]+", target + " " + kind):
+            lenses.extend(_TARGET_LENS_HINTS.get(token, ()))
 
-    primary_names = list(spec.get("primary") or ())
-    review_names = list(spec.get("review") or ())
-    lens_names = _dedupe(list(spec.get("lenses") or ()) + _extract_target_lenses(target))
+    engines = []
+    if needs_engine and (eng := _normalize_engine(engine)):
+        domains = _engine_domains_for_skill(skill, domain, lenses, target)
+        if domain and team_size != "studio":
+            domains = []
+        engines = _engine_names(eng, domains, language, specialists, target)
+    # Previously: Domain sub-specialists are included when mounted without polluting missing[].
+    review = _dedupe(review + required)
+    requested = _dedupe(primary + required + lenses + engines)
+    skipped = [n for n in _dedupe(spec.get("members", []) + review) if n not in requested]
+    selected = _dedupe(requested + panel + ([] if domain else consult))
+    mounted = {n: _load_role_metadata(Path(root), n) for n in _dedupe(selected + consult + review)}
 
-    missing: list[str] = []
+    def entries(names):
+        return [mounted[n] for n in _dedupe(names) if mounted[n]]
 
-    def _resolve_list(names: list[str], record_missing: bool = True) -> list[dict[str, Any]]:
-        resolved: list[dict[str, Any]] = []
-        for nm in _dedupe(names):
-            meta = _load_role_metadata(root_path, nm)
-            if meta is not None:
-                resolved.append(meta)
-            elif record_missing and nm not in missing:
-                missing.append(nm)
-        return resolved
-
-    primary = _resolve_list(primary_names)
-    review = _resolve_list(review_names)
-    lenses = _resolve_list(lens_names)
-
-    engine_entries: list[dict[str, Any]] = []
-    norm_eng = _normalize_engine(engine)
-    if spec.get("engine_specialist") and norm_eng:
-        gen_names = list(_ENGINE_GENERALISTS.get(norm_eng, ()))
-        engine_entries.extend(_resolve_list(gen_names, record_missing=True))
-        sub_names: list[str] = []
-        for dom in _engine_domains_for_skill(norm_skill, domain, lens_names, target):
-            sub_names.extend(_ENGINE_DOMAIN_SPECIALISTS.get(dom, {}).get(norm_eng, ()))
-        # Domain sub-specialists are included when mounted without polluting missing[].
-        existing_eng = {e["name"] for e in engine_entries}
-        for entry in _resolve_list([n for n in sub_names if n not in existing_eng], record_missing=False):
-            engine_entries.append(entry)
-
-    eff_review_mode = str(review_mode).strip().lower() if review_mode else None
-    is_solo = eff_review_mode == "solo"
-    active_review = [] if is_solo else list(review)
-    skipped_review = list(review) if is_solo else []
-
-    return {
-        "skill": norm_skill,
+    result = {
+        "skill": skill,
         "domain": domain,
-        "review_mode": eff_review_mode,
-        "primary": primary,
-        "review": review,
-        "active_review": active_review,
-        "skipped_review": skipped_review,
-        "engine": engine_entries,
-        "lenses": lenses,
-        "missing": missing,
-        "protocol": _build_protocol(primary, active_review, skipped_review, missing, eff_review_mode),
+        "team_size": team_size,
+        "review_mode": mode,
+        "primary": entries(primary),
+        "review": entries(review),
+        "active_review": entries(required),
+        "skipped_review": entries([n for n in review if n not in required]),
+        "consult": entries(consult),
+        "required_review": entries(required),
+        "phase_panel": panel,
+        "engine": entries(engines),
+        "lenses": entries(lenses),
+        "missing": [n for n in selected if not mounted[n]],
+        "roster": {
+            "requested": requested,
+            "active": [n for n in requested if mounted[n]],
+            "skipped": skipped,
+            "required_review": _dedupe(required),
+        },
     }
+    needs_target = skill == "ags-team" and (not domain or (domain not in ("qa", "release") and not any(args)))
+    result["protocol"] = _build_protocol(result, needs_engine, needs_target)
+    return result
 
 
 def _normalize_rel_path(raw: str) -> str | None:
