@@ -436,7 +436,7 @@ def check_font(target: str | Path, root: Path | None = None, style_bible: dict[s
     banned = _sb_val(sb, "typography.banned_defaults", list(DEFAULT_BANNED_DEFAULT_FONTS))
     issues: list[str] = []
     checked = 0
-    files = [tpath] if tpath.is_file() else [p for p in sorted(tpath.rglob("*")) if p.is_file() and not any(d in _SKIP_DIRS for d in p.parts)]
+    files = [tpath] if tpath.is_file() else [p for p in sorted(tpath.rglob("*")) if p.is_file() and not any(d in _SKIP_DIRS for d in p.relative_to(tpath).parts)]
     for fp in files:
         ext = fp.suffix.lower()
         if ext in FONT_EXTS:

@@ -1777,6 +1777,22 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             self.assertEqual(r_ok["verdict"], "PASS", r_ok)
             self.assertIn("production/qa/evidence/story-prop/prop_contact.png", r_ok["evidence_pngs"])
 
+    def test_check_font_scans_inside_temp_or_library_ancestor_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "Temp" / "Library" / "my_game"
+            ui_dir = proj / "assets" / "ui"
+            ui_dir.mkdir(parents=True)
+            (ui_dir / "hud.css").write_text("body { font-family: Arial, sans-serif; }\n", encoding="utf-8")
+            skip_dir = proj / "Temp"
+            skip_dir.mkdir()
+            (skip_dir / "ignored.css").write_text("body { font-family: Arial; }\n", encoding="utf-8")
+
+            res = check_font(proj, root=proj)
+            self.assertEqual(res["status"], "FAIL", res)
+            self.assertEqual(res["metrics"]["checked"], 1, res)
+            self.assertTrue(any("Arial" in iss for iss in res["issues"]), res)
+            self.assertFalse(any("ignored.css" in iss for iss in res["issues"]), res)
+
 
 if __name__ == "__main__":
     unittest.main()
