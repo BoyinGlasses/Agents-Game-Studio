@@ -82,6 +82,17 @@ class StoryReviewTests(unittest.TestCase):
                 if verdict and verdict != "APPROVE":
                     self.assertIn(verdict, result.message)
 
+    def test_review_verdict_precedence_uses_structured_decisions_only(self):
+        record = self.record()
+        record["reviews"][0]["reviewer_id"] = "reviewer-no-2"
+        result = self.proposed("Story Review: " + json.dumps(record))
+        self.assertFalse(result.blocked, result.message)
+        for verdict in ("NOT ASSESSED", "CONCERNS", "REJECT"):
+            record["reviews"].append(dict(record["reviews"][0], verdict=verdict))
+            result = self.proposed("Story Review: " + json.dumps(record))
+            self.assertTrue(result.blocked, result.message)
+            self.assertIn(f"review verdict is {verdict}", result.message)
+
     def test_record_binds_one_run_and_independent_gate_to_current_evidence(self):
         for field, invalid in (
             ("schema_version", 2), ("schema_version", True), ("story_id", "other/story-hud.md"),
@@ -154,6 +165,8 @@ class StoryReviewTests(unittest.TestCase):
         for notes, blocked in (
             (reject, True), ("- **Game-maker Play**:\n  `Pending`", True),
             ("* **Game-maker Play:**\r\n  [N/A]", True), ("Reviewer Decision:\n  **CONCERNS**", True),
+            ("Game maker Play:\nN/A", True), ("Accepted By Game Maker:\nN/A", True),
+            ("VC-VISUAL-QA:\nREJECT", True), ("Code Review:\nNo blocking findings", False),
             ("- **Status**:\n  `In Progress`", True), ("Verdict:\n  [APPROVE] / [REJECT]", True),
             ("VC-VISUAL-QA: _REJECT_", True), ("VC-VISUAL-QA: **_REJECT_**", True),
             ("_Reviewer Decision_: __CONCERNS__", True), ("Review: _NOT_ASSESSED_", True),
@@ -199,6 +212,7 @@ class StoryReviewTests(unittest.TestCase):
     def test_wrapped_saved_type_retains_visual_gate_on_reclassification(self):
         header = self.header.replace("UI", "Logic").replace("Player-facing", "Technical")
         reviewed = "Story Review: " + json.dumps(review_record(self.story_id, self.receipt, gate="LP-CODE-REVIEW"))
+        reviewed += "\nAccepted By Game Maker: Yes"
         for field in (
             "- **Type**:\n  `UI`", "* **Story Type:**\n  **UI** (HUD)", "- **Type:** **UI**",
             "> **Type**: `UI`", "> **Type**:\n>   `UI`",
@@ -264,6 +278,10 @@ class StoryReviewTests(unittest.TestCase):
         text = "Story Review: " + json.dumps(record)
         self.story.write_text(header, encoding="utf-8")
         self.assertTrue(self.proposed("", header).blocked)
+        missing = self.proposed(text, header)
+        self.assertTrue(missing.blocked, missing.message)
+        self.assertIn("Accepted By Game Maker", missing.message)
+        text += "\nAccepted By Game Maker: Yes"
         self.assertFalse(self.proposed(text, header).blocked)
         self.assertTrue(self.proposed(text, header + "Handoff Class: Mixed\n").blocked)
         self.story.write_text(header.replace("Technical", "Mixed"), encoding="utf-8")
@@ -287,7 +305,7 @@ class StoryReviewTests(unittest.TestCase):
                 story.parent.mkdir(parents=True, exist_ok=True)
                 record = review_record(story_id, self.receipt, gate="LP-CODE-REVIEW")
                 header = self.header.replace("UI", "Logic").replace("Player-facing", "Technical")
-                body = header + "Story Review: " + json.dumps(record)
+                body = header + "Story Review: " + json.dumps(record) + "\nAccepted By Game Maker: Yes"
                 edit = {"tool_name": "Edit", "tool_input": {
                     "file_path": story_id, "old_string": "In Progress", "new_string": "Complete"}}
                 for event in ("PreToolUse", "PostToolUse"):
@@ -304,7 +322,7 @@ class StoryReviewTests(unittest.TestCase):
         active.parent.mkdir(parents=True)
         header = self.header.replace("UI", "Logic").replace("Player-facing", "Technical")
         reviewed = "Story Review: " + json.dumps(review_record(self.story_id, self.receipt, gate="LP-CODE-REVIEW"))
-        body = header + reviewed
+        body = header + reviewed + "\nAccepted By Game Maker: Yes"
         edit = {"tool_name": "Edit", "tool_input": {
             "file_path": self.story_id, "old_string": "In Progress", "new_string": "Complete"}}
         for story, handoff, blocked in (
@@ -360,7 +378,7 @@ class StoryReviewTests(unittest.TestCase):
         synth_sfx("ui_hover", audio, root=self.root)
         media = check_media_all(self.root)
         record = review_record(self.story_id, self.receipt, media, gate="AU-SOUND-BIBLE")
-        reviewed = "Story Review: " + json.dumps(record)
+        reviewed = "Story Review: " + json.dumps(record) + "\nAccepted By Game Maker: Yes"
         self.assertFalse(self.proposed(reviewed, header).blocked)
         wav = audio.read_bytes()
         audio.write_bytes(wav[:44] + bytes(len(wav) - 44))

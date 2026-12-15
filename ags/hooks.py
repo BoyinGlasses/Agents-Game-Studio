@@ -1751,7 +1751,6 @@ _DECISION_LABEL_RE = re.compile(
     r"[:—–-][ \t*_`\[\]]*",
     re.I,
 )
-_DECISION_SEPARATOR = r"[ \t*_`\[\]]*[:—–-][ \t*_`\[\]]*"
 _NEGATIVE_DECISION_VALUE = re.compile(
     r"\b(?:REJECT(?:ED)?|FAIL(?:ED)?|BLOCKED|CONCERNS|NOT[ _]+ASSESSED|"
     r"CHANGES[ _]+REQUIRED|PENDING|WAIT(?:ING)?|NO|FALSE|DECLINED|"
@@ -1771,21 +1770,24 @@ def _unformat_decision_value(value: str) -> str:
     return re.sub(r"(?<!\w)[*_`\[]+|[*_`\]]+(?!\w)", "", value)
 
 
-def _conflicting_decision(text: str) -> str | None:
+def _conflicting_decision(text: str, needs_play: bool) -> str | None:
     """Return first visible negative or contradictory decision in named review fields."""
     lines = text.splitlines()
     for index, line in enumerate(lines):
+        if _REVIEW_LINE.match(line):
+            continue  # Validate the JSON as structured evidence, including verdict precedence.
         matches = list(_DECISION_LABEL_RE.finditer(line))
         for match_index, match in enumerate(matches):
             end = matches[match_index + 1].start() if match_index + 1 < len(matches) else len(line)
             value = line[match.end():end]
-            if not _unformat_decision_value(value).strip() and index + 1 < len(lines):
-                continuation = lines[index + 1]
-                if continuation[:1].isspace() or continuation.lstrip().startswith(("*", "_", "`", "[")):
-                    value += "\n" + continuation
+            if end == len(line) and not _unformat_decision_value(value).strip() and index + 1 < len(lines):
+                # A wrapped value ends at the next named decision, even without indentation.
+                value = _DECISION_LABEL_RE.split(lines[index + 1], maxsplit=1)[0]
             normalized = _unformat_decision_value(value)
             conflict = _NEGATIVE_DECISION_VALUE.search(_NO_CONFLICT_VALUE.sub("", normalized))
-            if "game-maker play" in match.group("label").casefold() and re.search(r"\bN/A\b", normalized, re.I):
+            label = match.group("label").casefold().replace("-", " ")
+            required = label == "accepted by game maker" or (needs_play and label == "game maker play")
+            if required and re.search(r"\bN/A\b", normalized, re.I):
                 return "N/A"
             if conflict:
                 return conflict.group(0)
@@ -1879,13 +1881,23 @@ def _validate_story_review(
         if gates.isdisjoint(group):
             raise ValueError("missing approval for " + " or ".join(group))
 
-    if needs_play or "game_maker_acceptance" in record:
+    if needs_play:
         play = record.get("game_maker_acceptance")
         if (not isinstance(play, dict) or play.keys() != {"game_maker_id", "human", "played", "accepted", "timestamp"}
                 or not all(play[field] is True for field in ("human", "played", "accepted"))
                 or _participant_id(play["game_maker_id"]) in reviewers | {author}
                 or not last_review <= _evidence_time(play["timestamp"]) <= now):
             raise ValueError("NOT ASSESSED — separate human game-maker play and acceptance required after review")
+    else:
+        if "game_maker_acceptance" in record:
+            raise ValueError("Technical handoff must omit game_maker_acceptance")
+        acceptance = re.findall(
+            rf"{_FIELD_PREFIX}[*_`]*Accepted By Game[- ]Maker[*_`]*[ \t]*:[*_`]*{_FIELD_WRAP}(.*)$",
+            evidence, re.I | re.M,
+        )
+        value = _unformat_decision_value(acceptance[0]).strip() if len(acceptance) == 1 else ""
+        if value.removesuffix(".").casefold() not in ("yes", "accept", "accepted", "true"):
+            raise ValueError("NOT ASSESSED — explicit affirmative Accepted By Game Maker required for Technical handoff")
 
 
 def _find_matching_evidence_pngs(
@@ -1971,9 +1983,11 @@ def hook_story_gate(
     root: Path,
     edits: list[tuple[str, str]],
     tool_input: dict[str, Any] | None = None,
-    pre_write: bool = True,
+    pre_write: bool | None = None,
 ) -> HookOutcome:
-    """Validate the proposed story before a write and the saved story afterwards."""
+    """Validate proposals before writes and saved stories for path-only calls or post-write events."""
+    if pre_write is None:
+        pre_write = any(text for _, text in edits) or bool(_EDIT_PAYLOAD_KEYS.intersection(tool_input or {}))
     cfg = resolve_config(root)
     strict_tier = cfg["values"].get("rigor") == "full" or cfg["testing_strict"].get("logic") == "true"
     strict_visual = bool((cfg.get("creative") or {}).get("strict_visual_gate_effective"))
@@ -2018,9 +2032,9 @@ def hook_story_gate(
         needs_play = any(hc in ("player-facing", "mixed") for _, hc in (disk_meta, meta))
         needs_media = strict_visual and rank > 0
         evidence = _extract_evidence_and_notes(effective_text)
-        # Legacy status-only stories and unstaged projects have no classified review gate.
+        # Schema 3 stories use classified reviews; schema 1/2 retain status-only compatibility.
         legacy = (not any(disk_meta + meta) and not _REVIEW_LINE.search(effective_text)
-                  and (cfg["schema_version"] < 3 or not (strict_visual or cfg["values"].get("project.stage"))))
+                  and cfg["schema_version"] < 3)
 
         # 1) Mandatory engineering receipt.json verification (never waivable by WAIVED_VISUAL)
         receipt_path = root / ".ags" / "state" / "receipt.json"
@@ -2031,11 +2045,9 @@ def hook_story_gate(
                 raise ValueError("NOT ASSESSED — conflicting Type or Handoff Class in saved story")
             if batch_dirties_hash or (needs_media and batch_dirties_media):
                 raise ValueError("same tool call modifies verified inputs. Write changes first and refresh receipts")
-            conflict = _conflicting_decision(effective_text)
+            conflict = _conflicting_decision(effective_text, needs_play)
             if conflict:
                 raise ValueError(f"conflicting decision: {conflict}")
-            if needs_play and re.search(rf"\bGame[- ]maker Play{_DECISION_SEPARATOR}N/A\b", effective_text, re.I):
-                raise ValueError("game-maker play cannot be N/A for this story")
             if not receipt_path.is_file():
                 if legacy and _has_rationale(effective_text, "NOT VERIFIED"):
                     notes.append(f"Story gate: {rel} explicitly NOT VERIFIED (no receipt.json).")
@@ -2249,8 +2261,7 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
 
     if ev_low == "story_gate":
         edits = _extract_edits(tool_input, root=proj_root)
-        proposed = any(text for _, text in edits) or bool(_EDIT_PAYLOAD_KEYS.intersection(tool_input))
-        return hook_story_gate(proj_root, edits, tool_input=tool_input, pre_write=proposed), canon_event
+        return hook_story_gate(proj_root, edits, tool_input=tool_input), canon_event
 
     if ev_low in ("pre_command", "pretooluse"):
         edits = _extract_edits(tool_input, root=proj_root)

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from ags.checks import rotate_session_state, verify_project
-from ags.hooks import run_hook_cli
+from ags.hooks import hook_story_gate, run_hook_cli
 from tests.test_story_review import review_record
 
 
@@ -460,8 +461,202 @@ class TestHooksUnified(unittest.TestCase):
         self.assertEqual(receipt["verdict"], "PASS")
         record = review_record(path, receipt, gate="LP-CODE-REVIEW")
         current = "Status: In Progress\nType: Logic\nHandoff Class: Technical\n## Test Evidence\nStory Type: Logic\n"
-        approved = current.replace("In Progress", "Complete") + "Story Review: " + json.dumps(record)
+        approved = (current.replace("In Progress", "Complete") + "Story Review: " + json.dumps(record)
+                    + "\n## Completion Notes\nAccepted By Game Maker: Yes\n")
         return path, current, approved
+
+    def test_fresh_schema3_requires_receipt_even_with_named_gap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = "production/epics/interface/story-score.md"
+            story = root / path
+            story.parent.mkdir(parents=True)
+            config = root / "project.yaml"
+            payload = json.dumps({"tool_name": "Edit", "tool_input": {
+                "file_path": path, "old_string": "In Progress", "new_string": "Complete"}})
+            for schema in (1, 2, 3):
+                config.write_text(
+                    f"schema_version: {schema}\nproject:\n  stage: Production\nmodes:\n  rigor: full\n"
+                    "creative:\n  strict_visual_gate: true\n", encoding="utf-8",
+                )
+                for notes in ("NOT VERIFIED: no compiler available", ""):
+                    draft = f"Status: In Progress\n## Completion Notes\n{notes}\n"
+                    expected = 0 if schema < 3 and notes else 2
+                    for event in ("PreToolUse", "PostToolUse"):
+                        with self.subTest(schema=schema, notes=notes, event=event):
+                            saved = draft if event == "PreToolUse" else draft.replace("In Progress", "Complete")
+                            story.write_text(saved, encoding="utf-8")
+                            rc, out, err = run_hook_cli("claude", event, payload, root=root)
+                            self.assertEqual(rc, expected, out + err)
+                            if expected == 2:
+                                self.assertIn("missing receipt.json", err)
+
+    def test_unstaged_schema3_requires_receipt_classification_and_review(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = "production/stories/story-score.md"
+            story = root / path
+            story.parent.mkdir(parents=True)
+            config = root / "project.yaml"
+            command = json.dumps(f'"{Path(sys.executable).as_posix()}" -B -c "assert 2 + 2 == 4"')
+            edit = json.dumps({"tool_name": "Edit", "tool_input": {
+                "file_path": path, "old_string": "In Progress", "new_string": "Complete",
+            }})
+            for schema in (1, 2, 3):
+                config.write_text(
+                    f"schema_version: {schema}\nmodes:\n  rigor: full\ncommands:\n  test: {command}\n",
+                    encoding="utf-8",
+                )
+                (root / ".ags/state/receipt.json").unlink(missing_ok=True)
+                for event in ("PreToolUse", "PostToolUse"):
+                    with self.subTest(schema=schema, event=event, receipt="missing"):
+                        content = "Status: In Progress\n## Completion Notes\nNOT VERIFIED: no compiler available\n"
+                        story.write_text(content if event == "PreToolUse" else content.replace("In Progress", "Complete"), encoding="utf-8")
+                        rc, _, err = run_hook_cli("claude", event, edit, root=root)
+                        self.assertEqual(rc, 2 if schema == 3 else 0, err)
+                        if schema == 3:
+                            self.assertIn("missing receipt.json", err)
+                receipt = verify_project(root)
+                self.assertEqual((receipt["verdict"], receipt["verification_tier"]), ("PASS", "FULL"), receipt)
+                classified = "Type: Logic\nHandoff Class: Technical\n## Test Evidence\n"
+                reviewed = classified + "Story Review: " + json.dumps(review_record(path, receipt, gate="LP-CODE-REVIEW"))
+                for notes, expected, reason in (
+                    ("", 2 if schema == 3 else 0, "missing or conflicting Type"),
+                    (classified, 2, "expected one `Story Review:"),
+                    (reviewed, 2, "Accepted By Game Maker"),
+                    (reviewed + "\n## Completion Notes\nAccepted By Game Maker: Yes", 0, ""),
+                ):
+                    for event in ("PreToolUse", "PostToolUse"):
+                        with self.subTest(schema=schema, event=event, notes=notes):
+                            content = "Status: In Progress\n" + notes
+                            story.write_text(content if event == "PreToolUse" else content.replace("In Progress", "Complete"), encoding="utf-8")
+                            rc, _, err = run_hook_cli("claude", event, edit, root=root)
+                            self.assertEqual(rc, expected, err)
+                            if expected:
+                                self.assertIn(reason, err)
+
+    def test_technical_completion_requires_explicit_visible_game_maker_acceptance(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, current, approved = self._approved_logic_story(root)
+            story = root / path
+            reviewed = approved.partition("Accepted By Game Maker:")[0]
+            self.assertNotIn("game_maker_acceptance", json.loads(reviewed.split("Story Review: ", 1)[1].splitlines()[0]))
+            old, new = "Status: In Progress", "Status: Complete"
+            edits = {
+                "codex": {"tool_name": "apply_patch", "tool_input": {
+                    "command": f"*** Begin Patch\n*** Update File: {path}\n@@\n-{old}\n+{new}\n*** End Patch"}},
+                "claude": {"tool_name": "Edit", "tool_input": {
+                    "file_path": path, "old_string": old, "new_string": new}},
+                "opencode": {"tool": "edit", "input": {"filePath": path, "oldString": old, "newString": new}},
+                "antigravity": {"toolCall": {"name": "edit_file", "args": {"Path": path, "Target": old, "Replacement": new}}},
+            }
+            for notes, blocked in (
+                ("Accepted By Game Maker: Yes", False),
+                ("- **Accepted By Game Maker:**\n  _Yes_", False),
+                ("- **Accepted By Game Maker:**\n  `Yes`", False),
+                ("Accepted By Game Maker: Accepted", False),
+                ("Accepted By Game Maker: Yes\nGame-maker Play: N/A — Technical", False),
+                ("Accepted By Game Maker: Yes\nAccepted By Game Maker: N/A", True),
+                ("Accepted By Game Maker: Yes\nAccepted By Game Maker: Yes", True),
+                ("", True), ("Accepted By Game Maker: No", True),
+                ("Accepted By Game Maker: N/A", True), ("Accepted By Game Maker: Pending", True),
+                ("Accepted By Game Maker: [name]", True),
+                ("Accepted By Game Maker: Yes, pending", True),
+                ("Accepted By Game Maker: Yes, pending approval", True),
+                ("Example: Accepted By Game Maker: Yes", True),
+                ("<!-- Accepted By Game Maker: Yes -->", True),
+                ("```md\nAccepted By Game Maker: Yes\n```", True),
+                ("## Dependencies\nAccepted By Game Maker: Yes", True),
+            ):
+                completed = reviewed + notes + "\n"
+                write = {"tool_name": "Write", "tool_input": {"file_path": path, "content": completed}}
+                for harness, payload in (("claude", write), *edits.items()):
+                    draft = current if payload is write else completed.replace(new, old)
+                    for event in ("PreToolUse", "PostToolUse"):
+                        with self.subTest(notes=notes, harness=harness, write=payload is write, event=event):
+                            story.write_text(draft if event == "PreToolUse" else completed, encoding="utf-8")
+                            rc, out, err = run_hook_cli(harness, event, json.dumps(payload), root=root)
+                            self.assertEqual(rc, 2 if blocked and harness == "claude" else 0, out + err)
+                            self.assertEqual("BLOCKED by story_gate" in out + err, blocked, out + err)
+            record = review_record(path, verify_project(root, fast=True), gate="LP-CODE-REVIEW", play=True)
+            completed = current.replace(old, new) + "Story Review: " + json.dumps(record)
+            result = hook_story_gate(root, [(path, completed)], pre_write=True)
+            self.assertTrue(result.blocked, result.message)
+            self.assertIn("must omit game_maker_acceptance", result.message)
+            story.write_text(completed + "\nAccepted By Game Maker: Yes", encoding="utf-8")
+            result = hook_story_gate(root, [(path, "")])
+            self.assertTrue(result.blocked, result.message)
+            self.assertIn("must omit game_maker_acceptance", result.message)
+
+    def test_public_story_gate_path_only_reads_saved_story_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, current, approved = self._approved_logic_story(root)
+            story = root / path
+            rejected = approved.replace('"verdict": "APPROVE"', '"verdict": "REJECT"')
+            for saved, blocked in ((current, False), (approved, False), (rejected, True)):
+                story.write_text(saved, encoding="utf-8")
+                for options in ({}, {"pre_write": False}, {"tool_input": {"file_path": path}}):
+                    with self.subTest(saved=saved, options=options):
+                        result = hook_story_gate(root, [(path, "")], **options)
+                        self.assertEqual(result.blocked, blocked, result.message)
+                        if blocked:
+                            self.assertIn("REJECT", result.message)
+            for options in (
+                {"pre_write": True}, {"tool_input": {"content": ""}},
+                {"pre_write": True, "tool_input": {"file_path": path, "content": ""}},
+            ):
+                with self.subTest(empty_write=options):
+                    result = hook_story_gate(root, [(path, "")], **options)
+                    self.assertFalse(result.blocked, result.message)
+            for saved, proposal, blocked in ((approved, rejected, True), (rejected, approved, False)):
+                story.write_text(saved, encoding="utf-8")
+                proposed = hook_story_gate(root, [(path, proposal)])
+                post_write = hook_story_gate(root, [(path, proposal)], pre_write=False)
+                self.assertEqual(proposed.blocked, blocked, proposed.message)
+                self.assertEqual(post_write.blocked, not blocked, post_write.message)
+
+    def test_approval_card_path_matches_before_goal_annotation(self) -> None:
+        from ags.hooks import evaluate_hook
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, current, approved = self._approved_logic_story(root)
+            story = root / path
+            active = root / "production/session-state/active.md"
+            active.parent.mkdir(parents=True)
+            payload = {"tool_name": "Write", "tool_input": {"file_path": path, "content": approved}}
+            for documented_path, handoff, blocked in (
+                (path + " — Update the score", "Mixed", True),
+                (path + " — Update the score", "Technical", False),
+                (path + ".backup — Update the score", "Mixed", False),
+                ("production/stories/other.md — Follow " + path, "Mixed", False),
+            ):
+                active.write_text(
+                    f"## Approval Extract\nStory: {documented_path}\n**Story Approval**: 2026-12-15\n"
+                    f"Handoff Class: {handoff}\nPending decision: None\n", encoding="utf-8",
+                )
+                story.write_text(current, encoding="utf-8")
+                result = evaluate_hook("claude", "PreToolUse", payload, root=root)[0]
+                with self.subTest(documented_path=documented_path, handoff=handoff):
+                    self.assertEqual(result.blocked, blocked, result.message)
+                    if blocked:
+                        self.assertIn("story approval drift", result.message)
+
+    def test_quoted_complete_status_still_enforces_review_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path, current, approved = self._approved_logic_story(root)
+            story = root / path
+            quoted_current = current.replace("Status: In Progress", "> **Status**: `In Progress`")
+            quoted_complete = approved.replace("Status: Complete", "> **Status**: `Complete`", 1)
+            rejected = quoted_complete.replace('"verdict": "APPROVE"', '"verdict": "REJECT"')
+            payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": rejected}})
+            story.write_text(quoted_current, encoding="utf-8")
+            rc, out, err = run_hook_cli("claude", "PreToolUse", payload, root=root)
+            self.assertEqual(rc, 2, out + err)
+            self.assertIn("REJECT", err)
 
     def test_story_gate_blocks_conflicting_previous_metadata_on_completion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -488,15 +683,27 @@ class TestHooksUnified(unittest.TestCase):
             root = Path(tmp)
             path, current, approved = self._approved_logic_story(root)
             clean = "\nCode Review: No blocking findings"
+            reviewed = approved.partition("Accepted By Game Maker:")[0]
             for content, expected in (
                 (approved + clean, 0),
-                (approved + clean + ".\nAccepted By Game Maker: Yes\n", 0),
+                (reviewed + clean + ".\nAccepted By Game Maker: Yes\n", 0),
+                (approved + clean + ".\nAccepted By Game Maker: Yes\n", 2),
                 (current.replace("In Progress", "Complete") + clean, 2),
                 (approved + "\nCode Review: No", 2),
                 (approved + "\nCode Review: No approval", 2),
                 (approved + clean + " / REJECT", 2),
+                (approved + "\nVC-VISUAL-QA: _REJECT_", 2),
+                (approved + "\n_Reviewer Decision_: __CONCERNS__", 2),
+                (approved + "\nLP-CODE-REVIEW: APPROVE / _REJECT_", 2),
+                (approved + "\nCode Review: No concerns / REJECT", 2),
+                (approved + "\nCode Review: _No concerns_ / _REJECT_", 2),
+                (approved + "\nCode Review: No findings, REJECT", 2),
+                (approved + "\nAccepted By Game Maker: _No_", 2),
                 (approved + clean + "\nVerdict: REJECT", 2),
                 (approved + clean + "\nAccepted By Game Maker: No", 2),
+                (approved + "\nCode Review: _No blocking findings_", 0),
+                (approved + "\nCode Review: _No concerns_", 0),
+                (approved + "\nCode Review: No concerns / No issues / No blockers", 0),
                 (approved.replace("APPROVE", "REJECT") + clean, 2),
             ):
                 payload = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": content}})
