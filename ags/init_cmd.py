@@ -9,6 +9,8 @@ import re
 import shutil
 import sys
 import tempfile
+from collections.abc import Callable
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +19,7 @@ from ags.adapters.antigravity import apply_antigravity
 from ags.adapters.claude import apply_claude
 from ags.adapters.codex import apply_codex
 from ags.adapters.common import (
-    _project_mapping, _prune_empty_parents, _read_manifest, assemble_common, bundle_standalone_cli, load_roles_from_mounted,
+    _project_mapping, _prune_empty_parents, assemble_common, bundle_standalone_cli, load_roles_from_mounted,
     update_project_yaml, validate_core_dir,
 )
 from ags.adapters.opencode import apply_opencode
@@ -68,6 +70,13 @@ def _all_hook_cmds_are_ags(obj: Any) -> bool:
     return bool(cmds) and all(".ags/cli.py" in c or ".ags\\cli.py" in c for c in cmds)
 
 
+class _SyncConflict(ValueError):
+    """A project file changed after sync observed it."""
+
+
+_before_replace: ContextVar[Callable[[], None] | None] = ContextVar("before_replace", default=None)
+
+
 def _atomic_write_bytes(dest: Path, data: bytes) -> None:
     """Write bytes atomically via sibling temp file + os.replace, honoring read-only file permissions."""
     if dest.is_file() and not os.access(dest, os.W_OK):
@@ -79,6 +88,9 @@ def _atomic_write_bytes(dest: Path, data: bytes) -> None:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
+        check = _before_replace.get()
+        if check is not None:
+            check()
         os.replace(tmp_path, dest)
     except BaseException:
         try:
@@ -264,22 +276,100 @@ def _is_legacy_stock_harness_file(rel: str, disk_bytes: bytes, staged_bytes: byt
     return False
 
 
+def _file_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+class _SyncFiles:
+    """Keep the first observation until sync itself changes a file."""
+
+    def __init__(self) -> None:
+        self.expected: dict[Path, bytes | None] = {}
+        self.applied: list[tuple[Path, bytes | None]] = []
+        self.created_dirs: set[Path] = set()
+
+    def read(self, path: Path) -> bytes | None:
+        if path not in self.expected:
+            self.expected[path] = _file_bytes(path)
+        return self.expected[path]
+
+    def check(self, path: Path) -> None:
+        if _file_bytes(path) != self.expected[path]:
+            raise _SyncConflict(f"{path} changed during sync. Retry with stable project files.")
+
+    def check_all(self) -> None:
+        # Recheck the configuration and manifest last, just before committing the manifest.
+        for path in reversed(self.expected):
+            self.check(path)
+
+    def replace(self, path: Path, data: bytes, *, final: bool = False) -> None:
+        # Scope the final pre-replace check to this call of the shared atomic writer.
+        token = _before_replace.set(self.check_all if final else lambda: self.check(path))
+        try:
+            _atomic_write_bytes(path, data)
+        finally:
+            _before_replace.reset(token)
+
+    def write(self, path: Path, data: bytes | None) -> None:
+        previous = self.expected[path]
+        if previous == data:
+            return
+        if data is None:
+            self.check(path)
+            path.unlink()
+        else:
+            for parent in path.parents:
+                if parent.exists():
+                    break
+                self.created_dirs.add(parent)
+            self.replace(path, data)
+        self.applied.append((path, previous))
+        self.expected[path] = data
+
+    def rollback(self) -> None:
+        failures = []
+        for path, previous in reversed(self.applied):
+            try:
+                if _file_bytes(path) != self.expected[path]:
+                    continue
+                if previous is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    self.replace(path, previous)
+            except _SyncConflict:
+                continue
+            except OSError as exc:
+                failures.append(f"{path}: {exc}")
+        for directory in sorted(self.created_dirs, key=lambda p: len(p.parts), reverse=True):
+            try:
+                if not any(directory.iterdir()):
+                    directory.rmdir()
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                failures.append(f"{directory}: {exc}")
+        if failures:
+            raise OSError("Incomplete sync rollback: " + "; ".join(failures))
+
+
 def _sync_mcp_json(
     mcp_path: Path,
     staged_bytes: bytes | None,
     enable_mcp: bool,
     force: bool,
-    applied: list[tuple[Path, bytes | None]],
+    files: _SyncFiles,
 ) -> tuple[str, bool]:
     """Apply requested `ags-studio` MCP state to `.mcp.json` while preserving other servers and keys."""
+    prev = files.read(mcp_path)
     if enable_mcp and staged_bytes is not None:
         ags_entry = json.loads(staged_bytes.decode("utf-8"))["mcpServers"]["ags-studio"]
-        if not mcp_path.is_file():
-            _atomic_write_bytes(mcp_path, staged_bytes)
-            applied.append((mcp_path, None))
+        if prev is None:
+            files.write(mcp_path, staged_bytes)
             return "written", True
 
-        prev = mcp_path.read_bytes()
         try:
             existing = json.loads(prev.decode("utf-8-sig"))
         except ValueError:
@@ -288,9 +378,7 @@ def _sync_mcp_json(
             "mcpServers" in existing and not isinstance(existing["mcpServers"], dict)
         ):
             if force:
-                if prev != staged_bytes:
-                    _atomic_write_bytes(mcp_path, staged_bytes)
-                    applied.append((mcp_path, prev))
+                files.write(mcp_path, staged_bytes)
                 return "written", True
             return "preserved", False
 
@@ -300,15 +388,12 @@ def _sync_mcp_json(
             existing["mcpServers"] = servers
         servers["ags-studio"] = ags_entry
         merged_bytes = (json.dumps(existing, indent=2) + "\n").encode("utf-8")
-        if prev != merged_bytes:
-            _atomic_write_bytes(mcp_path, merged_bytes)
-            applied.append((mcp_path, prev))
+        files.write(mcp_path, merged_bytes)
         return "merged", True
 
     # Disable MCP: remove ONLY `ags-studio`, unlinking `.mcp.json` iff no other servers/keys remain.
-    if not mcp_path.is_file():
+    if prev is None:
         return "absent", False
-    prev = mcp_path.read_bytes()
     try:
         existing = json.loads(prev.decode("utf-8-sig"))
     except ValueError:
@@ -322,33 +407,10 @@ def _sync_mcp_json(
     has_other = bool(servers) or any(k != "mcpServers" for k in existing)
     if has_other:
         stripped_bytes = (json.dumps(existing, indent=2) + "\n").encode("utf-8")
-        _atomic_write_bytes(mcp_path, stripped_bytes)
-        applied.append((mcp_path, prev))
+        files.write(mcp_path, stripped_bytes)
         return "stripped", False
-    mcp_path.unlink()
-    applied.append((mcp_path, prev))
+    files.write(mcp_path, None)
     return "unlinked", False
-
-
-def _rollback_applied_writes(applied: list[tuple[Path, bytes | None]], created_dirs: set[Path]) -> None:
-    failures = []
-    for fpath, prev_bytes in reversed(applied):
-        try:
-            if prev_bytes is None:
-                fpath.unlink(missing_ok=True)
-            else:
-                _atomic_write_bytes(fpath, prev_bytes)
-        except OSError as exc:
-            failures.append(f"{fpath}: {exc}")
-    for directory in sorted(created_dirs, key=lambda p: len(p.parts), reverse=True):
-        try:
-            directory.rmdir()
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            failures.append(f"{directory}: {exc}")
-    if failures:
-        raise OSError("Incomplete sync rollback: " + "; ".join(failures))
 
 
 def _update_manifest_harness_files(
@@ -358,15 +420,18 @@ def _update_manifest_harness_files(
     prev_harness_files: list[str],
     prev_harness_hashes: dict[str, str] | None = None,
     preserved_rels: set[str] | None = None,
-    applied: list[tuple[Path, bytes | None]] | None = None,
+    files: _SyncFiles | None = None,
     manifest: dict[str, Any] | None = None,
 ) -> None:
     manifest_path = target_path / ".ags" / "manifest.json"
+    if files is None:
+        files = _SyncFiles()
     if manifest is None:
-        if not manifest_path.is_file():
+        original = files.read(manifest_path)
+        if original is None:
             return
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+            manifest = json.loads(original.decode("utf-8-sig"))
         except ValueError:
             return
     prev_hashes = dict(prev_harness_hashes or manifest.get("harness_file_hashes") or {})
@@ -385,12 +450,7 @@ def _update_manifest_harness_files(
                 if old_rel in preserved_set:
                     kept_other.append(old_rel)
                     continue
-                stale = target_path / old_rel
-                if stale.is_file():
-                    original = stale.read_bytes() if applied is not None else None
-                    stale.unlink()
-                    if applied is not None:
-                        applied.append((stale, original))
+                files.write(target_path / old_rel, None)
                 prev_hashes.pop(old_rel, None)
         else:
             kept_other.append(old_rel)
@@ -399,14 +459,14 @@ def _update_manifest_harness_files(
     for rel in sorted(written_set):
         if rel in preserved_set:
             continue
-        fpath = target_path / rel
-        if fpath.is_file():
-            new_hashes[rel] = _sha256_bytes(fpath.read_bytes())
+        content = files.read(target_path / rel)
+        if content is not None:
+            new_hashes[rel] = _sha256_bytes(content)
 
     all_tracked = sorted(written_set | set(kept_other))
     manifest["harness_files"] = all_tracked
     manifest["harness_file_hashes"] = {k: new_hashes[k] for k in all_tracked if k in new_hashes}
-    _atomic_write_bytes(manifest_path, (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
+    files.replace(manifest_path, (json.dumps(manifest, indent=2) + "\n").encode("utf-8"), final=True)
 
 
 def find_core_dir(explicit_core: Path | str | None = None) -> Path:
@@ -568,12 +628,13 @@ def _plan_mount_changes(
     managed: dict[str, str],
     preserved: list[str],
     force: bool,
+    files: _SyncFiles,
 ) -> dict[str, bytes | None]:
     """Compare the clean assembly with disk, keeping the last stock hash for local edits."""
     changes: dict[str, bytes | None] = {}
     for rel in sorted(previous.keys() | managed.keys()):
-        dest = target / rel
-        disk_hash = _sha256_bytes(dest.read_bytes()) if dest.is_file() else None
+        disk = files.read(target / rel)
+        disk_hash = _sha256_bytes(disk) if disk is not None else None
         if disk_hash == managed.get(rel):
             continue
         if not force and disk_hash is not None and disk_hash != previous.get(rel):
@@ -598,10 +659,12 @@ def run_sync(
 ) -> dict[str, Any]:
     """Sync an existing game project's `.ags/`, `.agents/skills/`, genres, and harness adapters."""
     target_path = Path(target).resolve()
-    project_yaml_path = target_path / "project.yaml"
-    local_path = target_path / "project.local.yaml"
-    py_data = _project_mapping(project_yaml_path.read_text(encoding="utf-8-sig")) if project_yaml_path.is_file() else {}
-    local_data = _project_mapping(local_path.read_text(encoding="utf-8-sig"), local_path.name) if local_path.is_file() else {}
+    files = _SyncFiles()
+    manifest_bytes = files.read(target_path / ".ags/manifest.json")
+    project_yaml = files.read(target_path / "project.yaml")
+    local_yaml = files.read(target_path / "project.local.yaml")
+    py_data = _project_mapping(project_yaml.decode("utf-8-sig")) if project_yaml is not None else {}
+    local_data = _project_mapping(local_yaml.decode("utf-8-sig"), "project.local.yaml") if local_yaml is not None else {}
 
     if engine:
         eng = engine.strip().lower()
@@ -616,7 +679,12 @@ def run_sync(
     else:
         selected_genres, _ = resolve_genres(py_data)
 
-    prev_manifest_data = _read_manifest(target_path)
+    try:
+        prev_manifest_data = json.loads((manifest_bytes or b"{}").decode("utf-8-sig"))
+    except ValueError:
+        prev_manifest_data = {}
+    if not isinstance(prev_manifest_data, dict):
+        prev_manifest_data = {}
     prev_managed = prev_manifest_data.get("managed_files") or {}
     prev_harness_files = list(prev_manifest_data.get("harness_files") or [])
     prev_harness_hashes = {
@@ -679,6 +747,11 @@ def run_sync(
             )
 
     # Stage all adapter outputs off-target first so protected files are never clobbered on write/permission failure.
+    files.read(target_path / ".ags/cli.py")
+    if "claude" in selected_harnesses:
+        files.read(target_path / ".mcp.json")
+    for rel in prev_harness_files:
+        files.read(target_path / rel)
     staged_files: dict[str, bytes] = {}
     to_write: dict[str, bytes | None] = {}
     with tempfile.TemporaryDirectory(prefix="ags-sync-stage-") as stage_tmp:
@@ -697,10 +770,10 @@ def run_sync(
             )
             manifest = json.loads((stage_root / ".ags/manifest.json").read_bytes())
             managed = manifest["managed_files"]
-            to_write = _plan_mount_changes(target_path, stage_root, prev_managed, managed, preserved, force)
+            to_write = _plan_mount_changes(target_path, stage_root, prev_managed, managed, preserved, force, files)
             manifest["managed_files"] = dict(sorted(managed.items()))
             for rel in ("project.yaml", ".gitignore", ".gitattributes"):
-                if not (target_path / rel).is_file():
+                if files.read(target_path / rel) is None:
                     to_write[rel] = (stage_root / rel).read_bytes()
         else:
             manifest = prev_manifest_data
@@ -728,9 +801,8 @@ def run_sync(
     for rel, staged_bytes in staged_files.items():
         if rel == ".mcp.json":
             continue
-        dest = target_path / rel
-        if not force and dest.is_file():
-            disk_bytes = dest.read_bytes()
+        disk_bytes = files.read(target_path / rel)
+        if not force and disk_bytes is not None:
             if disk_bytes == staged_bytes:
                 written.append(rel)
                 continue
@@ -755,38 +827,25 @@ def run_sync(
         for old_rel in prev_harness_files:
             if old_rel == ".mcp.json" or old_rel in staged_set:
                 continue
-            old_path = target_path / old_rel
-            if old_path.is_file():
+            old_bytes = files.read(target_path / old_rel)
+            if old_bytes is not None:
                 if old_rel not in prev_harness_hashes:
                     stale_protected.add(old_rel)
-                elif _sha256_bytes(old_path.read_bytes()) != prev_harness_hashes[old_rel]:
+                elif _sha256_bytes(old_bytes) != prev_harness_hashes[old_rel]:
                     stale_protected.add(old_rel)
 
     if engine is not None or genres is not None or enable_mcp is not None:
-        original = project_yaml_path.read_bytes() if project_yaml_path.is_file() else to_write.get("project.yaml")
+        original = project_yaml if project_yaml is not None else to_write.get("project.yaml")
         if original is not None:
             to_write["project.yaml"] = update_project_yaml(
                 original.decode("utf-8"), eng if engine is not None else None,
                 selected_genres if genres is not None else None, enable_mcp,
             ).encode("utf-8")
 
-    applied: list[tuple[Path, bytes | None]] = []
-    created_dirs: set[Path] = set()
+    files.check_all()
     try:
         for rel, payload in to_write.items():
-            dest = target_path / rel
-            prev_b = dest.read_bytes() if dest.is_file() else None
-            if payload == prev_b:
-                continue
-            if payload is None:
-                dest.unlink()
-            else:
-                for parent in dest.parents:
-                    if parent.exists():
-                        break
-                    created_dirs.add(parent)
-                _atomic_write_bytes(dest, payload)
-            applied.append((dest, prev_b))
+            files.write(target_path / rel, payload)
 
         if "claude" in selected_harnesses:
             mcp_action, track_mcp = _sync_mcp_json(
@@ -794,7 +853,7 @@ def run_sync(
                 staged_files.get(".mcp.json"),
                 enable_mcp=mcp_active,
                 force=force,
-                applied=applied,
+                files=files,
             )
             if track_mcp:
                 written.append(".mcp.json")
@@ -816,11 +875,11 @@ def run_sync(
             prev_harness_files,
             prev_harness_hashes=prev_harness_hashes,
             preserved_rels=preserved_harness | stale_protected,
-            applied=applied,
+            files=files,
             manifest=manifest,
         )
     except BaseException:
-        _rollback_applied_writes(applied, created_dirs)
+        files.rollback()
         raise
 
     return {

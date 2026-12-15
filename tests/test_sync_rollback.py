@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,132 @@ class TestSyncRollback(unittest.TestCase):
         after = _snapshot(root)
         self.assertEqual(sorted(after.keys() ^ before.keys()), [])
         self.assertEqual([rel for rel in before if after[rel] != before[rel]], [])
+
+    def test_staging_cannot_overwrite_new_edits_or_delete_changed_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = shutil.copytree(Path(__file__).resolve().parents[1] / "core", Path(tmp) / "core")
+            (source / "rules/AGENTS.md").write_bytes(b"Updated stock instructions\n")
+            for rel, force in (
+                ("AGENTS.md", False), (".ags/roles/godot-specialist.md", False),
+                (".ags/roles/unity-specialist.md", False), (".ags/cli.py", False),
+                ("project.yaml", True), ("project.local.yaml", False), (".ags/manifest.json", False),
+                (".codex/agents/godot-specialist.toml", True), (".mcp.json", True),
+            ):
+                with self.subTest(rel=rel), tempfile.TemporaryDirectory() as game:
+                    root = Path(game).resolve()
+                    run_init(root, engine="godot", harnesses="codex,claude", enable_mcp=True)
+                    before = _snapshot(root)
+                    edit = b"# Saved during adapter staging\r\n"
+
+                    def save_during_staging(*args, **kwargs):
+                        (root / rel).write_bytes(edit)
+                        return init_cmd.apply_codex(*args, **kwargs)
+
+                    with patch.dict(init_cmd._ADAPTERS, codex=save_during_staging):
+                        with self.assertRaisesRegex(ValueError, "changed during sync") as caught:
+                            run_sync(root, engine="unity", core_dir=source, enable_mcp=False, force=force)
+                    self.assertIn(Path(rel).name, str(caught.exception))
+                    self.assert_unchanged(root, before | {rel: edit})
+
+    def test_implicit_config_and_manifest_drift_before_assembly_abort_sync(self) -> None:
+        for rel in ("project.yaml", "project.local.yaml", ".ags/manifest.json"):
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                run_init(root, engine="godot")
+                (root / "project.local.yaml").write_bytes(b"mcp: {enabled: true}\n")
+                before = _snapshot(root)
+                find_core = init_cmd.find_core_dir
+
+                def remove_input(core_dir):
+                    (root / rel).unlink()
+                    return find_core(core_dir)
+
+                with patch.object(init_cmd, "find_core_dir", remove_input):
+                    with self.assertRaisesRegex(ValueError, "changed during sync"):
+                        run_sync(root)
+                del before[rel]
+                self.assert_unchanged(root, before)
+
+    def test_late_save_before_adapter_write_or_stale_delete_aborts_and_rolls_back(self) -> None:
+        for rel in (".codex/config.toml", ".codex/agents/godot-specialist.toml", ".ags/manifest.json"):
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                run_init(root, engine="godot", harnesses="codex")
+                before = _snapshot(root)
+                replace = os.replace
+                edit = b"# Saved during apply\r\n"
+
+                def save_after_config(src, dst):
+                    replace(src, dst)
+                    if Path(dst) == root / "project.yaml":
+                        (root / rel).write_bytes(edit)
+
+                with patch("os.replace", save_after_config), self.assertRaisesRegex(ValueError, "changed during sync"):
+                    run_sync(root, engine="unity")
+                self.assert_unchanged(root, before | {rel: edit})
+
+    def test_rollback_keeps_edits_to_files_sync_created_replaced_or_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            run_init(root, engine="godot", harnesses="codex,claude", enable_mcp=True)
+            before = _snapshot(root)
+            replace = os.replace
+            edits = {rel: b"Saved before rollback\r\n" for rel in (
+                "project.yaml", "docs/engine-reference/unity/VERSION.md", ".ags/roles/godot-specialist.md",
+                ".codex/agents/godot-specialist.toml", ".mcp.json",
+            )}
+
+            def fail_after_saves(src, dst):
+                if Path(dst) == root / ".ags/manifest.json":
+                    for rel, edit in edits.items():
+                        (root / rel).write_bytes(edit)
+                    raise PermissionError("manifest locked")
+                return replace(src, dst)
+
+            with patch("os.replace", fail_after_saves), self.assertRaisesRegex(PermissionError, "manifest locked"):
+                run_sync(root, engine="unity", enable_mcp=False)
+            self.assert_unchanged(root, before | edits | {"docs/engine-reference/unity": None})
+
+    def test_saves_during_temp_file_writes_survive_apply_and_rollback(self) -> None:
+        for save_on in (1, 2):
+            with self.subTest(save_on=save_on), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                run_init(root, engine="godot", harnesses="codex")
+                before = _snapshot(root)
+                edit = b"# Saved while preparing replacement\r\n"
+                mkstemp = tempfile.mkstemp
+                writes = 0
+
+                def save_before_replace(*args, **kwargs):
+                    nonlocal writes
+                    if kwargs.get("prefix") == ".project.yaml." and Path(kwargs["dir"]) == root:
+                        writes += 1
+                        if writes == save_on:
+                            (root / "project.yaml").write_bytes(edit)
+                    return mkstemp(*args, **kwargs)
+
+                error = ValueError if save_on == 1 else PermissionError
+                with patch("tempfile.mkstemp", save_before_replace), _fail_replace(root / ".ags/manifest.json"):
+                    with self.assertRaises(error):
+                        run_sync(root, engine="unity")
+                self.assert_unchanged(root, before | {"project.yaml": edit})
+
+    def test_new_local_config_during_manifest_write_invalidates_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            run_init(root, engine="godot", harnesses="codex")
+            before = _snapshot(root)
+            edit = b"mcp: {enabled: true}\n"
+            mkstemp = tempfile.mkstemp
+
+            def save_local(*args, **kwargs):
+                if kwargs.get("prefix") == ".manifest.json." and Path(kwargs["dir"]) == root / ".ags":
+                    (root / "project.local.yaml").write_bytes(edit)
+                return mkstemp(*args, **kwargs)
+
+            with patch("tempfile.mkstemp", save_local), self.assertRaisesRegex(ValueError, "project.local.yaml"):
+                run_sync(root, engine="unity")
+            self.assert_unchanged(root, before | {"project.local.yaml": edit})
 
     def test_failed_switch_restores_mounts_config_and_adapters(self) -> None:
         for locked in ("project.yaml", ".codex/config.toml", ".mcp.json", ".ags/manifest.json"):
