@@ -24,6 +24,10 @@ _GODOT3_LEGACY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("legacy Godot 3 .instance() (use .instantiate())", re.compile(r"\.instance\s*\(")),
 )
 _GDSCRIPT_STRING = '""'
+_GDSCRIPT_STRING_TERM_RE = re.compile(
+    rf"(?:{_GDSCRIPT_STRING}|str\(\)|String\(\))"
+    r"(?:\.(?:format|replace|strip_edges|to_lower|to_upper)\(\))*(?:%.+)?"
+)
 _GODOT_EXT_RESOURCE_RE = re.compile(r'\[ext_resource\b[^\]]*\bpath\s*=\s*"res://([^"]+)"')
 _GODOT_SHADER_TYPE_RE = re.compile(r"\bshader_type\s+(?:canvas_item|spatial|particles|sky|fog)\s*;")
 _UNREAL_UMACRO_RE = re.compile(r"\bU(?:CLASS|STRUCT|INTERFACE)\s*\(")
@@ -174,14 +178,11 @@ def _gdscript_string_expression(arg: str) -> bool:
     def is_string(parts: list[str]) -> bool:
         # In `a if condition else b`, only the two result branches determine the type.
         branches = re.split(r"\b(?:if|else)\b", " ".join(parts))
-        strings = (_GDSCRIPT_STRING, f"{_GDSCRIPT_STRING}.format()", "str()", "String()")
         for value in branches[::2]:
             if re.search(r"[<>=!&|^]|\b(?:in|is|as|and|or|not)\b", value):
                 return False
             terms = value.replace(" ", "").split("+")
-            if not all(terms) or not any(
-                term.partition("%")[0] in strings and not term.endswith("%") for term in terms
-            ):
+            if not all(terms) or not any(_GDSCRIPT_STRING_TERM_RE.fullmatch(term) for term in terms):
                 return False
         return len(branches) % 2 == 1
 
