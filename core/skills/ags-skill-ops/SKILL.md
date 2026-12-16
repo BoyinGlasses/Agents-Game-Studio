@@ -19,7 +19,7 @@ Validates AGS v4 skills (`core/skills/ags-*/SKILL.md` in framework repo or `.age
 Run once at startup (no-op defaults outside a game project):
 
 ```bash
-python .ags/cli.py preflight ags-skill-ops [mode-and-target]
+python .ags/cli.py preflight ags-skill-ops [mode-and-target] --brief
 ```
 
 - **Sub-modes**:
@@ -28,7 +28,7 @@ python .ags/cli.py preflight ags-skill-ops [mode-and-target]
   - `category [name|all]` — category rubric evaluation against `tests/eval/quality-rubric.md`.
   - `audit` *(default if omitted)* — full coverage report across skills and roles.
   - `improve [name]` — test-fix-retest loop on one skill ([references/skill-improve.md](references/skill-improve.md)).
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-skill-ops --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 
