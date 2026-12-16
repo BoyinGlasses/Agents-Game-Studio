@@ -49,6 +49,36 @@ def _norm_path(path: Path | str) -> str:
     return str(path).replace("\\", "/")
 
 
+def _run_compiler_check(
+    name: str,
+    cmd: Any,
+    *,
+    cwd: Path | None = None,
+    timeout: int = 60,
+    shell: bool = False,
+    stdout_first: bool = False,
+) -> dict[str, Any]:
+    try:
+        kw: dict[str, Any] = {
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "timeout": timeout,
+            "check": False,
+        }
+        if cwd is not None:
+            kw["cwd"] = str(cwd)
+        if shell:
+            kw["shell"] = True
+        proc = subprocess.run(cmd, **kw)
+        msg = (proc.stdout or proc.stderr) if stdout_first else (proc.stderr or proc.stdout)
+        errs = [] if proc.returncode == 0 else [(msg or f"exit {proc.returncode}").strip()]
+        return {"name": name, "tier": "compiler", "status": "PASS" if proc.returncode == 0 else "FAIL", "errors": errs}
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"name": name, "tier": "compiler", "status": "FAIL", "errors": [str(exc)]}
+
+
 def _find_nearest_godot_root(proj_root: Path, file_rel: str | None = None) -> Path:
     if file_rel:
         cand = (proj_root / file_rel).resolve()
@@ -478,36 +508,9 @@ def validate_godot(
 
     godot_bin = None if fast else (which_fn("godot") or which_fn("godot4"))
     if godot_bin:
-        try:
-            proc = subprocess.run(
-                [godot_bin, "--headless", "--path", str(godot_root), "--check-only", "--quit"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=30,
-                check=False,
-            )
-            cli_err = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
-            checks.append(
-                {
-                    "name": "godot_headless_check",
-                    "tier": "compiler",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": cli_err,
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "godot_headless_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+        checks.append(_run_compiler_check("godot_headless_check", [godot_bin, "--headless", "--path", str(godot_root), "--check-only", "--quit"], timeout=30))
     else:
-        checks.append(
-            {
-                "name": "godot_headless_check",
-                "tier": "compiler",
-                "status": "SKIPPED",
-                "reason": "--fast" if fast else "godot not in PATH",
-            }
-        )
+        checks.append({"name": "godot_headless_check", "tier": "compiler", "status": "SKIPPED", "reason": "--fast" if fast else "godot not in PATH"})
 
     return checks
 
@@ -673,29 +676,7 @@ def validate_unity(
     csproj_files = sorted(proj_root.glob("*.csproj"))
     dotnet_bin = None if fast else which_fn("dotnet")
     if build_cmd and not fast:
-        try:
-            proc = subprocess.run(
-                build_cmd,
-                cwd=str(proj_root),
-                shell=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=90,
-                check=False,
-            )
-            cli_err = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
-            checks.append(
-                {
-                    "name": "unity_dotnet_build",
-                    "tier": "compiler",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": cli_err,
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "unity_dotnet_build", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+        checks.append(_run_compiler_check("unity_dotnet_build", build_cmd, cwd=proj_root, timeout=90, shell=True))
     elif (sln_files or csproj_files) and dotnet_bin:
         target_proj: Path | None = None
         if len(sln_files) == 1:
@@ -707,46 +688,11 @@ def validate_unity(
             target_proj = csproj_files[0]
 
         if target_proj is None:
-            checks.append(
-                {
-                    "name": "unity_dotnet_build",
-                    "tier": "compiler",
-                    "status": "SKIPPED",
-                    "reason": "multiple .sln/.csproj files found; configure commands.build in project.yaml",
-                }
-            )
+            checks.append({"name": "unity_dotnet_build", "tier": "compiler", "status": "SKIPPED", "reason": "multiple .sln/.csproj files found; configure commands.build in project.yaml"})
         else:
-            try:
-                proc = subprocess.run(
-                    [dotnet_bin, "build", target_proj.name, "--nologo"],
-                    cwd=str(proj_root),
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=60,
-                    check=False,
-                )
-                cli_err = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
-                checks.append(
-                    {
-                        "name": "unity_dotnet_build",
-                        "tier": "compiler",
-                        "status": "PASS" if proc.returncode == 0 else "FAIL",
-                        "errors": cli_err,
-                    }
-                )
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                checks.append({"name": "unity_dotnet_build", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+            checks.append(_run_compiler_check("unity_dotnet_build", [dotnet_bin, "build", target_proj.name, "--nologo"], cwd=proj_root))
     else:
-        checks.append(
-            {
-                "name": "unity_dotnet_build",
-                "tier": "compiler",
-                "status": "SKIPPED",
-                "reason": "--fast" if fast else "no .csproj/.sln/.slnx or dotnet in PATH",
-            }
-        )
+        checks.append({"name": "unity_dotnet_build", "tier": "compiler", "status": "SKIPPED", "reason": "--fast" if fast else "no .csproj/.sln/.slnx or dotnet in PATH"})
 
     return checks
 
@@ -818,27 +764,7 @@ def validate_web(
     local_tsc = proj_root / "node_modules" / ".bin" / ("tsc.cmd" if os.name == "nt" else "tsc")
     tsc_bin = None if fast else (str(local_tsc) if local_tsc.is_file() else which_fn("tsc"))
     if (proj_root / "tsconfig.json").is_file() and tsc_bin:
-        try:
-            proc = subprocess.run(
-                [tsc_bin, "--noEmit"],
-                cwd=str(proj_root),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=45,
-                check=False,
-            )
-            checks.append(
-                {
-                    "name": "web_tsc_check",
-                    "tier": "compiler",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": [] if proc.returncode == 0 else [(proc.stdout or proc.stderr).strip()],
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "web_tsc_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+        checks.append(_run_compiler_check("web_tsc_check", [tsc_bin, "--noEmit"], cwd=proj_root, timeout=45, stdout_first=True))
     else:
         checks.append({"name": "web_tsc_check", "tier": "compiler", "status": "SKIPPED", "reason": "no tsconfig.json or tsc"})
     return checks
@@ -1005,27 +931,7 @@ def validate_bevy(
     ]
     cargo_bin = None if fast else which_fn("cargo")
     if (proj_root / "Cargo.toml").is_file() and cargo_bin:
-        try:
-            proc = subprocess.run(
-                [cargo_bin, "check", "--quiet"],
-                cwd=str(proj_root),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=60,
-                check=False,
-            )
-            checks.append(
-                {
-                    "name": "bevy_cargo_check",
-                    "tier": "compiler",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": [] if proc.returncode == 0 else [(proc.stderr or proc.stdout).strip()],
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "bevy_cargo_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+        checks.append(_run_compiler_check("bevy_cargo_check", [cargo_bin, "check", "--quiet"], cwd=proj_root))
     else:
         checks.append({"name": "bevy_cargo_check", "tier": "compiler", "status": "SKIPPED", "reason": "no Cargo.toml or cargo"})
     return checks
@@ -1180,36 +1086,9 @@ def validate_custom(
     cmake_bin = None if fast else which_fn("cmake")
     build_dir = proj_root / "build"
     if cmake_bin and (build_dir / "CMakeCache.txt").is_file():
-        try:
-            proc = subprocess.run(
-                [cmake_bin, "--build", str(build_dir)],
-                cwd=str(proj_root),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=60,
-                check=False,
-            )
-            checks.append(
-                {
-                    "name": "custom_cmake_build",
-                    "tier": "compiler",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": [] if proc.returncode == 0 else [(proc.stderr or proc.stdout).strip()],
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "custom_cmake_build", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+        checks.append(_run_compiler_check("custom_cmake_build", [cmake_bin, "--build", str(build_dir)], cwd=proj_root))
     else:
-        checks.append(
-            {
-                "name": "custom_cmake_build",
-                "tier": "compiler",
-                "status": "SKIPPED",
-                "reason": "--fast" if fast else "no build/CMakeCache.txt or cmake in PATH",
-            }
-        )
+        checks.append({"name": "custom_cmake_build", "tier": "compiler", "status": "SKIPPED", "reason": "--fast" if fast else "no build/CMakeCache.txt or cmake in PATH"})
     return checks
 
 
