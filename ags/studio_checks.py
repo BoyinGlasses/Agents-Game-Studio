@@ -58,16 +58,21 @@ _SKIP_WALK_DIRS = frozenset(
 )
 
 
-def _iter_repo_files(root: Path) -> list[Path]:
+def _walk_pruned(base_dir: Path) -> list[Path]:
+    """Walk `base_dir` while pruning `_SKIP_WALK_DIRS` before descending."""
     out: list[Path] = []
-    if not root.is_dir():
+    if not base_dir.is_dir():
         return out
-    for p in sorted(root.rglob("*")):
-        if any(part in _SKIP_WALK_DIRS for part in p.relative_to(root).parts):
-            continue
-        if p.is_file():
-            out.append(p)
+    for dirpath, dirnames, filenames in os.walk(base_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_WALK_DIRS)
+        cur = Path(dirpath)
+        for fname in sorted(filenames):
+            out.append(cur / fname)
     return out
+
+
+def _iter_repo_files(root: Path) -> list[Path]:
+    return _walk_pruned(root)
 
 
 def parse_gitattributes_lfs_patterns(root: Path) -> list[str]:
@@ -161,8 +166,12 @@ def run_check_save_compat(root: Path | None = None) -> tuple[int, str]:
     if (proj_root / "tests").is_dir():
         scan_dirs.append(proj_root / "tests")
 
+    seen_paths: set[Path] = set()
     for sdir in scan_dirs:
-        for fpath in sdir.rglob("*"):
+        for fpath in _walk_pruned(sdir):
+            if fpath in seen_paths:
+                continue
+            seen_paths.add(fpath)
             ext = fpath.suffix.lower()
             if ext not in (".gd", ".cs", ".cpp", ".h", ".rs", ".ts", ".lua", ".py", ".gml") or not fpath.is_file():
                 continue
@@ -233,7 +242,7 @@ def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
     warnings: list[str] = []
 
     if code_root and (proj_root / code_root).is_dir():
-        for fpath in sorted((proj_root / code_root).rglob("*")):
+        for fpath in _walk_pruned(proj_root / code_root):
             if not fpath.is_file() or fpath.suffix.lower() not in (".gd", ".cs", ".ts", ".tsx", ".lua", ".rs"):
                 continue
             rel = str(fpath.relative_to(proj_root)).replace("\\", "/")
@@ -878,10 +887,8 @@ def run_check_creativity(root: Path | None = None) -> tuple[int, str]:
     checked = 0
     seen: set[Path] = set()
     for sdir in scan_dirs:
-        for fpath in sorted(sdir.rglob("*")):
+        for fpath in _walk_pruned(sdir):
             if not fpath.is_file() or fpath in seen:
-                continue
-            if any(part in _SKIP_WALK_DIRS for part in fpath.relative_to(proj_root).parts):
                 continue
             if fpath.suffix.lower() not in _CREATIVITY_SCAN_EXTS:
                 continue
