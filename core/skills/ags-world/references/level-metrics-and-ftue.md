@@ -29,7 +29,7 @@ Never make players open a minimap every 5 seconds to find where they are going:
   - Embed world history and faction hierarchy into multi-level interconnected architecture visible across vertical vistas (see a distant bell tower early, climb through its foundations later).
   - **Mystery by Omission**: Respect player curiosity by leaving deliberate unanswered architectural clues rather than narrating every prop.
   - **Mechanical Tension & Release**: Follow high-attrition combat gauntlets with **cathartic mechanical relief** (unbolting a one-way shortcut gate or lowering a lift back to a familiar bonfire/hub right as supplies hit zero).
-- **Hayao Miyazaki — *Ma* (間) Quiet Breathing Vistas**: Insert deliberate low-threat atmospheric overlooks (wind-swept balconies, calm bridges, sunlit alcoves — pair with [references/parallax-and-depth.md](references/parallax-and-depth.md)) between intense arenas so players decompress and subsequent climaxes hit 10x harder.
+- **Hayao Miyazaki — *Ma* (間) Quiet Breathing Vistas**: Insert deliberate low-threat atmospheric overlooks (wind-swept balconies, calm bridges, sunlit alcoves — pair with [parallax-and-depth.md](parallax-and-depth.md)) between intense arenas so players decompress and subsequent climaxes hit 10x harder.
 - **Greybox Composition Rule**: Frame every doorway or ridge arrival as a deliberate composition revealing (1) where the player came from, (2) immediate local cover/danger, and (3) the next Meso/Macro landmark.
 
 ## 3. Kishotenketsu 4-Beat Evolution & 6-Beat Level Pacing (Koichi Hayashida)

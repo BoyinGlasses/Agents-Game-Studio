@@ -16,7 +16,7 @@ Eliminates camera nausea, jump-bobbing, mid-cutscene player deaths, and post-ski
 - **Camera Anchor / Magnet Zones**: Author soft spatial camera-attraction volumes around vista overlooks, boss perches, and secret ledges that gently bias framing toward the storytelling landmark without stealing control.
 - **Trauma² Perlin Shake**: Drive rotational/positional micro-shake from `trauma * trauma * max_offset * screen_shake_scale` sampled via continuous Perlin noise (zero frame-to-frame random jumps).
 - **3D Occlusion & Collision**: Attach 3D follow cameras to a damped `SpringArm` / sphere-cast collision pull-in (fast pull-in `lambda = 25`, slow ease-out `lambda = 4`), and dither/alpha-fade thin foreground foliage or pillars between camera and hero instead of snapping zoom wildly.
-- **Combat Dual-Framing & Room Clamps**: In locked-on or boss arenas, weight target framing between player (`65-75%`) and primary threat (`25-35%`) while keeping both inside title-safe margins; in 2D/Metroidvania rooms, clamp camera bounds strictly to authored room rectangles with smooth room-transition blends (pair with [references/parallax-and-depth.md](references/parallax-and-depth.md)).
+- **Combat Dual-Framing & Room Clamps**: In locked-on or boss arenas, weight target framing between player (`65-75%`) and primary threat (`25-35%`) while keeping both inside title-safe margins; in 2D/Metroidvania rooms, clamp camera bounds strictly to authored room rectangles with smooth room-transition blends (pair with [parallax-and-depth.md](parallax-and-depth.md)).
 
 ## 2. In-Engine Cutscene Direction
 
