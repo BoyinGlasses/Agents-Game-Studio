@@ -1657,7 +1657,13 @@ def hook_pre_edit(
         non_story_rels = [r for r in rel_list if not _STORY_PATH_RE.search(r)]
         warnings.extend(_collect_unseen_rule_reminders(root, non_story_rels, scope.session if scope else None))
 
-    if not defer_advisories and persona_rels and (root / ".ags" / "roles").is_dir():
+    # Antigravity PreToolUse allow.reason is not surfaced to the model; defer persona hints to PostToolUse stderr.
+    if (
+        not defer_advisories
+        and (harness or "").lower() != "antigravity"
+        and persona_rels
+        and (root / ".ags" / "roles").is_dir()
+    ):
         warnings.extend(
             _collect_unseen_persona_hints(
                 root,
