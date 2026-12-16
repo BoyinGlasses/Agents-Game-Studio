@@ -21,8 +21,8 @@ Resolve `ags-team <domain> <target>` before Phase 1. Two domains allow an omitte
 Run preflight once from the project root with `"<domain> <target>"` as **one quoted argument**. Adapt one of these examples. Preflight plans the roster and never dispatches workers.
 
 ```bash
-python .ags/cli.py preflight ags-team "ui HUD"
-python .ags/cli.py preflight ags-team "audio main menu --review lean"
+python .ags/cli.py preflight ags-team "ui HUD" --brief
+python .ags/cli.py preflight ags-team "audio main menu --review lean" --brief
 ```
 
 Keep `--review <mode>` or `--review=<mode>` inside the same argument. It overrides `modes.review_mode` for this run only. Use `roles.review_mode` (`full` | `lean` | `solo`) and `roles.team_size` (`individual` | `small` | `studio`) for dispatch. Check `values.automation`, `values["project.stage"]`, `engine.name` and `specialists` in the JSON.
@@ -57,7 +57,7 @@ Skipped checks / engine status: <review-mode and feature exclusions with reasons
 ```
 
    - List `roles.roster.required_review` and `roles.phase_panel` separately. Keep every required name even when its file is missing. Report each `roles.missing` entry as `NOT ASSESSED`, recommend `ags sync` and rerun preflight after repair. Never substitute another vote.
-   - Read the returned `roles.primary` paths and relevant `roles.lenses` and `roles.engine` files before Phase 1. Emit `Active Persona(s): <primary> [+ <lens/engine>]` for the personas loaded. Neither disclosure proves a call occurred.
+   - Read the returned `preflight --brief` persona briefs (`roles.primary`, `roles.lenses`, `roles.engine`) before Phase 1, emit `Active Persona(s): <primary> [+ <lens/engine>]`, and pass `python .ags/cli.py brief ags-team --role <role>` to delegated workers. Neither disclosure proves a call occurred.
 
 4. **Respect each `.ags/roles/<role>.md` charter and `sandbox_mode`.** Apply a lens through one of its declared `core_parents`, including for a required lens vote. Lenses never run as standalone workers or grant extra permissions. Workers never delegate further.
    - `game-designer` lenses: `systems-designer`, `economy-designer`, `balance-simulator`, `combat-feel-designer`, `camera-designer`, `narrative-director`, `level-designer`, `world-builder`, `pcg-world-specialist`, `writer`

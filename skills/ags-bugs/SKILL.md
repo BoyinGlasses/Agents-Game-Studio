@@ -20,12 +20,12 @@ Manages the full defect lifecycle — drafting `BUG-[NNNN]` reports, analyzing s
 Run once at startup and hold resolved settings for the run:
 
 ```bash
-python .ags/cli.py preflight ags-bugs [sub-mode] [args]
+python .ags/cli.py preflight ags-bugs [sub-mode] [args] --brief
 ```
 
 - **`modes.automation`**: `collaborative` (prompt on decisions and file writes), `guided` (prompt on major choices and new files; summarize updates), `autonomous` (pick recommended choice, write directly, log to `production/session-logs/decision-log.md` except `modes.automation_always_ask`).
 - **Code root**: Resolve from `engine.name` (`src/` Godot, `Assets/` Unity, `Source/<Module>/` Unreal). If unresolved during code-scanning sub-modes (`analyze`, `verify`), report **`NOT ASSESSED — code root unresolved`** rather than returning a zero-hit clean scan.
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-bugs --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 

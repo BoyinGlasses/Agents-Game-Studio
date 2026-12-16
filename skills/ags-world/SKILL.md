@@ -20,10 +20,10 @@ Owns anti-nausea gameplay cameras (`camera-system`), zero-softlock in-engine cut
 Run once at startup and hold resolved settings (`engine`, `creative.dimension`, `genres`, `modes.review_mode`, `modes.automation`):
 
 ```bash
-python .ags/cli.py preflight ags-world [mode]
+python .ags/cli.py preflight ags-world [mode] --brief
 ```
 
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-world --role <role>` when delegating read-only review roles via native harness subagents.
 
 | Mode | Trigger | Reference |
 |---|---|---|

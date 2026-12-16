@@ -19,12 +19,12 @@ End-to-end localization pipeline from string extraction and freeze enforcement t
 Run config resolution once before Phase 1:
 
 ```bash
-python .ags/cli.py preflight ags-localize
+python .ags/cli.py preflight ags-localize [sub-mode] --brief
 ```
 
 Inspect `engine.name`, `modes.automation`, `modes.rigor`, `platform.cert_tier`, and `project.stage`. Derive the code root from `engine.name` (`Godot` -> `src/`, `Unity` -> `Assets/`, `Unreal` -> `Source/<Module>/`, or unambiguous single directory among `src/`, `Assets/`, `Source/`). If unresolved, never default to `src/` — emit `NOT ASSESSED — code root unresolved`.
 
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-localize --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 

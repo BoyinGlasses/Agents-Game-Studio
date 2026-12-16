@@ -19,12 +19,12 @@ Unified release execution and documentation skill covering pre-release verificat
 Run config resolution once before Phase 1:
 
 ```bash
-python .ags/cli.py preflight ags-release
+python .ags/cli.py preflight ags-release [sub-mode] --brief
 ```
 
 Inspect `project.stage`, `modes.rigor`, `modes.automation`, `platform.cert_targets` (multi-target array: `steam`, `steam_deck`, `itch`, `ps5_trc`, `xbox_xr`, `switch_lotcheck`, `ios_appstore`, `google_play`, `meta_quest_vrc`, `web_instant`) + legacy `platform.cert_tier`, and `engine.name`. Treat `null` or `""` as unset — never conflate unset certification targets with `none`.
 
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-release --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 
