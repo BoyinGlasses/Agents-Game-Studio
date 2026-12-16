@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg">
-  <img alt="Agents Game Studio v4.4.2, an end-to-end creative multi-harness AI game studio across 11 engines and 12 genres" src="docs/assets/hero-dark.svg" width="100%">
+  <img alt="Agents Game Studio v4.5.0, an end-to-end creative multi-harness AI game studio across 11 engines and 12 genres" src="docs/assets/hero-dark.svg" width="100%">
 </picture>
 
 <br/>
@@ -18,7 +18,7 @@
 [![11 Engines](https://img.shields.io/badge/engines-11_targets-334155?style=flat-square)](core/engine-reference/)
 
 <p>
-  <strong>Agents Game Studio v4.4.2</strong> turns a game repository into an end-to-end creative, verifiable studio workspace for AI coding agents.<br/>
+  <strong>Agents Game Studio v4.5.0</strong> turns a game repository into an end-to-end creative, verifiable studio workspace for AI coding agents.<br/>
   One canonical studio core and a zero-dependency Python 3.10+ runtime for <strong>Codex</strong>, <strong>Antigravity</strong>, <strong>OpenCode</strong>, <strong>Claude Code</strong>, and <strong><code>AGENTS.md</code></strong> agents.
 </p>
 
@@ -72,7 +72,7 @@ ags-ideate -> ags-gdd / ags-art-ux / ags-audio / ags-vfx / ags-world / ags-simul
 ```
 
 > [!TIP]
-> Every initialized game repo gets a self-contained `.ags/cli.py` (`bz2+Base85`, `< 240 KB`) and `.ags/manifest.json`. Hooks, preflight, media QA & workshop, simulations, 8 MCP stdio tools, offline `ags sync`, and static validators all run locally with zero external dependencies.
+> Every initialized game repo gets a self-contained `.ags/cli.py` (`bz2+Base85`, `< 240 KB`) and `.ags/manifest.json`. Hooks, bilingual routing & role briefs, preflight, media QA & workshop, simulations, 9 MCP stdio tools, offline `ags sync`, and static validators all run locally with zero external dependencies.
 
 ## Why AGS v4
 
@@ -94,7 +94,7 @@ flowchart LR
     R["2. Thin router<br/>AGENTS.md (&lt;110L)<br/>+ 22 glob rules"]
     S["3. 26 skills + 12 genres<br/>ags-*/SKILL.md<br/>+ 13 CONTRACT.md"]
     A["4. Studio roles<br/>.ags/roles/<br/>13 core + engine + 38 lenses"]
-    V["5. Dual receipts, Media &amp; MCP<br/>receipt.json + media-receipt.json<br/>+ sim-receipt + 8 MCP tools"]
+    V["5. Dual receipts, Media &amp; MCP<br/>receipt.json + media-receipt.json<br/>+ sim-receipt + 9 MCP tools"]
 
     H --> R --> S --> A --> V
     V -->|"dual-receipt story_gate + checkpoint_sync"| H
@@ -104,7 +104,7 @@ flowchart LR
 2. **Router and rules** keep `AGENTS.md` under 110 lines and attach 22 domain rules by file path and extension (including `lighting-postprocess.md`, `ui-typography-motion.md`, and `NaN`-safe `shader-code.md`).
 3. **Skills and genre cartridges** load only the active sub-mode reference (`references/*.md`) across 26 canonical skills (adding `ags-vfx` and `ags-world`, plus deep upgrades to `ags-art-ux` and `ags-audio`).
 4. **Roles and gates** separate 6 strictly `read-only` reviewers (`scout`, `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`, `visual-critic`) from 7 `workspace-write` executors, backed by 38 zero-escalation domain lenses and 38 director gates that rank `FAIL > NOT ASSESSED > PASS`.
-5. **Proof** closes the loop: `ags verify` + `ags media check all` emit dual tamper-guarded receipts (`receipt.json` + `media-receipt.json`), `ags media` synthesizes/processes assets, `ags simulate` proves quantitative balance, and `ags mcp` / `ags bridge` expose 8 tools directly to the harness.
+5. **Proof** closes the loop: `ags verify` + `ags media check all` emit dual tamper-guarded receipts (`receipt.json` + `media-receipt.json`), `ags media` synthesizes/processes assets, `ags simulate` proves quantitative balance, and `ags mcp` / `ags bridge` expose 9 tools directly to the harness.
 
 ## Engines, genres, and rigor
 
@@ -169,7 +169,7 @@ python .ags/cli.py simulate throughput --input design/balance/factory-recipes.js
 
 ### Zero-dependency MCP server (`ags mcp`) and opt-in engine bridge (`ags bridge`)
 
-`python .ags/cli.py mcp` runs a pure-stdlib JSON-RPC 2.0 stdio server exposing eight tools: `ags_preflight`, `ags_verify`, `ags_check`, `ags_simulate`, `ags_doctor`, `ags_bridge_call`, `ags_media_check`, and `ags_media_process`. In `indie` and `studio` rigor (or whenever `--mcp` is passed), `ags init` and `ags sync` register `ags-studio` automatically in Codex, Claude Code, and OpenCode configs.
+`python .ags/cli.py mcp` runs a pure-stdlib JSON-RPC 2.0 stdio server exposing nine tools: `ags_preflight`, `ags_route`, `ags_verify`, `ags_check`, `ags_simulate`, `ags_doctor`, `ags_bridge_call`, `ags_media_check`, and `ags_media_process`. In `indie` and `studio` rigor (or whenever `--mcp` is passed), `ags init` and `ags sync` register `ags-studio` automatically in Codex, Claude Code, and OpenCode configs.
 
 For live editor inspection, `ags bridge` connects over localhost without injecting plugins during `ags init`:
 
@@ -235,11 +235,13 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 | `ags media <tools\|check\|synth-sfx\|process> ...` | Run zero-dep media QA (`media-receipt.json`), procedural SFX synthesis, SVG icons, contact sheets, and optional Pillow/FFmpeg/Blender cleanup |
 | `ags simulate <engine> [--input <file>] [--params <json>] [--seed N] [--json]` | Run one of 6 deterministic simulation engines and write `sim-receipt.json` |
 | `ags bridge <status\|probe\|install> [--action metrics\|scene_tree\|screenshot]` | Inspect or install an opt-in localhost Editor/PlayMode bridge |
-| `ags mcp [--root <dir>]` | Start the JSON-RPC 2.0 stdio MCP server exposing 8 studio tools |
+| `ags mcp [--root <dir>]` | Start the JSON-RPC 2.0 stdio MCP server exposing 9 studio tools |
 | `ags doctor [dir] [--json]` | Check harness configs, hook execution, 11 engine CLIs, creative workshop tools, MCP/bridge, and skills |
-| `ags preflight <skill> [target]` | Emit resolved `schema_version: 3` settings, deterministic persona `roles` (`primary`/`review`/`active_review`/`engine`/`lenses`/`consult`/`roster`), creative summary, genres, cert targets, and receipt status |
+| `ags route "<request>" [--path P ...] [--brief] [--json]` | Deterministically route a bilingual (EN/VI) request to canonical skill, mode, domain, roles, lenses, and optional compiled briefs |
+| `ags brief <skill> [--role R] [--lens L ...] [--target T] [--mode M] [--json]` | Compile a compact 15–24 line Role + Creative DNA brief with project pins and bounded independent critique protocol |
+| `ags preflight <skill> [target] [--brief]` | Emit resolved `schema_version: 3` settings, deterministic persona `roles` (`primary`/`review`/`active_review`/`engine`/`lenses`/`consult`/`roster`), optional compiled briefs, creative summary, genres, cert targets, and receipt status |
 | `ags hook --harness <h> <event>` | Execute lifecycle hooks for `codex`, `antigravity`, `opencode`, or `claude` |
-| `ags build [--check]` | Maintainer command: compile `core/skills/` -> `skills/` and sync `4.4.2` manifests |
+| `ags build [--check]` | Maintainer command: compile `core/skills/` -> `skills/` and sync `4.5.0` manifests |
 
 <details>
 <summary><strong>All 16 deterministic studio checks (<code>ags check &lt;subcommand&gt;</code>)</strong></summary>
@@ -273,7 +275,7 @@ Inside an initialized game project, run `python .ags/cli.py` instead of `ags`.
 | [Parity and expansion ledger](docs/PARITY-LEDGER.md) | 1-to-1 mapping from 75 legacy `ccgs-*` skills and 49 agents plus v3/v4 expansions |
 | [Migration guide](docs/MIGRATION.md) | Upgrading CCGS v1.x, AGS v2.0, and AGS v3.0 repos (`migrate-v1`, `migrate-v2`, `migrate-v3`) |
 | [Eval suite guide](tests/eval/README.md) | Eval catalog (`26` skills, `84` roles) and quality rubric |
-| [Changelog](CHANGELOG.md) | Release history for v4.4.2, v4.4.1, v4.4.0, v4.3.1, v4.3.0, v4.2.1, v4.2.0, v4.1.1, v4.1.0, v4.0.1, v4.0.0, v3.0.0, and v2.0.0 |
+| [Changelog](CHANGELOG.md) | Release history for v4.5.0, v4.4.2, v4.4.1, v4.4.0, v4.3.1, v4.3.0, v4.2.1, v4.2.0, v4.1.1, v4.1.0, v4.0.1, v4.0.0, v3.0.0, and v2.0.0 |
 
 Run the test suite, build sync check, and diagnostics locally:
 
@@ -285,6 +287,6 @@ python ags_cli.py doctor --json
 
 ## Credits and license
 
-Agents Game Studio v4.4.2 builds on [Codex-Game-Studio](https://github.com/BoyinGlasses/Codex-Game-Studio) and adapts [Claude Code Game Studios](https://github.com/Donchitos/Claude-Code-Game-Studios) by Donchitos.
+Agents Game Studio v4.5.0 builds on [Codex-Game-Studio](https://github.com/BoyinGlasses/Codex-Game-Studio) and adapts [Claude Code Game Studios](https://github.com/Donchitos/Claude-Code-Game-Studios) by Donchitos.
 
 Licensed under MIT. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
