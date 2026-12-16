@@ -1933,6 +1933,206 @@ class TestHooksUnified(unittest.TestCase):
             post, _ = evaluate_hook("opencode", "PostToolUse", payload, root=root)
             self.assertIn("AGS Rule Reminder: consult `.ags/rules/engine-code.md`", post.message)
 
+    def test_cli_and_hooks_lazy_imports_skip_heavy_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            probe = (
+                "import json, sys\n"
+                "import ags.__main__\n"
+                "m0 = sorted(k for k in sys.modules if k.startswith('ags.'))\n"
+                "from ags.hooks import run_hook_cli\n"
+                "run_hook_cli('claude', 'SessionStart', '{}', root=sys.argv[1])\n"
+                "m1 = sorted(k for k in sys.modules if k.startswith('ags.'))\n"
+                "run_hook_cli('claude', 'UserPromptSubmit', json.dumps({'prompt': 'build godot shader'}), root=sys.argv[1])\n"
+                "m2 = sorted(k for k in sys.modules if k.startswith('ags.'))\n"
+                "print(json.dumps({'import_main': m0, 'session_start': m1, 'user_prompt': m2}))\n"
+            )
+            proc = subprocess.run(
+                [sys.executable, "-c", probe, str(root)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=20,
+                check=True,
+            )
+            data = json.loads(proc.stdout)
+            self.assertEqual(data["import_main"], ["ags.__main__"])
+            heavy = {"ags.checks", "ags.studio_checks", "ags.media", "ags._media_codecs", "ags.sim", "ags.media_workshop", "ags.doctor", "ags.bridge"}
+            self.assertTrue(heavy.isdisjoint(data["session_start"]), data["session_start"])
+            self.assertNotIn("ags.roles", data["session_start"])
+            self.assertTrue(heavy.isdisjoint(data["user_prompt"]), data["user_prompt"])
+
+    def test_standalone_bundle_excludes_build_py_and_uses_safe_pyc_cache(self) -> None:
+        from ags.adapters.common import collect_ags_sources
+        from ags.init_cmd import run_init
+
+        self.assertNotIn("ags/build.py", collect_ags_sources())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_init(target=str(root), engine="godot", harnesses=["claude", "codex"])
+            cli = root / ".ags" / "cli.py"
+            self.assertLess(cli.stat().st_size, 245760)
+            payload = json.dumps({"prompt": "build godot hitstop shader", "cwd": str(root)})
+
+            # 1) Without .ags/state, runs cleanly via source compile and does NOT create .ags/state
+            p0 = subprocess.run(
+                [sys.executable, str(cli), "hook", "--harness", "claude", "--root", str(root), "UserPromptSubmit"],
+                input=payload,
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                timeout=20,
+                check=True,
+            )
+            self.assertIn("[AGS Route]", p0.stdout)
+            self.assertFalse((root / ".ags" / "state").exists())
+
+            # 2) With .ags/state present, caches .pyc keyed by (py_ver, bundle_sha[:8])
+            state_dir = root / ".ags" / "state"
+            state_dir.mkdir(parents=True)
+            p1 = subprocess.run(
+                [sys.executable, str(cli), "hook", "--harness", "claude", "--root", str(root), "UserPromptSubmit"],
+                input=payload,
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                timeout=20,
+                check=True,
+            )
+            self.assertIn("[AGS Route]", p1.stdout)
+            cache_dir = state_dir / "__pycache__"
+            py_tag = f"py{sys.version_info[0]}{sys.version_info[1]}-"
+            pycs = sorted(p.name for p in cache_dir.glob("*.pyc"))
+            self.assertTrue(any(n.startswith("ags.hooks.") and py_tag in n for n in pycs), pycs)
+            self.assertFalse(any(n.startswith("ags.checks.") for n in pycs), pycs)
+
+            # 3) Warm run loads from .pyc without calling compile() or bz2.decompress() on bundled modules
+            warm_probe = (
+                "import builtins, bz2, runpy, sys\n"
+                "cli_p, root_p = sys.argv[1], sys.argv[2]\n"
+                "real_compile = builtins.compile\n"
+                "def guarded(src, fn, mode, *a, **kw):\n"
+                "    if isinstance(fn, str) and fn.startswith('<ags-bundle:'):\n"
+                "        raise AssertionError(f'unexpected compile on warm cache: {fn}')\n"
+                "    return real_compile(src, fn, mode, *a, **kw)\n"
+                "builtins.compile = guarded\n"
+                "bz2.decompress = lambda *a, **kw: (_ for _ in ()).throw(AssertionError('unexpected bz2.decompress on warm cache'))\n"
+                "sys.argv = [cli_p, 'hook', '--harness', 'claude', '--root', root_p, 'UserPromptSubmit']\n"
+                "runpy.run_path(cli_p, run_name='__main__')\n"
+            )
+            pw = subprocess.run(
+                [sys.executable, "-c", warm_probe, str(cli), str(root)],
+                input=payload,
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                timeout=20,
+            )
+            self.assertEqual(pw.returncode, 0, pw.stderr)
+            self.assertIn("[AGS Route]", pw.stdout)
+
+            # 4) Corrupt .pyc falls back silently to compile() and heals cache
+            hooks_pyc = next(cache_dir.glob("ags.hooks.*.pyc"))
+            hooks_pyc.write_bytes(b"CORRUPT")
+            pc = subprocess.run(
+                [sys.executable, str(cli), "hook", "--harness", "claude", "--root", str(root), "UserPromptSubmit"],
+                input=payload,
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                timeout=20,
+                check=True,
+            )
+            self.assertIn("[AGS Route]", pc.stdout)
+            self.assertNotEqual(hooks_pyc.read_bytes(), b"CORRUPT")
+
+            # 5) Unwritable/blocked __pycache__ falls back silently to source compile
+            import shutil
+
+            shutil.rmtree(cache_dir)
+            cache_dir.write_text("blocker", encoding="utf-8")
+            pb = subprocess.run(
+                [sys.executable, str(cli), "hook", "--harness", "claude", "--root", str(root), "UserPromptSubmit"],
+                input=payload,
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                timeout=20,
+                check=True,
+            )
+            self.assertIn("[AGS Route]", pb.stdout)
+
+    def test_user_prompt_submit_emits_standalone_preflight_brief_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            rc, out, err = run_hook_cli(
+                "claude",
+                "UserPromptSubmit",
+                json.dumps({"prompt": "hiệu ứng đòn đánh và hitstop"}),
+                root=root,
+            )
+            self.assertEqual((rc, err), (0, ""))
+            msg = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+            self.assertLessEqual(len(msg.splitlines()), 2)
+            self.assertIn("python .ags/cli.py preflight ags-vfx", msg)
+            self.assertIn("--brief", msg)
+            self.assertIn("python .ags/cli.py brief ags-vfx", msg)
+            self.assertNotIn("`ags brief ", msg)
+
+    def test_antigravity_pre_tool_use_defers_persona_to_post_tool_use_and_rules_use_brief(self) -> None:
+        from ags.init_cmd import run_init
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_init(target=str(root), engine="unity", harnesses=["antigravity"])
+            rules_md = (root / ".agents" / "rules" / "ags-rules.md").read_text(encoding="utf-8")
+            self.assertIn("python .ags/cli.py preflight <skill> [target] --brief", rules_md)
+
+            story = root / "production" / "stories" / "story-vfx.md"
+            story.parent.mkdir(parents=True, exist_ok=True)
+            story.write_text("Status: In Progress\n", encoding="utf-8")
+            shader = root / "Assets" / "_Project" / "Shaders" / "cel.hlsl"
+            shader.parent.mkdir(parents=True, exist_ok=True)
+            shader.write_text("float4 frag() { return float4(1,1,1,1); }\n", encoding="utf-8")
+            payload = json.dumps(
+                {
+                    "sessionId": "ag-persona-1",
+                    "toolCall": {
+                        "name": "write_file",
+                        "args": {"file_path": str(shader), "content": "float4 frag() { return float4(1,1,1,1); }\n"},
+                    },
+                }
+            )
+            rc_pre, out_pre, err_pre = run_hook_cli("antigravity", "PreToolUse", payload, root=root)
+            self.assertEqual((rc_pre, err_pre), (0, ""))
+            self.assertEqual(json.loads(out_pre), {"decision": "allow"})
+            self.assertNotIn("[AGS Persona]", out_pre)
+
+            rc_post, out_post, err_post = run_hook_cli("antigravity", "PostToolUse", payload, root=root)
+            self.assertEqual(rc_post, 0)
+            self.assertEqual(json.loads(out_post), {})
+            self.assertIn("[AGS Persona]", err_post)
+            self.assertIn("vfx-specialist.md", err_post)
+
+            rc_post2, out_post2, err_post2 = run_hook_cli("antigravity", "PostToolUse", payload, root=root)
+            self.assertEqual((rc_post2, err_post2), (0, ""))
+            self.assertEqual(json.loads(out_post2), {})
+
+    def test_codex_adapter_registers_native_user_prompt_submit_hook(self) -> None:
+        from ags.adapters.codex import apply_codex
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apply_codex(root, [])
+            hooks = json.loads((root / ".codex" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+            self.assertIn("UserPromptSubmit", hooks)
+            entry = hooks["UserPromptSubmit"][0]["hooks"][0]
+            self.assertIn("--harness", entry["command"])
+            self.assertIn("UserPromptSubmit", entry["command"])
+            self.assertIn("UserPromptSubmit", entry["commandWindows"])
+
 
 if __name__ == "__main__":
     unittest.main()
