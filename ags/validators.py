@@ -453,20 +453,28 @@ def scan_gdshader(rel: str, text: str, prefix: str = "") -> list[str]:
 def scan_godot_csharp(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
     errs: list[str] = []
     warns: list[str] = []
-    if "using Godot" not in text:
+    clean = _strip_c_comments_and_strings(text)
+    if not re.search(r"\busing\s+Godot\b", clean):
         return errs, warns
-    for lineno, line in enumerate(text.splitlines(), 1):
-        code = line.split("//", 1)[0]
+    pending_signal = False
+    for lineno, code in enumerate(clean.splitlines(), 1):
+        s = code.strip()
+        if not s:
+            continue
         m_cls = re.search(
             r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:Godot\.)?(?:Node|Node2D|Node3D|Control|CharacterBody2D|CharacterBody3D|RigidBody2D|RigidBody3D|Area2D|Area3D|Resource)\b",
             code,
         )
         if m_cls and not re.search(r"\bpartial\s+class\b", code):
             errs.append(f"{prefix}{rel}:{lineno}: Godot 4 C# class '{m_cls.group(1)}' must be declared `partial`")
-        if "[Signal]" in code or (lineno > 1 and "[Signal]" in text.splitlines()[lineno - 2]):
+        if "[Signal]" in code or pending_signal:
             m_del = re.search(r"\bdelegate\s+void\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", code)
             if m_del and not m_del.group(1).endswith("EventHandler"):
                 errs.append(f"{prefix}{rel}:{lineno}: Godot 4 [Signal] delegate '{m_del.group(1)}' must end with `EventHandler`")
+        if "[Signal]" in code and not re.search(r"\bdelegate\b", code):
+            pending_signal = True
+        elif pending_signal and not (s.startswith("[") and s.endswith("]")):
+            pending_signal = False
     return errs, warns
 
 
