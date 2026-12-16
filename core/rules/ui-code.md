@@ -3,8 +3,10 @@ paths:
   - "src/ui/**"
   - "Assets/Scripts/UI/**"
   - "Source/*/UI/**"
-  - "**/*ui*/**"
-  - "**/*hud*/**"
+  - "**/ui/**"
+  - "**/UI/**"
+  - "**/hud/**"
+  - "**/HUD/**"
 ---
 
 # UI Code Rules
