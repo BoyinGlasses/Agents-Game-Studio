@@ -1729,6 +1729,216 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertNotIn("PLACEHOLDER", res.stdout, res.stdout)
 
+    def test_m5_validator_scoping_and_comment_stripping_regressions(self) -> None:
+        from ags.validators import (
+            scan_bevy_rust,
+            scan_godot_csharp,
+            scan_luau_security,
+            scan_unreal_header,
+            scan_verse_syntax,
+            validate_custom,
+            validate_gamemaker,
+            validate_love2d_defold,
+            validate_single_engine_file,
+            validate_unity,
+            validate_web,
+        )
+
+        # 1) Lua hot-loop depth: nested if/for/while/repeat/function blocks must not clear in_hot
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lua = root / "main.lua"
+            lua.write_text(
+                "function love.update(dt)\n"
+                "  if paused then\n"
+                "    return\n"
+                "  end\n"
+                "  for i = 1, 3 do\n"
+                "    local s = 'end'\n"
+                "  end\n"
+                "  repeat\n"
+                "    x = x - 1\n"
+                "  until x <= 0\n"
+                "  local cb = function() return 1 end\n"
+                "  local hot_alloc = { x = 1 }\n"
+                "  --[[ local fake_alloc = {} ]]\n"
+                "end\n"
+                "local outside_alloc = { ok = true }\n",
+                encoding="utf-8",
+            )
+            lua_chks = validate_love2d_defold(root, [lua], fast=True)
+            lua_warns = {c["name"]: c for c in lua_chks}["lua_static_checks"]["warnings"]
+            self.assertEqual(len(lua_warns), 1, lua_warns)
+            self.assertIn("main.lua:12:", lua_warns[0])
+
+            # 2) Unreal header: commented/stringified GetLifetimeReplicatedProps must not bypass FAIL
+            hdr_comment = (
+                '#pragma once\n#include "CoreMinimal.h"\n#include "Hero.generated.h"\n'
+                "UCLASS()\nclass AHero : public AActor {\n"
+                "  UPROPERTY(Replicated)\n  int32 Hp;\n"
+                "  // TODO: GetLifetimeReplicatedProps\n"
+                '  const char* Note = "GetLifetimeReplicatedProps";\n};\n'
+            )
+            has_u, ue_errs, _ = scan_unreal_header("Hero.h", hdr_comment)
+            self.assertTrue(has_u)
+            self.assertTrue(any("GetLifetimeReplicatedProps" in e for e in ue_errs), ue_errs)
+            has_u_ok, ue_errs_ok, _ = scan_unreal_header(
+                "Hero.h",
+                hdr_comment + "  virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;\n",
+            )
+            self.assertTrue(has_u_ok)
+            self.assertEqual(ue_errs_ok, [])
+            self.assertEqual(scan_unreal_header("Plain.h", "// UCLASS() doc note\nstruct Plain {};\n")[0], False)
+
+            # 3) Bevy Rust: mut-mut conflicts & per-pair Without<T> scoping
+            self.assertEqual(
+                len(scan_bevy_rust("s.rs", "fn dup(mut a: Query<&mut Transform>, mut b: Query<&mut Transform>) {}")[0]),
+                1,
+            )
+            self.assertEqual(
+                len(
+                    scan_bevy_rust(
+                        "s.rs",
+                        "fn bad(mut a: Query<&mut Transform, Without<Dead>>, b: Query<&Transform>) {}",
+                    )[0]
+                ),
+                1,
+            )
+            self.assertEqual(
+                len(
+                    scan_bevy_rust(
+                        "s.rs",
+                        "fn bad3(mut a: Query<&mut Transform>, b: Query<&Transform>, c: Query<&Health, Without<Dead>>) {}",
+                    )[0]
+                ),
+                1,
+            )
+            self.assertEqual(
+                len(
+                    scan_bevy_rust(
+                        "s.rs",
+                        "fn bad_opt(mut a: Query<(&mut Transform, Option<&Player>)>, mut b: Query<&mut Transform, Without<Player>>) {}",
+                    )[0]
+                ),
+                1,
+            )
+            self.assertEqual(
+                len(
+                    scan_bevy_rust(
+                        "s.rs",
+                        "fn bad_lt(mut a: Query<'w, 's, &mut Transform>, b: Query<'w, 's, &Transform>) {}",
+                    )[0]
+                ),
+                1,
+            )
+            self.assertEqual(
+                scan_bevy_rust(
+                    "s.rs",
+                    "fn ok_pair(mut a: Query<&mut Transform, With<Player>>, mut b: Query<&mut Transform, Without<Player>>) {}",
+                )[0],
+                [],
+            )
+            self.assertEqual(
+                scan_bevy_rust(
+                    "s.rs",
+                    "fn ok_data(mut a: Query<(&mut Transform, &Player)>, b: Query<&Transform, Without<Player>>) {}",
+                )[0],
+                [],
+            )
+
+            # 4) Custom C/C++: ignore SDL_QUIT/SDL_WINDOW_SHOWN in comments/strings, catch real use
+            (root / "CMakeLists.txt").write_text("find_package(SDL3 REQUIRED)\n", encoding="utf-8")
+            ok_cpp = root / "clean.cpp"
+            ok_cpp.write_text(
+                '// Migrated from SDL_QUIT and SDL_WINDOW_SHOWN\n'
+                '/* SDL_QUIT */\n'
+                'const char* s = "SDL_WINDOW_SHOWN";\n'
+                "int main() { return SDL_EVENT_QUIT; }\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(validate_custom(root, [ok_cpp], fast=True)[0]["errors"], [])
+            bad_h = root / "no_guard.h"
+            bad_h.write_text("// #pragma once\nint x;\n", encoding="utf-8")
+            self.assertTrue(validate_custom(root, [bad_h], fast=True)[0]["warnings"])
+
+            # 5) Unity C#: strip /* */ and strings before MonoBehaviour match and Update() brace counting
+            cs = root / "Hero.cs"
+            cs.write_text(
+                "/* public class WrongName : MonoBehaviour {} */\n"
+                "public class Hero : MonoBehaviour {\n"
+                "  void Update() {\n"
+                '    string s = "}";\n'
+                "    char c = '}';\n"
+                "    /* } */\n"
+                "    var rb = GetComponent<Rigidbody>();\n"
+                "  }\n"
+                "  void Start() {\n"
+                '    string open = "{";\n'
+                "    /* rb.velocity = Vector3.zero; Input.GetKeyDown(KeyCode.A); */\n"
+                "    var ok = GetComponent<Rigidbody>();\n"
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            u_warns = {c["name"]: c for c in validate_unity(root, [cs], fast=True)}["unity_update_antipatterns"]["warnings"]
+            self.assertEqual(len(u_warns), 1, u_warns)
+            self.assertIn("Hero.cs:7:", u_warns[0])
+            _, hook_u_warns = validate_single_engine_file("Hero.cs", "/* rb.velocity = 0; Input.GetKeyDown(0); */\n", root, "unity")
+            self.assertEqual(hook_u_warns, [])
+
+            # 6) Godot C#: strip /* */ and catch [Signal] across comments without O(N^2)
+            self.assertEqual(scan_godot_csharp("N.cs", "/* using Godot; class Bad : Node {} */\n")[0], [])
+            gd_cs_errs, _ = scan_godot_csharp(
+                "Sig.cs",
+                "using Godot;\npublic partial class Sig : Node {\n"
+                "  /* class Fake : Node {} */\n"
+                "  [Signal]\n  // doc comment\n  public delegate void Damaged();\n"
+                "  /* [Signal] */\n  public delegate void PlainCallback();\n}\n",
+            )
+            self.assertEqual(len(gd_cs_errs), 1, gd_cs_errs)
+            self.assertIn("Damaged", gd_cs_errs[0])
+
+            # 7) Web, GameMaker, Luau comment/string stripping
+            w_bad = root / "loop.ts"
+            w_bad.write_text("requestAnimationFrame(tick); // TODO: clamp dt\n", encoding="utf-8")
+            self.assertEqual(len(validate_web(root, [w_bad], fast=True)[0]["warnings"]), 1)
+            w_ok = root / "doc.ts"
+            w_ok.write_text('// requestAnimationFrame(tick)\nconst msg = "requestAnimationFrame";\n', encoding="utf-8")
+            self.assertEqual(validate_web(root, [w_ok], fast=True)[0]["warnings"], [])
+
+            g_bad = root / "leak.gml"
+            g_bad.write_text("var a = ds_list_create(); // ds_list_destroy(a);\n", encoding="utf-8")
+            self.assertEqual(len(validate_gamemaker(root, [g_bad])[0]["warnings"]), 1)
+            g_ok = root / "note.gml"
+            g_ok.write_text("/* ds_list_create(); */\n", encoding="utf-8")
+            self.assertEqual(validate_gamemaker(root, [g_ok])[0]["warnings"], [])
+
+            luau_errs, _ = scan_luau_security(
+                "shop.server.luau",
+                "--!strict\nRemote.OnServerEvent:Connect(function(p, x)\n  -- TODO: typeof(x)\nend)\n",
+            )
+            self.assertEqual(len(luau_errs), 1, luau_errs)
+            self.assertEqual(
+                scan_luau_security("note.luau", "--!strict\n-- Remote.OnServerEvent:Connect(fn)\n")[0],
+                [],
+            )
+
+            # 8) Verse <decides> scoped per block (does not leak across later functions)
+            verse_src = (
+                "Helper()<decides><transacts>:int =\n"
+                "    Players[0]\n\n"
+                "OnBegin<override>()<suspends>:void =\n"
+                "    <# Players[0] #>\n"
+                '    Msg := "Players[0]"\n'
+                "    if:\n"
+                "        Safe := Players[0]\n"
+                "    then:\n"
+                "        Unsafe := Players[1]\n"
+            )
+            _, v_warns = scan_verse_syntax("game.verse", verse_src)
+            self.assertEqual(len(v_warns), 1, v_warns)
+            self.assertIn("game.verse:10:", v_warns[0])
+
 
 if __name__ == "__main__":
     unittest.main()
