@@ -2845,11 +2845,39 @@ def validate_file_content(
     return validate_single_engine_file(norm_rel, clean, root, eng)
 
 
+def _run_configured_command(
+    name: str,
+    tier: str,
+    cmd: str,
+    proj_root: Path,
+    timeout: int = 90,
+) -> dict[str, Any]:
+    """Execute a configured `project.yaml` shell command and return a structured check record."""
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(proj_root),
+            shell=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+        errs = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
+        return {"name": name, "tier": tier, "status": "PASS" if proc.returncode == 0 else "FAIL", "errors": errs}
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"name": name, "tier": tier, "status": "FAIL", "errors": [str(exc)]}
+
+
 def _verification_capabilities(checks: list[dict[str, Any]]) -> dict[str, str]:
     """Report only the evidence each check can provide, regardless of legacy tier labels."""
     capabilities = dict.fromkeys(("static", "tests", "compilation", "game_run", "playtest"), "NOT VERIFIED")
     check_types = {
         "project_commands_test": "tests",
+        "project_commands_build": "compilation",
+        "project_commands_lint": "static",
         "godot_headless_check": "compilation",
         "unity_dotnet_build": "compilation",
         "web_tsc_check": "compilation",
@@ -2893,6 +2921,7 @@ def verify_project(
 
     py_data = load_yaml(proj_root / "project.yaml").data if (proj_root / "project.yaml").is_file() else {}
     build_cmd = (get_yaml_key(py_data, "commands.build") or "").strip()
+    lint_cmd = (get_yaml_key(py_data, "commands.lint") or "").strip()
 
     if engine == "godot":
         checks.extend(validate_godot(proj_root, project_files, which_fn=shutil.which, fast=fast))
@@ -2926,32 +2955,26 @@ def verify_project(
 
     # Check compiler output before another command can undo an input change.
     current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
+    # Honor configured `commands.build` across all non-Unity engines (Unity runs it inside validate_unity).
+    if build_cmd and engine != "unity":
+        if fast:
+            checks.append({"name": "project_commands_build", "tier": "compiler", "status": "SKIPPED", "reason": "--fast"})
+        elif current_inputs == inputs:
+            checks.append(_run_configured_command("project_commands_build", "compiler", build_cmd, proj_root))
+            current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
+
+    # Execute `commands.lint` from project.yaml if configured (unless --fast).
+    if lint_cmd:
+        if fast:
+            checks.append({"name": "project_commands_lint", "tier": "lint", "status": "SKIPPED", "reason": "--fast"})
+        elif current_inputs == inputs:
+            checks.append(_run_configured_command("project_commands_lint", "lint", lint_cmd, proj_root))
+            current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
+
     # Execute `commands.test` from project.yaml if configured (unless --fast)
     test_cmd = (get_yaml_key(py_data, "commands.test") or "").strip()
     if test_cmd and not fast and current_inputs == inputs:
-        try:
-            proc = subprocess.run(
-                test_cmd,
-                cwd=str(proj_root),
-                shell=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=90,
-                check=False,
-            )
-            t_errs = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
-            checks.append(
-                {
-                    "name": "project_commands_test",
-                    "tier": "test",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": t_errs,
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "project_commands_test", "tier": "test", "status": "FAIL", "errors": [str(exc)]})
+        checks.append(_run_configured_command("project_commands_test", "test", test_cmd, proj_root))
         current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
 
     capabilities = _verification_capabilities(checks)
