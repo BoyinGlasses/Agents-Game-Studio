@@ -26,7 +26,11 @@ from ags.config import (
     resolve_genres,
 )
 from ags.media import scan_banned_fonts_in_text
-from ags.validators import _strip_c_comments_and_strings, _strip_gdscript_strings_and_comments
+from ags.validators import (
+    _match_lua_long_bracket,
+    _strip_c_comments_and_strings,
+    _strip_gdscript_strings_and_comments,
+)
 
 _LFS_HEAVY_EXTS = frozenset({".psd", ".wav", ".ogg", ".fbx", ".glb", ".uasset", ".umap", ".blend", ".mp4", ".hdr", ".exr", ".ktx2"})
 _ASSET_NAME_RE = re.compile(r"^[a-z0-9]+_[a-z0-9]+_[a-z0-9_]+_[a-z0-9]+\.[a-z0-9]+$")
@@ -50,7 +54,9 @@ _CREATIVITY_SCAN_EXTS = frozenset(
 _VALID_PROVENANCE = frozenset({"human", "ai-assisted", "ai-generated"})
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+)\}|%([sdif])")
 _HARDCODED_UI_RE = re.compile(
-    r"""(?:\.text|\.SetText|Label\.new\(\)|Button\.new\(\))\s*(?:=|\()\s*"([A-Za-z][^"{}%]{2,})" """.strip()
+    r"""(?:\.(?:text|tooltip_text|placeholder_text|textContent|innerText)\s*=\s*|"""
+    r"""(?:\.|->)(?:SetText|set_text)\s*\(\s*(?:FText::FromString\s*\(\s*(?:TEXT\s*\(\s*)?)?)"""
+    r"""["']([A-Za-z][^"'{}\n%]{2,})["']"""
 )
 
 _SKIP_WALK_DIRS = frozenset(
@@ -234,6 +240,148 @@ def _extract_placeholders(text: str) -> set[str]:
     return {m.group(1) or f"%{m.group(2)}" for m in _PLACEHOLDER_RE.finditer(text)}
 
 
+def _strip_comments_preserve_strings(text: str, ext: str) -> str:
+    """Strip line/block comments while preserving string literals and newlines for l10n scanning."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    if ext in (".gd", ".py"):
+        while i < n:
+            ch = text[i]
+            if ch in ('"', "'"):
+                delim = ch * 3 if text.startswith(ch * 3, i) else ch
+                out.append(delim)
+                i += len(delim)
+                while i < n:
+                    if text.startswith(delim, i):
+                        out.append(delim)
+                        i += len(delim)
+                        break
+                    if text[i] == "\\" and i + 1 < n:
+                        out.append(text[i : i + 2])
+                        i += 2
+                        continue
+                    out.append(text[i])
+                    if text[i] == "\n" and len(delim) == 1:
+                        i += 1
+                        break
+                    i += 1
+            elif ch == "#":
+                while i < n and text[i] != "\n":
+                    i += 1
+            else:
+                out.append(ch)
+                i += 1
+        return "".join(out)
+
+    if ext in (".lua", ".luau"):
+        while i < n:
+            ch = text[i]
+            if ch == "-" and i + 1 < n and text[i + 1] == "-":
+                eq = _match_lua_long_bracket(text, i + 2)
+                if eq >= 0:
+                    close = "]" + ("=" * eq) + "]"
+                    i += 4 + eq
+                    end = text.find(close, i)
+                    chunk = text[i:] if end < 0 else text[i:end]
+                    out.append("\n" * chunk.count("\n"))
+                    i = n if end < 0 else end + len(close)
+                else:
+                    i += 2
+                    while i < n and text[i] != "\n":
+                        i += 1
+            elif ch == "[":
+                eq = _match_lua_long_bracket(text, i)
+                if eq >= 0:
+                    close = "]" + ("=" * eq) + "]"
+                    end = text.find(close, i + 2 + eq)
+                    stop = n if end < 0 else end + len(close)
+                    out.append(text[i:stop])
+                    i = stop
+                else:
+                    out.append(ch)
+                    i += 1
+            elif ch in ('"', "'"):
+                quote = ch
+                out.append(ch)
+                i += 1
+                while i < n:
+                    if text[i] == "\\" and i + 1 < n:
+                        out.append(text[i : i + 2])
+                        i += 2
+                        continue
+                    out.append(text[i])
+                    if text[i] == quote or text[i] == "\n":
+                        i += 1
+                        break
+                    i += 1
+            else:
+                out.append(ch)
+                i += 1
+        return "".join(out)
+
+    single_quotes = ext in (".ts", ".tsx", ".js", ".mjs", ".gml")
+    backticks = ext in (".ts", ".tsx", ".js", ".mjs")
+    while i < n:
+        ch = text[i]
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i += 2
+        elif ch == "@" and i + 1 < n and text[i + 1] == '"':
+            out.append('@"')
+            i += 2
+            while i < n:
+                if text[i] == '"':
+                    if i + 1 < n and text[i + 1] == '"':
+                        out.append('""')
+                        i += 2
+                        continue
+                    out.append('"')
+                    i += 1
+                    break
+                out.append(text[i])
+                i += 1
+        elif ch == '"' or (single_quotes and ch == "'"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    out.append(text[i : i + 2])
+                    i += 2
+                    continue
+                out.append(text[i])
+                if text[i] == quote or text[i] == "\n":
+                    i += 1
+                    break
+                i += 1
+        elif backticks and ch == "`":
+            out.append(ch)
+            i += 1
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    out.append(text[i : i + 2])
+                    i += 2
+                    continue
+                out.append(text[i])
+                if text[i] == "`":
+                    i += 1
+                    break
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
     """Check hardcoded UI strings, locale key parity, `{placeholder}` safety, and string freeze."""
     proj_root = find_project_root(root)
@@ -241,13 +389,16 @@ def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
     errors: list[str] = []
     warnings: list[str] = []
 
+    l10n_exts = (".gd", ".cs", ".cpp", ".h", ".hpp", ".ts", ".tsx", ".js", ".mjs", ".lua", ".luau", ".rs")
     if code_root and (proj_root / code_root).is_dir():
         for fpath in _walk_pruned(proj_root / code_root):
-            if not fpath.is_file() or fpath.suffix.lower() not in (".gd", ".cs", ".ts", ".tsx", ".lua", ".rs"):
+            ext = fpath.suffix.lower()
+            if not fpath.is_file() or ext not in l10n_exts:
                 continue
             rel = str(fpath.relative_to(proj_root)).replace("\\", "/")
-            for lineno, line in enumerate(fpath.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1):
-                if "tr(" in line or "Localize" in line or "i18n" in line:
+            cleaned = _strip_comments_preserve_strings(fpath.read_text(encoding="utf-8-sig", errors="replace"), ext)
+            for lineno, line in enumerate(cleaned.splitlines(), 1):
+                if any(tok in line for tok in ("tr(", "Localize", "i18n", "LOCTEXT", "NSLOCTEXT")):
                     continue
                 if _HARDCODED_UI_RE.search(line):
                     warnings.append(f"L10N_HARDCODED: {rel}:{lineno}: hardcoded UI string assignment")
