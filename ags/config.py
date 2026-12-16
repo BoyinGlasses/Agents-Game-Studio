@@ -1147,17 +1147,13 @@ def resolve_code_root(
     if base_data is None and local_data is None:
         root = find_project_root(root)
     base = base_data if base_data is not None else load_yaml(root / "project.yaml").data
-    local = local_data if local_data is not None else load_yaml(root / "project.local.yaml").data
 
     explicit_cr = get_yaml_key(base, "engine.code_root") if base else None
     if explicit_cr:
         return explicit_cr, "engine.code_root"
 
-    ename = get_yaml_key(local, "engine.name") if local else None
-    src = "project.local.yaml"
-    if not ename:
-        ename = get_yaml_key(base, "engine.name") if base else None
-        src = "engine.name"
+    ename = get_yaml_key(base, "engine.name") if base else None
+    src = "engine.name"
     if not ename:
         tp = root / ".claude" / "docs" / "technical-preferences.md"
         if tp.is_file():
