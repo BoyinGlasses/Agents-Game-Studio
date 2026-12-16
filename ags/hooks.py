@@ -2676,7 +2676,8 @@ def run_hook_cli(harness: str, event: str, stdin_text: str | None = None, root: 
     raw = stdin_text
     if raw is None:
         if sys.stdin is not None and not sys.stdin.isatty():
-            raw = sys.stdin.read()
+            buf = getattr(sys.stdin, "buffer", None)
+            raw = buf.read().decode("utf-8-sig", errors="replace") if buf is not None else sys.stdin.read()
         else:
             raw = ""
     payload: dict[str, Any] = {}
