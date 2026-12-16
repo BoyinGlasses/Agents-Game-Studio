@@ -409,7 +409,7 @@ def _archive_inventory(files: dict[str, bytes]) -> set[str]:
     # Archives lack an index. Pin sorted paths only, allowing content edits.
     paths = files.keys() - {"project.yaml"}
     digest = _sha256_bytes("\n".join(sorted(paths)).encode())
-    return paths if digest == "cc96116d0714639be87be3a985fc085bb53e8e36bcafb6476bab0ef651de433e" else set()
+    return paths if digest == "e2da60d20501fe26c563195f0d804a9658fba477b0d244fc7e8e1c40192d0b4c" else set()
 
 
 def _core_inventory() -> set[str]:
