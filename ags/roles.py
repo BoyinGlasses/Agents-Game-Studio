@@ -28,6 +28,17 @@ CORE_ROLES: frozenset[str] = frozenset(
     }
 )
 
+READ_ONLY_CORE_ROLES: frozenset[str] = frozenset(
+    {
+        "code-reviewer",
+        "creative-director",
+        "qa-lead",
+        "scout",
+        "technical-director",
+        "visual-critic",
+    }
+)
+
 # Authoritative routing table matching core/rules/AGENTS.md across all 26 ags-* skills.
 SKILL_ROLES: dict[str, dict[str, Any]] = {
     "ags-new-game": {
@@ -1216,7 +1227,7 @@ def compile_role_brief(
         else (mounted_primary[0] if mounted_primary else (requested_core[0] if requested_core else (spec.get("primary") or ("gameplay-coder",))[0]))
     )
     role_meta = _load_role_metadata(root_path, active_role)
-    sandbox_mode = role_meta["sandbox_mode"] if role_meta else ("read-only" if active_role in ("visual-critic", "code-reviewer", "scout") else "workspace-write")
+    sandbox_mode = role_meta["sandbox_mode"] if role_meta else ("read-only" if active_role in READ_ONLY_CORE_ROLES else "workspace-write")
     role_path = role_meta["path"] if role_meta else f".ags/roles/{active_role}.md"
     role_charter = role_meta["charter"] if role_meta else f"Specialist role `{active_role}` for {norm_skill}."
 
@@ -1812,7 +1823,7 @@ def route_request(
                         {
                             "role": name,
                             "kind": kind,
-                            "sandbox_mode": "read-only" if name in ("visual-critic", "code-reviewer", "scout") else "workspace-write",
+                            "sandbox_mode": "read-only" if name in READ_ONLY_CORE_ROLES else "workspace-write",
                             "path": f".ags/roles/{name}.md",
                             "lenses": all_lenses if kind == "primary" else [],
                         }
