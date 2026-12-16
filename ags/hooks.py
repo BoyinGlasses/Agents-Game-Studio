@@ -673,7 +673,7 @@ def _git_branch(root: Path) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 5 Unified Hooks
+# 6 Unified Hooks
 # ---------------------------------------------------------------------------
 
 def hook_session_start(root: Path, scope: HookScope | None = None) -> HookOutcome:
