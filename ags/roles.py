@@ -1214,6 +1214,10 @@ def compile_role_brief(
     lenses: list[str] | None = None,
     target: str | None = None,
     mode: str | None = None,
+    *,
+    _cfg: dict[str, Any] | None = None,
+    _roles_info: dict[str, Any] | None = None,
+    _creative_dna: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compile a compact (~15-24 line) ready-to-paste role brief with Creative DNA and Craft Checklist."""
     from ags.config import find_project_root, resolve_config
@@ -1221,12 +1225,12 @@ def compile_role_brief(
     root_path = find_project_root(root)
     norm_skill = normalize_skill_name(skill)
     eff_target = target if target else mode
-    cfg = resolve_config(root_path)
+    cfg = _cfg if _cfg is not None else resolve_config(root_path)
     vals = cfg["values"]
     eng_name = cfg["engine"].get("name")
     creative_cfg = cfg.get("creative") or {}
 
-    roles_info = resolve_skill_roles(
+    roles_info = _roles_info if _roles_info is not None else resolve_skill_roles(
         root_path,
         norm_skill,
         target=eff_target,
@@ -1248,7 +1252,10 @@ def compile_role_brief(
         if role and role.strip()
         else (mounted_primary[0] if mounted_primary else (requested_core[0] if requested_core else (spec.get("primary") or ("gameplay-coder",))[0]))
     )
-    role_meta = _load_role_metadata(root_path, active_role)
+    role_meta = next(
+        (r for k in ("primary", "review", "active_review", "engine", "consult") for r in roles_info.get(k) or () if r.get("name") == active_role),
+        None,
+    ) or _load_role_metadata(root_path, active_role)
     sandbox_mode = role_meta["sandbox_mode"] if role_meta else ("read-only" if active_role in READ_ONLY_CORE_ROLES else "workspace-write")
     role_path = role_meta["path"] if role_meta else f".ags/roles/{active_role}.md"
     role_charter = role_meta["charter"] if role_meta else f"Specialist role `{active_role}` for {norm_skill}."
@@ -1261,19 +1268,25 @@ def compile_role_brief(
         n for n in roles_info["roster"]["requested"] if n in _ALL_ENGINE_ROLES
     ]
 
-    style_dna = _extract_style_dna(root_path, cfg)
-    sound_dna = _extract_sound_dna(root_path)
-    engine_pin = _extract_engine_pin(root_path, eng_name)
-    creative_dna = {
-        "engine": eng_name or "none",
-        "stage": vals.get("project.stage") or "unset",
-        "dimension": style_dna.get("dimension") or creative_cfg.get("dimension") or "unset",
-        "genres": list(cfg.get("genres") or []),
-        "review_mode": roles_info["review_mode"],
-        "style_bible": style_dna,
-        "sound_bible": sound_dna,
-        "engine_pin": engine_pin,
-    }
+    if _creative_dna is not None:
+        creative_dna = _creative_dna
+        style_dna = creative_dna["style_bible"]
+        sound_dna = creative_dna["sound_bible"]
+        engine_pin = creative_dna["engine_pin"]
+    else:
+        style_dna = _extract_style_dna(root_path, cfg)
+        sound_dna = _extract_sound_dna(root_path)
+        engine_pin = _extract_engine_pin(root_path, eng_name)
+        creative_dna = {
+            "engine": eng_name or "none",
+            "stage": vals.get("project.stage") or "unset",
+            "dimension": style_dna.get("dimension") or creative_cfg.get("dimension") or "unset",
+            "genres": list(cfg.get("genres") or []),
+            "review_mode": roles_info["review_mode"],
+            "style_bible": style_dna,
+            "sound_bible": sound_dna,
+            "engine_pin": engine_pin,
+        }
 
     craft_key = _select_craft_key(norm_skill, mode, resolved_lenses, eff_target, roles_info.get("domain"))
     craft_checklist = list(_CRAFT_CHECKLISTS[craft_key])
@@ -1341,6 +1354,8 @@ def _compile_subagent_briefs(
     lenses: list[str] | None = None,
     target: str | None = None,
     mode: str | None = None,
+    _cfg: dict[str, Any] | None = None,
+    _creative_dna: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Compile concise briefs for planned primary, active review, and engine subagents."""
     planned: list[tuple[str, str]] = []
@@ -1358,8 +1373,12 @@ def _compile_subagent_briefs(
                     seen.add(name)
                     planned.append(("engine" if name in _ALL_ENGINE_ROLES else "primary", name))
     out: list[dict[str, Any]] = []
+    shared_roles = roles_info if ("roster" in roles_info and "primary" in roles_info) else None
     for kind, rname in planned[:5]:
-        compiled = compile_role_brief(root, skill, role=rname, lenses=lenses, target=target, mode=mode)
+        compiled = compile_role_brief(
+            root, skill, role=rname, lenses=lenses, target=target, mode=mode,
+            _cfg=_cfg, _roles_info=shared_roles, _creative_dna=_creative_dna,
+        )
         out.append(
             {
                 "role": rname,
@@ -1399,6 +1418,8 @@ def _valid_modes_for_skill(norm_skill: str) -> frozenset[str]:
 
 def attach_preflight_briefs(payload: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
     """Attach compiled `brief` and `subagent_briefs` onto a preflight payload dict."""
+    from ags.config import resolve_config
+
     resolved_root = Path(root) if root is not None else Path(payload.get("project_root") or ".")
     skill = str(payload.get("skill") or "ags-start")
     norm_skill = normalize_skill_name(skill)
@@ -1406,12 +1427,20 @@ def attach_preflight_briefs(payload: dict[str, Any], root: Path | None = None) -
     roles_info = payload.get("roles") or {}
     sub = re.split(r"[\s:]+", str(target or "").strip().lower(), maxsplit=1)[0].replace("_", "-") if target else None
     mode = sub if sub and sub in _valid_modes_for_skill(norm_skill) else None
-    compiled = compile_role_brief(resolved_root, norm_skill, target=str(target) if target else None, mode=mode)
+    shared_cfg = payload if ("values" in payload and "engine" in payload) else resolve_config(resolved_root)
+    shared_roles = roles_info if ("roster" in roles_info and "primary" in roles_info) else None
+    tgt_str = str(target) if target else None
+    compiled = compile_role_brief(
+        resolved_root, norm_skill, target=tgt_str, mode=mode, _cfg=shared_cfg, _roles_info=shared_roles,
+    )
     return {
         **payload,
         "brief": compiled["brief"],
         "brief_data": compiled,
-        "subagent_briefs": _compile_subagent_briefs(resolved_root, norm_skill, roles_info, target=str(target) if target else None, mode=mode),
+        "subagent_briefs": _compile_subagent_briefs(
+            resolved_root, norm_skill, roles_info, target=tgt_str, mode=mode,
+            _cfg=shared_cfg, _creative_dna=compiled["creative_dna"],
+        ),
     }
 
 
@@ -1951,12 +1980,15 @@ def route_request(
         "next_command": next_command,
     }
     if include_brief:
+        shared_cfg = cfg if cfg is not None else resolve_config(resolved_root)
         compiled = compile_role_brief(
             resolved_root,
             best_skill,
             lenses=all_lenses,
             target=resolve_target,
             mode=best_mode,
+            _cfg=shared_cfg,
+            _roles_info=roles_info,
         )
         result["brief"] = compiled["brief"]
         result["subagent_briefs"] = _compile_subagent_briefs(
@@ -1966,5 +1998,7 @@ def route_request(
             lenses=all_lenses,
             target=resolve_target,
             mode=best_mode,
+            _cfg=shared_cfg,
+            _creative_dna=compiled["creative_dna"],
         )
     return result
