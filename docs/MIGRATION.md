@@ -5,6 +5,26 @@ Your game design documents (`design/`), architecture (`docs/architecture/`), epi
 
 ---
 
+## Upgrading AGS 4.5.0 (or 4.1.x–4.5.x) to 4.6.0 (`schema_version: 3`, Pre-v5 LTS)
+
+No schema migration is needed. Upgrade the package (`python -m pip install -e .` or wheel), then run `ags sync .` in your game repository to refresh `.ags/cli.py` (with warm `.pyc` hook caching and lazy imports), Codex `UserPromptSubmit` hook registration (`.codex/hooks.json`), Antigravity rules/deferred `PostToolUse` persona hints, hardened engine validators and studio checks, 26 `--brief`-aligned skills, modular VFX shader packs, deepened engine references, and `asset-manifest.md` without overwriting local edits:
+
+```bash
+ags --version                 # Confirm 4.6.0
+ags sync .                    # Refreshes .ags/cli.py, Codex UserPromptSubmit, skills, templates & engine refs
+python .ags/cli.py --version  # Confirm bundled CLI reports 4.6.0
+python .ags/cli.py doctor     # Verify harness configs, 6 hooks, MCP (10 tools incl. ags_brief), and skills
+python .ags/cli.py preflight ags-dev --brief   # Smoke-test slim preflight + single-pass brief compilation
+python .ags/cli.py verify     # Refresh schema_version: 2 verification receipt
+```
+
+Key behavioral upgrades in `4.6.0`:
+1. **Faster hooks, warm `.pyc` bundle cache & 10-tool MCP**: Standalone `.ags/cli.py` lazily imports heavy modules per command/hook event, fast-paths `hook` dispatch without building `argparse` subparsers, caches compiled `.pyc` bytecode under `.ags/state/__pycache__/`, excludes `ags/build.py`, and compacts bundled sources to stay well under the `240 KiB` cap. Codex registers native `UserPromptSubmit` in `.codex/hooks.json`, Antigravity defers `[AGS Persona]` reminders to `PostToolUse` stderr, and `ags mcp` adds `ags_brief` as the 10th MCP tool while returning JSON-RPC `-32603` on unexpected runtime/OS errors.
+2. **Hardened roles, router, validators, media QA & simulation**: Closes H1–H8 and M1–M9 edge cases across sandbox fallbacks, `Generator != Critic` enforcement, bilingual routing priorities, slim `preflight --brief` payloads (`-54%` to `-55.5%`), VFX burst/UI/dir routing, high-rate boxcar audio decimation, SVG/audio/3D workshop validation, Win32 `LockFileEx` receipt locks, comment/string-stripped multi-engine static validators, honest `EXEMPT`/`NOT_ASSESSED` creativity reporting, `commands.build`/`commands.lint` support across all 11 engines, and `BRIDGE_STATUS_ONLY` (`port_probe_only`) reporting for Web and Unreal.
+3. **Pre-v5 LTS foundation**: Deepens Unity 6.3 LTS, Unreal 5.7, and all 6 Tier-2 engine reference packs (`Support Tier: Tier-2`), splits VFX shaders into modular `< 24 KB` packs with 3 shader math fixes, adds `core/templates/asset-manifest.md` (47 templates total), and publishes the [AGS v5.0.0 Architectural Blueprint](architecture/ags-v5-readiness.md).
+
+---
+
 ## Upgrading AGS 4.4.2 (or 4.1.x–4.4.x) to 4.5.0 (`schema_version: 3`)
 
 No schema migration is needed. Upgrade the package (`python -m pip install -e .` or wheel), then run `ags sync .` in your game repository to refresh `.ags/cli.py`, Claude `UserPromptSubmit` hooks (`.claude/settings.json`), the OpenCode plugin hook (`.opencode/plugins/ags-hooks.ts`), expanded creative craft playbooks (including `ags-world/references/parallax-and-depth.md`), hardened taste gates, and core/lens personas without overwriting local edits:
