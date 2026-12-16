@@ -1937,6 +1937,96 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
                 self.assertEqual(kw.get("encoding"), "utf-8")
                 self.assertEqual(kw.get("errors"), "replace")
 
+    def test_check_media_all_vfx_auto_burst_ui_banner_exclusion_and_char_dir_discovery(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            sb = root / "design" / "art" / "style-bible.yaml"
+            sb.parent.mkdir(parents=True, exist_ok=True)
+            sb.write_text("style_bible_version: 1\nsprites_2d:\n  cell_px: [64, 64]\n", encoding="utf-8")
+
+            # 1) Radial fire->smoke burst sprites auto-enable allow_burst=True
+            burst_buf = _make_rgba_canvas(128, 64)
+            _fill_rect(burst_buf, 128, 24, 24, 40, 40, (255, 160, 20, 255))
+            _fill_rect(burst_buf, 128, 64 + 8, 8, 64 + 56, 56, (70, 72, 80, 255))
+            burst_png = encode_png_rgba(128, 64, burst_buf)
+            for rel in (
+                "assets/vfx/spr_explosion_01.png",
+                "assets/particles/fx_hitspark_sheet.png",
+                "assets/sprites/spr_vfx_burst.png",
+            ):
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(burst_png)
+
+            # 2) Wide UI banners (256x64) are NOT sliced as character sprite sheets
+            banner_buf = _make_rgba_canvas(256, 64)
+            _fill_rect(banner_buf, 256, 4, 8, 60, 56, (220, 50, 50, 255))
+            _fill_rect(banner_buf, 256, 132, 16, 248, 48, (40, 120, 220, 255))
+            banner_png = encode_png_rgba(256, 64, banner_buf)
+            for rel in (
+                "assets/sprites/spr_ui_title_banner.png",
+                "assets/ui/spr_hud_banner.png",
+                "assets/sprites/ui/health_bar.png",
+            ):
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(banner_png)
+
+            # 3) Sprite sheets under /characters/, /enemies/, /animations/ discovered when cell_px is set
+            walk_buf = _make_rgba_canvas(128, 64)
+            for fx in (0, 64):
+                _fill_rect(walk_buf, 128, fx + 20, 12, fx + 44, 56, (90, 140, 190, 255))
+            walk_png = encode_png_rgba(128, 64, walk_buf)
+            for rel in (
+                "assets/characters/hero_walk.png",
+                "assets/enemies/slime_hop.png",
+                "assets/animations/boss_idle.png",
+            ):
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(walk_png)
+
+            rec = check_media_all(root=root, write_receipt=False)
+            self.assertEqual(rec["verdict"], "PASS", rec)
+            by_target = {c["target"]: c for c in rec["checks"]}
+            for rel in (
+                "assets/vfx/spr_explosion_01.png",
+                "assets/particles/fx_hitspark_sheet.png",
+                "assets/sprites/spr_vfx_burst.png",
+            ):
+                self.assertEqual(by_target[rel]["kind"], "sprite", rel)
+                self.assertEqual(by_target[rel]["status"], "PASS", by_target[rel])
+            for rel in (
+                "assets/sprites/spr_ui_title_banner.png",
+                "assets/ui/spr_hud_banner.png",
+                "assets/sprites/ui/health_bar.png",
+            ):
+                self.assertEqual(by_target[rel]["kind"], "image", rel)
+                self.assertEqual(by_target[rel]["status"], "PASS", by_target[rel])
+            for rel in (
+                "assets/characters/hero_walk.png",
+                "assets/enemies/slime_hop.png",
+                "assets/animations/boss_idle.png",
+            ):
+                self.assertEqual(by_target[rel]["kind"], "sprite", rel)
+                self.assertEqual(by_target[rel]["metrics"]["cols"], 2, by_target[rel])
+
+            # 4) Non-VFX character sprite with burst-like drift STILL fails strictly
+            bad_char = root / "assets/characters/hero_broken.png"
+            bad_char.write_bytes(burst_png)
+            rec2 = check_media_all(root=root, write_receipt=False)
+            by_target2 = {c["target"]: c for c in rec2["checks"]}
+            self.assertEqual(by_target2["assets/characters/hero_broken.png"]["kind"], "sprite")
+            self.assertEqual(by_target2["assets/characters/hero_broken.png"]["status"], "FAIL")
+
+            # 5) Without cell_px, non-sprite filenames under /characters/ stay kind='image'
+            sb.unlink()
+            bad_char.unlink()
+            rec3 = check_media_all(root=root, write_receipt=False)
+            by_target3 = {c["target"]: c for c in rec3["checks"]}
+            self.assertEqual(by_target3["assets/characters/hero_walk.png"]["kind"], "image")
+
 
 if __name__ == "__main__":
     unittest.main()
