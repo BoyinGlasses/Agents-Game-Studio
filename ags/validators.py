@@ -1307,15 +1307,16 @@ def validate_custom(
     cpp_files = [p for p in files if p.suffix.lower() in (".c", ".cc", ".cpp", ".h", ".hpp")]
     cmake_txt = ""
     if (proj_root / "CMakeLists.txt").is_file():
-        cmake_txt = (proj_root / "CMakeLists.txt").read_text(encoding="utf-8-sig", errors="replace")
-    uses_sdl3 = "SDL3" in cmake_txt
+        raw_cmake = (proj_root / "CMakeLists.txt").read_text(encoding="utf-8-sig", errors="replace")
+        cmake_txt = "\n".join(line.split("#", 1)[0] for line in raw_cmake.splitlines())
+    uses_sdl3 = bool(re.search(r"\bSDL3\b", cmake_txt))
 
     for fpath in cpp_files:
         rel = _norm_path(fpath.relative_to(proj_root))
-        txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
+        txt = _strip_c_comments_and_strings(fpath.read_text(encoding="utf-8-sig", errors="replace"))
         if fpath.suffix.lower() in (".h", ".hpp") and "#pragma once" not in txt and "#ifndef" not in txt:
             warnings.append(f"{rel}: C/C++ header missing `#pragma once` or `#ifndef` guard")
-        if uses_sdl3 and ("SDL_QUIT" in txt or "SDL_WINDOW_SHOWN" in txt):
+        if uses_sdl3 and re.search(r"\b(?:SDL_QUIT|SDL_WINDOW_SHOWN)\b", txt):
             errors.append(f"{rel}: legacy SDL2 constant (`SDL_QUIT`/`SDL_WINDOW_SHOWN`) used in SDL3 project (use `SDL_EVENT_QUIT`)")
 
     checks: list[dict[str, Any]] = [
