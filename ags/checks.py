@@ -38,6 +38,7 @@ from ags.studio_checks import (
     run_check_save_compat,
 )
 from ags.validators import (
+    _run_compiler_check,
     detect_engine as _detect_engine,
     validate_bevy,
     validate_custom,
@@ -2125,25 +2126,27 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
         pat = re.compile(rf'^\s*{re.escape(key)}:\s*"?{re.escape(want)}"?\s*$', re.M)
         return bool(pat.search(txt))
 
-    if finalize:
-        if not py_path.is_file():
-            return CheckResult(3, "REFUSED: project.yaml does not exist. Run migration first.\n")
-        failed: list[str] = []
+    def _legacy_mismatches() -> list[str]:
+        bad: list[str] = []
         if stage_path.is_file():
             want = _trim_first_line(stage_path)
             if want and not _yaml_contains_key_val("stage", want):
-                failed.append("production/stage.txt")
+                bad.append("production/stage.txt")
         if review_path.is_file():
             want = _trim_first_line(review_path)
-            if want == "none":
-                want = "solo"
+            want = "solo" if want == "none" else want
             if want and not _yaml_contains_key_val("review_mode", want):
-                failed.append("production/review-mode.txt")
+                bad.append("production/review-mode.txt")
         if tp_has_data:
-            eng_raw = _tp_get(tp_text, "Engine & Language", "Engine")
-            eng_first = eng_raw.split()[0] if eng_raw.split() else ""
-            if eng_first and not _yaml_contains_key_val("name", eng_first):
-                failed.append(".claude/docs/technical-preferences.md")
+            ev = _tp_get(tp_text, "Engine & Language", "Engine").split()
+            if ev and not _yaml_contains_key_val("name", ev[0]):
+                bad.append(".claude/docs/technical-preferences.md")
+        return bad
+
+    if finalize:
+        if not py_path.is_file():
+            return CheckResult(3, "REFUSED: project.yaml does not exist. Run migration first.\n")
+        failed = _legacy_mismatches()
         if failed:
             msg = (
                 f"REFUSED: content not preserved in project.yaml for: {' '.join(failed)}\n"
@@ -2166,23 +2169,7 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
 
     # Preflight conflict guard
     if py_path.is_file() and legacy_present:
-        conflict = False
-        if stage_path.is_file():
-            sv = _trim_first_line(stage_path)
-            if sv and not _yaml_contains_key_val("stage", sv):
-                conflict = True
-        if review_path.is_file():
-            rv = _trim_first_line(review_path)
-            if rv == "none":
-                rv = "solo"
-            if rv and not _yaml_contains_key_val("review_mode", rv):
-                conflict = True
-        if tp_has_data:
-            ev = _tp_get(tp_text, "Engine & Language", "Engine").split()
-            if ev and not _yaml_contains_key_val("name", ev[0]):
-                conflict = True
-
-        if conflict:
+        if _legacy_mismatches():
             return CheckResult(
                 3,
                 "REFUSED: both project.yaml and legacy files exist, and their values DISAGREE.\n"
@@ -2452,36 +2439,28 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
     if tp_has_data:
         rep_lines.append("- `.claude/docs/technical-preferences.md`")
     rep_lines.extend(["", "## Values preserved", "", "| Setting | Value | From |", "|---|---|---|"])
-    preserved_rows = [
+    tp_rel = ".claude/docs/technical-preferences.md"
+    for skey, sval, sfrom in (
         ("project.stage", stage, "production/stage.txt"),
         ("modes.review_mode", review, "production/review-mode.txt"),
-        ("engine.name", eng_name, ".claude/docs/technical-preferences.md"),
-        ("engine.version", eng_ver, ".claude/docs/technical-preferences.md"),
-        ("engine.language", lang, ".claude/docs/technical-preferences.md"),
-        ("testing.framework", test_fw, ".claude/docs/technical-preferences.md"),
-        ("qa.coverage_minimum", test_cov if _is_num(test_cov) else "", ".claude/docs/technical-preferences.md"),
-        ("specialists.code", s_code, ".claude/docs/technical-preferences.md"),
-        ("engine.rendering", render, ".claude/docs/technical-preferences.md"),
-        ("engine.physics", physics, ".claude/docs/technical-preferences.md"),
-        ("specialists.shader", s_shader, ".claude/docs/technical-preferences.md"),
-        ("specialists.ui", s_ui, ".claude/docs/technical-preferences.md"),
-        ("specialists.additional", s_add, ".claude/docs/technical-preferences.md"),
-        ("naming.classes", n_classes, ".claude/docs/technical-preferences.md"),
-        ("naming.variables", n_vars, ".claude/docs/technical-preferences.md"),
-        ("naming.constants", n_const, ".claude/docs/technical-preferences.md"),
-        ("naming.signals", n_sig, ".claude/docs/technical-preferences.md"),
-        ("naming.files", n_files, ".claude/docs/technical-preferences.md"),
-        ("naming.scenes", n_scenes, ".claude/docs/technical-preferences.md"),
-        ("platform.targets", targets, ".claude/docs/technical-preferences.md"),
-        ("platform.primary_input", primary_input, ".claude/docs/technical-preferences.md"),
-        ("platform.gamepad_support", gamepad, ".claude/docs/technical-preferences.md"),
-        ("platform.touch_support", touch, ".claude/docs/technical-preferences.md"),
-        ("performance.target_framerate", p_fps if _is_num(p_fps) else "", ".claude/docs/technical-preferences.md"),
-        ("performance.frame_budget_ms", p_budget if _is_num(p_budget) else "", ".claude/docs/technical-preferences.md"),
-        ("performance.draw_call_limit", p_draw if _is_num(p_draw) else "", ".claude/docs/technical-preferences.md"),
-        ("performance.memory_ceiling_mb", p_mem if _is_num(p_mem) else "", ".claude/docs/technical-preferences.md"),
-    ]
-    for skey, sval, sfrom in preserved_rows:
+        *[
+            (k, v, tp_rel)
+            for k, v in (
+                ("engine.name", eng_name), ("engine.version", eng_ver), ("engine.language", lang),
+                ("testing.framework", test_fw), ("qa.coverage_minimum", test_cov if _is_num(test_cov) else ""),
+                ("specialists.code", s_code), ("engine.rendering", render), ("engine.physics", physics),
+                ("specialists.shader", s_shader), ("specialists.ui", s_ui), ("specialists.additional", s_add),
+                ("naming.classes", n_classes), ("naming.variables", n_vars), ("naming.constants", n_const),
+                ("naming.signals", n_sig), ("naming.files", n_files), ("naming.scenes", n_scenes),
+                ("platform.targets", targets), ("platform.primary_input", primary_input),
+                ("platform.gamepad_support", gamepad), ("platform.touch_support", touch),
+                ("performance.target_framerate", p_fps if _is_num(p_fps) else ""),
+                ("performance.frame_budget_ms", p_budget if _is_num(p_budget) else ""),
+                ("performance.draw_call_limit", p_draw if _is_num(p_draw) else ""),
+                ("performance.memory_ceiling_mb", p_mem if _is_num(p_mem) else ""),
+            )
+        ],
+    ):
         if sval:
             rep_lines.append(f"| `{skey}` | {sval} | {sfrom} |")
     rep_lines.extend(["", "## Warnings", ""])
@@ -2992,32 +2971,6 @@ def validate_file_content(
     return validate_single_engine_file(norm_rel, clean, root, eng)
 
 
-def _run_configured_command(
-    name: str,
-    tier: str,
-    cmd: str,
-    proj_root: Path,
-    timeout: int = 90,
-) -> dict[str, Any]:
-    """Execute a configured `project.yaml` shell command and return a structured check record."""
-    try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(proj_root),
-            shell=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
-        )
-        errs = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
-        return {"name": name, "tier": tier, "status": "PASS" if proc.returncode == 0 else "FAIL", "errors": errs}
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"name": name, "tier": tier, "status": "FAIL", "errors": [str(exc)]}
-
-
 def _verification_capabilities(checks: list[dict[str, Any]]) -> dict[str, str]:
     """Report only the evidence each check can provide, regardless of legacy tier labels."""
     capabilities = dict.fromkeys(("static", "tests", "compilation", "game_run", "playtest"), "NOT VERIFIED")
@@ -3102,27 +3055,19 @@ def verify_project(
 
     # Check compiler output before another command can undo an input change.
     current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
-    # Honor configured `commands.build` across all non-Unity engines (Unity runs it inside validate_unity).
-    if build_cmd and engine != "unity":
+    for name, tier, cmd, skip_on_fast in (
+        ("project_commands_build", "compiler", "" if engine == "unity" else build_cmd, True),
+        ("project_commands_lint", "lint", lint_cmd, True),
+        ("project_commands_test", "test", (get_yaml_key(py_data, "commands.test") or "").strip(), False),
+    ):
+        if not cmd:
+            continue
         if fast:
-            checks.append({"name": "project_commands_build", "tier": "compiler", "status": "SKIPPED", "reason": "--fast"})
+            if skip_on_fast:
+                checks.append({"name": name, "tier": tier, "status": "SKIPPED", "reason": "--fast"})
         elif current_inputs == inputs:
-            checks.append(_run_configured_command("project_commands_build", "compiler", build_cmd, proj_root))
+            checks.append(_run_compiler_check(name, cmd, tier=tier, cwd=proj_root, timeout=90, shell=True))
             current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
-
-    # Execute `commands.lint` from project.yaml if configured (unless --fast).
-    if lint_cmd:
-        if fast:
-            checks.append({"name": "project_commands_lint", "tier": "lint", "status": "SKIPPED", "reason": "--fast"})
-        elif current_inputs == inputs:
-            checks.append(_run_configured_command("project_commands_lint", "lint", lint_cmd, proj_root))
-            current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
-
-    # Execute `commands.test` from project.yaml if configured (unless --fast)
-    test_cmd = (get_yaml_key(py_data, "commands.test") or "").strip()
-    if test_cmd and not fast and current_inputs == inputs:
-        checks.append(_run_configured_command("project_commands_test", "test", test_cmd, proj_root))
-        current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
 
     capabilities = _verification_capabilities(checks)
     all_errors = [error for check in checks for error in check.get("errors", [])]
