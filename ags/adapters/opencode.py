@@ -175,8 +175,12 @@ export default {
     }
     if (ctx?.chat?.hook) {
       await ctx.chat.hook("message", async (event: any) => {
-        const parts = Array.isArray(event?.parts) ? event.parts : [];
+        const hadParts = Array.isArray(event?.parts);
+        const parts = hadParts ? event.parts : [];
         await hooks["chat.message"](event, { parts });
+        if (!hadParts && parts.length > 0 && event && typeof event === "object") {
+          event.parts = parts;
+        }
       });
     }
     if (ctx?.tool?.hook) {
