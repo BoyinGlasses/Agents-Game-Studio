@@ -729,6 +729,25 @@ def _extract_call_args(text: str, start_idx: int) -> list[str]:
     return args
 
 
+def _creativity_exempt_reason(cfg: dict[str, Any]) -> str | None:
+    """Return an explicit exemption reason when creativity checks do not apply, else None."""
+    rigor = cfg["values"].get("rigor") or "minimal"
+    raw_stage = cfg["values"].get("project.stage")
+    if not raw_stage:
+        return "project.stage is unset"
+    if rigor == "minimal":
+        return "rigor=minimal"
+    norm_stage = str(raw_stage).strip().lower().replace("_", "-").replace(" ", "-")
+    creative_cfg = cfg.get("creative") or {}
+    allow_stages = set(
+        creative_cfg.get("allow_placeholders_in_stages")
+        or ("concept", "systems-design", "technical-setup", "pre-production")
+    )
+    if norm_stage in allow_stages:
+        return f"stage '{norm_stage}' is in allow_placeholders_in_stages"
+    return None
+
+
 def scan_creativity_content(
     rel: str,
     text: str,
@@ -744,15 +763,10 @@ def scan_creativity_content(
         return [], []
 
     resolved = cfg or resolve_config(root)
+    if _creativity_exempt_reason(resolved) is not None:
+        return [], []
     rigor = resolved["values"].get("rigor") or "minimal"
-    raw_stage = resolved["values"].get("project.stage")
-    if not raw_stage or rigor == "minimal":
-        return [], []
-    norm_stage = str(raw_stage).strip().lower().replace("_", "-").replace(" ", "-")
     creative_cfg = resolved.get("creative") or {}
-    allow_stages = set(creative_cfg.get("allow_placeholders_in_stages") or ("concept", "systems-design", "technical-setup", "pre-production"))
-    if norm_stage in allow_stages:
-        return [], []
 
     prefix = "CREATIVITY_BLOCKER" if rigor == "full" else "CREATIVITY_ADVISORY"
     findings: list[str] = []
@@ -845,6 +859,12 @@ def run_check_creativity(root: Path | None = None) -> tuple[int, str]:
     """Run context-aware creativity checks across `code_root` and UI/scene files."""
     proj_root = find_project_root(root)
     cfg = resolve_config(proj_root)
+    exempt_reason = _creativity_exempt_reason(cfg)
+    if exempt_reason is not None:
+        return (
+            0,
+            f"CREATIVITY_CHECK: status=EXEMPT assessed=false files_checked=0 errors=0 warnings=0 reason={exempt_reason}\n",
+        )
     code_root, _ = resolve_code_root(proj_root)
     scan_dirs: list[Path] = []
     for d in ((proj_root / code_root) if code_root else None, proj_root / "scenes", proj_root / "ui", proj_root / "assets" / "ui", proj_root / "Assets" / "UI"):
@@ -875,6 +895,12 @@ def run_check_creativity(root: Path | None = None) -> tuple[int, str]:
             errors.extend(e)
             warnings.extend(w)
 
+    if checked == 0:
+        return (
+            0,
+            "CREATIVITY_CHECK: status=NOT_ASSESSED assessed=false files_checked=0 errors=0 warnings=0 "
+            "reason=no scannable source files found\n",
+        )
     status = "FAIL" if errors else ("WARN" if warnings else "PASS")
     lines = [f"CREATIVITY_CHECK: status={status} files_checked={checked} errors={len(errors)} warnings={len(warnings)}"]
     lines.extend(errors)
