@@ -405,11 +405,20 @@ def _sim_odds(spec: dict[str, Any], seed: int) -> tuple[dict[str, Any], str, lis
 
     # 2. Markov Gacha Soft-Pity & 50/50
     base_rate = float(spec.get("base_rate", 0.006))
+    hard_pity = max(1, int(spec.get("hard_pity", 90)))
     raw_soft = spec.get("soft_pity_start")
     if raw_soft is None:
-        raw_soft = spec.get("soft_pity", 74)
-    soft_start = int(raw_soft)
-    hard_pity = max(1, int(spec.get("hard_pity", 90)))
+        raw_soft = spec.get("soft_pity")
+    if raw_soft is not None:
+        if isinstance(raw_soft, bool):
+            raise ValueError("Simulation 'soft_pity_start' must be an integer")
+        soft_start = int(raw_soft)
+        if not (1 <= soft_start <= hard_pity):
+            raise ValueError(
+                f"Simulation 'soft_pity_start' ({soft_start}) must satisfy 1 <= soft_pity_start <= hard_pity ({hard_pity})"
+            )
+    else:
+        soft_start = min(74, hard_pity)
     step_rate = float(spec.get("step_rate", (1.0 - base_rate) / max(1, hard_pity - soft_start + 1)))
     fifty_fifty = bool(spec.get("fifty_fifty", False))
 
