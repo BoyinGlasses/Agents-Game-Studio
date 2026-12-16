@@ -458,6 +458,49 @@ def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
     return (1 if errors else 0), "\n".join(lines) + "\n"
 
 
+def _parse_manifest_provenance(text: str) -> tuple[bool, bool, list[tuple[int, str, str]]]:
+    """Parse Markdown `Provenance` table cells; returns `(has_data_tables, has_prov_table, rows)`."""
+    tables: list[list[str]] = []
+    cur_table: list[str] = []
+    in_fence = False
+    for ln in text.splitlines():
+        s = ln.strip()
+        if s.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            if cur_table:
+                tables.append(cur_table)
+                cur_table = []
+            continue
+        if in_fence:
+            continue
+        if s.startswith("|"):
+            if not re.match(r"^\|\s*[-:]+(?:\s*\|\s*[-:]+)*\s*\|?$", s):
+                cur_table.append(s)
+        elif cur_table:
+            tables.append(cur_table)
+            cur_table = []
+    if cur_table:
+        tables.append(cur_table)
+    data_tables = [t for t in tables if len(t) > 1]
+    if not data_tables:
+        return False, False, []
+    prov_tables = [t for t in data_tables if any("provenance" in c.strip().lower() for c in t[0].strip("|").split("|"))]
+    if not prov_tables:
+        return True, False, []
+    rows: list[tuple[int, str, str]] = []
+    for tbl in prov_tables:
+        cols = [c.strip().lower() for c in tbl[0].strip("|").split("|")]
+        prov_idx = next((i for i, c in enumerate(cols) if "provenance" in c), -1)
+        if prov_idx < 0:
+            continue
+        for r_idx, row in enumerate(tbl[1:], 2):
+            cells = [c.strip() for c in row.strip("|").split("|")]
+            raw_prov = cells[prov_idx] if prov_idx < len(cells) else ""
+            pval = raw_prov.lower().strip("`* ")
+            rows.append((r_idx, raw_prov, pval))
+    return True, True, rows
+
+
 def run_check_assets(root: Path | None = None) -> tuple[int, str]:
     """Validate studio asset naming (`[category]_[context]_[name]_[variant].[ext]`) and AI provenance manifest."""
     proj_root = find_project_root(root)
@@ -467,36 +510,15 @@ def run_check_assets(root: Path | None = None) -> tuple[int, str]:
     manifest = proj_root / "design" / "assets" / "asset-manifest.md"
     if manifest.is_file():
         txt = manifest.read_text(encoding="utf-8-sig", errors="replace")
-        tables: list[list[str]] = []
-        cur_table: list[str] = []
-        for ln in txt.splitlines():
-            s = ln.strip()
-            if s.startswith("|"):
-                if not re.match(r"^\|\s*[-:]+(?:\s*\|\s*[-:]+)*\s*\|?$", s):
-                    cur_table.append(s)
-            elif cur_table:
-                tables.append(cur_table)
-                cur_table = []
-        if cur_table:
-            tables.append(cur_table)
-        data_tables = [t for t in tables if len(t) > 1]
-        if data_tables:
-            prov_tables = [t for t in data_tables if "provenance" in t[0].lower()]
-            if not prov_tables:
-                errors.append("ASSET_MANIFEST: design/assets/asset-manifest.md is missing mandatory `Provenance` column")
-            else:
-                for tbl in prov_tables:
-                    cols = [c.strip().lower() for c in tbl[0].strip("|").split("|")]
-                    prov_idx = next((i for i, c in enumerate(cols) if "provenance" in c), -1)
-                    for r_idx, row in enumerate(tbl[1:], 2):
-                        cells = [c.strip() for c in row.strip("|").split("|")]
-                        if prov_idx >= 0:
-                            raw_prov = cells[prov_idx] if prov_idx < len(cells) else ""
-                            pval = raw_prov.lower().strip("`*")
-                            if pval not in _VALID_PROVENANCE:
-                                errors.append(
-                                    f"ASSET_PROVENANCE: row {r_idx} has invalid provenance '{raw_prov}' (expected: human | ai-assisted | ai-generated)"
-                                )
+        has_data_tables, has_prov_table, prov_rows = _parse_manifest_provenance(txt)
+        if has_data_tables and not has_prov_table:
+            errors.append("ASSET_MANIFEST: design/assets/asset-manifest.md is missing mandatory `Provenance` column")
+        else:
+            for r_idx, raw_prov, pval in prov_rows:
+                if pval not in _VALID_PROVENANCE:
+                    errors.append(
+                        f"ASSET_PROVENANCE: row {r_idx} has invalid provenance '{raw_prov}' (expected: human | ai-assisted | ai-generated)"
+                    )
 
     asset_dirs = [
         d for d in (proj_root / "assets", proj_root / "Assets" / "Art", proj_root / "Assets" / "Audio", proj_root / "Content")
@@ -582,8 +604,9 @@ def run_check_compliance(root: Path | None = None) -> tuple[int, str]:
 
     manifest = proj_root / "design" / "assets" / "asset-manifest.md"
     if manifest.is_file():
-        mtxt = manifest.read_text(encoding="utf-8-sig", errors="replace").lower()
-        if ("ai-generated" in mtxt or "ai-assisted" in mtxt) and "steam" in cert_targets:
+        mtxt = manifest.read_text(encoding="utf-8-sig", errors="replace")
+        _, _, prov_rows = _parse_manifest_provenance(mtxt)
+        if any(pval in ("ai-generated", "ai-assisted") for _, _, pval in prov_rows) and "steam" in cert_targets:
             triggers.append("Steam Valve AI Disclosure: Pre-Generated AI Content declaration required")
 
     status = "FAIL" if errors else ("WARN" if warnings else "PASS")
