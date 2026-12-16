@@ -40,7 +40,7 @@ from ags.sim import SIM_ENGINES, format_sim_markdown, load_sim_spec, run_simulat
 
 
 def _ensure_utf8_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
         except Exception:
