@@ -1,6 +1,6 @@
 # Post-Processing, Color Grading & Depth Fog Shader Recipes (`ags-vfx`)
 
-Modular pack for [shader-recipes.md](shader-recipes.md). Covers Recipes **10, 11, and 14** across Godot 4 (`.gdshader`), Unity URP (`.hlsl`), Unreal Post-Process (`.usf`), and Bevy/Web (`.wgsl`). Always enforce the [Mandatory Shader Safety Invariants](shader-recipes.md#1-mandatory-shader-safety-invariants-checked-by-ags-media-check-shader).
+Modular pack for [shader-recipes.md](shader-recipes.md). Covers Recipes **10, 11, and 14** across Godot 4 (`.gdshader`), Unity URP (`.hlsl`), Unreal Post-Process (`.usf`), and Bevy/Web (`.wgsl`). Always enforce the Mandatory Shader Safety Invariants in [shader-recipes.md](shader-recipes.md).
 
 ### Recipe 10: Radial Distortion Shockwave
 - **Purpose**: Heavy hit, parry, or explosion spatial punch with aspect-ratio-correct rings and bounded screen radius (`max_radius <= 0.35` so HUD edges never tear).

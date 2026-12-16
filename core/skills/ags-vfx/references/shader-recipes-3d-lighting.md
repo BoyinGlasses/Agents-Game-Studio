@@ -1,6 +1,6 @@
 # 3D Lighting, Surface, Water & Foliage Shader Recipes (`ags-vfx`)
 
-Modular pack for [shader-recipes.md](shader-recipes.md). Covers Recipes **2, 4, 5, 6, 7, and 12** across Godot 4 (`.gdshader`), Unity URP (`.hlsl`/`.shader`), Unreal Material/HLSL (`.usf`), and Bevy/Web (`.wgsl`). Always enforce the [Mandatory Shader Safety Invariants](shader-recipes.md#1-mandatory-shader-safety-invariants-checked-by-ags-media-check-shader).
+Modular pack for [shader-recipes.md](shader-recipes.md). Covers Recipes **2, 4, 5, 6, 7, and 12** across Godot 4 (`.gdshader`), Unity URP (`.hlsl`/`.shader`), Unreal Material/HLSL (`.usf`), and Bevy/Web (`.wgsl`). Always enforce the Mandatory Shader Safety Invariants in [shader-recipes.md](shader-recipes.md).
 
 ### Recipe 2: `NaN`-Safe Fresnel Edge Rim Highlight
 - **Purpose**: Separate heroes and interactables from dark backgrounds and accent status buffs without HDR bloom `NaN` boxes.

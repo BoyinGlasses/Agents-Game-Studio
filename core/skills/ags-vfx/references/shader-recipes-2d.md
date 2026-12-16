@@ -1,6 +1,6 @@
 # 2D, Sprite, Outline & Combat VFX Shader Recipes (`ags-vfx`)
 
-Modular pack for [shader-recipes.md](shader-recipes.md). Covers Recipes **1, 3, 8, 9, and 13** across Godot 4 (`.gdshader`), Unity URP (`.hlsl`/`.shader`), Unreal Material/Paper2D (`.usf`), and Bevy/Web (`.wgsl`). Always enforce the [Mandatory Shader Safety Invariants](shader-recipes.md#1-mandatory-shader-safety-invariants-checked-by-ags-media-check-shader) (`: source_color`/`[MainColor]`, `NaN`-safe `pow()`, nearest filtering on pixel art, zero hot-loop texture fetches).
+Modular pack for [shader-recipes.md](shader-recipes.md). Covers Recipes **1, 3, 8, 9, and 13** across Godot 4 (`.gdshader`), Unity URP (`.hlsl`/`.shader`), Unreal Material/Paper2D (`.usf`), and Bevy/Web (`.wgsl`). Always enforce the Mandatory Shader Safety Invariants in [shader-recipes.md](shader-recipes.md) (`: source_color`/`[MainColor]`, `NaN`-safe `pow()`, nearest filtering on pixel art, zero hot-loop texture fetches).
 
 ### Recipe 1: Hit-Flash & Rim Damage Tint
 - **Purpose**: 1–2 frame readable hit confirmation without erasing silhouette.
