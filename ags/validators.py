@@ -977,12 +977,12 @@ def _iter_rust_fn_params(clean_text: str) -> list[tuple[str, str]]:
     return out
 
 
-def _strip_param_sets(sig: str) -> str:
-    """Remove balanced `ParamSet<...>` generic blocks so inner queries are exempt without hiding outer conflicts."""
+def _strip_generic_blocks(sig: str, name: str) -> str:
+    """Remove balanced `<name><...>` generic blocks from comment-stripped Rust code."""
     out: list[str] = []
     pos = 0
     n = len(sig)
-    for m in re.finditer(r"\bParamSet\s*<", sig):
+    for m in re.finditer(rf"\b{name}\s*<", sig):
         if m.start() < pos:
             continue
         out.append(sig[pos : m.start()])
@@ -1000,23 +1000,108 @@ def _strip_param_sets(sig: str) -> str:
     return "".join(out)
 
 
+def _strip_param_sets(sig: str) -> str:
+    """Remove balanced `ParamSet<...>` generic blocks so inner queries are exempt without hiding outer conflicts."""
+    return _strip_generic_blocks(sig, "ParamSet")
+
+
+def _extract_generic_blocks(sig: str, name: str) -> list[str]:
+    """Extract inner text of each top-level `<name><...>` block."""
+    blocks: list[str] = []
+    pos = 0
+    n = len(sig)
+    for m in re.finditer(rf"\b{name}\s*<", sig):
+        if m.start() < pos:
+            continue
+        depth = 1
+        i = m.end()
+        while i < n and depth > 0:
+            ch = sig[i]
+            if ch == "<":
+                depth += 1
+            elif ch == ">" and (i == 0 or sig[i - 1] != "-"):
+                depth -= 1
+            i += 1
+        if depth == 0:
+            blocks.append(sig[m.end() : i - 1])
+        pos = i
+    return blocks
+
+
+def _split_top_level_commas(text: str) -> list[str]:
+    """Split comma-separated Rust type arguments respecting `<>`, `()`, and `[]`."""
+    parts: list[str] = []
+    start = 0
+    angle = paren = bracket = 0
+    for i, ch in enumerate(text):
+        if ch == "<":
+            angle += 1
+        elif ch == ">" and (i == 0 or text[i - 1] != "-"):
+            angle = max(0, angle - 1)
+        elif ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket = max(0, bracket - 1)
+        elif ch == "," and angle == 0 and paren == 0 and bracket == 0:
+            parts.append(text[start:i].strip())
+            start = i + 1
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
 def scan_bevy_rust(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
     errs: list[str] = []
     warns: list[str] = []
     clean = _strip_c_comments_and_strings(text)
     if ".spawn_bundle(" in clean:
         errs.append(f"{prefix}{rel}: deprecated Bevy `.spawn_bundle(...)` (use `commands.spawn((...))` / Required Components)")
-    # Detect conflicting outer `Query<&mut T>` + `Query<&T>` without `Without<` (exempting queries inside ParamSet<...>)
+    # Detect conflicting outer queries (`&mut T` + `&mut T` or `&mut T` + `&T`) per pair, scoped by `Without<T>`.
+    mut_re = re.compile(r"&\s*(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?mut\s+([A-Z][A-Za-z0-9_]*)")
+    ref_re = re.compile(r"&\s*(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?(?!mut\b)([A-Z][A-Za-z0-9_]*)")
+    req_data_re = re.compile(r"&\s*(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?(?:mut\s+)?([A-Z][A-Za-z0-9_]*)")
+    with_re = re.compile(r"\b(?:With|Added|Changed)\s*<\s*([A-Z][A-Za-z0-9_]*)\s*>")
+    without_re = re.compile(r"\bWithout\s*<\s*([A-Z][A-Za-z0-9_]*)\s*>")
+
     for fn_name, sig in _iter_rust_fn_params(clean):
         outer_sig = _strip_param_sets(sig)
-        if outer_sig.count("Query<") >= 2 and "&mut " in outer_sig and "Without<" not in outer_sig:
-            mut_types = set(re.findall(r"&\s*mut\s+([A-Z][A-Za-z0-9_]*)", outer_sig))
-            ref_types = set(re.findall(r"&\s*([A-Z][A-Za-z0-9_]*)", outer_sig))
-            overlap = mut_types & ref_types
-            if overlap:
-                errs.append(
-                    f"{prefix}{rel}: Bevy system `{fn_name}` has conflicting Query access on {sorted(overlap)} without `Without<T>`"
-                )
+        parsed_queries: list[tuple[set[str], set[str], set[str], set[str]]] = []
+        for q_inner in _extract_generic_blocks(outer_sig, "Query"):
+            args = [a for a in _split_top_level_commas(q_inner) if a]
+            while args and args[0].startswith("'"):
+                args.pop(0)
+            if not args:
+                continue
+            data_arg = args[0]
+            filter_arg = args[1] if len(args) >= 2 else ""
+            muts = set(mut_re.findall(data_arg))
+            refs = set(ref_re.findall(data_arg))
+            req_comps = set(req_data_re.findall(_strip_generic_blocks(data_arg, "Option")))
+            eff_filter = _strip_generic_blocks(filter_arg, "Or")
+            withs = set(with_re.findall(eff_filter))
+            withouts = set(without_re.findall(eff_filter))
+            parsed_queries.append((muts, refs, req_comps | withs, withouts))
+
+        conflicts: set[str] = set()
+        for i in range(len(parsed_queries)):
+            mut_i, ref_i, req_i, wo_i = parsed_queries[i]
+            for j in range(i + 1, len(parsed_queries)):
+                mut_j, ref_j, req_j, wo_j = parsed_queries[j]
+                overlap = (mut_i & (mut_j | ref_j)) | (mut_j & ref_i)
+                if not overlap:
+                    continue
+                if (wo_i & req_j) or (wo_j & req_i):
+                    continue
+                conflicts.update(overlap)
+        if conflicts:
+            errs.append(
+                f"{prefix}{rel}: Bevy system `{fn_name}` has conflicting Query access on {sorted(conflicts)} without `Without<T>`"
+            )
     return errs, warns
 
 
