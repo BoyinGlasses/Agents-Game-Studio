@@ -1372,20 +1372,46 @@ def _compile_subagent_briefs(
     return out
 
 
+_EXTRA_SKILL_MODES: dict[str, tuple[str, ...]] = {
+    "ags-dev": ("implement", "readiness"),
+    "ags-verify": ("evidence", "code-review"),
+    "ags-qa": ("test-setup", "test-helpers", "smoke-check", "soak-test", "playtest-report"),
+    "ags-bugs": ("report", "triage", "fix"),
+    "ags-plan": ("stories", "epics", "sprint", "milestone"),
+    "ags-architect": ("manifest", "adr"),
+    "ags-gdd": ("map", "next", "quick"),
+    "ags-design-review": ("propagate", "consistency"),
+    "ags-simulate": ("monetization",),
+    "ags-gtm": ("compliance", "playtest-demo", "press-trailer"),
+    "ags-localize": ("cultural-review", "qa"),
+    "ags-release": ("release-checklist", "launch-checklist", "hotfix", "day-one-patch"),
+    "ags-arch-review": ("scope",),
+    "ags-settings": ("engine",),
+    "ags-start": ("contributor",),
+}
+
+
+def _valid_modes_for_skill(norm_skill: str) -> frozenset[str]:
+    modes = {m for m, _, _ in _SKILL_ROUTE_RULES.get(norm_skill, ()) if m}
+    modes.update(_EXTRA_SKILL_MODES.get(norm_skill, ()))
+    return frozenset(modes)
+
+
 def attach_preflight_briefs(payload: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
     """Attach compiled `brief` and `subagent_briefs` onto a preflight payload dict."""
     resolved_root = Path(root) if root is not None else Path(payload.get("project_root") or ".")
     skill = str(payload.get("skill") or "ags-start")
+    norm_skill = normalize_skill_name(skill)
     target = payload.get("system") or payload.get("target")
     roles_info = payload.get("roles") or {}
-    sub = re.split(r"[\s:/]+", str(target or "").strip().lower(), maxsplit=1)[0].replace("_", "-") if target else None
-    mode = sub if sub and sub != roles_info.get("domain") else None
-    compiled = compile_role_brief(resolved_root, skill, target=str(target) if target else None, mode=mode)
+    sub = re.split(r"[\s:]+", str(target or "").strip().lower(), maxsplit=1)[0].replace("_", "-") if target else None
+    mode = sub if sub and sub in _valid_modes_for_skill(norm_skill) else None
+    compiled = compile_role_brief(resolved_root, norm_skill, target=str(target) if target else None, mode=mode)
     return {
         **payload,
         "brief": compiled["brief"],
         "brief_data": compiled,
-        "subagent_briefs": _compile_subagent_briefs(resolved_root, skill, roles_info, target=str(target) if target else None, mode=mode),
+        "subagent_briefs": _compile_subagent_briefs(resolved_root, norm_skill, roles_info, target=str(target) if target else None, mode=mode),
     }
 
 
