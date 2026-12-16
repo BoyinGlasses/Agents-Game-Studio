@@ -249,14 +249,9 @@ TEAM_DOMAIN_ROLES: dict[str, dict[str, Any]] = {
 DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
     "shader/VFX": {
         "patterns": (
-            "assets/shaders/**",
-            "shaders/**",
-            "src/shaders/**",
-            "assets/vfx/**",
-            "content/vfx/**",
-            "src/vfx/**",
-            "assets/scripts/vfx/**",
-            "source/*/vfx/**",
+            "**/shaders/**",
+            "**/vfx/**",
+            "**/particles/**",
             "**/*.gdshader",
             "**/*.shader",
             "**/*.hlsl",
@@ -275,11 +270,9 @@ DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
     },
     "audio": {
         "patterns": (
-            "src/audio/**",
-            "assets/scripts/audio/**",
-            "source/*/audio/**",
-            "assets/audio/**",
-            "content/audio/**",
+            "**/audio/**",
+            "**/music/**",
+            "**/sfx/**",
             "design/audio/**",
         ),
         "lenses": ("sound-designer", "audio-tech-designer"),
@@ -287,11 +280,9 @@ DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
     },
     "UI/UX": {
         "patterns": (
-            "src/ui/**",
-            "assets/scripts/ui/**",
-            "source/*/ui/**",
-            "assets/ui/**",
-            "assets/fonts/**",
+            "**/ui/**",
+            "**/hud/**",
+            "**/fonts/**",
             "design/ux/**",
             "**/*.uss",
             "**/*.uxml",
@@ -302,66 +293,46 @@ DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
         "engine_domain": "ui",
     },
     "AI": {
-        "patterns": ("src/ai/**", "assets/scripts/ai/**", "source/*/ai/**", "**/features/*/ai/**"),
+        "patterns": ("**/ai/**", "**/features/*/ai/**"),
         "lenses": ("ai-programmer",),
         "engine_domain": None,
     },
     "networking": {
-        "patterns": (
-            "src/networking/**",
-            "assets/scripts/networking/**",
-            "source/*/networking/**",
-            "**/netcode/**",
-        ),
+        "patterns": ("**/networking/**", "**/netcode/**"),
         "lenses": ("network-programmer", "security-engineer"),
         "engine_domain": "network",
     },
+    "cutscenes/cinematics": {
+        "patterns": ("**/cutscenes/**", "**/cinematics/**"),
+        "lenses": ("cinematic-director", "camera-designer"),
+        "engine_domain": None,
+    },
     "animation": {
-        "patterns": (
-            "src/animation/**",
-            "assets/scripts/animation/**",
-            "source/*/animation/**",
-            "assets/animations/**",
-        ),
+        "patterns": ("**/animation/**", "**/animations/**", "**/anim/**"),
         "lenses": ("tech-animator",),
         "engine_domain": None,
     },
     "save/security": {
-        "patterns": (
-            "src/save/**",
-            "assets/scripts/save/**",
-            "source/*/save/**",
-            "src/security/**",
-            "assets/scripts/security/**",
-            "source/*/security/**",
-        ),
+        "patterns": ("**/save/**", "**/security/**"),
         "lenses": ("security-engineer", "engine-programmer"),
         "engine_domain": None,
     },
     "localization": {
-        "patterns": (
-            "localization/**",
-            "assets/localization/**",
-            "content/localization/**",
-            "**/*.po",
-            "**/*.pot",
-        ),
+        "patterns": ("**/localization/**", "**/*.po", "**/*.pot"),
         "lenses": ("localization-lead",),
         "engine_domain": None,
     },
     "narrative": {
-        "patterns": ("design/narrative/**", "src/narrative/**", "assets/dialogue/**", "content/dialogue/**"),
+        "patterns": ("**/narrative/**", "**/dialogue/**"),
         "lenses": ("narrative-director", "writer"),
         "engine_domain": None,
     },
     "levels/scenes": {
         "patterns": (
             "design/levels/**",
-            "src/levels/**",
-            "levels/**",
-            "scenes/**",
-            "assets/scenes/**",
-            "content/maps/**",
+            "**/levels/**",
+            "**/scenes/**",
+            "**/maps/**",
             "**/*.tscn",
             "**/*.unity",
             "**/*.umap",
@@ -371,7 +342,7 @@ DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
         "engine_domain": None,
     },
     "engine core": {
-        "patterns": ("src/core/**", "assets/scripts/core/**", "source/*/core/**"),
+        "patterns": ("src/core/**", "assets/scripts/core/**", "assets/_project/core/**", "source/*/core/**"),
         "lenses": ("engine-programmer", "performance-analyst"),
         "engine_domain": "perf",
     },
@@ -381,26 +352,29 @@ DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
         "engine_domain": None,
     },
     "art/assets": {
-        "patterns": ("design/art/**", "assets/models/**", "assets/textures/**", "assets/sprites/**"),
+        "patterns": (
+            "design/art/**",
+            "**/art/**",
+            "**/sprites/**",
+            "**/models/**",
+            "**/textures/**",
+            "**/parallax/**",
+            "**/*.glb",
+            "**/*.gltf",
+        ),
         "lenses": ("art-director", "asset-pipeline-artist"),
         "engine_domain": None,
     },
     "economy/data": {
-        "patterns": ("assets/data/**", "content/data/**"),
+        "patterns": ("assets/data/**", "content/data/**", "assets/_project/data/**"),
         "lenses": ("economy-designer", "systems-designer"),
         "engine_domain": None,
     },
     "combat/gameplay": {
         "patterns": (
-            "src/gameplay/**",
-            "assets/scripts/gameplay/**",
-            "source/*/gameplay/**",
-            "src/combat/**",
-            "assets/scripts/combat/**",
-            "source/*/combat/**",
-            "src/input/**",
-            "assets/scripts/input/**",
-            "source/*/input/**",
+            "**/gameplay/**",
+            "**/combat/**",
+            "**/input/**",
             "**/features/**",
         ),
         "lenses": ("combat-feel-designer", "systems-designer"),
@@ -881,13 +855,16 @@ def resolve_skill_roles(
 
 
 def _normalize_rel_path(raw: str) -> str | None:
-    """Normalize an in-repo relative path; reject parent-escape or external absolute paths."""
+    """Normalize an in-repo relative path; accept Godot res://, reject hidden/parent-escape/external paths."""
     p = str(raw or "").strip().replace("\\", "/")
+    if p.lower().startswith("res://"):
+        p = p[6:]
     while p.startswith("./"):
         p = p[2:]
     if not p or p.startswith("/") or (len(p) >= 2 and p[1] == ":"):
         return None
-    if ".." in p.split("/"):
+    parts = p.split("/")
+    if any(seg == ".." or seg.startswith(".") for seg in parts):
         return None
     return p.lower()
 
