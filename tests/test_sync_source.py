@@ -9,7 +9,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from ags import init_cmd
+from ags.adapters import common as _common
 from ags.adapters.common import assemble_common, update_project_yaml
 from ags.build import _snapshot_tree
 from ags.config import load_yaml
@@ -23,6 +26,28 @@ DUPLICATE_ENGINE = "engine:\n  name: Web\n  version: 4.0\n\nengine:\n  name: God
 
 
 class TestSyncSource(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        inv = frozenset(_common._core_inventory())
+        with tempfile.TemporaryDirectory() as td:
+            cli = Path(td) / "cli.py"
+            _common.bundle_standalone_cli(cli)
+            cli_bytes = cli.read_bytes()
+
+        def _fast_bundle(dest_cli: Path) -> None:
+            dest_cli.parent.mkdir(parents=True, exist_ok=True)
+            dest_cli.write_bytes(cli_bytes)
+
+        for mod, attr, replacement in (
+            (_common, "_core_inventory", lambda: set(inv)),
+            (_common, "bundle_standalone_cli", _fast_bundle),
+            (init_cmd, "bundle_standalone_cli", _fast_bundle),
+        ):
+            patcher = patch.object(mod, attr, replacement)
+            patcher.start()
+            cls.addClassCleanup(patcher.stop)
+
     def test_default_sync_rejects_partial_config_before_pruning_mounts(self) -> None:
         for filename, text in (
             ("project.yaml", "genres:\n- shooter\nengine:\n  name: Godot\n"),
