@@ -2413,7 +2413,15 @@ def hook_user_prompt_submit(
         if meta_s
         else f"[AGS Route] {skill}{mode_s}{dom_s} ({routed['confidence']})"
     )
-    line2 = f"Next: `{routed['next_command']}` | `ags brief {skill}`"
+    next_cmd = str(routed.get("next_command") or f"python .ags/cli.py preflight {skill}").strip()
+    if "--brief" not in next_cmd.split():
+        next_cmd = f"{next_cmd} --brief"
+    brief_arg = (
+        f" --mode {routed['mode']}"
+        if routed.get("mode")
+        else (f" --target {routed['domain']}" if routed.get("domain") else "")
+    )
+    line2 = f"Next: `{next_cmd}` | `python .ags/cli.py brief {skill}{brief_arg}`"
     return HookOutcome(message=f"{line1}\n{line2}", scope=scope)
 
 
