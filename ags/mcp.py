@@ -204,6 +204,10 @@ MCP_TOOLS: list[dict[str, Any]] = [
 ]
 
 
+class _UnknownToolError(KeyError):
+    """Raised when `tools/call` references an unregistered MCP tool name."""
+
+
 def _resolve_root_arg(args: dict[str, Any], default_root: Path | None) -> Path:
     raw = args.get("root")
     if isinstance(raw, str) and raw.strip():
@@ -362,7 +366,7 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
         res = run_media_process(op, params=params, root=root)
         return res.get("status") == "FAIL", res
 
-    raise KeyError(f"Unknown MCP tool: {name}")
+    raise _UnknownToolError(f"Unknown MCP tool: {name}")
 
 
 def handle_mcp_request(req: dict[str, Any], default_root: Path | None = None) -> dict[str, Any] | None:
@@ -394,7 +398,14 @@ def handle_mcp_request(req: dict[str, Any], default_root: Path | None = None) ->
     if method == "tools/call":
         params = req.get("params") if isinstance(req.get("params"), dict) else {}
         tname = str(params.get("name") or "")
-        targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        raw_args = params.get("arguments")
+        if raw_args is not None and not isinstance(raw_args, dict):
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "tools/call 'arguments' must be a JSON object"},
+            }
+        targs = raw_args if isinstance(raw_args, dict) else {}
         try:
             is_err, payload = _call_tool(tname, targs, default_root=default_root)
             return {
@@ -405,17 +416,23 @@ def handle_mcp_request(req: dict[str, Any], default_root: Path | None = None) ->
                     "isError": is_err,
                 },
             }
-        except KeyError as exc:
+        except _UnknownToolError as exc:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "error": {"code": -32601, "message": str(exc)},
             }
-        except Exception as exc:
+        except (ValueError, TypeError) as exc:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "error": {"code": -32602, "message": str(exc)},
+            }
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32603, "message": str(exc)},
             }
 
     return {
