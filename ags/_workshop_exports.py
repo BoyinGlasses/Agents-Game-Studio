@@ -19,6 +19,61 @@ from typing import Any
 from ags._media_codecs import PNG_SIG
 
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+_FFMPEG_DUR_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+_FFMPEG_MAX_VOL_RE = re.compile(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB")
+
+
+def probe_audio_ffmpeg_stats(
+    src: Path, ffmpeg_path: str, runner: Any = subprocess.run,
+) -> tuple[float | None, float | None]:
+    """Probe `(duration_ms, peak_dbfs)` in one `ffmpeg -af volumedetect` pass."""
+    try:
+        proc = runner(
+            [ffmpeg_path, "-nostdin", "-i", str(src), "-af", "volumedetect", "-f", "null", "-"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+        )
+        text = f"{proc.stderr or ''}\n{proc.stdout or ''}"
+        dur_ms: float | None = None
+        if m_dur := _FFMPEG_DUR_RE.search(text):
+            sec = int(m_dur.group(1)) * 3600.0 + int(m_dur.group(2)) * 60.0 + float(m_dur.group(3))
+            if sec > 0.0:
+                dur_ms = sec * 1000.0
+        peak_db: float | None = None
+        if m_pk := _FFMPEG_MAX_VOL_RE.search(text):
+            peak_db = float(m_pk.group(1))
+        return dur_ms, peak_db
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None, None
+
+
+def probe_audio_duration_ms(
+    src: Path, ffmpeg_path: str, ffprobe_path: str | None = None, runner: Any = subprocess.run,
+) -> tuple[float | None, float | None, bool]:
+    """Probe duration via `ffprobe` (or `ffmpeg` fallback), returning `(dur_ms, peak_dbfs, ran_ffmpeg)`."""
+    if ffprobe_path:
+        try:
+            proc = runner(
+                [ffprobe_path, "-v", "error", "-show_entries", "format=duration:stream=duration", "-of", "json", str(src)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, check=False,
+            )
+            raw_out = (proc.stdout or "").strip()
+            if proc.returncode == 0 and raw_out:
+                if raw_out.startswith("{"):
+                    data = json.loads(raw_out)
+                    cand = (data.get("format") or {}).get("duration") if isinstance(data, dict) else None
+                    if cand is None and isinstance(data, dict):
+                        streams = data.get("streams") or []
+                        cand = next((s.get("duration") for s in streams if isinstance(s, dict) and s.get("duration") is not None), None)
+                else:
+                    cand = raw_out.splitlines()[0].strip()
+                if cand is not None:
+                    sec = float(cand)
+                    if sec > 0.0:
+                        return sec * 1000.0, None, False
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+            pass
+    dur_ms, peak_db = probe_audio_ffmpeg_stats(src, ffmpeg_path, runner=runner)
+    return dur_ms, peak_db, True
 
 
 def _first_valid_hex(val: Any) -> str | None:

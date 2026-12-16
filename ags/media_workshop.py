@@ -15,7 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from ags._media_codecs import clean_sprite_rgba, decode_png_rgba, encode_png_rgba, parse_palette_entries
-from ags._workshop_exports import build_clean_3d_bpy_script, resolve_palette_hex, staged_3d_export
+from ags._workshop_exports import (
+    build_clean_3d_bpy_script, probe_audio_duration_ms, probe_audio_ffmpeg_stats, resolve_palette_hex, staged_3d_export,
+)
 from ags.config import find_project_root
 from ags.media import check_audio, load_style_bible
 
@@ -298,15 +300,23 @@ def master_audio(
     dst = Path(out_path) if Path(out_path).is_absolute() else (proj_root / out_path)
     if not src.is_file():
         return {"status": "FAIL", "operation": "master-audio", "error": f"Input not found: {input_path}"}
-    qa = check_audio(src, root=proj_root)
-    qmetrics = qa.get("metrics") or {}
+    qmetrics = (check_audio(src, root=proj_root).get("metrics") or {}) if src.suffix.lower() in (".wav", ".ogg") else {}
+    ffmpeg_bin = str(tools["paths"]["ffmpeg"])
+    ffprobe_bin = tools["paths"].get("ffprobe") or shutil.which("ffprobe")
+    probed_pk: float | None = None
+    vol_probed = False
     if eff_kind == "auto":
         dur = float(qmetrics.get("duration_ms") or 0.0)
+        if dur <= 0.0:
+            probed_dur, probed_pk, vol_probed = probe_audio_duration_ms(src, ffmpeg_bin, ffprobe_bin, runner=subprocess.run)
+            dur = float(probed_dur or 0.0)
         eff_kind = "sfx" if (dur > 0 and dur < 1500.0) else "music"
     if eff_kind in ("sfx", "ui"):
         target_pk = -6.0 if eff_kind == "ui" else -3.0
         lim_lin = 0.501 if eff_kind == "ui" else 0.708
         meas_pk = qmetrics.get("peak_dbfs")
+        if not isinstance(meas_pk, (int, float)):
+            meas_pk = probed_pk if vol_probed else probe_audio_ffmpeg_stats(src, ffmpeg_bin, runner=subprocess.run)[1]
         gain_db = max(-18.0, min(24.0, target_pk - float(meas_pk))) if isinstance(meas_pk, (int, float)) and meas_pk > -60.0 else 0.0
         vol_flt = f",volume={gain_db:.2f}dB" if abs(gain_db) >= 0.1 else ""
         af = f"highpass=f=60,silenceremove=start_periods=1:start_threshold=-45dB{vol_flt},alimiter=limit={lim_lin}:level=false,areverse,afade=t=in:d=0.005,areverse"
