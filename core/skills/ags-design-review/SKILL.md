@@ -20,11 +20,11 @@ Validates single GDDs (`design-review`), holistic cross-system coherence (`revie
 Run once at startup and hold resolved settings:
 
 ```bash
-python .ags/cli.py preflight ags-design-review [mode-or-target]
+python .ags/cli.py preflight ags-design-review [mode-or-target] --brief
 ```
 
 - Resolve `modes.workflow` (`workflow_overrides.system_overrides.<stem>` where `<stem>` is the GDD filename stem -> `modes.workflow` -> `modes.rigor`), `workflow_overrides.tuning_knobs`, `modes.automation`, `modes.automation_always_ask` (`schema_changes` / `architecture_decisions`), `modes.review_mode` (`--review [full|lean|solo]` overrides), `engine.name`, and `engine.version`.
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-design-review --role <role>` when delegating read-only review roles via native harness subagents.
 
 | Mode | Trigger | Reference |
 |---|---|---|
