@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import array
+import math
+import random
+import struct
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
-from ags._media_codecs import encode_png_rgba
-from ags.media import check_sprite
+from ags._media_codecs import analyze_audio_spectral_craft, encode_png_rgba, parse_wav_samples
+from ags.media import check_audio, check_sprite
+from ags.media_workshop import SFX_PRESETS, synth_sfx
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -140,6 +146,160 @@ class TestSpriteCraftContinuity(unittest.TestCase):
             # One-shot burst mode suppresses loop-seam snap warning
             res_burst = check_sprite(sheet, cols=5, rows=1, allow_burst=True, force_stdlib=True)
             self.assertEqual(res_burst["status"], "PASS", res_burst)
+
+
+def _write_wav(path: Path, samples: list[float], sr: int = 48000, fmt: int = 1, channels: int = 1) -> None:
+    if fmt == 3:
+        raw = array.array("f", samples).tobytes()
+        bits = 32
+    else:
+        raw = array.array("h", [max(-32767, min(32767, int(round(s * 32767.0)))) for s in samples]).tobytes()
+        bits = 16
+    frame_bytes = channels * (bits // 8)
+    hdr = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF", 36 + len(raw), b"WAVE", b"fmt ", 16, fmt, channels, sr, sr * frame_bytes, frame_bytes, bits, b"data", len(raw),
+    )
+    path.write_bytes(hdr + raw)
+
+
+def _make_4zone_combat_hit(sr: int = 48000, dur_s: float = 0.28, seed: int = 7) -> list[float]:
+    """Synthesize layered 4-zone impact: Transient (2-8kHz) + Body (150-2kHz) + Sub (20-150Hz) + Tail."""
+    rng = random.Random(seed)
+    n = int(sr * dur_s)
+    out: list[float] = []
+    for i in range(n):
+        t = i / sr
+        trans = rng.uniform(-1.0, 1.0) * math.exp(-t / 0.012) * 0.9
+        body = math.sin(2.0 * math.pi * (420.0 * math.exp(-t * 18.0) + 160.0) * t) * math.exp(-t / 0.045) * 0.5
+        sub = math.sin(2.0 * math.pi * (90.0 * math.exp(-t * 12.0) + 45.0) * t) * math.exp(-t / 0.08) * 0.5
+        tail = (0.3 * math.sin(2.0 * math.pi * 3200.0 * t) + 0.3 * rng.uniform(-1.0, 1.0)) * math.exp(-t / 0.14) * 0.18
+        out.append(0.45 * (trans + body + sub + tail))
+    return out
+
+
+class TestAudioSpectralCraft(unittest.TestCase):
+    """Test pure-stdlib 3-band spectral balance, crest factor, and combat pure-tone advisory."""
+
+    def test_rich_4zone_combat_wav_passes_with_balanced_bands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            wav = root / "sfx_combat_hit_layered_01.wav"
+            _write_wav(wav, _make_4zone_combat_hit(), sr=48000, fmt=1)
+
+            res = check_audio(wav)
+            self.assertEqual(res["status"], "PASS", res)
+            self.assertEqual(res["issues"], [])
+            sc = res["metrics"]["spectral_craft"]
+            self.assertGreater(sc["sub_pct"], 0.10)
+            self.assertGreater(sc["mid_pct"], 0.10)
+            self.assertGreaterEqual(sc["high_pct"], 0.02)
+            self.assertAlmostEqual(sc["sub_pct"] + sc["mid_pct"] + sc["high_pct"], 1.0, places=2)
+            self.assertGreater(sc["crest_factor_db"], 8.0)
+            self.assertLess(sc["tonal_dominance"], 0.90)
+
+    def test_raw_sine_combat_sfx_warns_thin_pure_tone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            sr = 48000
+            amp = 10 ** (-12.0 / 20.0)
+            raw_sine = [amp * math.sin(2.0 * math.pi * 440.0 * i / sr) for i in range(sr // 2)]
+
+            for fname, fmt in (
+                ("sfx_combat_hit_01.wav", 1),
+                ("sfx_sword_slash_01.wav", 3),
+                ("sfx_boss_impact.wav", 1),
+                ("sfx_parry_01.wav", 1),
+                ("sfx_explosion_01.wav", 1),
+            ):
+                with self.subTest(fname=fname, fmt=fmt):
+                    wav = root / fname
+                    _write_wav(wav, raw_sine, sr=sr, fmt=fmt)
+                    res = check_audio(wav)
+                    self.assertEqual(res["status"], "WARN", res)
+                    sc = res["metrics"]["spectral_craft"]
+                    self.assertGreater(sc["tonal_dominance"], 0.92)
+                    self.assertLess(sc["high_pct"], 0.02)
+                    self.assertLess(sc["crest_factor_db"], 4.5)
+                    self.assertGreater(sc["mid_pct"], 0.95)
+                    self.assertTrue(any("AUDIO_THIN_PURE_TONE" in i for i in res["issues"]), res["issues"])
+                    self.assertTrue(any("Transient / Body / Sub / Tail" in i for i in res["issues"]), res["issues"])
+
+    def test_ui_and_music_clips_exempt_from_combat_pure_tone_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            sr = 48000
+            amp = 10 ** (-14.0 / 20.0)
+            raw_sine = [amp * math.sin(2.0 * math.pi * 440.0 * i / sr) for i in range(sr // 2)]
+
+            for fname, loop in (
+                ("sfx_ui_confirm_01.wav", False),
+                ("bgm_boss_theme.wav", False),
+                ("bgm_boss_theme.wav", True),
+                ("mus_attack_loop.wav", False),
+                ("amb_boss_arena.wav", False),
+                ("sfx_combat_hit_01.wav", True),
+            ):
+                with self.subTest(fname=fname, loop=loop):
+                    wav = root / fname
+                    _write_wav(wav, raw_sine, sr=sr, fmt=1)
+                    res = check_audio(wav, loop=loop)
+                    self.assertEqual(res["status"], "PASS", res)
+                    self.assertEqual(res["issues"], [])
+                    sc = res["metrics"]["spectral_craft"]
+                    self.assertGreater(sc["tonal_dominance"], 0.92)
+                    self.assertLess(sc["crest_factor_db"], 4.5)
+
+    def test_out_of_phase_stereo_and_large_wav_speed_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            sr = 48000
+            amp = 10 ** (-12.0 / 20.0)
+            # Inverted-phase stereo (L = +s, R = -s): naive mono sum would cancel to zero
+            n_fr = sr // 4
+            inv_stereo = [
+                v
+                for i in range(n_fr)
+                for s in (amp * math.sin(2.0 * math.pi * 440.0 * i / sr),)
+                for v in (s, -s)
+            ]
+            wav_inv = root / "sfx_combat_hit_stereo.wav"
+            _write_wav(wav_inv, inv_stereo, sr=sr, fmt=1, channels=2)
+            res_inv = check_audio(wav_inv)
+            self.assertEqual(res_inv["status"], "WARN", res_inv)
+            self.assertGreater(res_inv["metrics"]["spectral_craft"]["tonal_dominance"], 0.92)
+            self.assertTrue(any("AUDIO_THIN_PURE_TONE" in i for i in res_inv["issues"]))
+
+            # Large 5-second stereo WAV: spectral craft estimator stays strictly <50ms
+            long_samples = [
+                v
+                for i in range(sr * 5)
+                for s in (amp * math.sin(2.0 * math.pi * 220.0 * i / sr),)
+                for v in (s, s)
+            ]
+            wav_big = root / "bgm_long_track.wav"
+            _write_wav(wav_big, long_samples, sr=sr, fmt=1, channels=2)
+            _, channels, sample_rate, _, arr, scale, bias = parse_wav_samples(wav_big.read_bytes())
+            t0 = time.perf_counter()
+            sc = analyze_audio_spectral_craft(arr, channels, sample_rate, scale, bias, 0, -12.0, -15.0)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            self.assertLess(dt_ms, 50.0, f"spectral_craft took {dt_ms:.1f}ms (>=50ms)")
+            self.assertGreater(sc["mid_pct"], 0.95)
+
+    def test_all_synth_sfx_presets_populate_spectral_craft_without_false_warnings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            for preset in SFX_PRESETS:
+                with self.subTest(preset=preset):
+                    out_wav = root / "assets" / "audio" / f"sfx_core_{preset}_01.wav"
+                    res = synth_sfx(preset, out_wav, variations=1, seed=42, root=root)
+                    self.assertEqual(res["status"], "PASS", res)
+                    qa = check_audio(out_wav, root=root)
+                    self.assertEqual(qa["status"], "PASS", f"{preset}: {qa}")
+                    sc = qa["metrics"]["spectral_craft"]
+                    self.assertIn("crest_factor_db", sc)
+                    self.assertGreater(sc["crest_factor_db"], 4.5)
 
 
 if __name__ == "__main__":
