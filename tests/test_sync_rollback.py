@@ -13,7 +13,39 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ags import init_cmd
+from ags.adapters import common as _common
 from ags.init_cmd import run_init, run_sync
+
+_CACHED_BUNDLE_BYTES: bytes | None = None
+_CACHED_INVENTORY: frozenset[str] | None = None
+
+
+def _install_immutable_bundle_cache(cls: type[unittest.TestCase]) -> None:
+    """Cache immutable standalone CLI bytes and core inventory across non-mutating tests."""
+    global _CACHED_BUNDLE_BYTES, _CACHED_INVENTORY
+    if _CACHED_INVENTORY is None:
+        _CACHED_INVENTORY = frozenset(_common._core_inventory())
+    if _CACHED_BUNDLE_BYTES is None:
+        with tempfile.TemporaryDirectory() as td:
+            cli = Path(td) / "cli.py"
+            _common.bundle_standalone_cli(cli)
+            _CACHED_BUNDLE_BYTES = cli.read_bytes()
+
+    inv = _CACHED_INVENTORY
+    cli_bytes = _CACHED_BUNDLE_BYTES
+
+    def _fast_bundle(dest_cli: Path) -> None:
+        dest_cli.parent.mkdir(parents=True, exist_ok=True)
+        dest_cli.write_bytes(cli_bytes)
+
+    for target, replacement in (
+        ((_common, "_core_inventory"), lambda: set(inv)),
+        ((_common, "bundle_standalone_cli"), _fast_bundle),
+        ((init_cmd, "bundle_standalone_cli"), _fast_bundle),
+    ):
+        patcher = patch.object(target[0], target[1], replacement)
+        patcher.start()
+        cls.addClassCleanup(patcher.stop)
 
 
 def _snapshot(root: Path) -> dict[str, bytes | None]:
@@ -35,6 +67,11 @@ def _fail_replace(path: Path, error: type[Exception] = PermissionError):
 
 
 class TestSyncRollback(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        _install_immutable_bundle_cache(cls)
+
     def assert_unchanged(self, root: Path, before: dict[str, bytes | None]) -> None:
         after = _snapshot(root)
         self.assertEqual(sorted(after.keys() ^ before.keys()), [])
@@ -234,6 +271,11 @@ class TestSyncRollback(unittest.TestCase):
 
 
 class TestOfflineEngineSelection(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        _install_immutable_bundle_cache(cls)
+
     def test_bundled_sync_allows_removing_preserved_roles_only_from_inactive_packs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
