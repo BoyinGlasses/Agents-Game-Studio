@@ -154,48 +154,23 @@ def _run_cmd(args: list[str], cwd: Path, stdin_bytes: bytes | None = None, timeo
     )
 
 
+def _git_blob_hash_bytes(data: bytes, path: Path | None = None) -> str:
+    """Hash raw bytes or a file via `git hash-object`, falling back to git blob SHA-1."""
+    git_bin = shutil.which("git")
+    if git_bin:
+        args = [git_bin, "hash-object", "--", str(path)] if path is not None else [git_bin, "hash-object", "--stdin"]
+        try:
+            proc = subprocess.run(args, input=None if path is not None else data, capture_output=True, timeout=10, check=False)
+            if proc.returncode == 0 and (out := proc.stdout.decode("utf-8", errors="replace").strip()):
+                return out
+        except OSError:
+            pass
+    raw = path.read_bytes() if path is not None else data
+    return hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw).hexdigest()
+
+
 def _git_blob_hash_file(path: Path) -> str:
-    """Hash a file via `git hash-object`, falling back to pure-Python git blob SHA-1."""
-    git_bin = shutil.which("git")
-    if git_bin:
-        try:
-            proc = subprocess.run(
-                [git_bin, "hash-object", "--", str(path)],
-                capture_output=True,
-                timeout=10,
-                check=False,
-            )
-            if proc.returncode == 0:
-                out = proc.stdout.decode("utf-8", errors="replace").strip()
-                if out:
-                    return out
-        except OSError:
-            pass
-    data = path.read_bytes()
-    header = f"blob {len(data)}\0".encode("ascii")
-    return hashlib.sha1(header + data).hexdigest()
-
-
-def _git_blob_hash_bytes(data: bytes) -> str:
-    """Hash raw bytes via `git hash-object --stdin`, falling back to git blob SHA-1."""
-    git_bin = shutil.which("git")
-    if git_bin:
-        try:
-            proc = subprocess.run(
-                [git_bin, "hash-object", "--stdin"],
-                input=data,
-                capture_output=True,
-                timeout=10,
-                check=False,
-            )
-            if proc.returncode == 0:
-                out = proc.stdout.decode("utf-8", errors="replace").strip()
-                if out:
-                    return out
-        except OSError:
-            pass
-    header = f"blob {len(data)}\0".encode("ascii")
-    return hashlib.sha1(header + data).hexdigest()
+    return _git_blob_hash_bytes(b"", path=path)
 
 
 # ---------------------------------------------------------------------------
@@ -1261,6 +1236,12 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             diff(f"engine.version is '{version}' but {detail or f'{source_label} sets {found_ver!r}'}.")
 
     godot_file = proj_root / "project.godot"
+    def _no_proj(what: str) -> None:
+        skip(f"project-file checks — no {what} in this repo")
+
+    def _bad_json(name: str) -> None:
+        diff(f"{name} is not valid JSON.")
+
     if engine_lc == "godot":
         if not godot_file.is_file():
             skip("project-file checks — no project.godot in this repo")
@@ -1345,7 +1326,7 @@ def project_coherence(root: Path | None = None) -> CheckResult:
     elif engine_lc.startswith("unreal"):
         uprojects = sorted(proj_root.glob("*.uproject"))
         if not uprojects:
-            skip("project-file checks — no *.uproject in this repo")
+            _no_proj("*.uproject")
         elif version:
             uproj_data = _load_json(uprojects[0]) or {}
             assoc = str(uproj_data.get("EngineAssociation") or "").strip() if isinstance(uproj_data, dict) else ""
@@ -1358,7 +1339,7 @@ def project_coherence(root: Path | None = None) -> CheckResult:
     elif engine_lc == "bevy":
         cargo_file = proj_root / "Cargo.toml"
         if not cargo_file.is_file():
-            skip("project-file checks — no Cargo.toml in this repo")
+            _no_proj("Cargo.toml")
         else:
             cargo_txt = cargo_file.read_text(encoding="utf-8-sig", errors="replace")
             bevy_spec, cargo_err = None, False
@@ -1374,116 +1355,85 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             if cargo_err:
                 diff("Cargo.toml is not valid TOML.")
             elif bevy_spec is None:
-                diff("engine.name is 'bevy' but Cargo.toml does not declare a `bevy` dependency.")
+                diff("Cargo.toml does not declare a `bevy` dependency.")
             else:
-                bevy_ver = bevy_spec if isinstance(bevy_spec, str) else (str(bevy_spec.get("version") or "") if isinstance(bevy_spec, dict) else "")
-                if version and bevy_ver:
-                    _check_ver("Cargo.toml bevy", bevy_ver, f"Cargo.toml declares bevy '{bevy_ver}'")
-                else:
-                    match("Cargo.toml declares a bevy dependency")
+                bver = bevy_spec if isinstance(bevy_spec, str) else (str(bevy_spec.get("version") or "") if isinstance(bevy_spec, dict) else "")
+                _check_ver("Cargo.toml bevy", bver, f"Cargo.toml declares bevy '{bver}'") if (version and bver) else match("Cargo.toml declares a bevy dependency")
     elif engine_lc == "web":
         pkg_file = proj_root / "package.json"
         if not pkg_file.is_file():
-            skip("project-file checks — no package.json in this repo")
+            _no_proj("package.json")
+        elif not isinstance(pkg := _load_json(pkg_file), dict):
+            _bad_json("package.json")
         else:
-            pkg = _load_json(pkg_file)
-            if not isinstance(pkg, dict):
-                diff("package.json is not valid JSON.")
-            else:
-                match("package.json is valid JSON")
-                deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
-                if "typescript" in deps:
-                    if (proj_root / "tsconfig.json").is_file():
-                        match("tsconfig.json exists for TypeScript dependency")
-                    else:
-                        diff("package.json declares typescript but tsconfig.json is missing.")
-                m_script = re.search(r"\b(?:npm|pnpm|yarn|bun)\s+run\s+([A-Za-z0-9:_-]+)", get_yaml_key(data, "commands.build") or "")
-                if m_script:
-                    sname = m_script.group(1)
-                    if sname in (pkg.get("scripts") or {}):
-                        match(f"commands.build script '{sname}' exists in package.json")
-                    else:
-                        diff(f"commands.build invokes script '{sname}' which is absent from package.json scripts.")
+            match("package.json is valid JSON")
+            if "typescript" in {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}:
+                match("tsconfig.json exists for TypeScript dependency") if (proj_root / "tsconfig.json").is_file() else diff("package.json declares typescript but tsconfig.json is missing.")
+            if m_s := re.search(r"\b(?:npm|pnpm|yarn|bun)\s+run\s+([A-Za-z0-9:_-]+)", get_yaml_key(data, "commands.build") or ""):
+                sn = m_s.group(1)
+                match(f"commands.build script '{sn}' exists in package.json") if sn in (pkg.get("scripts") or {}) else diff(f"commands.build script '{sn}' is absent from package.json scripts.")
     elif engine_lc == "gamemaker":
         yyps = sorted(proj_root.glob("*.yyp"))
         if not yyps:
-            skip("project-file checks — no *.yyp in this repo")
+            _no_proj("*.yyp")
+        elif not isinstance(yyp := _load_json(yyps[0], strip_trailing=True), dict):
+            _bad_json(yyps[0].name)
         else:
-            yyp_data = _load_json(yyps[0], strip_trailing=True)
-            if not isinstance(yyp_data, dict):
-                diff(f"{yyps[0].name} is not valid GameMaker .yyp JSON.")
-            else:
-                ide_ver = str((yyp_data.get("MetaData") or {}).get("IDEVersion") or "").strip()
-                if version and ide_ver:
-                    _check_ver(f"{yyps[0].name} IDEVersion", ide_ver, f"{yyps[0].name} IDEVersion is '{ide_ver}'")
-                else:
-                    match(f"{yyps[0].name} is a valid GameMaker project manifest")
+            ide_ver = str((yyp.get("MetaData") or {}).get("IDEVersion") or "").strip()
+            _check_ver(f"{yyps[0].name} IDEVersion", ide_ver, f"{yyps[0].name} IDEVersion is '{ide_ver}'") if (version and ide_ver) else match(f"{yyps[0].name} is valid JSON")
     elif engine_lc == "love2d" or (engine_lc == "love2d-defold" and not (proj_root / "game.project").is_file()):
         main_lua, conf_lua = proj_root / "main.lua", proj_root / "conf.lua"
         if not main_lua.is_file() and not conf_lua.is_file():
-            skip("project-file checks — no main.lua or conf.lua in this repo")
+            _no_proj("main.lua or conf.lua")
         else:
-            match("LOVE2D entry point main.lua exists") if main_lua.is_file() else diff("conf.lua exists but LOVE2D entry point main.lua is missing.")
-            if conf_lua.is_file() and version:
-                m_lv = re.search(r"""\bt\.version\s*=\s*["']([0-9]+\.[0-9]+[^"']*)["']""", conf_lua.read_text(encoding="utf-8-sig", errors="replace"))
-                if m_lv:
-                    _check_ver("conf.lua", m_lv.group(1), f"conf.lua sets t.version = '{m_lv.group(1)}'")
+            match("LOVE2D entry point main.lua exists") if main_lua.is_file() else diff("conf.lua exists but main.lua is missing.")
+            if conf_lua.is_file() and version and (m_lv := re.search(r"""\bt\.version\s*=\s*["']([0-9]+\.[0-9]+[^"']*)["']""", conf_lua.read_text(encoding="utf-8-sig", errors="replace"))):
+                _check_ver("conf.lua", m_lv.group(1), f"conf.lua sets t.version = '{m_lv.group(1)}'")
     elif engine_lc in ("defold", "love2d-defold"):
         gp = proj_root / "game.project"
         if not gp.is_file():
-            skip("project-file checks — no game.project in this repo")
+            _no_proj("game.project")
+        elif m_mc := re.search(r"^\s*main_collection\s*=\s*(\S+)", gp.read_text(encoding="utf-8-sig", errors="replace"), re.M):
+            mc_rel = m_mc.group(1).lstrip("/")
+            mc_src = mc_rel[:-1] if mc_rel.endswith(".collectionc") else mc_rel
+            match(f"game.project main_collection target exists ({mc_src})") if ((proj_root / mc_src).is_file() or (proj_root / mc_rel).is_file()) else diff(f"game.project main_collection '{mc_src}' does not exist.")
         else:
-            m_mc = re.search(r"^\s*main_collection\s*=\s*(\S+)", gp.read_text(encoding="utf-8-sig", errors="replace"), re.M)
-            if m_mc:
-                mc_rel = m_mc.group(1).lstrip("/")
-                mc_src = mc_rel[:-1] if mc_rel.endswith(".collectionc") else mc_rel
-                if (proj_root / mc_src).is_file() or (proj_root / mc_rel).is_file():
-                    match(f"game.project main_collection target exists ({mc_src})")
-                else:
-                    diff(f"game.project main_collection points to '{m_mc.group(1)}' but '{mc_src}' does not exist.")
-            else:
-                match("game.project manifest exists")
+            match("game.project manifest exists")
     elif engine_lc == "custom":
         found = next((n for n in ("CMakeLists.txt", "Makefile", "meson.build", "build.zig") if (proj_root / n).is_file()), "")
         if not found:
-            skip("project-file checks — no CMakeLists.txt, Makefile, meson.build, or build.zig in this repo")
+            _no_proj("CMakeLists.txt, Makefile, meson.build, or build.zig")
         else:
-            match(f"custom engine build manifest exists ({found})")
+            match(f"custom build manifest exists ({found})")
             if found == "CMakeLists.txt":
-                cmake_clean = "\n".join(ln.split("#", 1)[0] for ln in (proj_root / found).read_text(encoding="utf-8-sig", errors="replace").splitlines())
-                match("CMakeLists.txt declares project()") if re.search(r"\bproject\s*\(", cmake_clean, re.I) else diff("CMakeLists.txt is missing a project(...) declaration.")
+                c_txt = "\n".join(ln.split("#", 1)[0] for ln in (proj_root / found).read_text(encoding="utf-8-sig", errors="replace").splitlines())
+                match("CMakeLists.txt declares project()") if re.search(r"\bproject\s*\(", c_txt, re.I) else diff("CMakeLists.txt is missing a project(...) declaration.")
     elif engine_lc == "roblox" or (engine_lc == "ugc" and (proj_root / "default.project.json").is_file()):
-        rojo_file = proj_root / "default.project.json"
-        if not rojo_file.is_file():
-            skip("project-file checks — no default.project.json in this repo")
+        rf = proj_root / "default.project.json"
+        if not rf.is_file():
+            _no_proj("default.project.json")
+        elif not isinstance(rojo := _load_json(rf), dict):
+            _bad_json("default.project.json")
+        elif not isinstance(rojo.get("tree"), dict):
+            diff("default.project.json is missing `tree` mapping.")
         else:
-            rojo = _load_json(rojo_file)
-            if not isinstance(rojo, dict):
-                diff("default.project.json is not valid JSON.")
-            elif not isinstance(rojo.get("tree"), dict):
-                diff("default.project.json is missing required `tree` mapping.")
-            else:
-                missing: list[str] = []
-                stack: list[Any] = [rojo["tree"]]
-                while stack:
-                    node = stack.pop()
-                    if isinstance(node, dict):
-                        pv = node.get("$path")
-                        if isinstance(pv, str) and pv.strip() and not (proj_root / pv).exists():
-                            missing.append(pv)
-                        stack.extend(v for v in node.values() if isinstance(v, dict))
-                diff(f"default.project.json $path '{missing[0]}' does not exist.") if missing else match("default.project.json tree and $path entries exist")
+            missing: list[str] = []
+            stack: list[Any] = [rojo["tree"]]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, dict):
+                    if isinstance(pv := node.get("$path"), str) and pv.strip() and not (proj_root / pv).exists():
+                        missing.append(pv)
+                    stack.extend(v for v in node.values() if isinstance(v, dict))
+            diff(f"default.project.json $path '{missing[0]}' does not exist.") if missing else match("default.project.json tree and $path entries exist")
     elif engine_lc in ("uefn", "ugc"):
         uefn_projs, content_dir = sorted(proj_root.glob("*.uefnproject")), proj_root / "Content"
         if not uefn_projs and not content_dir.is_dir():
-            skip("project-file checks — no *.uefnproject or Content/ directory in this repo")
+            _no_proj("*.uefnproject or Content/")
         else:
             if uefn_projs:
-                match(f"{uefn_projs[0].name} is valid JSON") if isinstance(_load_json(uefn_projs[0]), dict) else diff(f"{uefn_projs[0].name} is not valid JSON.")
-            if content_dir.is_dir():
-                match("UEFN Content/ directory exists")
-            elif uefn_projs:
-                diff(f"{uefn_projs[0].name} exists but Content/ directory is missing.")
+                match(f"{uefn_projs[0].name} is valid JSON") if isinstance(_load_json(uefn_projs[0]), dict) else _bad_json(uefn_projs[0].name)
+            match("UEFN Content/ directory exists") if content_dir.is_dir() else diff(f"{uefn_projs[0].name} exists but Content/ is missing.")
     else:
         skip(f"project-file checks — unsupported engine '{engine}'")
 
@@ -2957,33 +2907,19 @@ def verify_project(
     build_cmd = (get_yaml_key(py_data, "commands.build") or "").strip()
     lint_cmd = (get_yaml_key(py_data, "commands.lint") or "").strip()
 
-    if engine == "godot":
-        checks.extend(validate_godot(proj_root, project_files, which_fn=shutil.which, fast=fast))
-    elif engine == "unity":
-        checks.extend(
-            validate_unity(
-                proj_root,
-                project_files,
-                which_fn=shutil.which,
-                fast=fast,
-                build_cmd=build_cmd,
-            )
-        )
-    elif engine == "unreal":
-        checks.extend(validate_unreal(proj_root, project_files))
-    elif engine == "web":
-        checks.extend(validate_web(proj_root, project_files, which_fn=shutil.which, fast=fast))
-    elif engine == "bevy":
-        checks.extend(validate_bevy(proj_root, project_files, which_fn=shutil.which, fast=fast))
+    validators: dict[str, Any] = {
+        "godot": lambda: validate_godot(proj_root, project_files, which_fn=shutil.which, fast=fast),
+        "unity": lambda: validate_unity(proj_root, project_files, which_fn=shutil.which, fast=fast, build_cmd=build_cmd),
+        "unreal": lambda: validate_unreal(proj_root, project_files),
+        "web": lambda: validate_web(proj_root, project_files, which_fn=shutil.which, fast=fast),
+        "bevy": lambda: validate_bevy(proj_root, project_files, which_fn=shutil.which, fast=fast),
+        "gamemaker": lambda: validate_gamemaker(proj_root, project_files),
+        "custom": lambda: validate_custom(proj_root, project_files, which_fn=shutil.which, fast=fast),
+    }
+    if engine in validators:
+        checks.extend(validators[engine]())
     elif engine in ("love2d", "defold", "love2d-defold"):
-        try:
-            checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "love2d_luac_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
-    elif engine == "gamemaker":
-        checks.extend(validate_gamemaker(proj_root, project_files))
-    elif engine == "custom":
-        checks.extend(validate_custom(proj_root, project_files, which_fn=shutil.which, fast=fast))
+        checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
     elif engine in ("roblox", "uefn", "ugc"):
         checks.extend(validate_ugc(proj_root, project_files, engine=engine))
 
