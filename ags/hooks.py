@@ -9,7 +9,6 @@ import json
 import posixpath
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 from contextlib import closing
@@ -17,8 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ags._media_codecs import media_verdict
-from ags.checks import _is_tree_excluded_path, _verification_capabilities, compute_tree_hash, validate_file_content
 from ags.config import (
     find_project_root,
     load_yaml,
@@ -26,9 +23,6 @@ from ags.config import (
     resolve_config,
     session_state_enabled,
 )
-from ags.media import SHADER_EXTS, check_shader_text, compute_media_hash, is_media_hash_path, read_png_dimensions
-from ags.roles import route_request, suggest_lenses_for_paths
-from ags.studio_checks import _CREATIVITY_SCAN_EXTS, check_lfs_files, scan_creativity_content
 
 HARNESSES = ("codex", "antigravity", "opencode", "claude")
 
@@ -1157,6 +1151,13 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
 
         blockers: list[str] = []
         creativity_warnings: list[str] = []
+        creativity_exts: Any = ()
+        shader_exts: Any = ()
+        scan_creativity_content: Any = None
+        check_shader_text: Any = None
+        if active_creative and staged:
+            from ags.media import SHADER_EXTS as shader_exts, check_shader_text
+            from ags.studio_checks import _CREATIVITY_SCAN_EXTS as creativity_exts, scan_creativity_content
         for rel in staged:
             if any(rel.startswith(pref) or f"/{pref}" in rel for pref in _GENERATED_COMMIT_PREFIXES):
                 blockers.append(f"BLOCKED: {rel} is in a generated/ephemeral directory and cannot be committed.")
@@ -1171,15 +1172,15 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
                         blockers.append(f"BLOCKED: {rel} is not valid JSON.")
             if active_creative and not _is_exempt_code_path(rel):
                 ext = Path(rel).suffix.lower()
-                if ext in _CREATIVITY_SCAN_EXTS or ext in SHADER_EXTS:
+                if ext in creativity_exts or ext in shader_exts:
                     fpath = root / rel
                     if fpath.is_file():
                         txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
-                        if ext in _CREATIVITY_SCAN_EXTS:
+                        if ext in creativity_exts:
                             c_errs, c_warns = scan_creativity_content(rel, txt, root, cfg=cfg)
                             blockers.extend(c_errs)
                             creativity_warnings.extend(c_warns)
-                        if ext in SHADER_EXTS:
+                        if ext in shader_exts:
                             sh_res = check_shader_text(rel, txt)
                             sh_errs = sh_res.get("errors") or []
                             sh_warns = sh_res.get("warnings") or []
@@ -1189,6 +1190,8 @@ def hook_pre_command(root: Path, command: str) -> HookOutcome:
                             else:
                                 creativity_warnings.extend(sh_errs)
                                 creativity_warnings.extend(sh_warns)
+
+        from ags.studio_checks import check_lfs_files
 
         _, lfs_blockers, lfs_advisories = check_lfs_files(root=root, candidate_rels=staged)
         blockers.extend(lfs_blockers)
@@ -1399,7 +1402,9 @@ def _is_exempt_code_path(rel: str) -> bool:
     return False
 
 
-def _session_db(root: Path) -> sqlite3.Connection:
+def _session_db(root: Path) -> Any:
+    import sqlite3
+
     path = root / _SESSION_DB
     path.parent.mkdir(parents=True, exist_ok=True)
     return sqlite3.connect(path)
@@ -1411,6 +1416,8 @@ def _writer_state(root: Path, scope: HookScope, event: str) -> HookOutcome:
         return HookOutcome()
     if event != "PreToolUse" and not (root / _SESSION_DB).exists():
         return HookOutcome()
+    import sqlite3
+
     owner = (*scope.session, scope.task_id, scope.story_id)
     try:
         with closing(_session_db(root)) as db, db:
@@ -1446,6 +1453,8 @@ def _unseen(root: Path, session: tuple[str, str] | None, keys: list[str]) -> lis
     if not keys:
         return []
     if session:
+        import sqlite3
+
         try:
             with closing(_session_db(root)) as db, db:
                 db.execute("CREATE TABLE IF NOT EXISTS seen (harness, session_id, name, PRIMARY KEY(harness, session_id, name))")
@@ -1502,6 +1511,8 @@ def _collect_unseen_persona_hints(
     """Emit advisory-only `[AGS Persona]` lens hints once per session."""
     if not rel_paths or not (root / ".ags" / "roles").is_dir():
         return []
+    from ags.roles import suggest_lenses_for_paths
+
     suggested = suggest_lenses_for_paths(root, rel_paths, engine=engine)
     if not suggested:
         return []
@@ -1627,6 +1638,8 @@ def hook_pre_edit(
                     candidate_text = proposed_text
 
         if candidate_text is not None:
+            from ags.checks import validate_file_content
+
             file_errs, file_warns = validate_file_content(rel, candidate_text, root)
             errors.extend(file_errs)
             warnings.extend(file_warns)
@@ -1673,6 +1686,8 @@ def hook_post_edit(root: Path, edits: list[tuple[str, str]], session: tuple[str,
         fpath = Path(raw_path) if Path(raw_path).is_absolute() else (root / rel)
         ext = Path(rel).suffix.lower()
         if fpath.is_file() and ext in _VALIDATED_EDIT_EXTS:
+            from ags.checks import validate_file_content
+
             try:
                 content = fpath.read_text(encoding="utf-8-sig", errors="replace")
             except OSError:
@@ -1707,6 +1722,8 @@ hook_post_tool_use = hook_post_edit
 
 def _batch_mutates_tree_hash(root: Path, edits: list[tuple[str, str]]) -> bool:
     """Return True if any edit in `edits` modifies a file included in `compute_tree_hash`."""
+    from ags.checks import _is_tree_excluded_path
+
     for raw_path, proposed_text in edits:
         rel = _rel_path_for_root(root, raw_path)
         if _is_tree_excluded_path(rel):
@@ -1728,6 +1745,8 @@ def _batch_mutates_tree_hash(root: Path, edits: list[tuple[str, str]]) -> bool:
 
 def _batch_mutates_media_hash(root: Path, edits: list[tuple[str, str]]) -> bool:
     """Return True if any edit in `edits` modifies a file covered by `compute_media_hash` (incl. evidence PNGs)."""
+    from ags.media import is_media_hash_path
+
     for raw_path, proposed_text in edits:
         rel = _rel_path_for_root(root, raw_path)
         if not is_media_hash_path(rel):
@@ -2052,6 +2071,8 @@ def _find_matching_evidence_pngs(
         fpath = root / rel_p
         if not fpath.is_file():
             continue
+        from ags.media import read_png_dimensions
+
         dims = read_png_dimensions(fpath)
         if dims is None:
             continue
@@ -2074,6 +2095,9 @@ def _story_media(
         raise ValueError("media-receipt.json must be a project receipt from `media check all`")
     if data.get("invalidated") or data.get("media_hash_after", data.get("media_hash")) != data.get("media_hash"):
         raise ValueError("media-receipt.json was invalidated during scan")
+    from ags._media_codecs import media_verdict
+    from ags.media import compute_media_hash
+
     if data.get("media_hash") != compute_media_hash(root):
         raise ValueError("media-receipt.json media_hash is stale")
     checks = data.get("checks")
@@ -2191,6 +2215,8 @@ def hook_story_gate(
                 raise ValueError("verification receipt story_id mismatch")
             if type(receipt.get("schema_version")) is not int or receipt["schema_version"] != 2:
                 raise ValueError("unsupported verification receipt schema. Run `python .ags/cli.py verify`")
+            from ags.checks import _verification_capabilities, compute_tree_hash
+
             if (receipt.get("invalidated") or receipt.get("errors") or receipt.get("tree_hash") != compute_tree_hash(root)
                     or receipt.get("tree_hash_after", receipt["tree_hash"]) != receipt["tree_hash"]):
                 raise ValueError("receipt tree_hash is stale or invalidated. Run `python .ags/cli.py verify`")
@@ -2361,6 +2387,8 @@ def hook_user_prompt_submit(
     """Run lightweight bilingual route_request and emit a 1-2 line [AGS Route] hint on medium/high confidence."""
     if not str(prompt or "").strip() and not paths:
         return HookOutcome(scope=scope)
+    from ags.roles import route_request
+
     routed = route_request(prompt, paths=paths, root=root, include_brief=False)
     if not routed.get("matched") or routed.get("confidence") not in ("high", "medium") or not routed.get("skill"):
         return HookOutcome(scope=scope)
