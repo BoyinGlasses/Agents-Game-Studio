@@ -112,3 +112,20 @@ Two-step lookup: match `Category` -> pick specific System Type (if two apply, sp
 | Character Systems | `game-designer` | `art-ux-director` (`art-director`), `game-designer` (`narrative-director`, `systems-designer`) |
 
 All spawned roles return proposals to the main session; the main session confirms with the user and owns all file writes. On interruption, resume from `production/session-state/active.md` and the next `[To be designed]` heading in `design/gdd/<system>.md`.
+
+## 7. Boss Design, Combat Choreography & Suspense Craft (Combat / AI / Encounter GDDs)
+
+Apply these encounter design laws whenever authoring Combat, Boss AI, or Action Gameplay GDDs (`Detailed Design`, `Game Feel`, and `Visual/Audio Requirements` sections):
+
+### A. "The Dance" — Conversational Combat Tempo (*FromSoftware / Hollow Knight / Hades / DMC*)
+- **Call-and-Response Rhythm**: Design every enemy and boss encounter as a readable back-and-forth dance (*Boss Telegraph -> Player Spacing / Dodge / Parry -> Clear Punish Window*) rather than overlapping unblockable chaos or passive HP sponges.
+- **Audio-Visual Telegraph Sync**: Pair every lethal or heavy attack with both an exaggerated silhouette wind-up (`ags-art-ux` Asymmetric Anticipation) AND a piercing, unmistakable **audio cue** (metallic glint ring, sharp breath inhale, charge harmonic) so players read threats reliably even while focused on arena footing.
+- **Deceptive Catch-Frames (Anti-Panic-Roll Discipline)**: Combine rhythmic 1-2-3 chains with deliberate **delayed release frames** (holding peak wind-up `200–450ms` extra before snapping through) so panic-mashing dodge fails while reading the true kinetic release feels exhilarating.
+- **Spatial Phase Escalation**:
+  - **Phase 1 (Grammar)**: Teach each signature move cleanly in isolation with generous recovery reads.
+  - **Phase 2 (Spatial Rule Shift)**: Alter arena geometry, hazard zones, combo extensions, or tempo rather than lazily multiplying raw HP or animation speed.
+  - **Final Phase (Climax Spectacle)**: Synthesize established verbs at peak visual/musical intensity while preserving fair, deterministic counterplay.
+- **Risk/Reward Punish Windows & Active Baiting**: Match recovery duration strictly to threat risk (fast jab -> tight `0.3–0.5s` light-poke window; heavy slam/ultimate -> `1.2–2.0s` heavy-combo or heal window). Author explicit **distance/position bands** so skilled players can actively manipulate spacing to **bait** punishable attacks.
+
+### B. Alfred Hitchcock — Suspense Over Cheap Surprise
+- **Show the Bomb Under the Table**: Prefer **Suspense** (telegraphed charge bars, visible sniper laser sightlines, glowing boss posture-break thresholds, approaching patrol footsteps, cracking floor tiles) over cheap **Surprise** (zero-telegraph off-screen projectiles or instant-kill mimic traps). Suspense creates sustained tactical dread and heroic counterplay; un-telegraphed surprise creates cheap frustration.
