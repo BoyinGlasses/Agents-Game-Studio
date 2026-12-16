@@ -1185,6 +1185,28 @@ def _select_craft_key(skill: str, mode: str | None, lenses: list[str], target: s
     return "engineering"
 
 
+def _select_independent_critics(
+    norm_skill: str,
+    active_role: str,
+    roles_info: dict[str, Any],
+    spec: dict[str, Any],
+) -> list[str]:
+    for tier in (
+        [r["name"] for r in roles_info.get("active_review") or ()],
+        [r["name"] for r in roles_info.get("review") or ()],
+        list(spec.get("review", ())),
+    ):
+        critics = _dedupe([c for c in tier if c != active_role])
+        if critics:
+            return critics
+    fallbacks = (
+        ("visual-critic", "creative-director", "art-ux-director")
+        if norm_skill in ("ags-art-ux", "ags-vfx", "ags-world")
+        else ("code-reviewer", "technical-director", "qa-lead")
+    )
+    return [next(c for c in fallbacks if c != active_role)]
+
+
 def compile_role_brief(
     root: Path,
     skill: str,
@@ -1256,10 +1278,7 @@ def compile_role_brief(
     craft_key = _select_craft_key(norm_skill, mode, resolved_lenses, eff_target, roles_info.get("domain"))
     craft_checklist = list(_CRAFT_CHECKLISTS[craft_key])
 
-    critics = [r["name"] for r in roles_info["active_review"]] or [r["name"] for r in roles_info["review"]] or list(spec.get("review", ()))
-    critics = _dedupe([c for c in critics if c != active_role])
-    if not critics:
-        critics = ["visual-critic" if norm_skill in ("ags-art-ux", "ags-vfx", "ags-world") else "code-reviewer"]
+    critics = _select_independent_critics(norm_skill, active_role, roles_info, spec)
     critic_protocol = {
         "generator": active_role,
         "critics": critics,
