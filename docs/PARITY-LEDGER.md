@@ -100,11 +100,11 @@ Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS
 | 73 | `ccgs-hotfix` | `ags-release` | `core/skills/ags-release/references/hotfix.md` |
 | 74 | `ccgs-skill-test` | `ags-skill-ops` | `core/skills/ags-skill-ops/SKILL.md`, `references/skill-test.md` |
 | 75 | `ccgs-skill-improve` | `ags-skill-ops` | `core/skills/ags-skill-ops/references/skill-improve.md` |
-| 76 | *New in AGS v3* | `ags-audio` | `core/skills/ags-audio/{SKILL,CONTRACT}.md`, `references/{sound-bible-and-middleware,adaptive-music-and-dsp}.md` |
+| 76 | *New in AGS v3* | `ags-audio` | `core/skills/ags-audio/{SKILL,CONTRACT}.md`, `references/{sound-bible-and-middleware,sfx-synthesis-and-mastering,adaptive-music-and-dsp}.md` |
 | 77 | *New in AGS v3* | `ags-simulate` | `core/skills/ags-simulate/{SKILL,CONTRACT}.md`, `references/sim-engines-guide.md` |
 | 78 | *New in AGS v3* | `ags-gtm` | `core/skills/ags-gtm/{SKILL,CONTRACT}.md`, `references/{store-and-playtest-funnel,compliance-and-provenance}.md` |
 | 79 | *New in AGS v4* | `ags-vfx` | `core/skills/ags-vfx/{SKILL,CONTRACT}.md`, `references/{lighting-and-color-script,shader-recipes,juice-timing-matrix}.md` |
-| 80 | *New in AGS v4* | `ags-world` | `core/skills/ags-world/{SKILL,CONTRACT}.md`, `references/{camera-and-cutscenes,level-metrics-and-ftue,narrative-voice-craft}.md` |
+| 80 | *New in AGS v4* | `ags-world` | `core/skills/ags-world/{SKILL,CONTRACT}.md`, `references/{camera-and-cutscenes,level-metrics-and-ftue,narrative-voice-craft,parallax-and-depth}.md` |
 
 ---
 
@@ -210,17 +210,19 @@ All 28 legacy gates plus 10 new v3/v4 domain & creative gates live in `core/gate
 | *New in AGS v3/v4* | `ags/studio_checks.py` (`lfs`, `save-compat`, `l10n`, `assets`, `creativity`, `compliance`, `migrate-v2`, `migrate-v3`) | `ags check <lfs\|save-compat\|l10n\|assets\|creativity\|compliance\|migrate-v2\|migrate-v3>` |
 | *New in AGS v4* | `ags/media.py` (`<=650L`) & `ags/media_workshop.py` (`<=450L`) — pure-stdlib media QA & hybrid workshop | `ags media <tools\|check\|synth-sfx\|process>` |
 | *New in AGS v3* | `ags/sim.py` (`economy`, `combat-ttk`, `odds`, `idle-curve`, `graph-solver`, `throughput`) | `ags simulate <engine>` |
-| *New in AGS v3/v4* | `ags/mcp.py` (8-tool JSON-RPC 2.0 stdio server) & `ags/bridge.py` (opt-in live Engine Bridge) | `ags mcp`, `ags bridge <status\|probe\|install>` |
+| *New in AGS v3/v4* | `ags/mcp.py` (9-tool JSON-RPC 2.0 stdio server) & `ags/bridge.py` (opt-in live Engine Bridge) | `ags mcp`, `ags bridge <status\|probe\|install>` |
+| *New in AGS v4.5* | `ags/roles.py` (`route_request`, `compile_role_brief`, expanded `DOMAIN_PATH_LENSES`) | `ags route "<request>"`, `ags brief <skill>` |
 
 ---
 
 ## 5. Hooks & Rules Parity
 
-### 5A. 14 Original Hooks + Codex Bridge -> 5 Hardened Unified Hooks (`ags/hooks.py`)
+### 5A. 14 Original Hooks + Codex Bridge -> 6 Hardened Unified Hooks (`ags/hooks.py`)
 
 | Legacy Hook(s) | Unified AGS v4 Hook | Purpose |
 |---|---|---|
 | `session-start.sh`, `detect-gaps.sh` | `hook_session_start` | O(1) <=12-line Dynamic Compass (`project.yaml` + `active.md` CHECKPOINT); graceful no-op outside game repo |
+| *New in AGS v4.5* | `hook_user_prompt_submit` | Lightweight `UserPromptSubmit` bilingual EN/VI `[AGS Route]` hint on medium/high confidence (silent on greetings/chatter; Claude & OpenCode) |
 | `validate-commit.sh`, `validate-push.sh` | `hook_pre_command` | Blocks receipt tampering, forced generated-dir git commits, un-LFS'd `>5MB` binaries, invalid JSON |
 | *New in AGS v3* | `hook_pre_edit` | Reconstructs multi-hunk/deletion/`apply_patch`/`apply_edits` buffers, enforces `rigor: full` `code_root` lock, validates syntax pre-write |
 | `validate-assets.sh`, `validate-skill-change.sh` | `hook_post_edit` | Checks on-disk engine/syntax validity and flags skill validation reminders |
