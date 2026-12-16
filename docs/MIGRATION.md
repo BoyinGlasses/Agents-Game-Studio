@@ -5,6 +5,26 @@ Your game design documents (`design/`), architecture (`docs/architecture/`), epi
 
 ---
 
+## Upgrading AGS 4.4.2 (or 4.1.x–4.4.x) to 4.5.0 (`schema_version: 3`)
+
+No schema migration is needed. Upgrade the package (`python -m pip install -e .` or wheel), then run `ags sync .` in your game repository to refresh `.ags/cli.py`, Claude `UserPromptSubmit` hooks (`.claude/settings.json`), the OpenCode plugin hook (`.opencode/plugins/ags-hooks.ts`), expanded creative craft playbooks (including `ags-world/references/parallax-and-depth.md`), hardened taste gates, and core/lens personas without overwriting local edits:
+
+```bash
+ags --version                 # Confirm 4.5.0
+ags sync .                    # Refreshes .ags/cli.py, Claude UserPromptSubmit, OpenCode hook, playbooks & gates
+python .ags/cli.py --version  # Confirm bundled CLI reports 4.5.0
+python .ags/cli.py doctor     # Verify harness configs, MCP (9 tools incl. ags_route), hooks, and skills
+python .ags/cli.py route "design boss fight arena lighting" --brief   # Smoke-test bilingual auto-routing & brief compiler
+python .ags/cli.py verify     # Refresh schema_version: 2 verification receipt (with run_id)
+```
+
+Key behavioral upgrades in `4.5.0`:
+1. **Bilingual auto-routing, compact subagent briefs & proactive hooks**: `ags route "<request>" [--path P ...] [--brief]` (EN/VI, diacritic + ASCII), `ags brief <skill>`, `ags preflight --brief`, and MCP `ags_route` (9th MCP tool) resolve skills, modes, roles, lenses, and 15–24 line Role + Creative DNA briefs automatically. `PreToolUse` emits session-deduped `[AGS Persona]` reminders proactively (sharing seen state with `PostToolUse` and respecting OpenCode `deferRules`), and `UserPromptSubmit` (registered in Claude `.claude/settings.json` and OpenCode `ags-hooks.ts` `chat.message` / `ctx.chat.hook("message")`) emits compact `[AGS Route]` hints on medium/high confidence while staying silent on greetings/chatter.
+2. **Automated sprite continuity & audio spectral craft diagnostics**: `ags media check sprite` adds per-frame coverage, centroids, adjacent silhouette/pixel diffs, and loop-seam continuity metrics (`SPRITE_BLANK_FRAME`, `SPRITE_CONTINUITY_POP`, `SPRITE_LOOP_SEAM_SNAP`, with burst VFX sheets exempt via `allow_burst=True`); `ags media check audio` adds a pure-stdlib 1024-pt FFT spectral balance and crest-factor check (`AUDIO_THIN_PURE_TONE` advisory for flat pure-sine combat SFX only).
+3. **18-pillar Creativity & Craft Mastery playbooks, gates & personas**: Refreshes `ags-ideate`, `ags-art-ux`, `ags-vfx` (including 3 new 4-engine shader recipes 12–14), `ags-gdd`, `ags-world` (adding `parallax-and-depth.md`), `ags-audio`, `core/rules/` (`AGENTS.md`, `vfx-particles.md`, `animation-3cs.md`, `audio-code.md`), codified taste gates (`vc-visual-qa.md`, `lf-lookdev-juice.md`, `au-sound-bible.md`), and creative core/lens personas with Sensory-First Hierarchy and bounded 1–2 pass independent critique (`Generator != Critic`). Note: if you customized `.claude/settings.json` or `.opencode/plugins/ags-hooks.ts` locally, `ags sync .` preserves your edits (`[PRESERVED LOCAL EDIT]`); merge the new `UserPromptSubmit` / `chat.message` hook or re-sync with `--force` to adopt it automatically.
+
+---
+
 ## Upgrading AGS 4.1.x–4.4.1 to 4.4.2 (`schema_version: 3`)
 
 No schema migration is needed. Upgrade the package (`python -m pip install -e .` or wheel), then run `ags sync .` in your game repository so `.ags/cli.py`, harness adapters, and skill references stay current:
