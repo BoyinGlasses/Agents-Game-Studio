@@ -16,7 +16,6 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from ags.checks import _GDD_PLACEHOLDER_RE
 from ags.config import (
     _parse_block,
     _preprocess_lines,
@@ -25,6 +24,8 @@ from ags.config import (
     parse_frontmatter,
     parse_yaml_with_diagnostics,
 )
+
+_GDD_PLACEHOLDER_RE = re.compile(r"\[To be designed\]|\bTODO\b|\bTBD\b", re.I)
 
 SIM_ENGINES: tuple[str, ...] = (
     "economy",
