@@ -738,17 +738,16 @@ def validate_unity(
     for cspath in cs_files:
         rel = _norm_path(cspath.relative_to(proj_root))
         raw_text = cspath.read_text(encoding="utf-8-sig", errors="replace")
-        m_mb = mb_class_re.search(raw_text)
+        clean_text = _strip_c_comments_and_strings(raw_text)
+        m_mb = mb_class_re.search(clean_text)
         if m_mb and m_mb.group(1) != cspath.stem:
             api_warnings.append(
                 f"{rel}: MonoBehaviour class '{m_mb.group(1)}' does not match filename '{cspath.name}'"
             )
-        lines = raw_text.splitlines()
         in_update = False
         pending_update = False
         depth = 0
-        for lineno, raw in enumerate(lines, 1):
-            code = raw.split("//", 1)[0]
+        for lineno, code in enumerate(clean_text.splitlines(), 1):
             if re.search(r"\b(?:rb|_rb|rigidbody)\.velocity\b", code, re.I):
                 api_warnings.append(f"{rel}:{lineno}: Unity 6 deprecated `Rigidbody.velocity` (use `linearVelocity`)")
             if re.search(
@@ -759,16 +758,20 @@ def validate_unity(
                     f"{rel}:{lineno}: legacy `UnityEngine.Input` polling detected (prefer Unity Input System `InputAction`)"
                 )
             if not in_update:
-                if update_sig_re.search(code):
+                m_upd = update_sig_re.search(code)
+                if m_upd:
                     pending_update = True
-                if pending_update and "{" in code:
+                brace_src = code[m_upd.end() :] if m_upd else code
+                if pending_update and "{" in brace_src:
                     in_update = True
                     pending_update = False
-                    depth = code.count("{") - code.count("}")
-                    if hot_call_re.search(code):
+                    depth = brace_src.count("{") - brace_src.count("}")
+                    if hot_call_re.search(brace_src):
                         update_warnings.append(f"{rel}:{lineno}: FindObjectOfType/GetComponent inside Update()")
                     if depth <= 0:
                         in_update = False
+                elif pending_update and ";" in brace_src:
+                    pending_update = False
             else:
                 if hot_call_re.search(code):
                     update_warnings.append(f"{rel}:{lineno}: FindObjectOfType/GetComponent inside Update()")
@@ -1447,11 +1450,12 @@ def validate_single_engine_file(
             errors.extend(e)
             warnings.extend(w)
         elif eng == "unity":
-            if re.search(r"\b(?:rb|_rb|rigidbody)\.velocity\b", clean, re.I):
+            clean_cs = _strip_c_comments_and_strings(clean)
+            if re.search(r"\b(?:rb|_rb|rigidbody)\.velocity\b", clean_cs, re.I):
                 warnings.append(f"UNITY: {norm_rel}: deprecated `Rigidbody.velocity` (use `linearVelocity`)")
             if re.search(
                 r"\b(?:UnityEngine\.)?Input\.(?:GetKey(?:Down|Up)?|GetButton(?:Down|Up)?|GetAxis(?:Raw)?|GetMouseButton(?:Down|Up)?)\s*\(",
-                clean,
+                clean_cs,
             ):
                 warnings.append(f"UNITY: {norm_rel}: legacy `UnityEngine.Input` polling (prefer `InputAction`)")
     elif ext in (".h", ".hpp") and eng in ("unreal", "none"):
