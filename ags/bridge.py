@@ -250,17 +250,47 @@ def resolve_bridge_endpoint(root: Path | None = None, engine_override: str | Non
     explicit_port = (cfg.get("bridge") or {}).get("port")
 
     port = explicit_port or DEFAULT_BRIDGE_PORTS.get(eng)
-    mode = "BRIDGE_SUPPORTED" if port else "BRIDGE_UNCONFIGURED"
+    probe_actions = _PROBE_ACTIONS.get(eng, ())
     if eng in HEADLESS_ONLY_ENGINES:
         mode = "BRIDGE_HEADLESS_ONLY"
-    return {
+        capability_level = "headless_only"
+    elif not port:
+        mode = "BRIDGE_UNCONFIGURED"
+        capability_level = "unconfigured"
+    elif probe_actions:
+        mode = "BRIDGE_SUPPORTED"
+        capability_level = "runtime_probe"
+    else:
+        mode = "BRIDGE_STATUS_ONLY"
+        capability_level = "port_probe_only"
+
+    ep: dict[str, Any] = {
         "project_root": str(proj_root).replace("\\", "/"),
         "engine": eng,
         "mode": mode,
+        "capability_level": capability_level,
         "host": host,
         "port": port,
-        "supported_actions": ["status", *_PROBE_ACTIONS.get(eng, ())],
+        "supported_actions": ["status", *probe_actions],
+        "capabilities": {
+            "status": mode in ("BRIDGE_SUPPORTED", "BRIDGE_STATUS_ONLY"),
+            "metrics": "metrics" in probe_actions,
+            "scene_tree": "scene_tree" in probe_actions,
+            "screenshot": "screenshot" in probe_actions,
+        },
     }
+    if mode == "BRIDGE_STATUS_ONLY":
+        if eng == "web":
+            ep["note"] = (
+                "Port-probe diagnostic only (TCP status on CDP port); runtime metrics, scene_tree, "
+                "and screenshot probes are unsupported via ags bridge (use Playwright/DevTools directly)."
+            )
+        else:
+            ep["note"] = (
+                f"Port-probe diagnostic only (TCP status on port {port}); runtime metrics, scene_tree, "
+                "and screenshot probes are unsupported via ags bridge."
+            )
+    return ep
 
 
 def _tcp_reachable(host: str, port: int, timeout: float = 0.6) -> bool:
