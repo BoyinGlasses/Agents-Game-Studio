@@ -146,8 +146,13 @@ def _strip_gdscript_strings_and_comments(text: str) -> str:
     return "".join(out)
 
 
-def _strip_c_comments_and_strings(text: str) -> str:
-    """Strip //, /* */, and quoted strings while preserving newlines for C#/Rust static checks."""
+def _strip_c_comments_and_strings(
+    text: str,
+    *,
+    single_quotes: bool = False,
+    backticks: bool = False,
+) -> str:
+    """Strip //, /* */, and quoted literals while preserving newlines."""
     out: list[str] = []
     i = 0
     n = len(text)
@@ -164,6 +169,158 @@ def _strip_c_comments_and_strings(text: str) -> str:
                     out.append("\n")
                 i += 1
             i += 2
+        elif ch == "@" and i + 1 < n and text[i + 1] == '"':
+            # C# verbatim string @"..." ("" escapes a quote; may span lines).
+            out.append("  ")
+            i += 2
+            while i < n:
+                if text[i] == '"':
+                    if i + 1 < n and text[i + 1] == '"':
+                        out.append("  ")
+                        i += 2
+                        continue
+                    out.append(" ")
+                    i += 1
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+        elif ch == '"' or (single_quotes and ch == "'"):
+            quote = ch
+            out.append(" ")
+            i += 1
+            while i < n and text[i] != "\n":
+                if text[i] == "\\" and i + 1 < n:
+                    out.append("  ")
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    out.append(" ")
+                    i += 1
+                    break
+                out.append(" ")
+                i += 1
+        elif backticks and ch == "`":
+            out.append(" ")
+            i += 1
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    out.append("\n" if text[i + 1] == "\n" else "  ")
+                    i += 2
+                    continue
+                if text[i] == "`":
+                    out.append(" ")
+                    i += 1
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+        elif not single_quotes and ch == "'":
+            # Mask C/C++/C#/Rust single-char literals ('{', '\'') without touching Rust lifetimes ('a).
+            if i + 2 < n and text[i + 1] not in ("\\", "\n") and text[i + 2] == "'":
+                out.append("   ")
+                i += 3
+            elif i + 3 < n and text[i + 1] == "\\" and text[i + 2] != "\n" and text[i + 3] == "'":
+                out.append("    ")
+                i += 4
+            else:
+                out.append(ch)
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _match_lua_long_bracket(text: str, pos: int) -> int:
+    """If `text[pos:]` starts a Lua long bracket `[=*[`, return the `=` count; else -1."""
+    if pos >= len(text) or text[pos] != "[":
+        return -1
+    j = pos + 1
+    while j < len(text) and text[j] == "=":
+        j += 1
+    if j < len(text) and text[j] == "[":
+        return j - pos - 1
+    return -1
+
+
+def _strip_lua_comments_and_strings(text: str) -> str:
+    """Strip Lua/Luau comments (`--`, `--[=[]=]`) and strings while preserving newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "-" and i + 1 < n and text[i + 1] == "-":
+            eq = _match_lua_long_bracket(text, i + 2)
+            if eq >= 0:
+                close = "]" + ("=" * eq) + "]"
+                i += 4 + eq
+                end = text.find(close, i)
+                chunk = text[i:] if end < 0 else text[i:end]
+                out.append("\n" * chunk.count("\n"))
+                i = n if end < 0 else end + len(close)
+            else:
+                i += 2
+                while i < n and text[i] != "\n":
+                    i += 1
+        elif ch == "[":
+            eq = _match_lua_long_bracket(text, i)
+            if eq >= 0:
+                close = "]" + ("=" * eq) + "]"
+                i += 2 + eq
+                end = text.find(close, i)
+                chunk = text[i:] if end < 0 else text[i:end]
+                out.append(" " + ("\n" * chunk.count("\n")))
+                i = n if end < 0 else end + len(close)
+            else:
+                out.append(ch)
+                i += 1
+        elif ch in ('"', "'", "`"):
+            quote = ch
+            out.append(" ")
+            i += 1
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    out.append("\n" if text[i + 1] == "\n" else " ")
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    out.append(" ")
+                    i += 1
+                    break
+                if text[i] == "\n" and quote != "`":
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _strip_verse_comments_and_strings(text: str) -> str:
+    """Strip Verse `#` line comments, nested `<# ... #>` block comments, and strings preserving newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "<" and i + 1 < n and text[i + 1] == "#":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if text[i] == "<" and i + 1 < n and text[i + 1] == "#":
+                    depth += 1
+                    i += 2
+                elif text[i] == "#" and i + 1 < n and text[i + 1] == ">":
+                    depth -= 1
+                    i += 2
+                else:
+                    if text[i] == "\n":
+                        out.append("\n")
+                    i += 1
+        elif ch == "#":
+            while i < n and text[i] != "\n":
+                i += 1
         elif ch == '"':
             out.append(" ")
             i += 1
