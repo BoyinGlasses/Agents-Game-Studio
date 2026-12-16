@@ -55,17 +55,20 @@ class SessionOwnershipTests(unittest.TestCase):
                     identity = json.dumps({key: sid})
                     run_hook_cli(harness, "SessionStart", identity, root=self.root)
                     payload = json.dumps({key: sid, **call})
+                    deferred = harness == "antigravity"
                     for attempt in range(2):
                         rc, out, err = run_hook_cli(harness, "PreToolUse", payload, root=self.root)
                         self.assertEqual(rc, 0, err)
-                        self.assertEqual((out + err).count("ui-programmer.md"), int(first and not attempt), out + err)
+                        expected_pre = 0 if deferred else int(first and not attempt)
+                        self.assertEqual((out + err).count("ui-programmer.md"), expected_pre, out + err)
                         if harness in ("codex", "opencode"):
                             self.assertEqual((out + err).count("ui-code.md"), int(first and not attempt), out + err)
-                    # PostToolUse shares session dedupe state with PreToolUse so the same lens is not spammed twice.
-                    for _ in range(2):
+                    # PostToolUse shares session dedupe state with PreToolUse; Antigravity emits deferred persona here once.
+                    for post_attempt in range(2):
                         rc, out, err = run_hook_cli(harness, "PostToolUse", payload, root=self.root)
                         self.assertEqual(rc, 0, err)
-                        self.assertEqual((out + err).count("ui-programmer.md"), 0, out + err)
+                        expected_post = int(first and not post_attempt) if deferred else 0
+                        self.assertEqual((out + err).count("ui-programmer.md"), expected_post, out + err)
                     run_hook_cli(harness, "Stop", identity, root=self.root)
 
         self.assertFalse((self.root / ".ags/state/session-rules-seen.json").exists())
