@@ -24,6 +24,7 @@ from ags.config import (
     load_yaml,
     parse_frontmatter,
     parse_yaml_with_diagnostics,
+    resolve_code_root,
     resolve_config,
 )
 from ags.studio_checks import (
@@ -1279,23 +1280,31 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             elif "jolt" in physics.lower():
                 node2d_re = re.compile(r"\b(Node2D|CharacterBody2D|RigidBody2D|Area2D|StaticBody2D)\b")
                 found_2d = False
-                src_dir = proj_root / "src"
+                code_root_rel, _ = resolve_code_root(proj_root, base_data=data)
+                code_root_label = f"{code_root_rel.rstrip('/')}/" if code_root_rel and code_root_rel != "." else "./"
+                src_dir = proj_root / code_root_rel if code_root_rel else proj_root
                 if src_dir.is_dir():
-                    for p in src_dir.rglob("*"):
-                        if p.is_file() and p.suffix in (".gd", ".tscn"):
-                            try:
-                                if node2d_re.search(p.read_text(encoding="utf-8-sig", errors="replace")):
-                                    found_2d = True
-                                    break
-                            except OSError:
-                                pass
+                    for dirpath, dirnames, filenames in os.walk(src_dir):
+                        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
+                        cur = Path(dirpath)
+                        for fname in sorted(filenames):
+                            p = cur / fname
+                            if p.suffix in (".gd", ".tscn"):
+                                try:
+                                    if node2d_re.search(p.read_text(encoding="utf-8-sig", errors="replace")):
+                                        found_2d = True
+                                        break
+                                except OSError:
+                                    pass
+                        if found_2d:
+                            break
                 if found_2d:
                     diff(
-                        "engine.physics is 'Jolt', but 2D nodes were found under src/. "
+                        f"engine.physics is 'Jolt', but 2D nodes were found under {code_root_label}. "
                         "Jolt is Godot's 3D engine; 2D uses Godot Physics 2D."
                     )
                 else:
-                    match(f"engine.physics ({physics}) — no 2D nodes found under src/ to contradict it")
+                    match(f"engine.physics ({physics}) — no 2D nodes found under {code_root_label} to contradict it")
             else:
                 match(f"engine.physics ({physics})")
     elif engine_lc == "unity":
