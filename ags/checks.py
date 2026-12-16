@@ -1330,30 +1330,18 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             skip("project-file checks — no ProjectSettings/ProjectVersion.txt or Packages/manifest.json in this repo")
         else:
             if pv_file.is_file() and version:
-                pv_text = pv_file.read_text(encoding="utf-8-sig", errors="replace")
-                m_ver = re.search(r"^m_EditorVersion:\s*(\S+)", pv_text, re.M)
-                editor_ver = m_ver.group(1) if m_ver else ""
-                if editor_ver:
-                    if declared and declared == version_series(editor_ver):
-                        match(f"engine.version ({version}) agrees with ProjectVersion.txt ({editor_ver})")
-                    else:
-                        diff(f"engine.version is '{version}' but ProjectVersion.txt sets '{editor_ver}'.")
+                m_ver = re.search(r"^m_EditorVersion:\s*(\S+)", pv_file.read_text(encoding="utf-8-sig", errors="replace"), re.M)
+                if m_ver:
+                    _check_ver("ProjectVersion.txt", m_ver.group(1), f"ProjectVersion.txt sets '{m_ver.group(1)}'")
             if manifest_file.is_file() and rendering:
-                try:
-                    deps = json.loads(manifest_file.read_text(encoding="utf-8-sig")).get("dependencies", {})
-                except Exception:
-                    deps = {}
-                r_low = rendering.lower()
-                if r_low == "urp":
-                    if "com.unity.render-pipelines.universal" in deps:
-                        match("engine.rendering (URP) agrees with Packages/manifest.json")
+                deps = (_load_json(manifest_file) or {}).get("dependencies", {})
+                pkg_map = {"urp": ("URP", "com.unity.render-pipelines.universal"), "hdrp": ("HDRP", "com.unity.render-pipelines.high-definition")}
+                if rendering.lower() in pkg_map:
+                    r_lbl, pkg_id = pkg_map[rendering.lower()]
+                    if pkg_id in deps:
+                        match(f"engine.rendering ({r_lbl}) agrees with Packages/manifest.json")
                     else:
-                        diff("engine.rendering is 'URP' but com.unity.render-pipelines.universal is absent from manifest.json.")
-                elif r_low == "hdrp":
-                    if "com.unity.render-pipelines.high-definition" in deps:
-                        match("engine.rendering (HDRP) agrees with Packages/manifest.json")
-                    else:
-                        diff("engine.rendering is 'HDRP' but com.unity.render-pipelines.high-definition is absent from manifest.json.")
+                        diff(f"engine.rendering is '{r_lbl}' but {pkg_id} is absent from manifest.json.")
     elif engine_lc.startswith("unreal"):
         uprojects = sorted(proj_root.glob("*.uproject"))
         if not uprojects:
@@ -2298,26 +2286,21 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
     )
     manuals.append("Decide `modes.rigor`: leave unset for minimal, or pin `standard`")
 
-    for guard, dkey, val in (
-        (eng_name, "engine.version", eng_ver),
-        (eng_name, "engine.language", lang),
-        (eng_name, "engine.rendering", render),
-        (eng_name, "engine.physics", physics),
-        (s_code + s_shader + s_ui + s_add, "specialists.code", s_code),
-        (s_code + s_shader + s_ui + s_add, "specialists.shader", s_shader),
-        (s_code + s_shader + s_ui + s_add, "specialists.ui", s_ui),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.classes", n_classes),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.variables", n_vars),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.constants", n_const),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.signals", n_sig),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.files", n_files),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.scenes", n_scenes),
-        (targets + primary_input + gamepad + touch, "platform.primary_input", primary_input),
-        (targets + primary_input + gamepad + touch, "platform.gamepad_support", gamepad),
-        (targets + primary_input + gamepad + touch, "platform.touch_support", touch),
+    for section, fields in (
+        ("engine", (("version", eng_ver), ("language", lang), ("rendering", render), ("physics", physics))),
+        ("specialists", (("code", s_code), ("shader", s_shader), ("ui", s_ui))),
+        ("naming", (("classes", n_classes), ("variables", n_vars), ("constants", n_const), ("signals", n_sig), ("files", n_files), ("scenes", n_scenes))),
+        ("platform", (("primary_input", primary_input), ("gamepad_support", gamepad), ("touch_support", touch))),
     ):
-        if guard and not val:
-            warnings.append(f"{dkey} written as `null` — technical-preferences.md had no value for it")
+        guard = eng_name if section == "engine" else (
+            (s_code or s_shader or s_ui or s_add) if section == "specialists" else (
+                (targets or primary_input or gamepad or touch) if section == "platform" else any(v for _, v in fields)
+            )
+        )
+        if guard:
+            for fk, fv in fields:
+                if not fv:
+                    warnings.append(f"{section}.{fk} written as `null` — technical-preferences.md had no value for it")
 
     if dry_run:
         lines = [
@@ -2357,64 +2340,15 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
         yaml_lines.extend(["project:", f'  stage: "{stage}"', ""])
     if review:
         yaml_lines.extend(["modes:", f"  review_mode: {review}", ""])
-    if eng_name:
-        yaml_lines.extend(
-            [
-                "engine:",
-                f"  name: {_yaml_str(eng_name)}",
-                f"  version: {_yaml_str(eng_ver)}",
-                f"  language: {_yaml_str(lang)}",
-                f"  rendering: {_yaml_str(render)}",
-                f"  physics: {_yaml_str(physics)}",
-                "",
-            ]
-        )
-    if s_code or s_shader or s_ui or s_add:
-        yaml_lines.extend(
-            [
-                "specialists:",
-                f"  code: {_yaml_str(s_code)}",
-                f"  shader: {_yaml_str(s_shader)}",
-                f"  ui: {_yaml_str(s_ui)}",
-                f"  additional: {_yaml_list(s_add)}",
-                "",
-            ]
-        )
-    if n_classes or n_vars or n_const or n_sig or n_files or n_scenes:
-        yaml_lines.extend(
-            [
-                "naming:",
-                f"  classes: {_yaml_str(n_classes)}",
-                f"  variables: {_yaml_str(n_vars)}",
-                f"  constants: {_yaml_str(n_const)}",
-                f"  signals: {_yaml_str(n_sig)}",
-                f"  files: {_yaml_str(n_files)}",
-                f"  scenes: {_yaml_str(n_scenes)}",
-                "",
-            ]
-        )
-    if p_fps or p_budget or p_draw or p_mem:
-        yaml_lines.extend(
-            [
-                "performance:",
-                f"  target_framerate: {_yaml_num(p_fps)}",
-                f"  frame_budget_ms: {_yaml_num(p_budget)}",
-                f"  draw_call_limit: {_yaml_num(p_draw)}",
-                f"  memory_ceiling_mb: {_yaml_num(p_mem)}",
-                "",
-            ]
-        )
-    if targets or primary_input or gamepad or touch:
-        yaml_lines.extend(
-            [
-                "platform:",
-                f"  targets: {_yaml_list(targets)}",
-                f"  primary_input: {_yaml_str(primary_input)}",
-                f"  gamepad_support: {_yaml_str(gamepad)}",
-                f"  touch_support: {_yaml_str(touch)}",
-                "",
-            ]
-        )
+    for sec, guard, rows in (
+        ("engine", eng_name, (("name", _yaml_str(eng_name)), ("version", _yaml_str(eng_ver)), ("language", _yaml_str(lang)), ("rendering", _yaml_str(render)), ("physics", _yaml_str(physics)))),
+        ("specialists", s_code or s_shader or s_ui or s_add, (("code", _yaml_str(s_code)), ("shader", _yaml_str(s_shader)), ("ui", _yaml_str(s_ui)), ("additional", _yaml_list(s_add)))),
+        ("naming", n_classes or n_vars or n_const or n_sig or n_files or n_scenes, (("classes", _yaml_str(n_classes)), ("variables", _yaml_str(n_vars)), ("constants", _yaml_str(n_const)), ("signals", _yaml_str(n_sig)), ("files", _yaml_str(n_files)), ("scenes", _yaml_str(n_scenes)))),
+        ("performance", p_fps or p_budget or p_draw or p_mem, (("target_framerate", _yaml_num(p_fps)), ("frame_budget_ms", _yaml_num(p_budget)), ("draw_call_limit", _yaml_num(p_draw)), ("memory_ceiling_mb", _yaml_num(p_mem)))),
+        ("platform", targets or primary_input or gamepad or touch, (("targets", _yaml_list(targets)), ("primary_input", _yaml_str(primary_input)), ("gamepad_support", _yaml_str(gamepad)), ("touch_support", _yaml_str(touch)))),
+    ):
+        if guard:
+            yaml_lines.extend([f"{sec}:", *(f"  {k}: {v}" for k, v in rows), ""])
     if test_fw:
         yaml_lines.extend(["testing:", f"  framework: {_yaml_str(test_fw)}", ""])
     if _is_num(test_cov):
