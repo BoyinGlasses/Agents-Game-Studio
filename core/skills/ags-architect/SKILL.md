@@ -12,7 +12,7 @@ Translates approved game design documents into the master technical blueprint (`
 - **Inputs**: `project.yaml`, `project.local.yaml`, `.ags/templates/{architecture-decision-record.md,technical-design-document.md}`, `.ags/genres/*.md` (`adr_invariants`), `docs/engine-reference/<engine>/{VERSION,breaking-changes,deprecated-apis,current-best-practices}.md`, matching `docs/engine-reference/<engine>/modules/*.md`, `design/gdd/game-concept.md` (or `design/game-brief.md` at `minimal`), `design/gdd/systems-index.md`, `design/gdd/*.md`, `docs/registry/architecture.yaml`, `docs/architecture/adr-*.md`, `.ags/rules/` (forbidden patterns and allowed libraries), `production/epics/[epic-slug]/story-*.md` (for `adr accept`)
 - **Roles**: `technical-director` (read-only architecture, ADR, engine-risk, netcode, and manifest gates; lenses: `network-programmer`, `modding-ugc-architect`), `code-reviewer` (read-only feasibility gate via lens `lead-programmer`), `scout` (optional lookup), plus active engine specialists from `.ags/roles/`
 - **Outputs**: `docs/architecture/architecture.md`, `docs/architecture/adr-NNNN-[slug].md` (covering `save-migration`, `netcode-topology` across `offline|dedicated-server|listen-host-migration|lockstep|rollback|mmo-sharded`, `modding-ugc`, and active genre `adr_invariants`), `docs/registry/architecture.yaml` (append-only), `docs/architecture/control-manifest.md`, `production/epics/[epic-slug]/story-*.md` (`Blocked` -> `Ready` on `adr accept`), `production/session-state/active.md`, `production/session-logs/decision-log.md` (`autonomous` mode)
-- **Verification**: `python .ags/cli.py preflight ags-architect [system]`, engine reference verification against `VERSION.md`, GDD sync 3-outcome check, ADR dependency/status validation, and director gates (`.ags/gates/td-architecture.md`, `.ags/gates/lp-feasibility.md`, `.ags/gates/td-adr.md`, `.ags/gates/td-engine-risk.md`, `.ags/gates/nt-netcode.md`, `.ags/gates/td-manifest.md`) per `modes.review_mode`
+- **Verification**: `python .ags/cli.py preflight ags-architect [system] --brief`, engine reference verification against `VERSION.md`, GDD sync 3-outcome check, ADR dependency/status validation, and director gates (`.ags/gates/td-architecture.md`, `.ags/gates/lp-feasibility.md`, `.ags/gates/td-adr.md`, `.ags/gates/td-engine-risk.md`, `.ags/gates/nt-netcode.md`, `.ags/gates/td-manifest.md`) per `modes.review_mode`
 - **Next Skill**: `ags-arch-review` (in a fresh session after authoring ADRs), `ags-plan` (epics/stories once ADRs are Accepted and manifest generated), `ags-qa` (`test-setup`), `ags-art-ux` (`ux-design`), or `ags-gate`
 
 ## Preflight
@@ -20,12 +20,12 @@ Translates approved game design documents into the master technical blueprint (`
 Run once at startup and hold the resolved configuration for the session:
 
 ```bash
-python .ags/cli.py preflight ags-architect [target]
+python .ags/cli.py preflight ags-architect [target] --brief
 ```
 
 Read `review_mode`, `automation`, `workflow`, `docs.density`, `team.size`, `engine.*`, and `automation_always_ask`. An inline `--review [full|lean|solo]` flag overrides `modes.review_mode` for this run. Apply automation rules (`collaborative` prompts at every decision and write; `guided` prompts on major decisions and new files only; `autonomous` logs non-`always_ask` decisions to `production/session-logs/decision-log.md` — except **`adr accept`, which ALWAYS prompts the user regardless of automation mode**).
 
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-architect --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 
