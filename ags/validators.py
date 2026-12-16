@@ -926,8 +926,12 @@ def validate_web(
     ts_files = [p for p in files if p.suffix.lower() in (".ts", ".tsx", ".js", ".mjs")]
     for fpath in ts_files:
         rel = _norm_path(fpath.relative_to(proj_root))
-        txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
-        if "requestAnimationFrame" in txt and "Math.min" not in txt and "clamp" not in txt.lower():
+        txt = _strip_c_comments_and_strings(
+            fpath.read_text(encoding="utf-8-sig", errors="replace"),
+            single_quotes=True,
+            backticks=True,
+        )
+        if re.search(r"\brequestAnimationFrame\b", txt) and not re.search(r"\bMath\.min\b", txt) and "clamp" not in txt.lower():
             warnings.append(f"{rel}: requestAnimationFrame loop without delta clamping risks spiral-of-death on tab resume")
 
     checks: list[dict[str, Any]] = [
