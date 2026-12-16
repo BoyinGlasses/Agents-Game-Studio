@@ -765,8 +765,180 @@ def extract_gltf_summary(tpath: Path) -> dict[str, Any]:
     }
 
 
+_COMBAT_SFX_RE = re.compile(
+    r"(?:^|[_\-\s])(hit|slash|impact|attack|parry|boss|explosion)(?:$|[_\-\s\d])",
+    re.I,
+)
+
+
+def _tukey_window(n: int, alpha: float = 0.25) -> tuple[float, ...]:
+    if n <= 1:
+        return (1.0,) * max(0, n)
+    edge = max(1, int(alpha * (n - 1) * 0.5))
+    w = [1.0] * n
+    for i in range(edge):
+        v = 0.5 * (1.0 - math.cos(math.pi * i / edge))
+        w[i] = v
+        w[n - 1 - i] = v
+    return tuple(w)
+
+
+_TUKEY_1024: tuple[float, ...] = _tukey_window(1024, 0.25)
+
+
+def _rfft_power_1024(samples: list[float]) -> list[float]:
+    """Pure-stdlib iterative radix-2 FFT returning 513-bin power spectrum for real input."""
+    n = 1024
+    m = min(len(samples), n)
+    if m == 0:
+        return [0.0] * (n // 2 + 1)
+    mean = sum(samples[:m]) / m
+    win = _TUKEY_1024 if m == n else _tukey_window(m, 0.25)
+    a = [complex((samples[i] - mean) * win[i]) if i < m else 0j for i in range(n)]
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j ^= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    length = 2
+    while length <= n:
+        half = length >> 1
+        ang = -2.0 * math.pi / length
+        wlen = complex(math.cos(ang), math.sin(ang))
+        for i in range(0, n, length):
+            w = 1.0 + 0j
+            for k in range(half):
+                u = a[i + k]
+                v = a[i + k + half] * w
+                a[i + k] = u + v
+                a[i + k + half] = u - v
+                w *= wlen
+        length <<= 1
+    return [z.real * z.real + z.imag * z.imag for z in a[: n // 2 + 1]]
+
+
+def analyze_audio_spectral_craft(
+    arr: array.array,
+    channels: int,
+    sample_rate: int,
+    scale: float,
+    bias: float,
+    first_active: int,
+    peak_dbfs: float,
+    rms_dbfs: float,
+) -> dict[str, float]:
+    """Estimate 3-band spectral energy (sub/mid/high), crest factor, tonal dominance, and flatness."""
+    n_frames = len(arr) // max(1, channels)
+    crest_db = max(0.0, peak_dbfs - rms_dbfs) if rms_dbfs > -119.0 and peak_dbfs > -119.0 else 0.0
+    zero = {
+        "sub_pct": 0.0, "mid_pct": 0.0, "high_pct": 0.0,
+        "crest_factor_db": round(crest_db, 2), "tonal_dominance": 0.0, "spectral_flatness": 0.0,
+    }
+    if n_frames == 0 or first_active >= len(arr) or rms_dbfs <= -119.0:
+        return zero
+
+    start_fr = first_active // channels
+    # Pick loudest active channel so inverted-phase stereo cannot cancel to zero.
+    best_ch = 0
+    if channels > 1:
+        probe_end = min(n_frames, start_fr + 512)
+        ch_energy = [
+            sum(abs(arr[fr * channels + c] + bias) for fr in range(start_fr, probe_end))
+            for c in range(channels)
+        ]
+        best_ch = max(range(channels), key=lambda c: ch_energy[c])
+
+    decim = max(1, sample_rate // 22050)
+    eff_sr = sample_rate / decim
+    win_frames = 1024 * decim
+
+    scan_step = max(1, (n_frames - start_fr) // 2048)
+    pk_fr = start_fr
+    pk_val = -1.0
+    for fr in range(start_fr, n_frames, scan_step):
+        v = abs(arr[fr * channels + best_ch] + bias)
+        if v > pk_val:
+            pk_val, pk_fr = v, fr
+
+    starts = [start_fr]
+    pk_start = max(start_fr, pk_fr - win_frames // 4)
+    if pk_start - start_fr > win_frames // 2 and pk_start < n_frames:
+        starts.append(pk_start)
+
+    pwr = [0.0] * 513
+    for st in starts:
+        end_fr = min(n_frames, st + win_frames)
+        win: list[float] = []
+        if decim == 2:
+            for fr in range(st, end_fr, 2):
+                v0 = (arr[fr * channels + best_ch] + bias) * scale
+                if fr + 1 < n_frames:
+                    v1 = (arr[(fr + 1) * channels + best_ch] + bias) * scale
+                    win.append(0.5 * (v0 + v1))
+                else:
+                    win.append(v0)
+        else:
+            for fr in range(st, end_fr, decim):
+                win.append((arr[fr * channels + best_ch] + bias) * scale)
+        p = _rfft_power_1024(win[:1024])
+        for k in range(513):
+            pwr[k] += p[k]
+
+    df = eff_sr / 1024.0
+    sub = mid = high = 0.0
+    band_bins: list[tuple[int, float]] = []
+    for k, v in enumerate(pwr):
+        f = k * df
+        if 20.0 <= f <= 8000.0:
+            band_bins.append((k, v))
+            if f < 150.0:
+                sub += v
+            elif f < 2000.0:
+                mid += v
+            else:
+                high += v
+    tot = sub + mid + high
+    if tot <= 0.0 or not band_bins:
+        return zero
+    k_max = max(band_bins, key=lambda kv: kv[1])[0]
+    tonal = sum(v for k, v in band_bins if abs(k - k_max) <= 2) / tot
+    eps = tot * 1e-12
+    flat = math.exp(sum(math.log(v + eps) for _, v in band_bins) / len(band_bins)) / (tot / len(band_bins))
+    return {
+        "sub_pct": round(sub / tot, 4),
+        "mid_pct": round(mid / tot, 4),
+        "high_pct": round(high / tot, 4),
+        "crest_factor_db": round(crest_db, 2),
+        "tonal_dominance": round(min(1.0, tonal), 4),
+        "spectral_flatness": round(max(0.0, min(1.0, flat)), 4),
+    }
+
+
+def check_audio_craft_warnings(stem: str, metrics: dict[str, Any], loop: bool = False) -> list[str]:
+    """Emit advisory warning when a combat/impact SFX is an unlayered flat pure-sine tone."""
+    stem_l = stem.lower()
+    if loop or stem_l.startswith(("bgm_", "mus_", "amb_")) or not _COMBAT_SFX_RE.search(stem_l):
+        return []
+    if float(metrics.get("rms_dbfs", -120.0)) < -45.0:
+        return []
+    sc = metrics.get("spectral_craft")
+    if not isinstance(sc, dict):
+        return []
+    if sc.get("tonal_dominance", 0.0) > 0.92 and sc.get("high_pct", 1.0) < 0.02 and sc.get("crest_factor_db", 99.0) < 4.5:
+        return [
+            f"AUDIO_THIN_PURE_TONE: combat SFX '{stem}' is a flat single-frequency tone "
+            f"(tonal_dominance={sc['tonal_dominance']:.2f}, high_pct={sc['high_pct']:.3f}, "
+            f"crest_factor_db={sc['crest_factor_db']:.1f}); layer 4-zone Transient / Body / Sub / Tail"
+        ]
+    return []
+
+
 def analyze_wav_metrics(raw: bytes) -> dict[str, Any]:
-    """Compute peak/RMS dBFS, DC offset, duration, leading silence, and loop seam delta from WAV bytes."""
+    """Compute peak/RMS dBFS, DC offset, duration, leading silence, loop seam, and spectral craft."""
     fmt_tag, channels, sample_rate, bits, arr, scale, bias = parse_wav_samples(raw)
     n = len(arr)
     peak = max(abs((max(arr) + bias) * scale), abs((min(arr) + bias) * scale))
@@ -781,10 +953,12 @@ def analyze_wav_metrics(raw: bytes) -> dict[str, Any]:
     first_active = next((i for i, v in enumerate(arr) if abs(v + bias) >= thresh), n)
     lead_ms = (first_active // channels) * 1000.0 / sample_rate
     seam_delta = max(abs((arr[c] - arr[n - channels + c]) * scale) for c in range(channels))
+    spectral_craft = analyze_audio_spectral_craft(arr, channels, sample_rate, scale, bias, first_active, peak_dbfs, rms_dbfs)
     return {
         "format_tag": fmt_tag, "bits": bits, "channels": channels, "sample_rate_hz": sample_rate,
         "duration_ms": round(dur_ms, 2), "peak_dbfs": round(peak_dbfs, 2), "rms_dbfs": round(rms_dbfs, 2),
         "dc_offset": dc, "leading_silence_ms": round(lead_ms, 2), "loop_seam_delta": round(seam_delta, 4),
+        "spectral_craft": spectral_craft,
     }
 
 
