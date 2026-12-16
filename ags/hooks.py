@@ -27,7 +27,7 @@ from ags.config import (
     session_state_enabled,
 )
 from ags.media import SHADER_EXTS, check_shader_text, compute_media_hash, is_media_hash_path, read_png_dimensions
-from ags.roles import suggest_lenses_for_paths
+from ags.roles import route_request, suggest_lenses_for_paths
 from ags.studio_checks import _CREATIVITY_SCAN_EXTS, check_lfs_files, scan_creativity_content
 
 HARNESSES = ("codex", "antigravity", "opencode", "claude")
@@ -80,6 +80,7 @@ _READONLY_TOOL_NAMES = frozenset(
         "ags_media_check",
         "ags_check",
         "ags_preflight",
+        "ags_route",
         "read_slices",
         "quick_outline",
     }
@@ -1532,6 +1533,7 @@ def hook_pre_edit(
     tool_input: dict[str, Any] | None = None,
     harness: str | None = None,
     scope: HookScope | None = None,
+    defer_advisories: bool = False,
 ) -> HookOutcome:
     """Block `.ags/state/**` edits/deletes, gate Story Status: Complete, guard code_root, and validate syntax."""
     for raw_path, _proposed in edits:
@@ -1563,6 +1565,7 @@ def hook_pre_edit(
     errors: list[str] = []
     warnings: list[str] = []
     rel_list: list[str] = []
+    persona_rels: list[str] = []
 
     checked_story_lock = False
     has_active_story = False
@@ -1570,6 +1573,8 @@ def hook_pre_edit(
     for raw_path, proposed_text in edits:
         rel = _rel_path_for_root(root, raw_path)
         rel_list.append(rel)
+        if proposed_text != _DELETED_FILE_SENTINEL:
+            persona_rels.append(rel)
 
         if code_root and (rel == code_root or rel.startswith(f"{code_root}/")) and not _is_exempt_code_path(rel):
             if rigor in ("full", "standard"):
@@ -1638,6 +1643,16 @@ def hook_pre_edit(
     if harness in ("codex", "opencode"):
         non_story_rels = [r for r in rel_list if not _STORY_PATH_RE.search(r)]
         warnings.extend(_collect_unseen_rule_reminders(root, non_story_rels, scope.session if scope else None))
+
+    if not defer_advisories and persona_rels and (root / ".ags" / "roles").is_dir():
+        warnings.extend(
+            _collect_unseen_persona_hints(
+                root,
+                persona_rels,
+                engine=cfg["engine"].get("name"),
+                session=scope.session if scope else None,
+            )
+        )
 
     msgs = [m for m in (gate_out.message, *warnings) if m]
     if msgs:
@@ -2429,7 +2444,8 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
         blocked_cmd = next((co for co in cmd_outs if co.blocked), None)
         edit_out = (
             hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input,
-                          harness=None if defer_rules else harness.lower(), scope=scope)
+                          harness=None if defer_rules else harness.lower(), scope=scope,
+                          defer_advisories=defer_rules)
             if has_edits and not (scope and blocked_cmd)
             else HookOutcome()
         )
