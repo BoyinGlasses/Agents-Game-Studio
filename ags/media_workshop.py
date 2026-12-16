@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ags._media_codecs import clean_sprite_rgba, decode_png_rgba, encode_png_rgba, parse_palette_entries
-from ags._workshop_exports import build_clean_3d_bpy_script, staged_3d_export
+from ags._workshop_exports import build_clean_3d_bpy_script, resolve_palette_hex, staged_3d_export
 from ags.config import find_project_root
 from ags.media import check_audio, load_style_bible
 
@@ -172,10 +172,10 @@ def generate_svg_icon(kind: str, out_path: str | Path, root: Path | None = None,
     proj_root = find_project_root(root)
     sb, _ = load_style_bible(proj_root)
     pal = sb.get("palette") if isinstance(sb.get("palette"), dict) else {}
-    bg = (pal.get("ui") or pal.get("background") or ["#141622"])[0]
-    fg = (pal.get("foreground") or ["#E8DFD1"])[0]
-    acc = (pal.get("accent") or ["#FF6B35"])[0]
-    dng = (pal.get("danger") or ["#E63946"])[0]
+    bg = resolve_palette_hex(pal, ("ui", "background"), "#141622")
+    fg = resolve_palette_hex(pal, ("foreground",), "#E8DFD1")
+    acc = resolve_palette_hex(pal, ("accent",), "#FF6B35")
+    dng = resolve_palette_hex(pal, ("danger",), "#E63946")
     shapes = {
         "reticle": f'<circle cx="32" cy="32" r="20" fill="none" stroke="{fg}" stroke-width="3"/><circle cx="32" cy="32" r="4" fill="{acc}"/><path d="M32 6v10M32 48v10M6 32h10M48 32h10" stroke="{fg}" stroke-width="3"/>',
         "heart": f'<path d="M32 54L12 34a12 12 0 0 1 17-17l3 3 3-3a12 12 0 0 1 17 17z" fill="{dng}" stroke="{fg}" stroke-width="2.5"/>',
@@ -185,7 +185,8 @@ def generate_svg_icon(kind: str, out_path: str | Path, root: Path | None = None,
         "panel-9slice": f'<path d="M8 2h48l6 6v48l-6 6H8l-6-6V8z" fill="{bg}" stroke="{acc}" stroke-width="3"/><path d="M12 6h40l4 4v44l-4 4H12l-4-4V10z" fill="none" stroke="{fg}" stroke-width="1.5" opacity="0.6"/>',
         "badge": f'<polygon points="32,6 54,18 54,46 32,58 10,46 10,18" fill="{bg}" stroke="{acc}" stroke-width="3"/><polygon points="32,16 37,27 49,28 40,36 42,48 32,42 22,48 24,36 15,28 27,27" fill="{fg}"/>',
     }
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 64 64">{shapes[k]}</svg>\n'
+    sz = max(1, int(size))
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{sz}" height="{sz}" viewBox="0 0 64 64">{shapes[k]}</svg>\n'
     dest = Path(out_path)
     if not dest.is_absolute():
         dest = proj_root / dest

@@ -5,15 +5,43 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
+import subprocess
 import tempfile
 import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from ags._media_codecs import PNG_SIG
+
+_HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+
+
+def _first_valid_hex(val: Any) -> str | None:
+    if isinstance(val, str):
+        s = val.strip()
+        return s if _HEX_COLOR_RE.fullmatch(s) else None
+    if isinstance(val, (list, tuple)):
+        for item in val:
+            if (found := _first_valid_hex(item)) is not None:
+                return found
+    elif isinstance(val, dict):
+        for item in val.values():
+            if (found := _first_valid_hex(item)) is not None:
+                return found
+    return None
+
+
+def resolve_palette_hex(pal: dict[str, Any], keys: tuple[str, ...], default: str) -> str:
+    """Coerce palette entry (`list`, `str`, or `dict`) to a validated SVG hex color or `default`."""
+    for key in keys:
+        if (found := _first_valid_hex(pal.get(key))) is not None:
+            return found
+    return default
 
 
 def _digest(path: Path) -> bytes:
