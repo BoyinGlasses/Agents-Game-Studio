@@ -77,6 +77,7 @@ def _check_hook_registration(root: Path, harness: str) -> str | None:
         ptxt = plugin.read_text(encoding="utf-8-sig", errors="replace")
         if "export default" not in ptxt or "setup(" not in ptxt:
             return "opencode/ags-hooks.ts: missing OpenCode v2 default { id, setup } export"
+        events.append("UserPromptSubmit")
         missing = [event for event in events if not re.search(rf"""\brunAgsHook\s*\(\s*(['"]){event}\1\s*,""", ptxt)]
     else:
         rel = {"claude": ".claude/settings.json", "codex": ".codex/hooks.json", "antigravity": ".agents/hooks.json"}[harness]
@@ -88,7 +89,7 @@ def _check_hook_registration(root: Path, harness: str) -> str | None:
             return f"{harness}/{rel}: invalid JSON ({exc})"
         hooks = get_nested(config, "ags-hooks" if harness == "antigravity" else "hooks")
         if harness != "antigravity":
-            events.extend(["PreCompact", "PostCompact"])
+            events.extend(["UserPromptSubmit", "PreCompact", "PostCompact"])
         if get_nested(config, "disableAllHooks") is True:
             return f"{harness}: hooks disabled"
         missing = []
