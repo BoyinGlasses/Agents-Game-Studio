@@ -1367,7 +1367,12 @@ def validate_custom(
 def scan_luau_security(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
     errs: list[str] = []
     warns: list[str] = []
-    if ".OnServerEvent:Connect" in text and "typeof(" not in text and "type(" not in text:
+    clean = _strip_lua_comments_and_strings(text)
+    if (
+        re.search(r"\.OnServerEvent\s*:\s*Connect\b", clean)
+        and not re.search(r"\btypeof\s*\(", clean)
+        and not re.search(r"\btype\s*\(", clean)
+    ):
         errs.append(
             f"{prefix}{rel}: Roblox `OnServerEvent` handler accepts client payload without `typeof()`/`type()` validation"
         )
