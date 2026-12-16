@@ -5,8 +5,8 @@
 schema_version: 3
 
 framework:
-  version: 4.5.0
-  last_upgraded: 2026-12-16
+  version: 4.6.0
+  last_upgraded: 2026-12-17
 
 genres: []
 # Composable genre cartridges (mounted into `.ags/genres/` on `ags sync`):
