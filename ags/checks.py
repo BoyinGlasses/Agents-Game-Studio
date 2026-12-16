@@ -39,6 +39,7 @@ from ags.studio_checks import (
 )
 from ags.validators import (
     _run_compiler_check,
+    _strip_c_comments_and_strings,
     detect_engine as _detect_engine,
     validate_bevy,
     validate_custom,
@@ -1538,28 +1539,17 @@ def review_receipts(args: list[str], root: Path | None = None) -> CheckResult:
     if mode == "check":
         if len(rest) < 2:
             return CheckResult(2, "", "review-receipts: check mode needs a receipt file and at least one file\n")
-        receipt_arg = rest[0]
-        file_args = rest[1:]
+        receipt_arg, file_args = rest[0], rest[1:]
         receipt_path = resolve_path(receipt_arg)
-        if not receipt_path.is_file() or receipt_path.stat().st_size == 0:
-            lines = ["RECEIPT: NONE"]
-            for farg in file_args:
-                if not resolve_path(farg).is_file():
-                    if _is_unexpanded_glob(farg):
-                        lines.append(f"UNRESOLVED: {_norm_path(farg)}")
-                    continue
-                lines.append(f"NEW: {_norm_path(farg)}")
-            return CheckResult(0, "\n".join(lines) + "\n")
-
-        receipt_lines = receipt_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        has_receipt = receipt_path.is_file() and receipt_path.stat().st_size > 0
         latest_hashes: dict[str, str] = {}
-        for rline in receipt_lines:
-            if rline.startswith("Reviewed-Content-Hash: "):
-                parts = rline[len("Reviewed-Content-Hash: ") :].rsplit(" ", 1)
-                if len(parts) == 2:
-                    latest_hashes[parts[0]] = parts[1].strip()
-
-        out = [f"RECEIPT: {_norm_path(receipt_arg)}"]
+        if has_receipt:
+            for rline in receipt_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+                if rline.startswith("Reviewed-Content-Hash: "):
+                    parts = rline[23:].rsplit(" ", 1)
+                    if len(parts) == 2:
+                        latest_hashes[parts[0]] = parts[1].strip()
+        out = [f"RECEIPT: {_norm_path(receipt_arg)}" if has_receipt else "RECEIPT: NONE"]
         for farg in file_args:
             fpath = resolve_path(farg)
             if not fpath.is_file():
@@ -1570,9 +1560,8 @@ def review_receipts(args: list[str], root: Path | None = None) -> CheckResult:
             stored = latest_hashes.get(norm)
             if not stored:
                 out.append(f"NEW: {norm}")
-                continue
-            current = _git_blob_hash_file(fpath)
-            out.append(f"{'UNCHANGED' if current == stored else 'CHANGED'}: {norm}")
+            else:
+                out.append(f"{'UNCHANGED' if _git_blob_hash_file(fpath) == stored else 'CHANGED'}: {norm}")
         return CheckResult(0, "\n".join(out) + "\n")
 
     if mode == "sections-hash":
@@ -1949,17 +1938,11 @@ def _trim_first_line(path: Path) -> str:
 
 
 def _tp_configured(tp_path: Path) -> bool:
-    if not tp_path.is_file():
-        return False
-    for line in tp_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
-        if _TP_KEYS_RE.match(line):
-            return True
-    return False
+    return tp_path.is_file() and any(_TP_KEYS_RE.match(ln) for ln in tp_path.read_text(encoding="utf-8-sig", errors="replace").splitlines())
 
 
 def _tp_get(tp_text: str, section: str, key_pat: str) -> str:
-    in_sec = False
-    grab = False
+    in_sec = grab = False
     val = ""
     pat = re.compile(rf"^-\s+\*\*{key_pat}\*\*:\s*(.*)$")
     for line in tp_text.splitlines():
@@ -1973,14 +1956,9 @@ def _tp_get(tp_text: str, section: str, key_pat: str) -> str:
                 val = f"{val} {line.strip()}".strip()
                 continue
             break
-        if in_sec:
-            m = pat.match(line)
-            if m:
-                val = m.group(1).strip()
-                grab = True
-    if val.startswith("[TO BE CONFIGURED"):
-        return ""
-    return val
+        if in_sec and (m := pat.match(line)):
+            val, grab = m.group(1).strip(), True
+    return "" if val.startswith("[TO BE CONFIGURED") else val
 
 
 def _strip_unit(raw: str) -> str:
@@ -1992,10 +1970,7 @@ def _is_num(raw: str) -> bool:
 
 
 def _yaml_str(raw: str) -> str:
-    if not raw:
-        return "null"
-    escaped = raw.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    return "null" if not raw else f'"{raw.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}"'
 
 
 def _yaml_num(raw: str) -> str:
@@ -2003,35 +1978,22 @@ def _yaml_num(raw: str) -> str:
 
 
 def _split_top_commas(raw: str) -> list[str]:
-    if not raw:
-        return []
     parts: list[str] = []
-    depth = 0
-    buf: list[str] = []
-    for ch in raw:
-        if ch == "(":
-            depth += 1
-        elif ch == ")" and depth > 0:
-            depth -= 1
+    start = depth = 0
+    for i, ch in enumerate(raw):
+        depth += 1 if ch == "(" else (-1 if ch == ")" and depth > 0 else 0)
         if ch == "," and depth == 0:
-            item = "".join(buf).strip()
-            if item:
+            if item := raw[start:i].strip():
                 parts.append(item)
-            buf = []
-        else:
-            buf.append(ch)
-    tail = "".join(buf).strip()
-    if tail:
+            start = i + 1
+    if tail := raw[start:].strip():
         parts.append(tail)
     return parts
 
 
 def _yaml_list(raw: str) -> str:
     items = _split_top_commas(raw)
-    if not items:
-        return "[]"
-    formatted = ", ".join(_yaml_str(item) for item in items)
-    return f"[{formatted}]"
+    return "[]" if not items else f"[{', '.join(_yaml_str(item) for item in items)}]"
 
 
 def _agent_name(raw: str) -> str:
@@ -2105,19 +2067,13 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
         )
         return CheckResult(0, "\n".join(out_lines) + "\n")
 
-    # Preflight conflict guard
     if py_path.is_file() and legacy_present:
-        if _legacy_mismatches():
+        disagree = bool(_legacy_mismatches())
+        if disagree or report_path.is_file():
+            suffix = ", and their values DISAGREE" if disagree else ""
             return CheckResult(
                 3,
-                "REFUSED: both project.yaml and legacy files exist, and their values DISAGREE.\n"
-                "  Resolve which is authoritative before migrating.\n"
-                "  If you already migrated, the next step is: ags check migrate-v1 --finalize\n",
-            )
-        if report_path.is_file():
-            return CheckResult(
-                3,
-                "REFUSED: both project.yaml and legacy files exist.\n"
+                f"REFUSED: both project.yaml and legacy files exist{suffix}.\n"
                 "  Resolve which is authoritative before migrating.\n"
                 "  If you already migrated, the next step is: ags check migrate-v1 --finalize\n",
             )
@@ -2548,10 +2504,9 @@ def _validate_toml_fallback(text: str) -> str | None:
     stack: list[str] = []
     closers = {"[": "]", "{": "}"}
 
-    def _strip_toml_comment(segment: str) -> str:
+    def _find_unquoted(segment: str, target: str) -> int:
         quote: str | None = None
-        i = 0
-        n = len(segment)
+        i, n = 0, len(segment)
         while i < n:
             ch = segment[i]
             if quote:
@@ -2560,37 +2515,21 @@ def _validate_toml_fallback(text: str) -> str | None:
                     continue
                 if ch == quote:
                     quote = None
-                i += 1
-                continue
-            if ch == "#":
-                return segment[:i]
-            if ch in ('"', "'"):
-                quote = ch
-            i += 1
-        return segment
-
-    def _find_top_level_eq(line: str) -> int:
-        quote: str | None = None
-        i = 0
-        n = len(line)
-        while i < n:
-            ch = line[i]
-            if quote:
-                if quote == '"' and ch == "\\":
-                    i += 2
-                    continue
-                if ch == quote:
-                    quote = None
-                i += 1
-                continue
-            if ch == "#":
-                return -1
-            if ch in ('"', "'"):
-                quote = ch
-            elif ch == "=":
+            elif ch == target:
                 return i
+            elif ch == "#":
+                return -1
+            elif ch in ('"', "'"):
+                quote = ch
             i += 1
         return -1
+
+    def _strip_toml_comment(segment: str) -> str:
+        idx = _find_unquoted(segment, "#")
+        return segment if idx < 0 else segment[:idx]
+
+    def _find_top_level_eq(line: str) -> int:
+        return _find_unquoted(line, "=")
 
     def _scan_value(segment: str, lineno: int) -> str | None:
         nonlocal in_ml_quote
@@ -2699,42 +2638,31 @@ _JSONC_TRAILING_COMMA_RE = re.compile(r'"(?:\\.|[^"\\])*"|(,)(?=\s*[}\]])')
 
 def _strip_jsonc(text: str) -> str:
     """Strip // and /* */ comments and trailing commas outside JSON strings for tsconfig/jsconfig."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    in_str = False
-    while i < n:
-        ch = text[i]
-        if in_str:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if ch == '"':
-                in_str = False
-            i += 1
-            continue
-        if ch == '"':
-            in_str = True
-            out.append(ch)
-            i += 1
-        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
-            i += 2
-            while i < n and text[i] != "\n":
-                i += 1
-        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
-            i += 2
-            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
-                if text[i] == "\n":
-                    out.append("\n")
-                i += 1
-            i += 2
-        else:
-            out.append(ch)
-            i += 1
-    no_comments = "".join(out)
+    no_comments = _strip_c_comments_and_strings(text, keep_strings=True)
     return _JSONC_TRAILING_COMMA_RE.sub(lambda m: "" if m.group(1) else m.group(0), no_comments)
+
+
+def _validate_syntax_text(rel: str, text: str, fmt_prefix: str = "") -> list[str]:
+    ext = Path(rel).suffix.lower()
+    if ext in (".json", ".jsonc"):
+        try:
+            json.loads(_strip_jsonc(text) if _is_jsonc_path(rel) else text)
+        except Exception as exc:
+            msg = f"FORMAT: {rel} is not valid JSON — fix syntax errors before continuing ({exc})" if fmt_prefix else f"{rel}: invalid JSON ({exc})"
+            return [msg]
+        return []
+    if ext in (".yaml", ".yml"):
+        diag = parse_yaml_with_diagnostics(text)
+        return [f"{fmt_prefix}{rel}: {e}" for e in diag.errors]
+    if ext == ".toml":
+        try:
+            if tomllib is not None:
+                tomllib.loads(text)
+            elif err := _validate_toml_fallback(text):
+                return [f"{fmt_prefix}{rel}: invalid TOML ({err})"]
+        except Exception as exc:
+            return [f"{fmt_prefix}{rel}: invalid TOML ({exc})"]
+    return []
 
 
 def _validate_universal_syntax(proj_root: Path, files: list[Path]) -> tuple[list[str], int]:
@@ -2746,70 +2674,46 @@ def _validate_universal_syntax(proj_root: Path, files: list[Path]) -> tuple[list
             continue
         checked += 1
         rel = _norm_path(fpath.relative_to(proj_root))
-        if ext in (".json", ".jsonc"):
-            try:
-                raw_json = fpath.read_text(encoding="utf-8-sig")
-                json.loads(_strip_jsonc(raw_json) if _is_jsonc_path(rel) else raw_json)
-            except Exception as exc:
-                errors.append(f"{rel}: invalid JSON ({exc})")
-        elif ext in (".yaml", ".yml"):
-            try:
-                diag = load_yaml(fpath)
-                errors.extend(f"{rel}: {e}" for e in diag.errors)
-            except Exception as exc:
-                errors.append(f"{rel}: invalid YAML ({exc})")
-        elif ext == ".toml":
-            try:
-                content = fpath.read_text(encoding="utf-8-sig")
-                if tomllib is not None:
-                    tomllib.loads(content)
-                else:
-                    err = _validate_toml_fallback(content)
-                    if err:
-                        errors.append(f"{rel}: invalid TOML ({err})")
-            except Exception as exc:
-                errors.append(f"{rel}: invalid TOML ({exc})")
+        try:
+            content = fpath.read_text(encoding="utf-8-sig")
+        except Exception as exc:
+            kind = "JSON" if ext in (".json", ".jsonc") else ("YAML" if ext in (".yaml", ".yml") else "TOML")
+            errors.append(f"{rel}: invalid {kind} ({exc})")
+            continue
+        errors.extend(_validate_syntax_text(rel, content))
     return errors, checked
 
 
 def lfs_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_lfs(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_lfs(root=root))
 
 
 def save_compat_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_save_compat(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_save_compat(root=root))
 
 
 def l10n_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_l10n(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_l10n(root=root))
 
 
 def assets_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_assets(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_assets(root=root))
 
 
 def compliance_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_compliance(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_compliance(root=root))
 
 
 def migrate_v2_check(dry_run: bool = False, root: Path | None = None) -> CheckResult:
-    rc, out = _migrate_v2_impl(dry_run=dry_run, root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*_migrate_v2_impl(dry_run=dry_run, root=root))
 
 
 def migrate_v3_check(dry_run: bool = False, root: Path | None = None) -> CheckResult:
-    rc, out = _migrate_v3_impl(dry_run=dry_run, root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*_migrate_v3_impl(dry_run=dry_run, root=root))
 
 
 def creativity_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_creativity(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_creativity(root=root))
 
 
 def validate_file_content(
@@ -2819,40 +2723,11 @@ def validate_file_content(
     engine: str | None = None,
 ) -> tuple[list[str], list[str]]:
     """Run fast O(1) single-file syntax and engine static checks; return (errors, warnings)."""
-    errors: list[str] = []
-    warnings: list[str] = []
     norm_rel = _norm_path(rel_path)
-    ext = Path(norm_rel).suffix.lower()
-    eng = (engine or _detect_engine(root)).lower()
     clean = text.lstrip("\ufeff")
-
-    if ext in (".json", ".jsonc"):
-        try:
-            json.loads(_strip_jsonc(clean) if _is_jsonc_path(norm_rel) else clean)
-        except Exception as exc:
-            errors.append(
-                f"FORMAT: {norm_rel} is not valid JSON — fix syntax errors before continuing ({exc})"
-            )
-        return errors, warnings
-
-    if ext in (".yaml", ".yml"):
-        diag = parse_yaml_with_diagnostics(clean)
-        errors.extend(f"FORMAT: {norm_rel}: {e}" for e in diag.errors)
-        return errors, warnings
-
-    if ext == ".toml":
-        try:
-            if tomllib is not None:
-                tomllib.loads(clean)
-            else:
-                err = _validate_toml_fallback(clean)
-                if err:
-                    errors.append(f"FORMAT: {norm_rel}: invalid TOML ({err})")
-        except Exception as exc:
-            errors.append(f"FORMAT: {norm_rel}: invalid TOML ({exc})")
-        return errors, warnings
-
-    return validate_single_engine_file(norm_rel, clean, root, eng)
+    if Path(norm_rel).suffix.lower() in _SYNTAX_SUFFIXES:
+        return _validate_syntax_text(norm_rel, clean, fmt_prefix="FORMAT: "), []
+    return validate_single_engine_file(norm_rel, clean, root, (engine or _detect_engine(root)).lower())
 
 
 def _verification_capabilities(checks: list[dict[str, Any]]) -> dict[str, str]:
@@ -2861,7 +2736,6 @@ def _verification_capabilities(checks: list[dict[str, Any]]) -> dict[str, str]:
     check_types = {
         "project_commands_test": "tests",
         "project_commands_build": "compilation",
-        "project_commands_lint": "static",
         "godot_headless_check": "compilation",
         "unity_dotnet_build": "compilation",
         "web_tsc_check": "compilation",
