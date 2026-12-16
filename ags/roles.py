@@ -1504,16 +1504,19 @@ _SKILL_ROUTE_RULES: dict[str, tuple[tuple[str | None, int, str], ...]] = {
     ),
     "ags-dev": (
         (None, 5, "implement story|build feature|code feature|write script|implement mechanic|code gameplay|viet code|code tinh nang|trien khai story"),
+        (None, 4, "patrol|pathfinding|enemy ai|behavior tree|tuan tra|gamepad|controller|tay cam|save data|save system|save load|du lieu luu|luu game"),
         (None, 3, "implement|lap trinh"),
     ),
     "ags-verify": ((None, 6, "verify story|code review|checkpoint 2|evidence audit|close story|review code|nghiem thu|xac minh"),),
     "ags-qa": (
+        (None, 6, "unit test|unit tests|integration test|automated test|test suite|viet unit test|viet test"),
         (None, 5, "smoke check|smoke test|soak test|test harness|test setup|playtest report|kiem thu|test game|chay test|bao cao playtest"),
         (None, 4, "qa|playtest"),
     ),
     "ags-bugs": (
-        (None, 5, "bug report|fix bug|loi game|sua loi|bao loi|bi crash|bi loi"),
-        (None, 4, "bug|bugs|crash|defect|glitch|regression"),
+        (None, 6, "fix crash|sua crash|sua bug|null reference|unhandled exception|bi crash|bi treo|bi vang"),
+        (None, 5, "bug report|fix bug|loi game|sua loi|bao loi|bi loi"),
+        (None, 4, "bug|bugs|crash|crashes|crashing|defect|glitch|regression"),
     ),
     "ags-diagnose": (
         ("perf", 6, "fps drop|frame drop|gc spike|memory leak|draw call|draw calls|tut fps|giat lag|toi uu hieu nang"),
@@ -1553,7 +1556,7 @@ _SKILL_ROUTE_RULES: dict[str, tuple[tuple[str | None, int, str], ...]] = {
 
 _TEAM_DOMAIN_KEYWORDS: dict[str, str] = {
     "audio": "audio|sound|sfx|music|ost|bgm|soundscape|ambience|am thanh|nhac nen|hoa sac",
-    "combat": "combat|parry|melee|boss|hitstop|attack|combo|chien dau|don danh",
+    "combat": "combat|parry|melee|boss|boss fight|boss fights|hitstop|attack|combo|chien dau|don danh|danh boss",
     "level": "level|levels|map|blockout|parallax|dungeon|biome|man choi|ban do",
     "live-ops": "live ops|liveops|season|battle pass|retention|event cadence|van hanh",
     "narrative": "narrative|dialogue|dialog|lore|bark|barks|cot truyen|hoi thoai|loi thoai",
@@ -1598,6 +1601,24 @@ _SKILL_DEFAULT_DOMAIN: dict[str, str] = {
     "ags-qa": "qa",
     "ags-release": "release",
 }
+
+_BUG_INTENT_RE = re.compile(
+    r"\b(?:fix(?:ing)?|debug(?:ging)?|resolve|repro(?:duce)?|sua|khac phuc)\s+(?:a\s+|the\s+|this\s+)?"
+    r"(?:bug|bugs|crash|crashes|crashing|glitch|defect|error|exception|freeze|softlock|regression|loi)\b"
+    r"|\b(?:crash(?:es|ing|ed)?|bi crash|bi vang|bi treo|null reference|nullpointer|segfault|unhandled exception)\b"
+)
+_FIX_BUG_RE = re.compile(r"\b(?:fix(?:ing)?|debug(?:ging)?|sua)\b.*\b(?:crash(?:es|ing)?|bug|bugs|loi)\b")
+_QA_INTENT_RE = re.compile(
+    r"\b(?:unit tests?|integration tests?|automated tests?|smoke tests?|soak tests?|test suite|test cases?|test coverage|playtest(?:ing)?|kiem thu)\b"
+    r"|\b(?:write|add|run|create|viet|chay)\s+(?:\w+\s+){0,2}tests?\b"
+    r"|\btest\s+(?:the\s+|this\s+)?(?:menu|ui|hud|gamepad|controller|gameplay|combat|audio|save|level|boss|build|game|flow|input|navigation)\b"
+)
+_NEW_GAME_RE = re.compile(
+    r"\b(?:tao|khoi tao|lam)\s+(?:mot\s+)?(?:du an\s+)?game\b(?:\s+\w+){0,5}\s+moi\b"
+    r"|\b(?:create|start|init|bootstrap|make)\s+(?:a\s+)?new\b(?:\s+\w+){0,4}\s+game\b"
+)
+_DESIGN_VERB_RE = re.compile(r"\b(?:design|spec|draft|document|thiet ke|len thiet ke)\b")
+_BUILD_VERB_RE = re.compile(r"\b(?:build|implement|code|create|make|add|write|script|wire|program|xay dung|lap trinh|viet|tao|lam|them)\b")
 
 
 def _fold_text(text: str) -> str:
@@ -1726,6 +1747,36 @@ def route_request(
             signals_by_skill[sk].append(f"path:{dom_label}")
             if eff_mode:
                 mode_scores[sk][eff_mode] = mode_scores[sk].get(eff_mode, 0.0) + float(boost)
+
+    # 4b) Bilingual compound patterns, strong bug/QA intent priority, and domain-score fallback
+    if explicit_skill is None:
+        if _NEW_GAME_RE.search(folded) and scores["ags-new-game"] < 6.0:
+            scores["ags-new-game"] = 6.0
+            signals_by_skill["ags-new-game"].append("kw:new-game")
+        has_qa = bool(_QA_INTENT_RE.search(folded)) and "empty room test" not in folded
+        has_bug = bool(_BUG_INTENT_RE.search(folded))
+        if has_qa and not _FIX_BUG_RE.search(folded):
+            scores["ags-qa"] = max(scores["ags-qa"] + 4.0, max(scores.values(), default=0.0) + 2.0, 6.0)
+            signals_by_skill["ags-qa"].append("intent:qa")
+        elif has_bug:
+            scores["ags-bugs"] = max(scores["ags-bugs"] + 4.0, max(scores.values(), default=0.0) + 2.0, 6.0)
+            signals_by_skill["ags-bugs"].append("intent:bug")
+
+    if not any(v > 0 for v in scores.values()):
+        ranked_dom_fb = sorted(((d, s) for d, s in domain_scores.items() if s > 0), key=lambda item: (-item[1], item[0]))
+        if ranked_dom_fb:
+            top_dom, top_dom_sc = ranked_dom_fb[0]
+            if _DESIGN_VERB_RE.search(folded):
+                scores["ags-gdd"] = max(4.0, top_dom_sc + 2.0)
+                mode_scores["ags-gdd"]["design-system"] = scores["ags-gdd"]
+                signals_by_skill["ags-gdd"].append(f"domain:{top_dom}")
+            elif _BUILD_VERB_RE.search(folded):
+                scores["ags-dev"] = max(4.0, top_dom_sc + 2.0)
+                signals_by_skill["ags-dev"].append(f"domain:{top_dom}")
+            else:
+                fb_sk = {"qa": "ags-qa", "release": "ags-release", "audio": "ags-audio"}.get(top_dom, "ags-team")
+                scores[fb_sk] = max(3.0, top_dom_sc) if len(words) >= 3 else top_dom_sc
+                signals_by_skill[fb_sk].append(f"domain:{top_dom}")
 
     # 5) Project & active.md contextual signals (tie-breakers only; never force a match alone)
     has_direct_signal = any(v > 0 for v in scores.values())
