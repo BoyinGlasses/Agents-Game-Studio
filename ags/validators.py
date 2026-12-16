@@ -53,6 +53,7 @@ def _run_compiler_check(
     name: str,
     cmd: Any,
     *,
+    tier: str = "compiler",
     cwd: Path | None = None,
     timeout: int = 60,
     shell: bool = False,
@@ -74,9 +75,9 @@ def _run_compiler_check(
         proc = subprocess.run(cmd, **kw)
         msg = (proc.stdout or proc.stderr) if stdout_first else (proc.stderr or proc.stdout)
         errs = [] if proc.returncode == 0 else [(msg or f"exit {proc.returncode}").strip()]
-        return {"name": name, "tier": "compiler", "status": "PASS" if proc.returncode == 0 else "FAIL", "errors": errs}
+        return {"name": name, "tier": tier, "status": "PASS" if proc.returncode == 0 else "FAIL", "errors": errs}
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"name": name, "tier": "compiler", "status": "FAIL", "errors": [str(exc)]}
+        return {"name": name, "tier": tier, "status": "FAIL", "errors": [str(exc)]}
 
 
 def _find_nearest_godot_root(proj_root: Path, file_rel: str | None = None) -> Path:
@@ -361,8 +362,7 @@ def scan_godot_ext_resources(rel: str, text: str, godot_root: Path, prefix: str 
 
 def scan_gdshader(rel: str, text: str, prefix: str = "") -> list[str]:
     errs: list[str] = []
-    stripped = re.sub(r"//[^\n]*", "", text)
-    stripped = re.sub(r"/\*.*?\*/", "", stripped, flags=re.S)
+    stripped = _strip_c_comments_and_strings(text)
     if stripped.strip() and not _GODOT_SHADER_TYPE_RE.search(stripped):
         errs.append(f"{prefix}{rel}: missing valid `shader_type <mode>;` declaration")
     if stripped.count("{") != stripped.count("}"):
