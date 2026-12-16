@@ -597,33 +597,34 @@ def analyze_sprite_continuity(
     med_cs_norm = (_median(cshifts) / scale_dim) if cshifts else 0.0
     seam_cs_norm = seam_cshift_px / scale_dim
 
-    if len(active) >= 3:
-        pop_by_diff = (max_adj >= 0.35 and jump_ratio >= 2.2) or max_adj >= 0.75
-        pop_by_centroid = max_cs_norm >= 0.18 and max_cs_norm >= 2.5 * max(ref_cs_norm, 0.04)
-        if pop_by_diff or pop_by_centroid:
-            p_idx = (
-                max(range(len(adj_deltas)), key=lambda k: adj_deltas[k])
-                if pop_by_diff
-                else max(range(len(cshifts)), key=lambda k: cshifts[k])
-            )
-            a_i, b_i = adj_pairs[p_idx]
+    if not allow_burst:
+        if len(active) >= 3:
+            pop_by_diff = (max_adj >= 0.35 and jump_ratio >= 2.2) or max_adj >= 0.75
+            pop_by_centroid = max_cs_norm >= 0.18 and max_cs_norm >= 2.5 * max(ref_cs_norm, 0.04)
+            if pop_by_diff or pop_by_centroid:
+                p_idx = (
+                    max(range(len(adj_deltas)), key=lambda k: adj_deltas[k])
+                    if pop_by_diff
+                    else max(range(len(cshifts)), key=lambda k: cshifts[k])
+                )
+                a_i, b_i = adj_pairs[p_idx]
+                warns.append(
+                    f"SPRITE_CONTINUITY_POP: abrupt frame jump {a_i}->{b_i} "
+                    f"(delta={adj_deltas[p_idx]:.3f}, ratio={jump_ratio:.2f}x, centroid_shift={cshifts[p_idx]:.1f}px)"
+                )
+            if (
+                (seam_delta >= 0.35 and seam_ratio >= 2.0)
+                or (seam_cs_norm >= 0.15 and seam_cs_norm >= 2.5 * max(med_cs_norm, 0.03))
+            ):
+                warns.append(
+                    f"SPRITE_LOOP_SEAM_SNAP: jarring loop seam {last_i}->{first_i} "
+                    f"(delta={seam_delta:.3f}, ratio={seam_ratio:.2f}x median={med_adj:.3f}, centroid_shift={seam_cshift_px:.1f}px)"
+                )
+        elif len(active) == 2 and max_adj >= 0.85 and max_cs_norm >= 0.25:
             warns.append(
-                f"SPRITE_CONTINUITY_POP: abrupt frame jump {a_i}->{b_i} "
-                f"(delta={adj_deltas[p_idx]:.3f}, ratio={jump_ratio:.2f}x, centroid_shift={cshifts[p_idx]:.1f}px)"
+                f"SPRITE_CONTINUITY_POP: abrupt frame jump {adj_pairs[0][0]}->{adj_pairs[0][1]} "
+                f"(delta={max_adj:.3f}, centroid_shift={max_cshift_px:.1f}px)"
             )
-        if not allow_burst and (
-            (seam_delta >= 0.35 and seam_ratio >= 2.0)
-            or (seam_cs_norm >= 0.15 and seam_cs_norm >= 2.5 * max(med_cs_norm, 0.03))
-        ):
-            warns.append(
-                f"SPRITE_LOOP_SEAM_SNAP: jarring loop seam {last_i}->{first_i} "
-                f"(delta={seam_delta:.3f}, ratio={seam_ratio:.2f}x median={med_adj:.3f}, centroid_shift={seam_cshift_px:.1f}px)"
-            )
-    elif len(active) == 2 and max_adj >= 0.85 and max_cs_norm >= 0.25:
-        warns.append(
-            f"SPRITE_CONTINUITY_POP: abrupt frame jump {adj_pairs[0][0]}->{adj_pairs[0][1]} "
-            f"(delta={max_adj:.3f}, centroid_shift={max_cshift_px:.1f}px)"
-        )
 
     metrics = {
         "total_cells": total_cells,
