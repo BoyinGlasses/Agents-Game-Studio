@@ -13,7 +13,7 @@ from typing import Any
 from ags._media_codecs import (
     LSTAR_LUT, SRGB_TO_LIN, aggregate_dir_checks, analyze_sprite_continuity, analyze_wav_metrics,
     check_audio_craft_warnings, check_contact_sheet_png, check_ogg_audio, check_pbr_data_map, check_turntable_png,
-    compute_frame_stats, count_bright_halo_pixels, decode_png_rgba, delta_e76, detect_sprite_grid,
+    classify_sprite_candidate, compute_frame_stats, count_bright_halo_pixels, decode_png_rgba, delta_e76, detect_sprite_grid,
     extract_gltf_summary, fast_file_digest, file_identity, finalize_media_receipt, hex_to_lab, iter_dir_files,
     load_anchor_frame_stats, media_verdict, read_png_dimensions, rgb_to_lab, strip_font_comments,
 )
@@ -566,8 +566,8 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
                     checks.append(res)
                     if in_ev and res["status"] in ("PASS", "WARN"):
                         evidence_pngs.append(rel)
-                elif (_SPRITE_NAME_RE.search(stem_l) or "/sprites/" in f"/{low}") and not _VIEWPORT_NAME_RE.search(stem_l):
-                    res = check_sprite(fp, root=proj_root, style_bible=sb)
+                elif (spr_cls := classify_sprite_candidate(fp, low, stem_l, _SPRITE_NAME_RE, _VIEWPORT_NAME_RE, sb))[0]:
+                    res = check_sprite(fp, root=proj_root, allow_burst=spr_cls[1], style_bible=sb)
                     res["target"] = rel
                     checks.append(res)
                     dims = read_png_dimensions(fp)
