@@ -472,6 +472,176 @@ def compute_frame_stats(
     }
 
 
+def _median(vals: list[float]) -> float:
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    m = len(s)
+    return s[m // 2] if (m & 1) else 0.5 * (s[m // 2 - 1] + s[m // 2])
+
+
+def _frame_pair_diff(a: bytes, b: bytes) -> float:
+    """Normalized pixel/silhouette difference over opaque union in [0.0, 1.0]."""
+    union = 0
+    diff = 0.0
+    for p in range(0, len(a), 4):
+        oa = a[p + 3] >= 128
+        ob = b[p + 3] >= 128
+        if oa or ob:
+            union += 1
+            if oa != ob:
+                diff += 1.0
+            else:
+                diff += (abs(a[p] - b[p]) + abs(a[p + 1] - b[p + 1]) + abs(a[p + 2] - b[p + 2])) / 765.0
+    return (diff / union) if union else 0.0
+
+
+def analyze_sprite_continuity(
+    rgba: bytearray,
+    img_w: int,
+    cols: int,
+    rows: int,
+    ox: int,
+    oy: int,
+    fw: int,
+    fh: int,
+    allow_burst: bool = False,
+) -> tuple[dict[str, Any], list[str]]:
+    """Measure multi-frame sprite coverage, centroids, adjacent diffs, and loop-seam continuity."""
+    total_cells = cols * rows
+    step = max(1, math.isqrt((fw * fh) // 2048)) if fw * fh > 4096 else 1
+    xs = range(0, fw, step)
+    ys = range(0, fh, step)
+    cell_samples = len(xs) * len(ys)
+
+    coverages: list[float] = []
+    centroids: list[list[float] | None] = []
+    blank_frames: list[int] = []
+    active: list[tuple[int, bytes, float, float]] = []
+
+    idx = 0
+    for r_i in range(rows):
+        for c_i in range(cols):
+            fx, fy = ox + c_i * fw, oy + r_i * fh
+            buf = bytearray(cell_samples * 4)
+            out_p = opaque = sum_x = sum_y = 0
+            for ly in ys:
+                ro = ((fy + ly) * img_w + fx) * 4
+                for lx in xs:
+                    p = ro + lx * 4
+                    buf[out_p : out_p + 4] = rgba[p : p + 4]
+                    if rgba[p + 3] >= 128:
+                        opaque += 1
+                        sum_x += lx
+                        sum_y += ly
+                    out_p += 4
+            if opaque == 0 and step > 1:
+                for ly in range(fh):
+                    ro = ((fy + ly) * img_w + fx) * 4
+                    if max(rgba[ro + 3 : ro + fw * 4 : 4], default=0) >= 128:
+                        for lx in range(fw):
+                            if rgba[ro + lx * 4 + 3] >= 128:
+                                opaque += 1
+                                sum_x += lx
+                                sum_y += ly
+            cov = (100.0 * opaque / (fw * fh if (step > 1 and opaque > 0 and sum(buf[3::4]) == 0) else max(1, cell_samples))) if cell_samples else 0.0
+            coverages.append(round(cov, 2))
+            if opaque == 0:
+                centroids.append(None)
+                blank_frames.append(idx)
+            else:
+                cx, cy = sum_x / opaque, sum_y / opaque
+                centroids.append([round(cx, 2), round(cy, 2)])
+                active.append((idx, bytes(buf), cx, cy))
+            idx += 1
+
+    warns: list[str] = []
+    if blank_frames and active:
+        warns.append(
+            f"SPRITE_BLANK_FRAME: empty frame cell(s) {blank_frames} in {total_cells}-cell sprite sheet"
+        )
+
+    adj_deltas: list[float] = []
+    adj_pairs: list[tuple[int, int]] = []
+    cshifts: list[float] = []
+    scale_dim = float(max(1, fw, fh))
+    for i in range(len(active) - 1):
+        i0, b0, cx0, cy0 = active[i]
+        i1, b1, cx1, cy1 = active[i + 1]
+        adj_deltas.append(_frame_pair_diff(b0, b1))
+        adj_pairs.append((i0, i1))
+        cshifts.append(math.hypot(cx1 - cx0, cy1 - cy0))
+
+    med_adj = _median(adj_deltas)
+    max_adj = max(adj_deltas, default=0.0)
+    sorted_adj = sorted(adj_deltas)
+    # 33rd-percentile reference resists one bad interior frame inflating 2 adjacent transitions in 3-5 frame sheets.
+    ref_adj = sorted_adj[(len(sorted_adj) - 1) // 3] if sorted_adj else 0.0
+    jump_ratio = (max_adj / max(ref_adj, 0.08)) if max_adj > 0.0 else 0.0
+
+    max_cshift_px = max(cshifts, default=0.0)
+    sorted_cs = sorted(cshifts)
+    ref_cs_norm = (sorted_cs[(len(sorted_cs) - 1) // 3] / scale_dim) if sorted_cs else 0.0
+    max_cs_norm = max_cshift_px / scale_dim
+
+    if len(active) >= 2:
+        last_i, last_b, lcx, lcy = active[-1]
+        first_i, first_b, fcx, fcy = active[0]
+        seam_delta = _frame_pair_diff(last_b, first_b)
+        seam_cshift_px = math.hypot(fcx - lcx, fcy - lcy)
+    else:
+        last_i = first_i = 0
+        seam_delta = seam_cshift_px = 0.0
+
+    seam_ratio = (seam_delta / max(med_adj, 0.08)) if seam_delta > 0.0 else 0.0
+    med_cs_norm = (_median(cshifts) / scale_dim) if cshifts else 0.0
+    seam_cs_norm = seam_cshift_px / scale_dim
+
+    if len(active) >= 3:
+        pop_by_diff = (max_adj >= 0.35 and jump_ratio >= 2.2) or max_adj >= 0.75
+        pop_by_centroid = max_cs_norm >= 0.18 and max_cs_norm >= 2.5 * max(ref_cs_norm, 0.04)
+        if pop_by_diff or pop_by_centroid:
+            p_idx = (
+                max(range(len(adj_deltas)), key=lambda k: adj_deltas[k])
+                if pop_by_diff
+                else max(range(len(cshifts)), key=lambda k: cshifts[k])
+            )
+            a_i, b_i = adj_pairs[p_idx]
+            warns.append(
+                f"SPRITE_CONTINUITY_POP: abrupt frame jump {a_i}->{b_i} "
+                f"(delta={adj_deltas[p_idx]:.3f}, ratio={jump_ratio:.2f}x, centroid_shift={cshifts[p_idx]:.1f}px)"
+            )
+        if not allow_burst and (
+            (seam_delta >= 0.35 and seam_ratio >= 2.0)
+            or (seam_cs_norm >= 0.15 and seam_cs_norm >= 2.5 * max(med_cs_norm, 0.03))
+        ):
+            warns.append(
+                f"SPRITE_LOOP_SEAM_SNAP: jarring loop seam {last_i}->{first_i} "
+                f"(delta={seam_delta:.3f}, ratio={seam_ratio:.2f}x median={med_adj:.3f}, centroid_shift={seam_cshift_px:.1f}px)"
+            )
+    elif len(active) == 2 and max_adj >= 0.85 and max_cs_norm >= 0.25:
+        warns.append(
+            f"SPRITE_CONTINUITY_POP: abrupt frame jump {adj_pairs[0][0]}->{adj_pairs[0][1]} "
+            f"(delta={max_adj:.3f}, centroid_shift={max_cshift_px:.1f}px)"
+        )
+
+    metrics = {
+        "total_cells": total_cells,
+        "active_frames": len(active),
+        "blank_frames": blank_frames,
+        "coverage_pct_per_frame": coverages,
+        "centroids": centroids,
+        "adjacent_deltas": [round(d, 4) for d in adj_deltas],
+        "median_adjacent_delta": round(med_adj, 4),
+        "max_adjacent_delta": round(max_adj, 4),
+        "max_adjacent_jump_ratio": round(jump_ratio, 3),
+        "max_centroid_shift_px": round(max_cshift_px, 2),
+        "loop_seam_delta": round(seam_delta, 4),
+        "loop_seam_ratio": round(seam_ratio, 3),
+    }
+    return metrics, warns
+
+
 def extract_gltf_summary(tpath: Path) -> dict[str, Any]:
     """Parse .glb/.gltf 2.0 scene hierarchy, world AABB, attributes, skins, and embedded image dimensions."""
     raw = tpath.read_bytes()
