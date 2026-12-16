@@ -1244,6 +1244,21 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             "Build, test and smoke commands target the declared version."
         )
 
+    def _load_json(path: Path, strip_trailing: bool = False) -> Any:
+        try:
+            raw = path.read_text(encoding="utf-8-sig", errors="replace")
+            if strip_trailing:
+                raw = re.sub(r",\s*([}\]])", r"\1", raw)
+            return json.loads(raw)
+        except Exception:
+            return None
+
+    def _check_ver(source_label: str, found_ver: str, detail: str = "") -> None:
+        if declared and declared == version_series(found_ver):
+            match(f"engine.version ({version}) agrees with {source_label} ({found_ver})")
+        else:
+            diff(f"engine.version is '{version}' but {detail or f'{source_label} sets {found_ver!r}'}.")
+
     godot_file = proj_root / "project.godot"
     if engine_lc == "godot":
         if not godot_file.is_file():
@@ -1343,34 +1358,25 @@ def project_coherence(root: Path | None = None) -> CheckResult:
         if not uprojects:
             skip("project-file checks — no *.uproject in this repo")
         elif version:
-            try:
-                uproj_data = json.loads(uprojects[0].read_text(encoding="utf-8-sig"))
-                assoc = str(uproj_data.get("EngineAssociation") or "").strip()
-            except Exception:
-                assoc = ""
+            uproj_data = _load_json(uprojects[0]) or {}
+            assoc = str(uproj_data.get("EngineAssociation") or "").strip() if isinstance(uproj_data, dict) else ""
             if not assoc:
                 skip(f"project-file checks — {uprojects[0].name} has no EngineAssociation")
+            elif assoc.startswith("{"):
+                skip(f"project-file checks — {uprojects[0].name} uses source-build GUID EngineAssociation")
             else:
-                if declared and declared == version_series(assoc):
-                    match(f"engine.version ({version}) agrees with {uprojects[0].name} ({assoc})")
-                elif assoc.startswith("{"):
-                    skip(f"project-file checks — {uprojects[0].name} uses source-build GUID EngineAssociation")
-                else:
-                    diff(f"engine.version is '{version}' but {uprojects[0].name} EngineAssociation is '{assoc}'.")
+                _check_ver(uprojects[0].name, assoc, f"{uprojects[0].name} EngineAssociation is '{assoc}'")
     elif engine_lc == "bevy":
         cargo_file = proj_root / "Cargo.toml"
         if not cargo_file.is_file():
             skip("project-file checks — no Cargo.toml in this repo")
         else:
             cargo_txt = cargo_file.read_text(encoding="utf-8-sig", errors="replace")
-            bevy_spec: Any = None
-            cargo_err = False
+            bevy_spec, cargo_err = None, False
             if tomllib is not None:
                 try:
                     cdata = tomllib.loads(cargo_txt)
-                    deps = cdata.get("dependencies") or {}
-                    ws_deps = (cdata.get("workspace") or {}).get("dependencies") or {}
-                    bevy_spec = deps.get("bevy", ws_deps.get("bevy"))
+                    bevy_spec = (cdata.get("dependencies") or {}).get("bevy", ((cdata.get("workspace") or {}).get("dependencies") or {}).get("bevy"))
                 except Exception:
                     cargo_err = True
             else:
@@ -1381,14 +1387,9 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             elif bevy_spec is None:
                 diff("engine.name is 'bevy' but Cargo.toml does not declare a `bevy` dependency.")
             else:
-                bevy_ver = bevy_spec if isinstance(bevy_spec, str) else (
-                    str(bevy_spec.get("version") or "") if isinstance(bevy_spec, dict) else ""
-                )
+                bevy_ver = bevy_spec if isinstance(bevy_spec, str) else (str(bevy_spec.get("version") or "") if isinstance(bevy_spec, dict) else "")
                 if version and bevy_ver:
-                    if declared and declared == version_series(bevy_ver):
-                        match(f"engine.version ({version}) agrees with Cargo.toml bevy ({bevy_ver})")
-                    else:
-                        diff(f"engine.version is '{version}' but Cargo.toml declares bevy '{bevy_ver}'.")
+                    _check_ver("Cargo.toml bevy", bevy_ver, f"Cargo.toml declares bevy '{bevy_ver}'")
                 else:
                     match("Cargo.toml declares a bevy dependency")
     elif engine_lc == "web":
@@ -1396,29 +1397,21 @@ def project_coherence(root: Path | None = None) -> CheckResult:
         if not pkg_file.is_file():
             skip("project-file checks — no package.json in this repo")
         else:
-            try:
-                pkg = json.loads(pkg_file.read_text(encoding="utf-8-sig"))
-            except Exception:
-                pkg = None
+            pkg = _load_json(pkg_file)
             if not isinstance(pkg, dict):
                 diff("package.json is not valid JSON.")
             else:
                 match("package.json is valid JSON")
-                all_deps = {
-                    **(pkg.get("dependencies") if isinstance(pkg.get("dependencies"), dict) else {}),
-                    **(pkg.get("devDependencies") if isinstance(pkg.get("devDependencies"), dict) else {}),
-                }
-                if "typescript" in all_deps:
+                deps = {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}
+                if "typescript" in deps:
                     if (proj_root / "tsconfig.json").is_file():
                         match("tsconfig.json exists for TypeScript dependency")
                     else:
                         diff("package.json declares typescript but tsconfig.json is missing.")
-                bcmd = get_yaml_key(data, "commands.build") or ""
-                m_script = re.search(r"\b(?:npm|pnpm|yarn|bun)\s+run\s+([A-Za-z0-9:_-]+)", bcmd)
+                m_script = re.search(r"\b(?:npm|pnpm|yarn|bun)\s+run\s+([A-Za-z0-9:_-]+)", get_yaml_key(data, "commands.build") or "")
                 if m_script:
                     sname = m_script.group(1)
-                    scripts = pkg.get("scripts") if isinstance(pkg.get("scripts"), dict) else {}
-                    if sname in scripts:
+                    if sname in (pkg.get("scripts") or {}):
                         match(f"commands.build script '{sname}' exists in package.json")
                     else:
                         diff(f"commands.build invokes script '{sname}' which is absent from package.json scripts.")
@@ -1427,48 +1420,31 @@ def project_coherence(root: Path | None = None) -> CheckResult:
         if not yyps:
             skip("project-file checks — no *.yyp in this repo")
         else:
-            yyp_raw = yyps[0].read_text(encoding="utf-8-sig", errors="replace")
-            try:
-                yyp_data = json.loads(re.sub(r",\s*([}\]])", r"\1", yyp_raw))
-            except Exception:
-                yyp_data = None
+            yyp_data = _load_json(yyps[0], strip_trailing=True)
             if not isinstance(yyp_data, dict):
                 diff(f"{yyps[0].name} is not valid GameMaker .yyp JSON.")
             else:
                 ide_ver = str((yyp_data.get("MetaData") or {}).get("IDEVersion") or "").strip()
                 if version and ide_ver:
-                    if declared and declared == version_series(ide_ver):
-                        match(f"engine.version ({version}) agrees with {yyps[0].name} IDEVersion ({ide_ver})")
-                    else:
-                        diff(f"engine.version is '{version}' but {yyps[0].name} IDEVersion is '{ide_ver}'.")
+                    _check_ver(f"{yyps[0].name} IDEVersion", ide_ver, f"{yyps[0].name} IDEVersion is '{ide_ver}'")
                 else:
                     match(f"{yyps[0].name} is a valid GameMaker project manifest")
     elif engine_lc == "love2d" or (engine_lc == "love2d-defold" and not (proj_root / "game.project").is_file()):
-        main_lua = proj_root / "main.lua"
-        conf_lua = proj_root / "conf.lua"
+        main_lua, conf_lua = proj_root / "main.lua", proj_root / "conf.lua"
         if not main_lua.is_file() and not conf_lua.is_file():
             skip("project-file checks — no main.lua or conf.lua in this repo")
         else:
-            if main_lua.is_file():
-                match("LOVE2D entry point main.lua exists")
-            else:
-                diff("conf.lua exists but LOVE2D entry point main.lua is missing.")
+            match("LOVE2D entry point main.lua exists") if main_lua.is_file() else diff("conf.lua exists but LOVE2D entry point main.lua is missing.")
             if conf_lua.is_file() and version:
-                conf_txt = conf_lua.read_text(encoding="utf-8-sig", errors="replace")
-                m_lv = re.search(r"""\bt\.version\s*=\s*["']([0-9]+\.[0-9]+[^"']*)["']""", conf_txt)
+                m_lv = re.search(r"""\bt\.version\s*=\s*["']([0-9]+\.[0-9]+[^"']*)["']""", conf_lua.read_text(encoding="utf-8-sig", errors="replace"))
                 if m_lv:
-                    cver = m_lv.group(1)
-                    if declared and declared == version_series(cver):
-                        match(f"engine.version ({version}) agrees with conf.lua ({cver})")
-                    else:
-                        diff(f"engine.version is '{version}' but conf.lua sets t.version = '{cver}'.")
+                    _check_ver("conf.lua", m_lv.group(1), f"conf.lua sets t.version = '{m_lv.group(1)}'")
     elif engine_lc in ("defold", "love2d-defold"):
         gp = proj_root / "game.project"
         if not gp.is_file():
             skip("project-file checks — no game.project in this repo")
         else:
-            gp_txt = gp.read_text(encoding="utf-8-sig", errors="replace")
-            m_mc = re.search(r"^\s*main_collection\s*=\s*(\S+)", gp_txt, re.M)
+            m_mc = re.search(r"^\s*main_collection\s*=\s*(\S+)", gp.read_text(encoding="utf-8-sig", errors="replace"), re.M)
             if m_mc:
                 mc_rel = m_mc.group(1).lstrip("/")
                 mc_src = mc_rel[:-1] if mc_rel.endswith(".collectionc") else mc_rel
@@ -1479,67 +1455,42 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             else:
                 match("game.project manifest exists")
     elif engine_lc == "custom":
-        found_manifest = next(
-            (name for name in ("CMakeLists.txt", "Makefile", "meson.build", "build.zig") if (proj_root / name).is_file()),
-            "",
-        )
-        if not found_manifest:
+        found = next((n for n in ("CMakeLists.txt", "Makefile", "meson.build", "build.zig") if (proj_root / n).is_file()), "")
+        if not found:
             skip("project-file checks — no CMakeLists.txt, Makefile, meson.build, or build.zig in this repo")
         else:
-            match(f"custom engine build manifest exists ({found_manifest})")
-            if found_manifest == "CMakeLists.txt":
-                cmake_clean = "\n".join(
-                    ln.split("#", 1)[0]
-                    for ln in (proj_root / "CMakeLists.txt").read_text(encoding="utf-8-sig", errors="replace").splitlines()
-                )
-                if re.search(r"\bproject\s*\(", cmake_clean, re.I):
-                    match("CMakeLists.txt declares project()")
-                else:
-                    diff("CMakeLists.txt is missing a project(...) declaration.")
+            match(f"custom engine build manifest exists ({found})")
+            if found == "CMakeLists.txt":
+                cmake_clean = "\n".join(ln.split("#", 1)[0] for ln in (proj_root / found).read_text(encoding="utf-8-sig", errors="replace").splitlines())
+                match("CMakeLists.txt declares project()") if re.search(r"\bproject\s*\(", cmake_clean, re.I) else diff("CMakeLists.txt is missing a project(...) declaration.")
     elif engine_lc == "roblox" or (engine_lc == "ugc" and (proj_root / "default.project.json").is_file()):
         rojo_file = proj_root / "default.project.json"
         if not rojo_file.is_file():
             skip("project-file checks — no default.project.json in this repo")
         else:
-            try:
-                rojo = json.loads(rojo_file.read_text(encoding="utf-8-sig"))
-            except Exception:
-                rojo = None
+            rojo = _load_json(rojo_file)
             if not isinstance(rojo, dict):
                 diff("default.project.json is not valid JSON.")
             elif not isinstance(rojo.get("tree"), dict):
                 diff("default.project.json is missing required `tree` mapping.")
             else:
-                missing_paths: list[str] = []
+                missing: list[str] = []
                 stack: list[Any] = [rojo["tree"]]
                 while stack:
                     node = stack.pop()
                     if isinstance(node, dict):
-                        p_val = node.get("$path")
-                        if isinstance(p_val, str) and p_val.strip() and not (proj_root / p_val).exists():
-                            missing_paths.append(p_val)
-                        for v in node.values():
-                            if isinstance(v, dict):
-                                stack.append(v)
-                if missing_paths:
-                    diff(f"default.project.json $path '{missing_paths[0]}' does not exist.")
-                else:
-                    match("default.project.json tree and $path entries exist")
+                        pv = node.get("$path")
+                        if isinstance(pv, str) and pv.strip() and not (proj_root / pv).exists():
+                            missing.append(pv)
+                        stack.extend(v for v in node.values() if isinstance(v, dict))
+                diff(f"default.project.json $path '{missing[0]}' does not exist.") if missing else match("default.project.json tree and $path entries exist")
     elif engine_lc in ("uefn", "ugc"):
-        uefn_projs = sorted(proj_root.glob("*.uefnproject"))
-        content_dir = proj_root / "Content"
+        uefn_projs, content_dir = sorted(proj_root.glob("*.uefnproject")), proj_root / "Content"
         if not uefn_projs and not content_dir.is_dir():
             skip("project-file checks — no *.uefnproject or Content/ directory in this repo")
         else:
             if uefn_projs:
-                try:
-                    u_data = json.loads(uefn_projs[0].read_text(encoding="utf-8-sig"))
-                except Exception:
-                    u_data = None
-                if isinstance(u_data, dict):
-                    match(f"{uefn_projs[0].name} is valid JSON")
-                else:
-                    diff(f"{uefn_projs[0].name} is not valid JSON.")
+                match(f"{uefn_projs[0].name} is valid JSON") if isinstance(_load_json(uefn_projs[0]), dict) else diff(f"{uefn_projs[0].name} is not valid JSON.")
             if content_dir.is_dir():
                 match("UEFN Content/ directory exists")
             elif uefn_projs:
