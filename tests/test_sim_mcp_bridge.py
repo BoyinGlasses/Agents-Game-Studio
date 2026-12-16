@@ -656,7 +656,7 @@ class TestMcpStdioAndProtocol(unittest.TestCase):
             self.assertEqual(
                 tool_names,
                 {
-                    "ags_preflight", "ags_route", "ags_verify", "ags_check", "ags_simulate",
+                    "ags_preflight", "ags_route", "ags_brief", "ags_verify", "ags_check", "ags_simulate",
                     "ags_doctor", "ags_bridge_call", "ags_media_check", "ags_media_process",
                 },
             )
