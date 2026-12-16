@@ -146,195 +146,85 @@ def _strip_gdscript_strings_and_comments(text: str) -> str:
     return "".join(out)
 
 
+_C_STRIP_BASE = (
+    r"//[^\n]*|/\*[\s\S]*?(?:\*/|$)|@\"(?:[^\"]|\"\")*\"|\"(?:[^\"\\\n]|\\.)*\"?"
+)
+_C_STRIP_RES: dict[tuple[bool, bool], re.Pattern[str]] = {
+    (False, False): re.compile(_C_STRIP_BASE + r"|'(?:\\.|[^'\\\n])'"),
+    (True, False): re.compile(_C_STRIP_BASE + r"|'(?:[^'\\\n]|\\.)*'?"),
+    (True, True): re.compile(_C_STRIP_BASE + r"|'(?:[^'\\\n]|\\.)*'?|`(?:[^`\\]|\\.)*`?"),
+}
+_LUA_STRIP_RE = re.compile(
+    r"--\[(=*)\[[\s\S]*?(?:\]\1\]|$)|--[^\n]*|\[(=*)\[[\s\S]*?(?:\]\2\]|$)"
+    r'|"(?:[^"\\\n]|\\.)*"?'
+    r"|'(?:[^'\\\n]|\\.)*'?"
+    r"|`(?:[^`\\]|\\.)*`?"
+)
+
+
 def _strip_c_comments_and_strings(
     text: str,
     *,
     single_quotes: bool = False,
     backticks: bool = False,
+    keep_strings: bool = False,
 ) -> str:
-    """Strip //, /* */, and quoted literals while preserving newlines."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "/" and i + 1 < n and text[i + 1] == "/":
-            i += 2
-            while i < n and text[i] != "\n":
-                i += 1
-        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
-            i += 2
-            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
-                if text[i] == "\n":
-                    out.append("\n")
-                i += 1
-            i += 2
-        elif ch == "@" and i + 1 < n and text[i + 1] == '"':
-            # C# verbatim string @"..." ("" escapes a quote; may span lines).
-            out.append("  ")
-            i += 2
-            while i < n:
-                if text[i] == '"':
-                    if i + 1 < n and text[i + 1] == '"':
-                        out.append("  ")
-                        i += 2
-                        continue
-                    out.append(" ")
-                    i += 1
-                    break
-                out.append("\n" if text[i] == "\n" else " ")
-                i += 1
-        elif ch == '"' or (single_quotes and ch == "'"):
-            quote = ch
-            out.append(" ")
-            i += 1
-            while i < n and text[i] != "\n":
-                if text[i] == "\\" and i + 1 < n:
-                    out.append("  ")
-                    i += 2
-                    continue
-                if text[i] == quote:
-                    out.append(" ")
-                    i += 1
-                    break
-                out.append(" ")
-                i += 1
-        elif backticks and ch == "`":
-            out.append(" ")
-            i += 1
-            while i < n:
-                if text[i] == "\\" and i + 1 < n:
-                    out.append("\n" if text[i + 1] == "\n" else "  ")
-                    i += 2
-                    continue
-                if text[i] == "`":
-                    out.append(" ")
-                    i += 1
-                    break
-                out.append("\n" if text[i] == "\n" else " ")
-                i += 1
-        elif not single_quotes and ch == "'":
-            # Mask C/C++/C#/Rust single-char literals ('{', '\'') without touching Rust lifetimes ('a).
-            if i + 2 < n and text[i + 1] not in ("\\", "\n") and text[i + 2] == "'":
-                out.append("   ")
-                i += 3
-            elif i + 3 < n and text[i + 1] == "\\" and text[i + 2] != "\n" and text[i + 3] == "'":
-                out.append("    ")
-                i += 4
-            else:
-                out.append(ch)
-                i += 1
-        else:
-            out.append(ch)
-            i += 1
-    return "".join(out)
+    """Strip //, /* */, and optionally quoted literals while preserving newlines."""
+    pat = _C_STRIP_RES[(single_quotes, backticks)]
+
+    def _repl(m: re.Match[str]) -> str:
+        s = m.group(0)
+        if s.startswith("//"):
+            return ""
+        if s.startswith("/*"):
+            return "\n" * s.count("\n")
+        return s if keep_strings else (" " + "\n" * s.count("\n"))
+
+    return pat.sub(_repl, text)
 
 
-def _match_lua_long_bracket(text: str, pos: int) -> int:
-    """If `text[pos:]` starts a Lua long bracket `[=*[`, return the `=` count; else -1."""
-    if pos >= len(text) or text[pos] != "[":
-        return -1
-    j = pos + 1
-    while j < len(text) and text[j] == "=":
-        j += 1
-    if j < len(text) and text[j] == "[":
-        return j - pos - 1
-    return -1
+def _strip_lua_comments_and_strings(text: str, *, keep_strings: bool = False) -> str:
+    """Strip Lua/Luau comments and optionally string literals while preserving newlines."""
+    def _repl(m: re.Match[str]) -> str:
+        s = m.group(0)
+        if s.startswith("--"):
+            return "\n" * s.count("\n")
+        return s if keep_strings else (" " + "\n" * s.count("\n"))
 
-
-def _strip_lua_comments_and_strings(text: str) -> str:
-    """Strip Lua/Luau comments (`--`, `--[=[]=]`) and strings while preserving newlines."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "-" and i + 1 < n and text[i + 1] == "-":
-            eq = _match_lua_long_bracket(text, i + 2)
-            if eq >= 0:
-                close = "]" + ("=" * eq) + "]"
-                i += 4 + eq
-                end = text.find(close, i)
-                chunk = text[i:] if end < 0 else text[i:end]
-                out.append("\n" * chunk.count("\n"))
-                i = n if end < 0 else end + len(close)
-            else:
-                i += 2
-                while i < n and text[i] != "\n":
-                    i += 1
-        elif ch == "[":
-            eq = _match_lua_long_bracket(text, i)
-            if eq >= 0:
-                close = "]" + ("=" * eq) + "]"
-                i += 2 + eq
-                end = text.find(close, i)
-                chunk = text[i:] if end < 0 else text[i:end]
-                out.append(" " + ("\n" * chunk.count("\n")))
-                i = n if end < 0 else end + len(close)
-            else:
-                out.append(ch)
-                i += 1
-        elif ch in ('"', "'", "`"):
-            quote = ch
-            out.append(" ")
-            i += 1
-            while i < n:
-                if text[i] == "\\" and i + 1 < n:
-                    out.append("\n" if text[i + 1] == "\n" else " ")
-                    i += 2
-                    continue
-                if text[i] == quote:
-                    out.append(" ")
-                    i += 1
-                    break
-                if text[i] == "\n" and quote != "`":
-                    break
-                out.append("\n" if text[i] == "\n" else " ")
-                i += 1
-        else:
-            out.append(ch)
-            i += 1
-    return "".join(out)
+    return _LUA_STRIP_RE.sub(_repl, text)
 
 
 def _strip_verse_comments_and_strings(text: str) -> str:
-    """Strip Verse `#` line comments, nested `<# ... #>` block comments, and strings preserving newlines."""
+    """Strip Verse `#` comments, nested `<# ... #>` blocks, and strings preserving newlines."""
     out: list[str] = []
-    i = 0
-    n = len(text)
+    i, n = 0, len(text)
     while i < n:
         ch = text[i]
-        if ch == "<" and i + 1 < n and text[i + 1] == "#":
-            depth = 1
-            i += 2
+        if text.startswith("<#", i):
+            depth, i = 1, i + 2
             while i < n and depth > 0:
-                if text[i] == "<" and i + 1 < n and text[i + 1] == "#":
-                    depth += 1
-                    i += 2
-                elif text[i] == "#" and i + 1 < n and text[i + 1] == ">":
-                    depth -= 1
-                    i += 2
+                if text.startswith("<#", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("#>", i):
+                    depth, i = depth - 1, i + 2
                 else:
                     if text[i] == "\n":
                         out.append("\n")
                     i += 1
         elif ch == "#":
-            while i < n and text[i] != "\n":
-                i += 1
+            nl = text.find("\n", i)
+            i = n if nl < 0 else nl
         elif ch == '"':
             out.append(" ")
             i += 1
             while i < n and text[i] != "\n":
                 if text[i] == "\\" and i + 1 < n:
-                    out.append("  ")
                     i += 2
-                    continue
-                if text[i] == '"':
-                    out.append(" ")
+                elif text[i] == '"':
                     i += 1
                     break
-                out.append(" ")
-                i += 1
+                else:
+                    i += 1
         else:
             out.append(ch)
             i += 1
@@ -992,55 +882,41 @@ def _iter_rust_fn_params(clean_text: str) -> list[tuple[str, str]]:
     return out
 
 
-def _strip_generic_blocks(sig: str, name: str) -> str:
-    """Remove balanced `<name><...>` generic blocks from comment-stripped Rust code."""
-    out: list[str] = []
-    pos = 0
-    n = len(sig)
+def _scan_generic_spans(sig: str, name: str) -> list[tuple[int, int, int]]:
+    """Return `(match_start, inner_start, block_end)` for top-level `<name><...>` blocks."""
+    spans: list[tuple[int, int, int]] = []
+    pos, n = 0, len(sig)
     for m in re.finditer(rf"\b{name}\s*<", sig):
         if m.start() < pos:
             continue
-        out.append(sig[pos : m.start()])
-        depth = 1
-        i = m.end()
+        depth, i = 1, m.end()
         while i < n and depth > 0:
-            ch = sig[i]
-            if ch == "<":
+            if sig[i] == "<":
                 depth += 1
-            elif ch == ">" and (i == 0 or sig[i - 1] != "-"):
+            elif sig[i] == ">" and (i == 0 or sig[i - 1] != "-"):
                 depth -= 1
             i += 1
+        spans.append((m.start(), m.end(), i if depth == 0 else -1))
         pos = i
+    return spans
+
+
+def _strip_generic_blocks(sig: str, name: str) -> str:
+    out: list[str] = []
+    pos = 0
+    for start, _, end in _scan_generic_spans(sig, name):
+        out.append(sig[pos:start])
+        pos = len(sig) if end < 0 else end
     out.append(sig[pos:])
     return "".join(out)
 
 
 def _strip_param_sets(sig: str) -> str:
-    """Remove balanced `ParamSet<...>` generic blocks so inner queries are exempt without hiding outer conflicts."""
     return _strip_generic_blocks(sig, "ParamSet")
 
 
 def _extract_generic_blocks(sig: str, name: str) -> list[str]:
-    """Extract inner text of each top-level `<name><...>` block."""
-    blocks: list[str] = []
-    pos = 0
-    n = len(sig)
-    for m in re.finditer(rf"\b{name}\s*<", sig):
-        if m.start() < pos:
-            continue
-        depth = 1
-        i = m.end()
-        while i < n and depth > 0:
-            ch = sig[i]
-            if ch == "<":
-                depth += 1
-            elif ch == ">" and (i == 0 or sig[i - 1] != "-"):
-                depth -= 1
-            i += 1
-        if depth == 0:
-            blocks.append(sig[m.end() : i - 1])
-        pos = i
-    return blocks
+    return [sig[inner : end - 1] for _, inner, end in _scan_generic_spans(sig, name) if end > 0]
 
 
 def _split_top_level_commas(text: str) -> list[str]:
@@ -1191,31 +1067,22 @@ def validate_love2d_defold(
         for lineno, code in enumerate(txt.splitlines(), 1):
             if not code.strip():
                 continue
+            scan_start, active_start = 0, 0
             if hot_depth == 0:
                 m_hot = hot_re.search(code)
                 if not m_hot:
                     continue
-                hot_end = len(code)
-                for tok in lua_block_re.finditer(code, m_hot.start()):
-                    if tok.group(1) in ("function", "if", "do", "repeat"):
-                        hot_depth += 1
-                    else:
-                        hot_depth = max(0, hot_depth - 1)
-                        if hot_depth == 0:
-                            hot_end = tok.start()
-                            break
-                active = code[m_hot.end() : hot_end]
-            else:
-                hot_end = len(code)
-                for tok in lua_block_re.finditer(code):
-                    if tok.group(1) in ("function", "if", "do", "repeat"):
-                        hot_depth += 1
-                    else:
-                        hot_depth = max(0, hot_depth - 1)
-                        if hot_depth == 0:
-                            hot_end = tok.start()
-                            break
-                active = code[:hot_end]
+                scan_start, active_start = m_hot.start(), m_hot.end()
+            hot_end = len(code)
+            for tok in lua_block_re.finditer(code, scan_start):
+                if tok.group(1) in ("function", "if", "do", "repeat"):
+                    hot_depth += 1
+                else:
+                    hot_depth = max(0, hot_depth - 1)
+                    if hot_depth == 0:
+                        hot_end = tok.start()
+                        break
+            active = code[active_start:hot_end]
             if "{" in active and re.search(r"\blocal\b", active):
                 warnings.append(f"{rel}:{lineno}: per-frame Lua table allocation inside update/draw hot loop")
 
