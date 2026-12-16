@@ -21,6 +21,12 @@ r.ShaderPipelineCache.StartupMode=3
 - Combine UE 5.3–5.7 automated **PSO Precaching** (`r.PSOPrecaching=1`) with a bundled `.upipelinecache` collected during automated smoke/flythrough runs, and guard Niagara/combat materials with `r.PSOPrecache.Validation` in dev builds.
 - Use **Custom Primitive Data (`CustomPrimitiveData[idx]`)** for per-enemy hit-flash/dissolve floats instead of spawning `UMaterialInstanceDynamic` per actor (preserves auto-instancing and avoids draw-call explosion).
 
+## Color Pipeline, Auto-Exposure & Post-Process Guardrails
+- **Texture Color Spaces**: Keep `sRGB = true` on Albedo/Emissive/LUT textures; strictly set `sRGB = false` (`TC_Masks` or `TC_Normalmap`) on ORM (Occlusion/Roughness/Metallic), masks, and tangent normal maps (`bFlipGreenChannel = true` only when importing OpenGL `+Y` normal sheets — never flip twice in shader!).
+- **Bounded Auto-Exposure (`<= 2.0 EV` Span)**: Clamp `PostProcessVolume` `Min EV100` / `Max EV100` (or lock `Manual` exposure per biome) so dark interiors never wash out into noisy grey fog and tunnel exits never flashbang.
+- **ACES Filmic & Selective Bloom**: Keep bloom threshold `>= 1.0` so only deliberate emissive/HDR accents bloom; avoid driving `EmissiveColor` past `20+` unless intended as a light-bloom flare.
+- **Dynamic Resolution UV Parity**: Always wrap screen UV reads inside custom `.usf` post-process materials with `ViewportUVToBufferUV()` so TSR / dynamic resolution scaling never misaligns distortion or outline passes.
+
 ## Platform Rendering & Profiling Budgets
 | Target | Upscaling / AA | Lighting & Shadow Stack | Profiling Commands |
 |---|---|---|---|
