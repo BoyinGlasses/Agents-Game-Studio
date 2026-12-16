@@ -65,15 +65,13 @@ _SKIP_WALK_DIRS = frozenset(
 
 
 def _walk_pruned(base_dir: Path) -> list[Path]:
-    """Walk `base_dir` while pruning `_SKIP_WALK_DIRS` before descending."""
     out: list[Path] = []
     if not base_dir.is_dir():
         return out
     for dirpath, dirnames, filenames in os.walk(base_dir):
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_WALK_DIRS)
         cur = Path(dirpath)
-        for fname in sorted(filenames):
-            out.append(cur / fname)
+        out.extend(cur / fn for fn in sorted(filenames))
     return out
 
 
@@ -334,44 +332,38 @@ def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
 def _parse_manifest_provenance(text: str) -> tuple[bool, bool, list[tuple[int, str, str]]]:
     """Parse Markdown `Provenance` table cells; returns `(has_data_tables, has_prov_table, rows)`."""
     tables: list[list[str]] = []
-    cur_table: list[str] = []
+    cur: list[str] = []
     in_fence = False
     for ln in text.splitlines():
         s = ln.strip()
         if s.startswith(("```", "~~~")):
             in_fence = not in_fence
-            if cur_table:
-                tables.append(cur_table)
-                cur_table = []
-            continue
-        if in_fence:
-            continue
-        if s.startswith("|"):
+            if cur:
+                tables.append(cur)
+                cur = []
+        elif not in_fence and s.startswith("|"):
             if not re.match(r"^\|\s*[-:]+(?:\s*\|\s*[-:]+)*\s*\|?$", s):
-                cur_table.append(s)
-        elif cur_table:
-            tables.append(cur_table)
-            cur_table = []
-    if cur_table:
-        tables.append(cur_table)
+                cur.append(s)
+        elif cur:
+            tables.append(cur)
+            cur = []
+    if cur:
+        tables.append(cur)
     data_tables = [t for t in tables if len(t) > 1]
     if not data_tables:
         return False, False, []
-    prov_tables = [t for t in data_tables if any("provenance" in c.strip().lower() for c in t[0].strip("|").split("|"))]
-    if not prov_tables:
-        return True, False, []
+    has_prov = False
     rows: list[tuple[int, str, str]] = []
-    for tbl in prov_tables:
-        cols = [c.strip().lower() for c in tbl[0].strip("|").split("|")]
-        prov_idx = next((i for i, c in enumerate(cols) if "provenance" in c), -1)
+    for tbl in data_tables:
+        prov_idx = next((i for i, c in enumerate(tbl[0].strip("|").split("|")) if "provenance" in c.lower()), -1)
         if prov_idx < 0:
             continue
+        has_prov = True
         for r_idx, row in enumerate(tbl[1:], 2):
             cells = [c.strip() for c in row.strip("|").split("|")]
-            raw_prov = cells[prov_idx] if prov_idx < len(cells) else ""
-            pval = raw_prov.lower().strip("`* ")
-            rows.append((r_idx, raw_prov, pval))
-    return True, True, rows
+            raw = cells[prov_idx] if prov_idx < len(cells) else ""
+            rows.append((r_idx, raw, raw.lower().strip("`* ")))
+    return True, has_prov, rows
 
 
 def run_check_assets(root: Path | None = None) -> tuple[int, str]:
@@ -745,10 +737,7 @@ def _scan_tscn_color_rects(rel: str, lines: list[str]) -> list[tuple[int, str]]:
 
 
 def _extract_call_args(text: str, start_idx: int) -> list[str]:
-    """Extract top-level comma-separated arguments inside balanced parentheses starting after `(`."""
-    depth = 1
-    in_quote: str | None = None
-    escaped = False
+    depth, in_quote, escaped = 1, None, False
     buf: list[str] = []
     args: list[str] = []
     for ch in text[start_idx:]:
@@ -763,24 +752,19 @@ def _extract_call_args(text: str, start_idx: int) -> list[str]:
             continue
         if ch in ("'", '"'):
             in_quote = ch
-            buf.append(ch)
         elif ch in "([{":
             depth += 1
-            buf.append(ch)
         elif ch in ")]}":
             depth -= 1
             if depth == 0:
                 break
-            buf.append(ch)
         elif ch == "," and depth == 1:
-            part = "".join(buf).strip()
-            if part:
+            if part := "".join(buf).strip():
                 args.append(part)
             buf = []
-        else:
-            buf.append(ch)
-    tail = "".join(buf).strip()
-    if tail:
+            continue
+        buf.append(ch)
+    if tail := "".join(buf).strip():
         args.append(tail)
     return args
 
