@@ -1939,6 +1939,187 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual(len(v_warns), 1, v_warns)
             self.assertIn("game.verse:10:", v_warns[0])
 
+    def test_h8_verify_project_commands_build_and_lint_all_engines(self) -> None:
+        import sys
+
+        for engine in ("Unreal", "GameMaker", "Roblox", "UEFN", "Custom"):
+            with self.subTest(engine=engine), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "build_ok.py").write_text("print('built')\n", encoding="utf-8")
+                (root / "lint_ok.py").write_text("print('linted')\n", encoding="utf-8")
+                build_cmd = json.dumps(f'"{sys.executable}" -B build_ok.py')
+                lint_cmd = json.dumps(f'"{sys.executable}" -B lint_ok.py')
+                (root / "project.yaml").write_text(
+                    f"schema_version: 3\nengine:\n  name: {engine}\ncommands:\n"
+                    f"  build: {build_cmd}\n"
+                    f"  lint: {lint_cmd}\n",
+                    encoding="utf-8",
+                )
+                with mock.patch("ags.checks.shutil.which", return_value=None):
+                    rec = verify_project(root=root, write_receipt=False)
+                self.assertEqual(rec["verdict"], "PASS", rec["errors"])
+                self.assertEqual(rec["verification_tier"], "FULL")
+                self.assertEqual(rec["capabilities"]["compilation"], "PASS")
+                by_name = {c["name"]: c for c in rec["checks"]}
+                self.assertEqual(by_name["project_commands_build"]["status"], "PASS")
+                self.assertEqual(by_name["project_commands_lint"]["status"], "PASS")
+
+                # --fast skips both build and lint commands
+                rec_fast = verify_project(root=root, write_receipt=False, fast=True)
+                self.assertEqual(rec_fast["verification_tier"], "STATIC_ONLY")
+                fast_by_name = {c["name"]: c for c in rec_fast["checks"]}
+                self.assertEqual(fast_by_name["project_commands_build"]["status"], "SKIPPED")
+                self.assertEqual(fast_by_name["project_commands_lint"]["status"], "SKIPPED")
+
+        # Failing lint fails verdict; passing lint alone stays STATIC_ONLY (honest tier)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lint.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nengine:\n  name: Unreal\ncommands:\n"
+                f"  lint: {json.dumps(f'\"{sys.executable}\" -B lint.py')}\n",
+                encoding="utf-8",
+            )
+            rec_fail = verify_project(root=root, write_receipt=False)
+            self.assertEqual(rec_fail["verdict"], "FAIL")
+            self.assertEqual(rec_fail["capabilities"]["static"], "FAIL")
+            self.assertEqual(rec_fail["verification_tier"], "STATIC_ONLY")
+
+            (root / "lint.py").write_text("print('clean')\n", encoding="utf-8")
+            rec_lint_only = verify_project(root=root, write_receipt=False)
+            self.assertEqual(rec_lint_only["verdict"], "PASS", rec_lint_only["errors"])
+            self.assertEqual(rec_lint_only["verification_tier"], "STATIC_ONLY")
+            self.assertEqual(rec_lint_only["capabilities"]["static"], "PASS")
+            self.assertEqual(rec_lint_only["capabilities"]["compilation"], "NOT VERIFIED")
+
+        # Non-Unity commands.build mutating inputs invalidates receipt before commands.test runs
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data.json").write_text('{"v": 1}\n', encoding="utf-8")
+            (root / "b.py").write_text("from pathlib import Path\nPath('data.json').write_text('{\"v\": 2}\\n')\n", encoding="utf-8")
+            (root / "t.py").write_text("from pathlib import Path\nPath('data.json').write_text('{\"v\": 1}\\n')\n", encoding="utf-8")
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nengine:\n  name: Unreal\ncommands:\n"
+                f"  build: {json.dumps(f'\"{sys.executable}\" -B b.py')}\n"
+                f"  test: {json.dumps(f'\"{sys.executable}\" -B t.py')}\n",
+                encoding="utf-8",
+            )
+            rec_inv = verify_project(root=root, write_receipt=False)
+            self.assertEqual(rec_inv["verdict"], "FAIL")
+            self.assertTrue(rec_inv["invalidated"])
+            self.assertEqual(rec_inv["capabilities"]["tests"], "NOT VERIFIED")
+            self.assertNotIn("project_commands_test", {c["name"] for c in rec_inv["checks"]})
+
+    def test_m8_project_coherence_godot_code_root_and_tier2_engines(self) -> None:
+        # 1) Godot Jolt 2D check uses resolve_code_root (engine.code_root) instead of hardcoded src/
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nengine:\n  name: Godot\n  physics: Jolt\n  code_root: scripts\n",
+                encoding="utf-8",
+            )
+            (root / "project.godot").write_text("config_version=5\n", encoding="utf-8")
+            (root / "scripts").mkdir()
+            (root / "scripts" / "hero.gd").write_text("extends CharacterBody2D\n", encoding="utf-8")
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                res = project_coherence(root=root)
+            self.assertIn("[DIFFERS]", res.stdout)
+            self.assertIn("2D nodes were found under scripts/", res.stdout)
+
+        # 2) All 8 Tier-2 engines run real coherence checks instead of "unsupported engine"
+        cases = [
+            (
+                "bevy",
+                "engine:\n  name: bevy\n  version: '0.15'\n",
+                {"Cargo.toml": '[dependencies]\nbevy = "0.15.2"\n'},
+                "agrees with Cargo.toml bevy",
+                {"Cargo.toml": '[dependencies]\nbevy = "0.14.0"\n'},
+                "Cargo.toml declares bevy '0.14.0'",
+            ),
+            (
+                "web",
+                "engine:\n  name: web\ncommands:\n  build: npm run build\n",
+                {"package.json": '{"scripts":{"build":"vite build"},"devDependencies":{"typescript":"^5.6"}}', "tsconfig.json": "{}"},
+                "tsconfig.json exists",
+                {"package.json": '{"scripts":{},"devDependencies":{"typescript":"^5.6"}}'},
+                "absent from package.json scripts",
+            ),
+            (
+                "gamemaker",
+                "engine:\n  name: gamemaker\n  version: '2024.11'\n",
+                {"Game.yyp": '{"MetaData": {"IDEVersion": "2024.11.0.179",},}'},
+                "agrees with Game.yyp IDEVersion",
+                {"Game.yyp": '{"MetaData": {"IDEVersion": "2023.8.0.1"}}'},
+                "Game.yyp IDEVersion is '2023.8.0.1'",
+            ),
+            (
+                "love2d",
+                "engine:\n  name: love2d\n  version: '11.5'\n",
+                {"main.lua": "function love.load() end\n", "conf.lua": 'function love.conf(t) t.version = "11.5" end\n'},
+                "agrees with conf.lua (11.5)",
+                {"main.lua": "function love.load() end\n", "conf.lua": 'function love.conf(t) t.version = "11.3" end\n'},
+                "conf.lua sets t.version = '11.3'",
+            ),
+            (
+                "defold",
+                "engine:\n  name: defold\n",
+                {"game.project": "[bootstrap]\nmain_collection = /main/main.collectionc\n", "main/main.collection": ""},
+                "main_collection target exists (main/main.collection)",
+                {"game.project": "[bootstrap]\nmain_collection = /main/missing.collectionc\n"},
+                "does not exist",
+            ),
+            (
+                "custom",
+                "engine:\n  name: custom\n",
+                {"CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\nproject(MyGame)\n"},
+                "CMakeLists.txt declares project()",
+                {"CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\n"},
+                "missing a project(...) declaration",
+            ),
+            (
+                "roblox",
+                "engine:\n  name: roblox\n",
+                {"default.project.json": '{"name":"G","tree":{"$className":"DataModel","src":{"$path":"src"}}}', "src/init.luau": ""},
+                "default.project.json tree and $path entries exist",
+                {"default.project.json": '{"name":"G","tree":{"$className":"DataModel","src":{"$path":"missing_src"}}}'},
+                "missing_src",
+            ),
+            (
+                "uefn",
+                "engine:\n  name: uefn\n",
+                {"Island.uefnproject": '{"version": 1}', "Content/game.verse": ""},
+                "UEFN Content/ directory exists",
+                {"Island.uefnproject": "{invalid json"},
+                "not valid JSON",
+            ),
+        ]
+        for eng, py_yaml, good_files, expect_match, bad_files, expect_diff in cases:
+            with self.subTest(engine=eng):
+                with tempfile.TemporaryDirectory() as tmp:
+                    g_root = Path(tmp) / "good"
+                    g_root.mkdir()
+                    (g_root / "project.yaml").write_text(py_yaml, encoding="utf-8")
+                    for rel, content in good_files.items():
+                        fp = g_root / rel
+                        fp.parent.mkdir(parents=True, exist_ok=True)
+                        fp.write_text(content, encoding="utf-8")
+                    res_ok = project_coherence(root=g_root)
+                    self.assertNotIn("unsupported engine", res_ok.stdout)
+                    self.assertIn("[MATCH]", res_ok.stdout)
+                    self.assertIn(expect_match, res_ok.stdout)
+
+                    b_root = Path(tmp) / "bad"
+                    b_root.mkdir()
+                    (b_root / "project.yaml").write_text(py_yaml, encoding="utf-8")
+                    for rel, content in bad_files.items():
+                        fp = b_root / rel
+                        fp.parent.mkdir(parents=True, exist_ok=True)
+                        fp.write_text(content, encoding="utf-8")
+                    res_bad = project_coherence(root=b_root)
+                    self.assertNotIn("unsupported engine", res_bad.stdout)
+                    self.assertIn("[DIFFERS]", res_bad.stdout)
+                    self.assertIn(expect_diff, res_bad.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
