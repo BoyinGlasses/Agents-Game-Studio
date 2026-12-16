@@ -240,6 +240,40 @@ class TestBilingualRouter(unittest.TestCase):
             self.assertIn("Visual #1", res_brief["brief"])
             self.assertTrue(res_brief["subagent_briefs"])
 
+    def test_router_domain_fallback_bug_qa_priority_and_bilingual_cues(self) -> None:
+        cases = [
+            ("design a boss fight with 3 phases", "ags-gdd", "design-system"),
+            ("build a parry and combo system", "ags-dev", None),
+            ("parry and combo timing", "ags-team", None),
+            ("fix crash in audio manager when playing bgm", "ags-bugs", None),
+            ("sửa lỗi crash khi vào menu", "ags-bugs", None),
+            ("test menu ui with gamepad", "ags-qa", None),
+            ("write unit tests for audio manager", "ags-qa", None),
+            ("viết unit test cho hệ thống lưu game", "ags-qa", None),
+            ("implement enemy patrol behavior", "ags-dev", None),
+            ("add gamepad support for movement", "ags-dev", None),
+            ("build save data persistence", "ags-dev", None),
+            ("save data schema architecture", "ags-architect", None),
+            ("tạo game hành động 2d mới", "ags-new-game", None),
+            ("lên ý tưởng tạo game roguelike mới", "ags-ideate", "brainstorm"),
+            ("create a new 2d platformer game", "ags-new-game", None),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _setup_creative_project(Path(tmp), engine="Unity")
+            for prompt, exp_skill, exp_mode in cases:
+                with self.subTest(prompt=prompt):
+                    res = route_request(prompt, root=root)
+                    self.assertTrue(res["matched"], prompt)
+                    self.assertEqual(res["skill"], exp_skill, (prompt, res))
+                    if exp_mode is not None:
+                        self.assertEqual(res["mode"], exp_mode, (prompt, res))
+                    self.assertIn(res["confidence"], ("high", "medium"))
+
+            for noise in ("hi", "hello", "cam on", "cảm ơn", "cảm ơn bạn", "test", "map", "attack"):
+                with self.subTest(noise=noise):
+                    res = route_request(noise, root=root)
+                    self.assertFalse(res["matched"], (noise, res))
+
 
 class TestBriefCompilerAndPathLenses(unittest.TestCase):
     def test_compile_role_brief_extracts_dna_priority_checklists_and_critic_protocol(self) -> None:
