@@ -1938,15 +1938,28 @@ class TestHooksUnified(unittest.TestCase):
             root = Path(tmp)
             _setup_game_project(root)
             probe = (
-                "import json, sys\n"
-                "import ags.__main__\n"
+                "import io, json, sys\n"
+                "import ags.__main__ as m\n"
                 "m0 = sorted(k for k in sys.modules if k.startswith('ags.'))\n"
-                "from ags.hooks import run_hook_cli\n"
-                "run_hook_cli('claude', 'SessionStart', '{}', root=sys.argv[1])\n"
+                "sys.stdin = io.StringIO('{}')\n"
+                "out1 = io.StringIO()\n"
+                "old = sys.stdout; sys.stdout = out1\n"
+                "try:\n"
+                "    rc1 = m.main(['hook', '--harness', 'claude', '--root', sys.argv[1], 'SessionStart'])\n"
+                "finally:\n"
+                "    sys.stdout = old\n"
                 "m1 = sorted(k for k in sys.modules if k.startswith('ags.'))\n"
-                "run_hook_cli('claude', 'UserPromptSubmit', json.dumps({'prompt': 'build godot shader'}), root=sys.argv[1])\n"
+                "arg1 = 'argparse' in sys.modules\n"
+                "sys.stdin = io.StringIO(json.dumps({'prompt': 'build godot shader'}))\n"
+                "out2 = io.StringIO()\n"
+                "old = sys.stdout; sys.stdout = out2\n"
+                "try:\n"
+                "    rc2 = m.main(['hook', '--harness', 'claude', '--root', sys.argv[1], 'UserPromptSubmit'])\n"
+                "finally:\n"
+                "    sys.stdout = old\n"
                 "m2 = sorted(k for k in sys.modules if k.startswith('ags.'))\n"
-                "print(json.dumps({'import_main': m0, 'session_start': m1, 'user_prompt': m2}))\n"
+                "arg2 = 'argparse' in sys.modules\n"
+                "print(json.dumps({'rc1': rc1, 'rc2': rc2, 'arg1': arg1, 'arg2': arg2, 'import_main': m0, 'session_start': m1, 'user_prompt': m2}))\n"
             )
             proc = subprocess.run(
                 [sys.executable, "-c", probe, str(root)],
@@ -1957,6 +1970,9 @@ class TestHooksUnified(unittest.TestCase):
                 check=True,
             )
             data = json.loads(proc.stdout)
+            self.assertEqual((data["rc1"], data["rc2"]), (0, 0))
+            self.assertFalse(data["arg1"])
+            self.assertFalse(data["arg2"])
             self.assertEqual(data["import_main"], ["ags.__main__"])
             heavy = {"ags.checks", "ags.studio_checks", "ags.media", "ags._media_codecs", "ags.sim", "ags.media_workshop", "ags.doctor", "ags.bridge"}
             self.assertTrue(heavy.isdisjoint(data["session_start"]), data["session_start"])
