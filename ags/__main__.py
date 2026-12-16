@@ -35,6 +35,7 @@ from ags.doctor import format_doctor_report, run_doctor
 from ags.hooks import HARNESSES, run_hook_cli
 from ags.media import MEDIA_CHECK_KINDS, run_media_check
 from ags.media_workshop import SFX_PRESETS, detect_workshop_tools, run_media_process, synth_sfx
+from ags.roles import attach_preflight_briefs, compile_role_brief, route_request
 from ags.sim import SIM_ENGINES, format_sim_markdown, load_sim_spec, run_simulation
 
 
@@ -120,7 +121,26 @@ def _build_parser() -> argparse.ArgumentParser:
     p_pre.add_argument("skill", help="Skill name (e.g. ags-dev, ags-gdd).")
     p_pre.add_argument("target", nargs="?", default=None, help="Optional system name or project root directory.")
     p_pre.add_argument("--root", default=None, help="Explicit project root directory.")
+    p_pre.add_argument("--brief", action="store_true", help="Attach compiled role brief and subagent briefs.")
     p_pre.add_argument("--json", action="store_true", help="Emit JSON output (default).")
+
+    # route
+    p_rte = sub.add_parser("route", help="Route a bilingual EN/VI request to canonical AGS skill, mode, domain, and roles.")
+    p_rte.add_argument("request", nargs="+", help="User request text (English or Vietnamese).")
+    p_rte.add_argument("--path", dest="paths", action="append", default=None, help="Optional file path(s) for path-lens signals.")
+    p_rte.add_argument("--brief", action="store_true", help="Include compiled role brief and subagent briefs.")
+    p_rte.add_argument("--root", default=None, help="Explicit project root directory.")
+    p_rte.add_argument("--json", action="store_true", help="Emit JSON output.")
+
+    # brief
+    p_brf = sub.add_parser("brief", help="Compile a compact role + Creative DNA + Mastercraft checklist brief.")
+    p_brf.add_argument("skill", help="Canonical skill name (e.g. ags-vfx, ags-audio).")
+    p_brf.add_argument("--role", default=None, help="Explicit role override (e.g. tech-artist, visual-critic).")
+    p_brf.add_argument("--lens", dest="lenses", action="append", default=None, help="Extra lens role(s) to apply.")
+    p_brf.add_argument("--target", default=None, help="Optional target system, domain, or file.")
+    p_brf.add_argument("--mode", default=None, help="Optional skill sub-mode (e.g. shader-recipe, adaptive-dsp).")
+    p_brf.add_argument("--root", default=None, help="Explicit project root directory.")
+    p_brf.add_argument("--json", action="store_true", help="Emit JSON output.")
 
     # check
     p_chk = sub.add_parser("check", help="Run ported deterministic studio observation checks.")
@@ -353,7 +373,44 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "preflight":
         root = Path(args.root) if args.root else None
         payload = preflight(args.skill, target=args.target, root=root)
+        if args.brief:
+            payload = attach_preflight_briefs(payload, root=root)
         sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+        return 0
+
+    if cmd == "route":
+        root = Path(args.root) if args.root else None
+        res = route_request(" ".join(args.request), paths=args.paths, root=root, include_brief=args.brief)
+        if args.json:
+            sys.stdout.write(json.dumps(res, indent=2) + "\n")
+        elif not res["matched"]:
+            sys.stdout.write("AGS Route: unmatched (confidence=low)\n")
+        else:
+            mode_s = f"/{res['mode']}" if res["mode"] else ""
+            dom_s = f" domain={res['domain']}" if res["domain"] else ""
+            sys.stdout.write(
+                f"AGS Route: {res['skill']}{mode_s}{dom_s} (confidence={res['confidence']})\n"
+                f"  Lenses: {', '.join(res['lenses']) or 'none'} | Engine: {', '.join(res['engine_role']) or 'none'}\n"
+                f"  Next: {res['next_command']}\n"
+            )
+            if args.brief and res.get("brief"):
+                sys.stdout.write("\n" + res["brief"] + "\n")
+        return 0
+
+    if cmd == "brief":
+        root = Path(args.root) if args.root else Path.cwd()
+        res = compile_role_brief(
+            root,
+            args.skill,
+            role=args.role,
+            lenses=args.lenses,
+            target=args.target,
+            mode=args.mode,
+        )
+        if args.json:
+            sys.stdout.write(json.dumps(res, indent=2) + "\n")
+        else:
+            sys.stdout.write(res["brief"] + "\n")
         return 0
 
     if cmd == "check":
