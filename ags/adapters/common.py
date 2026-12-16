@@ -177,76 +177,111 @@ def _render_gitignore(engine: str) -> str:
 
 
 _BUNDLE_TEMPLATE = '''#!/usr/bin/env python3
-"""Standalone self-contained Agents Game Studio (AGS) v4 CLI."""
-
-from __future__ import annotations
-
-import base64
-import importlib.abc
-import importlib.util
-import json
-import sys
-from types import ModuleType
+"""Standalone Agents Game Studio (AGS) v4 CLI."""
+import base64, importlib.abc, importlib.util, json, marshal, os, sys
+from pathlib import Path
+from types import CodeType
 
 try:
     import bz2
 except ImportError:
     raise SystemExit("Cannot run .ags/cli.py. Use a Python 3.10+ build with bz2 support.") from None
 
-_BUNDLED_PAYLOAD: str = __MODULES_B85__
-_BUNDLED_MODULES, _CORE_FILES = json.loads(
-    bz2.decompress(base64.b85decode(_BUNDLED_PAYLOAD.encode("ascii"))).decode("utf-8")
-)
+_BUNDLE_SHA = __BUNDLE_SHA__
+_BUNDLED_KEYS = frozenset(__MODULE_KEYS__.split())
+_BUNDLED_PAYLOAD = __MODULES_B85__
+_BUNDLED_MODULES = _CORE_FILES = None
+_MAGIC = importlib.util.MAGIC_NUMBER
+_CACHE_TAG = f"py{sys.version_info[0]}{sys.version_info[1]}-{_BUNDLE_SHA}"
+
+
+def _unpack():
+    global _BUNDLED_MODULES, _CORE_FILES
+    if _BUNDLED_MODULES is None:
+        _BUNDLED_MODULES, _CORE_FILES = json.loads(
+            bz2.decompress(base64.b85decode(_BUNDLED_PAYLOAD.encode("ascii"))).decode("utf-8")
+        )
+    return _BUNDLED_MODULES, _CORE_FILES
+
+
+def _resolve_cache_dir():
+    try:
+        here = Path(__file__).resolve().parent
+        state = here / "state"
+        if here.name != ".ags" or not state.is_dir():
+            return None
+        cdir = state / "__pycache__"
+        if not cdir.is_dir():
+            if sys.dont_write_bytecode:
+                return None
+            cdir.mkdir(exist_ok=True)
+        return cdir
+    except Exception:
+        return None
+
+
+_CACHE_DIR = _resolve_cache_dir()
 
 
 class _BundledLoader(importlib.abc.Loader):
-    def __init__(self, fullname: str, source: str, is_pkg: bool) -> None:
-        self.fullname = fullname
-        self.source = source
-        self.is_pkg = is_pkg
+    def __init__(self, fullname, key, is_pkg):
+        self.fullname, self.key, self.is_pkg = fullname, key, is_pkg
 
-    def create_module(self, spec: importlib.machinery.ModuleSpec) -> ModuleType | None:
+    def create_module(self, spec):
         return None
 
-    def exec_module(self, module: ModuleType) -> None:
+    def _load_code(self, filename):
+        pyc = (_CACHE_DIR / f"{self.fullname}.{_CACHE_TAG}.pyc") if _CACHE_DIR is not None else None
+        if pyc is not None:
+            try:
+                raw = pyc.read_bytes()
+                if len(raw) > 16 and raw[:4] == _MAGIC:
+                    code = marshal.loads(raw[16:])
+                    if isinstance(code, CodeType):
+                        return code
+            except (OSError, EOFError, ValueError, TypeError):
+                pass
+        code = compile(_unpack()[0][self.key], filename, "exec")
+        if pyc is not None and not sys.dont_write_bytecode:
+            tmp = _CACHE_DIR / f".{self.fullname}.{_CACHE_TAG}.{os.getpid()}.{id(self)}.tmp"
+            try:
+                tmp.write_bytes(_MAGIC + b"\\x00" * 12 + marshal.dumps(code))
+                os.replace(tmp, pyc)
+            except OSError:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+        return code
+
+    def exec_module(self, module):
         module.__file__ = f"<ags-bundle:{self.fullname}>"
         if self.is_pkg:
-            module.__path__ = [f"<ags-bundle:{self.fullname}>"]
+            module.__path__ = [module.__file__]
             module.__package__ = self.fullname
         else:
             module.__package__ = self.fullname.rpartition(".")[0]
-        exec(compile(self.source, module.__file__, "exec"), module.__dict__)
+        exec(self._load_code(module.__file__), module.__dict__)
 
 
 class _BundledFinder(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname: str, path: object = None, target: object = None):
+    def find_spec(self, fullname, path=None, target=None):
         if fullname != "ags" and not fullname.startswith("ags."):
             return None
-        mod_rel = fullname.replace(".", "/")
-        pkg_key = f"{mod_rel}/__init__.py"
-        file_key = f"{mod_rel}.py"
-        if pkg_key in _BUNDLED_MODULES:
-            return importlib.util.spec_from_loader(
-                fullname,
-                _BundledLoader(fullname, _BUNDLED_MODULES[pkg_key], is_pkg=True),
-                is_package=True,
-            )
-        if file_key in _BUNDLED_MODULES:
-            return importlib.util.spec_from_loader(
-                fullname,
-                _BundledLoader(fullname, _BUNDLED_MODULES[file_key], is_pkg=False),
-                is_package=False,
-            )
+        rel = fullname.replace(".", "/")
+        for key, is_pkg in ((f"{rel}/__init__.py", True), (f"{rel}.py", False)):
+            if key in _BUNDLED_KEYS:
+                return importlib.util.spec_from_loader(fullname, _BundledLoader(fullname, key, is_pkg), is_package=is_pkg)
         return None
 
 
-def main() -> int:
+def main():
     if not any(isinstance(f, _BundledFinder) for f in sys.meta_path):
         sys.meta_path.insert(0, _BundledFinder())
     import ags
 
-    ags._EMBEDDED_MODULES = _BUNDLED_MODULES  # type: ignore[attr-defined]
-    ags._EMBEDDED_CORE = _CORE_FILES  # type: ignore[attr-defined]
+    ags._IS_BUNDLED = True
+    ags._EMBEDDED_LOADER = _unpack
     from ags.__main__ import main as cli_main
 
     return cli_main()
@@ -254,6 +289,8 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+else:
+    _unpack()
 '''
 
 
@@ -358,6 +395,12 @@ def collect_ags_sources() -> dict[str, str]:
     import ags as ags_pkg
 
     embedded = getattr(ags_pkg, "_EMBEDDED_MODULES", None)
+    if not embedded:
+        loader = getattr(ags_pkg, "_EMBEDDED_LOADER", None)
+        if callable(loader):
+            embedded, core = loader()
+            ags_pkg._EMBEDDED_MODULES = embedded
+            ags_pkg._EMBEDDED_CORE = core
     if isinstance(embedded, dict) and embedded:
         return {k: v for k, v in embedded.items() if k != "ags/build.py"}
 
@@ -393,8 +436,14 @@ def bundle_standalone_cli(dest_cli: Path) -> None:
         directory, slash, name = path.rpartition("/")
         core.setdefault(directory + slash, []).append(name)
     raw_json = json.dumps((sources, core), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    bundle_sha = _sha256_bytes(raw_json)[:8]
     encoded = base64.b85encode(bz2.compress(raw_json, compresslevel=9)).decode("ascii")
-    rendered = _BUNDLE_TEMPLATE.replace("__MODULES_B85__", repr(encoded))
+    rendered = (
+        _BUNDLE_TEMPLATE
+        .replace("__BUNDLE_SHA__", repr(bundle_sha))
+        .replace("__MODULE_KEYS__", repr(" ".join(sorted(sources))))
+        .replace("__MODULES_B85__", repr(encoded))
+    )
     dest_cli.write_text(rendered, encoding="utf-8", newline="\n")
 
 
@@ -431,7 +480,13 @@ def _core_inventory() -> set[str]:
     if __file__.startswith("<ags-bundle:"):
         import ags
 
-        return {prefix + name for prefix, names in ags._EMBEDDED_CORE.items() for name in names}
+        core = getattr(ags, "_EMBEDDED_CORE", None)
+        if core is None:
+            loader = getattr(ags, "_EMBEDDED_LOADER", None)
+            if callable(loader):
+                ags._EMBEDDED_MODULES, core = loader()
+                ags._EMBEDDED_CORE = core
+        return {prefix + name for prefix, names in (core or {}).items() for name in names}
     package = Path(__file__).resolve().parents[1]
     packaged = package / "_core"
     if packaged.is_dir():
