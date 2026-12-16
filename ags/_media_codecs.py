@@ -1291,6 +1291,56 @@ def _has_transparent_border(w: int, h: int, rgba: bytes | bytearray, g: int) -> 
     return True
 
 
+_BURST_VFX_PATH_RE = re.compile(r"/(?:vfx|particles|fx)/", re.I)
+_BURST_VFX_STEM_RE = re.compile(
+    r"(?:^|_)(?:vfx|fx|burst|explosion|explode|particle|particles|hitspark|hit_spark|muzzle|shockwave|blast)(?:_|[0-9]|$)",
+    re.I,
+)
+_EXPLICIT_SHEET_RE = re.compile(r"(?:^sheet_|_(?:sheet|strip|anim)(?:_|$))", re.I)
+_UNITY_MULTI_SPRITE_META_RE = re.compile(r"^\s*spriteMode:\s*2\s*$", re.M)
+_SPRITE_DISCOVERY_DIRS: tuple[str, ...] = ("/characters/", "/enemies/", "/animations/")
+
+
+def _has_unity_multi_sprite_meta(fpath: Path) -> bool:
+    meta = fpath.with_name(fpath.name + ".meta")
+    if not meta.is_file():
+        return False
+    try:
+        text = meta.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return False
+    return "TextureImporter:" in text and bool(_UNITY_MULTI_SPRITE_META_RE.search(text))
+
+
+def is_burst_vfx_sprite(rel_lower: str, stem_lower: str) -> bool:
+    """Return True when a sprite path or stem indicates a VFX, burst, particle, or explosion effect."""
+    return bool(_BURST_VFX_PATH_RE.search(f"/{rel_lower}") or _BURST_VFX_STEM_RE.search(stem_lower))
+
+
+def classify_sprite_candidate(
+    fpath: Path,
+    rel_lower: str,
+    stem_lower: str,
+    sprite_name_re: re.Pattern[str],
+    viewport_name_re: re.Pattern[str],
+    sb: dict[str, Any],
+) -> tuple[bool, bool]:
+    """Return `(is_sprite, allow_burst)` for a PNG candidate during `check_media_all`."""
+    if viewport_name_re.search(stem_lower):
+        return False, False
+    norm = f"/{rel_lower}"
+    is_ui = stem_lower.startswith("spr_ui_") or "/ui/" in norm
+    if is_ui and not (_EXPLICIT_SHEET_RE.search(stem_lower) or _has_unity_multi_sprite_meta(fpath)):
+        return False, False
+    s2d = sb.get("sprites_2d") if isinstance(sb.get("sprites_2d"), dict) else {}
+    cc = s2d.get("cell_px")
+    has_cell_px = isinstance(cc, list) and len(cc) == 2 and all(str(v).isdigit() and int(v) > 0 for v in cc)
+    in_sprite_dir = "/sprites/" in norm or (has_cell_px and any(d in norm for d in _SPRITE_DISCOVERY_DIRS))
+    if not (sprite_name_re.search(stem_lower) or in_sprite_dir):
+        return False, False
+    return True, is_burst_vfx_sprite(rel_lower, stem_lower)
+
+
 def detect_sprite_grid(
     w: int, h: int, rgba: bytes | bytearray, cw: int, ch: int,
 ) -> tuple[int, int, int, int, int, int] | None:
