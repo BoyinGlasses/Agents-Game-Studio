@@ -181,19 +181,17 @@ _BUNDLE_TEMPLATE = '''#!/usr/bin/env python3
 import base64, importlib.abc, importlib.util, json, marshal, os, sys
 from pathlib import Path
 from types import CodeType
-
 try:
     import bz2
 except ImportError:
     raise SystemExit("Cannot run .ags/cli.py. Use a Python 3.10+ build with bz2 support.") from None
 
-_BUNDLE_SHA = __BUNDLE_SHA__
-_BUNDLED_KEYS = frozenset(__MODULE_KEYS__.split())
+_SHA = __BUNDLE_SHA__
+_KEYS = frozenset(__MODULE_KEYS__.split())
 _BUNDLED_PAYLOAD = __MODULES_B85__
 _BUNDLED_MODULES = _CORE_FILES = None
-_MAGIC = importlib.util.MAGIC_NUMBER
-_CACHE_TAG = f"py{sys.version_info[0]}{sys.version_info[1]}-{_BUNDLE_SHA}"
-
+_MAG = importlib.util.MAGIC_NUMBER
+_TAG = f"py{sys.version_info[0]}{sys.version_info[1]}-{_SHA}"
 
 def _unpack():
     global _BUNDLED_MODULES, _CORE_FILES
@@ -203,89 +201,77 @@ def _unpack():
         )
     return _BUNDLED_MODULES, _CORE_FILES
 
-
-def _resolve_cache_dir():
+def _cache_dir():
     try:
-        here = Path(__file__).resolve().parent
-        state = here / "state"
-        if here.name != ".ags" or not state.is_dir():
+        d = Path(__file__).resolve().parent
+        st = d / "state"
+        if d.name != ".ags" or not st.is_dir():
             return None
-        cdir = state / "__pycache__"
-        if not cdir.is_dir():
+        cd = st / "__pycache__"
+        if not cd.is_dir():
             if sys.dont_write_bytecode:
                 return None
-            cdir.mkdir(exist_ok=True)
-        return cdir
+            cd.mkdir(exist_ok=True)
+        return cd
     except Exception:
         return None
 
-
-_CACHE_DIR = _resolve_cache_dir()
-
+_CDIR = _cache_dir()
 
 class _BundledLoader(importlib.abc.Loader):
-    def __init__(self, fullname, key, is_pkg):
-        self.fullname, self.key, self.is_pkg = fullname, key, is_pkg
-
+    def __init__(self, name, key, pkg):
+        self.name, self.key, self.pkg = name, key, pkg
     def create_module(self, spec):
         return None
-
-    def _load_code(self, filename):
-        pyc = (_CACHE_DIR / f"{self.fullname}.{_CACHE_TAG}.pyc") if _CACHE_DIR is not None else None
-        if pyc is not None:
+    def _code(self, fn):
+        pyc = (_CDIR / f"{self.name}.{_TAG}.pyc") if _CDIR else None
+        if pyc:
             try:
                 raw = pyc.read_bytes()
-                if len(raw) > 16 and raw[:4] == _MAGIC:
-                    code = marshal.loads(raw[16:])
-                    if isinstance(code, CodeType):
-                        return code
+                if len(raw) > 16 and raw[:4] == _MAG:
+                    c = marshal.loads(raw[16:])
+                    if isinstance(c, CodeType):
+                        return c
             except (OSError, EOFError, ValueError, TypeError):
                 pass
-        code = compile(_unpack()[0][self.key], filename, "exec")
-        if pyc is not None and not sys.dont_write_bytecode:
-            tmp = _CACHE_DIR / f".{self.fullname}.{_CACHE_TAG}.{os.getpid()}.{id(self)}.tmp"
+        c = compile(_unpack()[0][self.key], fn, "exec")
+        if pyc and not sys.dont_write_bytecode:
+            tmp = _CDIR / f".{self.name}.{_TAG}.{os.getpid()}.{id(self)}.tmp"
             try:
-                tmp.write_bytes(_MAGIC + b"\\x00" * 12 + marshal.dumps(code))
+                tmp.write_bytes(_MAG + b"\\x00" * 12 + marshal.dumps(c))
                 os.replace(tmp, pyc)
             except OSError:
                 try:
                     tmp.unlink()
                 except OSError:
                     pass
-        return code
-
-    def exec_module(self, module):
-        module.__file__ = f"<ags-bundle:{self.fullname}>"
-        if self.is_pkg:
-            module.__path__ = [module.__file__]
-            module.__package__ = self.fullname
+        return c
+    def exec_module(self, mod):
+        mod.__file__ = f"<ags-bundle:{self.name}>"
+        if self.pkg:
+            mod.__path__, mod.__package__ = [mod.__file__], self.name
         else:
-            module.__package__ = self.fullname.rpartition(".")[0]
-        exec(self._load_code(module.__file__), module.__dict__)
-
+            mod.__package__ = self.name.rpartition(".")[0]
+        exec(self._code(mod.__file__), mod.__dict__)
 
 class _BundledFinder(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname != "ags" and not fullname.startswith("ags."):
+    def find_spec(self, name, path=None, target=None):
+        if name != "ags" and not name.startswith("ags."):
             return None
-        rel = fullname.replace(".", "/")
-        for key, is_pkg in ((f"{rel}/__init__.py", True), (f"{rel}.py", False)):
-            if key in _BUNDLED_KEYS:
-                return importlib.util.spec_from_loader(fullname, _BundledLoader(fullname, key, is_pkg), is_package=is_pkg)
+        rel = name.replace(".", "/")[4:]
+        for stem, pkg in ((f"{rel}/__init__" if rel else "__init__", True), (rel, False)):
+            if stem and stem in _KEYS:
+                return importlib.util.spec_from_loader(name, _BundledLoader(name, f"ags/{stem}.py", pkg), is_package=pkg)
         return None
-
 
 def main():
     if not any(isinstance(f, _BundledFinder) for f in sys.meta_path):
         sys.meta_path.insert(0, _BundledFinder())
     import ags
-
     ags._IS_BUNDLED = True
     ags._EMBEDDED_LOADER = _unpack
     from ags.__main__ import main as cli_main
-
     return cli_main()
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
@@ -438,10 +424,11 @@ def bundle_standalone_cli(dest_cli: Path) -> None:
     raw_json = json.dumps((sources, core), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     bundle_sha = _sha256_bytes(raw_json)[:8]
     encoded = base64.b85encode(bz2.compress(raw_json, compresslevel=9)).decode("ascii")
+    stems = [k.removeprefix("ags/").removesuffix(".py") for k in sorted(sources)]
     rendered = (
         _BUNDLE_TEMPLATE
         .replace("__BUNDLE_SHA__", repr(bundle_sha))
-        .replace("__MODULE_KEYS__", repr(" ".join(sorted(sources))))
+        .replace("__MODULE_KEYS__", repr(" ".join(stems)))
         .replace("__MODULES_B85__", repr(encoded))
     )
     dest_cli.write_text(rendered, encoding="utf-8", newline="\n")
