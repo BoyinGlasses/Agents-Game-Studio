@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -914,3 +915,413 @@ def suggest_lenses_for_paths(
             break  # First (most-specific) domain wins per edited path.
 
     return results
+
+
+# ---------------------------------------------------------------------------
+# Compact Role + Creative DNA Brief Compiler (AGS v4.5.0)
+# ---------------------------------------------------------------------------
+
+_SENSORY_FIRST_PRIORITY = (
+    "Visual #1 (silhouette, composition, depth, motion, light/shadow) "
+    "-> Audio #2 (5-layer OST, 3-layer soundscape, 4-zone SFX, Ma) "
+    "-> Backend #3 (solid, stutter-free systems)"
+)
+
+_ENGINE_DOC_PACK: dict[str, str] = {
+    "love2d": "love2d-defold",
+    "defold": "love2d-defold",
+    "roblox": "ugc",
+    "uefn": "ugc",
+}
+
+_ALL_ENGINE_ROLES: frozenset[str] = frozenset(
+    {r for rs in _ENGINE_GENERALISTS.values() for r in rs}
+    | {r for em in _ENGINE_DOMAIN_SPECIALISTS.values() for rs in em.values() for r in rs}
+)
+
+_CRAFT_CHECKLISTS: dict[str, tuple[str, ...]] = {
+    "art_asset": (
+        "2D Multi-Pass (*Dead Cells* Indexed Palette LUT + `_n.png` Normal + `_g.png` Glow) or *Hades* 3D-to-2D painted; NEVER raw geometric programmer art for heroes/bosses.",
+        "Lock silhouette readability, bottom-to-top value gradient (*TF2*), 60-30-10 focal palette + detail rest areas, gamut masking (*Gurney*), and grayscale staging first (*Framed Ink*).",
+        "Animation continuity: asymmetric anticipation (1-3f player vs telegraphed enemy), favoring keys, arc smears, seamless loop seam, and 1-2f overlapping follow-through.",
+        "Edge control (*Craig Mullins*): sharp edges & high contrast at focal points, soft/lost edges in periphery; verify with `ags media check sprite`.",
+    ),
+    "ui_ux": (
+        "Kinetic thematic UI (*Persona 5* motion choreography) or Diegetic/Spatial UI (*Dead Space*); ban flat SaaS-slop cards and default system fonts.",
+        "Apply *Don Norman* affordances, clear signifiers, and immediate visual/audio touch feedback; apply *Fumito Ueda* HUD subtraction (cut redundant chrome).",
+        "Enforce 3.5-5% safe areas, readable typography hierarchy (`>=16px` body + fallback fonts), and mandatory initial gamepad/keyboard focus.",
+        "Verify UI contrast, value separation, and font compliance via `ags media check font` and `ags media check value`.",
+    ),
+    "lighting_shader": (
+        "Lighting as 'Invisible Hand' (*Naughty Dog*): motivated Key-Fill-Rim, *Roger Deakins* Negative Fill subtraction, Bounce GI, and locked exposure.",
+        "Notan light/dark grouping first; Colored Shadows via Ramp LUT (never muddy grey/black); **AO-as-Shadow-Nudge** (modulate `N.L` BEFORE ramp lookup, never multiply AO on final RGB).",
+        "Crisp contact shadows + distance-matched penumbra; *Firewatch* atmospheric fog color banding; Selective HDR Bloom (`threshold >= 1.0`).",
+        "Keep shaders `NaN`-safe across platforms, pre-warm PSOs, and verify with `ags media check shader`.",
+    ),
+    "vfx_juice": (
+        "Shape Before Color & Read Priority (*Riot VFX*): readable in grayscale and NEVER obscure enemy telegraphs; 3-phase Fast-In Slow-Out (`0-30% / 10-20% / 50-80%`).",
+        "Use **Alpha Erosion** (`step`/`smoothstep` grayscale noise) + color temperature ramp (HDR white-yellow -> orange/red -> dark ash); ban linear alpha fade.",
+        "**5-Layer Impact Anatomy**: (1) Telegraph -> (2) Arc Smear Ribbon -> (3) 1-2f Impact Core + Dark Alpha Backing -> (4) Velocity Sparks/Debris -> (5) Shockwave/Point-Light/Eroding Smoke/Decal.",
+        "Hitstop Symphony (*Sakurai* / *Swink*): local hitstop + directional trauma^2 shake + hit-flash + recoil + 4-zone SFX; pass *Vlambeer* Empty Room Test & 3-frame VFX critique (`Telegraph/Peak/Dissolve`).",
+    ),
+    "parallax_level": (
+        "**7-Plane Parallax Depth Stack**: Sky (`0.05x`) -> Far Vista (`0.2x`) -> Mid-Far (`0.5x`) -> Action (`1.0x`) -> Mid-Atmo -> Near-Foreground Framing (`1.25x`) -> Post Grade + pixel-perfect snap.",
+        "*Kurosawa* living weather/wind/dust in every frame; *Valve/Disney* sightlines, macro Weenies, and environmental storytelling vignettes.",
+        "*Kishotenketsu* 4-beat evolution (`Ki->Sho->Ten->Ketsu`), *Mario 1-1* invisible FTUE (safe sandbox -> low-cost fail -> forced positive teach), and *Miyazaki Ma* quiet breathing vistas.",
+        "Hybrid Procedural (*Spelunky*): guaranteed critical path + handcrafted room templates + rule-based spawning (never raw noise maps).",
+    ),
+    "camera_cutscene": (
+        "Camera comfort (*Itay Keren*): dead-zone window, turnaround hysteresis (`0.18-0.30s`), ground-latch Y, exponential damp (`1 - exp(-lambda*dt)`), and boss/player dual-framing.",
+        "*Walter Murch* Rule of Six (`Emotion 51%` -> Story -> Rhythm -> Eye-Trace -> 2D -> 3D), *Fury Road* center-frame action editing, and J-cut/L-cut (`0.2-0.5s` audio lead).",
+        "*Spielberg* 3-plane depth staging + *Satoshi Kon* graphic/motion match cuts + *Kojima* musical needle-drop on vista reveal.",
+        "Cutscene Sandbox Contract: zero softlocks, seamless `0.4-0.8s` gameplay blend, and NO frozen idle actors (breathing, weight shift, gaze, cloth micro-acting).",
+    ),
+    "audio_music": (
+        "**5-Layer Music Orchestration**: Lead Melody + Counter-Melody + Open Harmonic Bed + Clean Bass Foundation + Ostinato/Rhythmic Engine with register separation & timbral contrast.",
+        "Transform 1-3 leitmotifs across 4 emotional states (Explore -> Tension -> Combat/Boss -> *Ma* `0.3-0.6s` silence + Reward) via vertical layering + bar-quantized horizontal transitions.",
+        "**3-Layer Living Ambient Soundscape**: seamless Base Bed (`-22 LUFS`) + Spatial Localized Emitters + Probabilistic Living Details (`4-18s`, EQ-pocketed) + `1.5-3s` zone reverb crossfade.",
+        "**4-Zone Phase-Aligned Combat SFX (`Weapon x Material`)**: Transient (`0-10ms`, `2-8kHz`) + Body (`100Hz-2kHz`) + Sub (`20-150Hz`) + Tail; **DICE HDR Audio** (`-14/-16 LUFS`, `-1.0 dBTP`, polyphony `<=4`, `>=40ms` cooldown).",
+    ),
+    "narrative": (
+        "*Hades* Contextual Dialogue Priority Queue: tag lines/barks with state metadata (weapon, last death, boss, bond) so failures advance story and kill repetitive lines.",
+        "*Yoko Taro* backwards emotional architecture: lock the climactic emotional payoff first, then shape pacing, UI, and audio toward that moment.",
+        "Distinct character voice rhythms (identifiable without speaker names), subtext-first economy, barks `<=2` lines, zero generic AI-cliche prose.",
+        "Keep every narrative/UI string localization-ready and free of hardcoded unextracted text.",
+    ),
+    "combat_design": (
+        "Boss & Combat Choreography ('The Dance'): clear conversational tempo (telegraph -> evade/parry -> punish window) with deceptive catch-frames.",
+        "Synchronize sharp audio telegraphs with readable visual wind-ups so cues cut through combat clutter; evolve boss phases via spatial rule shifts.",
+        "Risk/reward punish windows (light poke vs heavy stagger recovery) + player-driven baiting and *Hitchcock* suspense over cheap surprise.",
+        "Validate combat numbers with deterministic `ags simulate combat-ttk` and verify feel in an isolated Empty Room Test.",
+    ),
+    "engineering": (
+        "Uphold Sensory-First hierarchy (`Visual #1 -> Audio #2 -> Backend #3`): zero frame-time spikes, softlocks, or state drift under real gameplay.",
+        "Pin engine APIs against `docs/engine-reference/<engine>/VERSION.md` before coding; ban placeholder art/audio/fonts in Production+ stages.",
+        "Keep gameplay tuning data-driven (zero hardcoded magic numbers) and verify changes deterministically via `ags verify` / `ags media check all`.",
+        "Report every unrun check honestly as `NOT ASSESSED`; never fabricate receipts or bypass story/visual gates.",
+    ),
+}
+
+
+def _extract_style_dna(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+    from ags.config import get_nested, load_yaml
+
+    rel = str((cfg.get("creative") or {}).get("style_bible") or "design/art/style-bible.yaml")
+    path = root / rel
+    if not path.is_file():
+        return {"exists": False, "path": rel, "summary": f"missing ({rel})"}
+    data = load_yaml(path).data
+    dim = get_nested(data, "dimension") or (cfg.get("creative") or {}).get("dimension") or "unset"
+    art_style = get_nested(data, "art_style") or ""
+    render_mode = get_nested(data, "sprites_2d.render_mode") or ""
+    tonemapper = get_nested(data, "lighting.tonemapper") or ""
+    key_k = get_nested(data, "lighting.key_temp_k")
+    fill_k = get_nested(data, "lighting.fill_temp_k")
+    bloom = get_nested(data, "lighting.bloom_threshold")
+    pal = get_nested(data, "palette")
+    pal_bits: list[str] = []
+    if isinstance(pal, dict):
+        for k in ("background", "foreground", "accent", "danger"):
+            v = pal.get(k)
+            if isinstance(v, list) and v:
+                pal_bits.append(f"{k}={','.join(str(x) for x in v[:2])}")
+    parts = [f"dim={dim}"]
+    if art_style and not str(art_style).startswith("["):
+        parts.append(f"style={str(art_style)[:48]}")
+    if render_mode:
+        parts.append(f"render={render_mode}")
+    if pal_bits:
+        parts.append("palette(" + "; ".join(pal_bits[:3]) + ")")
+    light_bits = []
+    if tonemapper:
+        light_bits.append(str(tonemapper))
+    if key_k and fill_k:
+        light_bits.append(f"{key_k}K/{fill_k}K")
+    if bloom is not None:
+        light_bits.append(f"bloom>={bloom}")
+    if light_bits:
+        parts.append("light(" + ", ".join(light_bits) + ")")
+    return {
+        "exists": True,
+        "path": rel,
+        "dimension": str(dim),
+        "art_style": str(art_style),
+        "render_mode": str(render_mode),
+        "palette": pal_bits,
+        "lighting": light_bits,
+        "summary": " | ".join(parts),
+    }
+
+
+def _extract_sound_dna(root: Path) -> dict[str, Any]:
+    rel = "design/audio/sound-bible.md"
+    path = root / rel
+    if not path.is_file():
+        return {"exists": False, "path": rel, "summary": f"missing ({rel})"}
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return {"exists": False, "path": rel, "summary": f"unreadable ({rel})"}
+    pillars: list[str] = []
+    in_pillars = False
+    for raw in text.splitlines()[:140]:
+        line = raw.strip()
+        if re.match(r"^#{2,4}\s+.*(?:pillar|sonic identity|audio vision)", line, re.I):
+            in_pillars = True
+            continue
+        if line.startswith("#"):
+            in_pillars = False
+            continue
+        if in_pillars and line and not line.startswith(("|", "---", "[")):
+            cleaned = re.sub(r"^(?:[-*]|\d+\.)\s*", "", line).replace("**", "").strip()
+            if cleaned and not cleaned.startswith("[") and len(cleaned) >= 4:
+                pillars.append(cleaned[:72])
+                if len(pillars) >= 2:
+                    break
+    lufs = re.findall(r"-\d+(?:\.\d+)?\s*(?:LUFS|dBTP)", text, re.I)
+    loudness = ", ".join(dict.fromkeys(x.strip() for x in lufs[:3]))
+    parts = []
+    if pillars:
+        parts.append("pillars: " + "; ".join(pillars))
+    if loudness:
+        parts.append(f"loudness: {loudness}")
+    summary = " | ".join(parts) if parts else f"present ({rel})"
+    return {"exists": True, "path": rel, "pillars": pillars, "loudness": loudness, "summary": summary}
+
+
+def _extract_engine_pin(root: Path, engine_name: str | None) -> dict[str, Any]:
+    norm_eng = _normalize_engine(engine_name)
+    if not norm_eng:
+        return {"exists": False, "path": None, "summary": "engine unset"}
+    pack = _ENGINE_DOC_PACK.get(norm_eng, norm_eng)
+    rel = f"docs/engine-reference/{pack}/VERSION.md"
+    path = root / rel
+    if not path.is_file():
+        return {"exists": False, "path": rel, "summary": f"not mounted ({rel})"}
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return {"exists": False, "path": rel, "summary": f"unreadable ({rel})"}
+    fields: dict[str, str] = {}
+    for line in text.splitlines()[:30]:
+        m = re.match(r"^\|\s*\*\*([^*]+)\*\*\s*\|\s*([^|]+)\|", line)
+        if m:
+            fields[m.group(1).strip().lower()] = m.group(2).strip()
+    pack_label = fields.get("engine pack") or pack
+    risk = fields.get("risk level") or "check VERSION.md"
+    ver_val = next((v for k, v in fields.items() if k.startswith("engine version")), "")
+    bits = [pack_label[:54]]
+    if ver_val:
+        bits.append(f"v={ver_val}")
+    bits.append(f"risk={risk[:56]}")
+    return {"exists": True, "path": rel, "pack": pack, "version": ver_val, "risk": risk, "summary": " | ".join(bits)}
+
+
+def _select_craft_key(skill: str, mode: str | None, lenses: list[str], target: str | None, domain: str | None) -> str:
+    m = (mode or "").lower()
+    t = (target or "").lower()
+    lset = set(lenses)
+    if skill == "ags-audio" or domain == "audio" or m in ("sound-bible", "produce-sfx", "middleware", "adaptive-dsp") or lset & {"audio-director", "sound-designer", "audio-tech-designer"}:
+        return "audio_music"
+    if m in ("ux-design", "ux-review") or domain == "ui" or lset & {"ui-programmer", "ux-designer"}:
+        return "ui_ux"
+    if m in ("lookdev-lighting", "shader-recipe") or (skill == "ags-vfx" and "shader" in t) or ("lighting-artist" in lset and "vfx-specialist" not in lset and skill != "ags-world"):
+        return "lighting_shader"
+    if skill == "ags-vfx" or m in ("vfx-particles", "juice-matrix") or lset & {"vfx-specialist", "combat-feel-designer"}:
+        return "vfx_juice"
+    if m in ("camera-system", "cutscene-director") or lset & {"camera-designer", "cinematic-director"}:
+        return "camera_cutscene"
+    if m in ("narrative-voice",) or domain == "narrative" or lset & {"narrative-director", "writer"}:
+        return "narrative"
+    if skill == "ags-world" or m in ("level-blockout", "ftue-pacing") or domain == "level" or "level-designer" in lset or "parallax" in t:
+        return "parallax_level"
+    if skill == "ags-art-ux" or m in ("art-bible", "style-lock", "asset-spec", "asset-produce", "asset-audit") or lset & {"art-director", "asset-pipeline-artist", "tech-animator"}:
+        return "art_asset"
+    if domain == "combat" or (skill in ("ags-gdd", "ags-dev", "ags-ideate") and any(k in t for k in ("boss", "combat", "parry", "melee", "fight"))):
+        return "combat_design"
+    return "engineering"
+
+
+def compile_role_brief(
+    root: Path,
+    skill: str,
+    role: str | None = None,
+    lenses: list[str] | None = None,
+    target: str | None = None,
+    mode: str | None = None,
+) -> dict[str, Any]:
+    """Compile a compact (~15-24 line) ready-to-paste role brief with Creative DNA and Craft Checklist."""
+    from ags.config import find_project_root, resolve_config
+
+    root_path = find_project_root(root)
+    norm_skill = normalize_skill_name(skill)
+    eff_target = target if target else mode
+    cfg = resolve_config(root_path)
+    vals = cfg["values"]
+    eng_name = cfg["engine"].get("name")
+    creative_cfg = cfg.get("creative") or {}
+
+    roles_info = resolve_skill_roles(
+        root_path,
+        norm_skill,
+        target=eff_target,
+        engine=eng_name,
+        review_mode=vals.get("review_mode"),
+        workflow=cfg.get("effective_workflow") or "standard",
+        team_size=vals.get("team.size") or "individual",
+        language=cfg["engine"].get("language"),
+        qa_level=vals.get("qa.level"),
+        strict_visual_gate=bool(creative_cfg.get("strict_visual_gate_effective", True)),
+        specialists=cfg.get("specialists"),
+    )
+
+    spec = TEAM_DOMAIN_ROLES.get(roles_info["domain"], {}) if roles_info.get("domain") else SKILL_ROLES.get(norm_skill, {})
+    mounted_primary = [r["name"] for r in roles_info["primary"]]
+    requested_core = [n for n in roles_info["roster"]["requested"] if n in CORE_ROLES]
+    active_role = (
+        role.strip().lower()
+        if role and role.strip()
+        else (mounted_primary[0] if mounted_primary else (requested_core[0] if requested_core else (spec.get("primary") or ("gameplay-coder",))[0]))
+    )
+    role_meta = _load_role_metadata(root_path, active_role)
+    sandbox_mode = role_meta["sandbox_mode"] if role_meta else ("read-only" if active_role in ("visual-critic", "code-reviewer", "scout") else "workspace-write")
+    role_path = role_meta["path"] if role_meta else f".ags/roles/{active_role}.md"
+    role_charter = role_meta["charter"] if role_meta else f"Specialist role `{active_role}` for {norm_skill}."
+
+    planned_lenses = [r["name"] for r in roles_info["lenses"]] or [
+        n for n in roles_info["roster"]["requested"] if n not in CORE_ROLES and n not in _ALL_ENGINE_ROLES
+    ]
+    resolved_lenses = _dedupe([*(x.strip().lower() for x in (lenses or []) if x and x.strip()), *planned_lenses])
+    resolved_engine = [r["name"] for r in roles_info["engine"]] or [
+        n for n in roles_info["roster"]["requested"] if n in _ALL_ENGINE_ROLES
+    ]
+
+    style_dna = _extract_style_dna(root_path, cfg)
+    sound_dna = _extract_sound_dna(root_path)
+    engine_pin = _extract_engine_pin(root_path, eng_name)
+    creative_dna = {
+        "engine": eng_name or "none",
+        "stage": vals.get("project.stage") or "unset",
+        "dimension": style_dna.get("dimension") or creative_cfg.get("dimension") or "unset",
+        "genres": list(cfg.get("genres") or []),
+        "review_mode": roles_info["review_mode"],
+        "style_bible": style_dna,
+        "sound_bible": sound_dna,
+        "engine_pin": engine_pin,
+    }
+
+    craft_key = _select_craft_key(norm_skill, mode, resolved_lenses, eff_target, roles_info.get("domain"))
+    craft_checklist = list(_CRAFT_CHECKLISTS[craft_key])
+
+    critics = [r["name"] for r in roles_info["active_review"]] or [r["name"] for r in roles_info["review"]] or list(spec.get("review", ()))
+    critics = _dedupe([c for c in critics if c != active_role])
+    if not critics:
+        critics = ["visual-critic" if norm_skill in ("ags-art-ux", "ags-vfx", "ags-world") else "code-reviewer"]
+    critic_protocol = {
+        "generator": active_role,
+        "critics": critics,
+        "independent": True,
+        "read_only_critic": True,
+        "max_passes": 2,
+        "rule": (
+            f"Generator (`{active_role}`) != Independent Critic ({', '.join(f'`{c}`' for c in critics)}, read-only). "
+            "Score against Mastercraft Checklist; cap targeted refinement at 1-2 passes to preserve artistic identity."
+        ),
+    }
+
+    header_suffix = f"/{mode}" if mode else (f"/{roles_info['domain']}" if roles_info.get("domain") else "")
+    lines = [
+        f"# AGS Brief: {norm_skill}{header_suffix} -- `{active_role}` ({sandbox_mode})",
+        f"- **Role**: `{role_path}` -- {role_charter}",
+        f"- **Lenses**: {', '.join(f'`{x}`' for x in resolved_lenses) or 'none'} | **Engine**: {', '.join(f'`{x}`' for x in resolved_engine) or 'none'}",
+        f"- **Sensory-First Priority**: {_SENSORY_FIRST_PRIORITY}",
+        (
+            f"- **Project**: engine={creative_dna['engine']} | stage={creative_dna['stage']} "
+            f"| dim={creative_dna['dimension']} | genres={','.join(creative_dna['genres']) or 'none'} "
+            f"| review={creative_dna['review_mode']}"
+        ),
+        f"- **Creative DNA (Art)**: {style_dna['summary']}",
+        f"- **Creative DNA (Audio)**: {sound_dna['summary']}",
+        f"- **Engine Risk Pin**: {engine_pin['summary']}",
+    ]
+    if target:
+        lines.append(f"- **Target**: {target}")
+    lines.append("## Mastercraft Checklist")
+    for item in craft_checklist:
+        lines.append(f"- {item}")
+    lines.append("## Bounded Critique Protocol (1-2 Passes Max)")
+    lines.append(f"- {critic_protocol['rule']}")
+
+    return {
+        "skill": norm_skill,
+        "mode": mode,
+        "domain": roles_info.get("domain"),
+        "target": target,
+        "role": active_role,
+        "role_path": role_path,
+        "sandbox_mode": sandbox_mode,
+        "lenses": resolved_lenses,
+        "engine_role": resolved_engine,
+        "priority": _SENSORY_FIRST_PRIORITY,
+        "craft_domain": craft_key,
+        "craft_checklist": craft_checklist,
+        "creative_dna": creative_dna,
+        "critic_protocol": critic_protocol,
+        "brief": "\n".join(lines),
+    }
+
+
+def _compile_subagent_briefs(
+    root: Path,
+    skill: str,
+    roles_info: dict[str, Any],
+    *,
+    lenses: list[str] | None = None,
+    target: str | None = None,
+    mode: str | None = None,
+) -> list[dict[str, Any]]:
+    """Compile concise briefs for planned primary, active review, and engine subagents."""
+    planned: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for kind, key in (("primary", "primary"), ("review", "active_review"), ("engine", "engine")):
+        for entry in roles_info.get(key) or []:
+            name = entry["name"]
+            if name not in seen:
+                seen.add(name)
+                planned.append((kind, name))
+    if not planned:
+        for name in (roles_info.get("roster") or {}).get("requested") or []:
+            if name in CORE_ROLES or name in _ALL_ENGINE_ROLES:
+                if name not in seen:
+                    seen.add(name)
+                    planned.append(("engine" if name in _ALL_ENGINE_ROLES else "primary", name))
+    out: list[dict[str, Any]] = []
+    for kind, rname in planned[:5]:
+        compiled = compile_role_brief(root, skill, role=rname, lenses=lenses, target=target, mode=mode)
+        out.append(
+            {
+                "role": rname,
+                "kind": kind,
+                "sandbox_mode": compiled["sandbox_mode"],
+                "role_path": compiled["role_path"],
+                "brief": compiled["brief"],
+            }
+        )
+    return out
+
+
+def attach_preflight_briefs(payload: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
+    """Attach compiled `brief` and `subagent_briefs` onto a preflight payload dict."""
+    resolved_root = Path(root) if root is not None else Path(payload.get("project_root") or ".")
+    skill = str(payload.get("skill") or "ags-start")
+    target = payload.get("system") or payload.get("target")
+    roles_info = payload.get("roles") or {}
+    sub = re.split(r"[\s:/]+", str(target or "").strip().lower(), maxsplit=1)[0].replace("_", "-") if target else None
+    mode = sub if sub and sub != roles_info.get("domain") else None
+    compiled = compile_role_brief(resolved_root, skill, target=str(target) if target else None, mode=mode)
+    return {
+        **payload,
+        "brief": compiled["brief"],
+        "brief_data": compiled,
+        "subagent_briefs": _compile_subagent_briefs(resolved_root, skill, roles_info, target=str(target) if target else None, mode=mode),
+    }
