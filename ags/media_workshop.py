@@ -25,6 +25,8 @@ SFX_PRESETS: tuple[str, ...] = (
     "land", "footstep", "laser", "explosion", "pickup", "whoosh",
 )
 SVG_ICON_KINDS: tuple[str, ...] = ("reticle", "heart", "shield", "sword", "coin", "panel-9slice", "badge")
+AUDIO_MASTER_KINDS: tuple[str, ...] = ("auto", "sfx", "ui", "music", "ambience", "vo")
+CLEAN_3D_CATEGORIES: tuple[str, ...] = ("hero", "prop", "env")
 WORKSHOP_OPERATIONS: tuple[str, ...] = ("tools", "synth-sfx", "svg-icon", "contact-sheet", "clean-sprite", "master-audio", "clean-3d")
 
 
@@ -285,6 +287,9 @@ def master_audio(
     loop_fade_ms: int = 0, root: Path | None = None, force_missing: bool = False,
 ) -> dict[str, Any]:
     """Tier-B duration-aware FFmpeg mastering (<1.5s Peak+HPF+5ms fade vs >=1.5s EBU R128 loudnorm)."""
+    eff_kind = str(kind).strip().lower()
+    if eff_kind not in AUDIO_MASTER_KINDS:
+        raise ValueError(f"Unknown master-audio kind '{kind}' (choices: {', '.join(AUDIO_MASTER_KINDS)})")
     tools = detect_workshop_tools()
     if force_missing or not tools["available"]["ffmpeg"]:
         return {"status": "TOOL_MISSING", "operation": "master-audio", "missing_tool": "ffmpeg", "install_hint": tools["install_hints"].get("master-audio", "Install FFmpeg")}
@@ -295,7 +300,6 @@ def master_audio(
         return {"status": "FAIL", "operation": "master-audio", "error": f"Input not found: {input_path}"}
     qa = check_audio(src, root=proj_root)
     qmetrics = qa.get("metrics") or {}
-    eff_kind = kind.lower()
     if eff_kind == "auto":
         dur = float(qmetrics.get("duration_ms") or 0.0)
         eff_kind = "sfx" if (dur > 0 and dur < 1500.0) else "music"
@@ -327,6 +331,9 @@ def clean_3d(
     make_lods: bool = True, root: Path | None = None, force_missing: bool = False,
 ) -> dict[str, Any]:
     """Tier-B Blender headless 3D mesh cleaner archiving originals to `design/assets/raw/`."""
+    cat = str(category).strip().lower()
+    if cat not in CLEAN_3D_CATEGORIES:
+        raise ValueError(f"Unknown clean-3d category '{category}' (choices: {', '.join(CLEAN_3D_CATEGORIES)})")
     tools = detect_workshop_tools()
     if force_missing or not tools["available"]["blender"]:
         return {"status": "TOOL_MISSING", "operation": "clean-3d", "missing_tool": "blender", "install_hint": tools["install_hints"].get("clean-3d", "Install Blender 3.6+/4.x LTS")}
@@ -338,7 +345,7 @@ def clean_3d(
     tt_path = proj_root / "production" / "qa" / "evidence" / f"{dst.stem}_turntable.png"
     sb, _ = load_style_bible(proj_root)
     a3 = sb.get("assets_3d") if isinstance(sb.get("assets_3d"), dict) else {}
-    max_tris = int(a3.get("env_chunk_max_tris" if category == "env" else f"{category}_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}.get(category, 3000)))
+    max_tris = int(a3.get("env_chunk_max_tris" if cat == "env" else f"{cat}_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}[cat]))
     try:
         with staged_3d_export(src, dst, tt_path, proj_root / "design" / "assets" / "raw", make_lods) as (backup, model, image):
             script = build_clean_3d_bpy_script(src, model, image, max_tris=max_tris, pivot_rule=str(a3.get("pivot_rule", "bottom_center")), make_lods=make_lods)
