@@ -4,7 +4,7 @@ Multi-harness workspace rules for Codex, Antigravity, OpenCode, Claude Code, and
 
 ## Session, Config & Verification
 - Read `project.yaml` (`schema_version: 3`, backward-compatible with `v1`/`v2`, overridden by `project.local.yaml`) and `production/session-state/active.md` at session start and after compaction or context resets; `active.md` is the cross-harness durable checkpoint.
-- Before executing any workflow skill in `.agents/skills/ags-*/SKILL.md`, run `python .ags/cli.py preflight <skill>`. If `genres:` are configured in `project.yaml`, load matching `.ags/genres/*.md` cartridges for relevant systems.
+- Before executing any workflow skill in `.agents/skills/ags-*/SKILL.md`, run `python .ags/cli.py preflight <skill> [target] --brief`. If `genres:` are configured in `project.yaml`, load matching `.ags/genres/*.md` cartridges for relevant systems.
 - Before citing engine APIs, read `docs/engine-reference/<engine>/VERSION.md`; resolve code root strictly from `project.yaml` (`src/`, `Assets/`, `Source/`, `scripts/`, or `Content/`).
 - Roles live in `.ags/roles/*.md`; director gates live in `.ags/gates/*.md` (`.ags/gates/INDEX.md`). Never claim a role, engine binary, or test ran when it did not — report `NOT VERIFIED`, `STATIC_ONLY`, or `NOT ASSESSED`.
 
@@ -72,7 +72,7 @@ Load the matching rule before reading/writing files in these scopes:
 - `.ags/rules/prototype-code.md` -> `prototypes/**`
 - `.ags/rules/save-persistence.md` -> `src/save/**`, `Assets/Scripts/Save/**`, `Source/*/Save/**`
 - `.ags/rules/scenes-levels-l10n.md` -> `**/*.tscn`, `**/*.unity`, `**/*.prefab`, `localization/**`
-- `.ags/rules/shader-code.md` -> `assets/shaders/**`, `Assets/Shaders/**`, `Shaders/**`, `**/*.wgsl`, `**/*.glsl`
+- `.ags/rules/shader-code.md` -> `assets/shaders/**`, `Assets/Shaders/**`, `Shaders/**`, `**/*.gdshader`, `**/*.shader`, `**/*.hlsl`, `**/*.usf`, `**/*.ush`, `**/*.wgsl`, `**/*.glsl`
 - `.ags/rules/skill-authoring.md` -> `.agents/skills/**`, `.ags/roles/**`, `.ags/gates/**`
 - `.ags/rules/test-standards.md` -> `tests/**`, `Assets/Tests/**`, `Source/*/Tests/**`
 - `.ags/rules/ui-code.md` -> `src/ui/**`, `Assets/Scripts/UI/**`, `Source/*/UI/**`
