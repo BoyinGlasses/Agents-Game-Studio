@@ -1332,167 +1332,147 @@ def attach_preflight_briefs(payload: dict[str, Any], root: Path | None = None) -
 # ---------------------------------------------------------------------------
 
 _GREETINGS: frozenset[str] = frozenset(
-    {
-        "hi", "hello", "hey", "yo", "hola", "ok", "okay", "k", "thanks", "thank you", "thx", "ty",
-        "yes", "no", "yep", "nope", "sure", "cool", "nice", "good", "great", "ping", "test", "h",
-        "hm", "hmm", "uh", "um", "bye", "goodbye", "good morning", "good afternoon", "good evening",
-        "chao", "xin chao", "alo", "cam on", "okela", "oke", "duoc", "roi", "vang", "da", "tam biet",
-        "chao ban", "chao em", "chao anh", "chao buoi sang", "chao buoi toi", "haha", "hehe", "lol",
-    }
+    "hi|hello|hey|yo|hola|ok|okay|k|thanks|thank you|thx|ty|yes|no|yep|nope|sure|cool|nice|good|great|ping|test|h|hm|hmm|uh|um|bye|goodbye|good morning|good afternoon|good evening|chao|xin chao|alo|cam on|okela|oke|duoc|roi|vang|da|tam biet|chao ban|chao em|chao anh|chao buoi sang|chao buoi toi|haha|hehe|lol".split("|")
 )
 
-# Each skill maps to list of (mode_or_None, weight, phrases_tuple) in folded ASCII (matches EN + VI w/ or w/o diacritics).
-_SKILL_ROUTE_RULES: dict[str, tuple[tuple[str | None, int, tuple[str, ...]], ...]] = {
+# Each skill maps to (mode_or_None, weight, "pipe|separated|folded|phrases") matching EN + VI w/ or w/o diacritics.
+_SKILL_ROUTE_RULES: dict[str, tuple[tuple[str | None, int, str], ...]] = {
     "ags-art-ux": (
-        ("art-bible", 5, ("art bible", "visual identity", "visual direction", "art direction", "gamut mask", "gamut masking", "dinh huong my thuat", "phong cach hinh anh", "phong cach my thuat")),
-        ("art-bible", 3, ("art style", "palette", "bang mau", "my thuat", "silhouette")),
-        ("style-lock", 6, ("style bible", "style lock", "master anchor", "master anchors", "palette lock", "khoa style", "khoa phong cach")),
-        ("asset-spec", 5, ("asset spec", "asset inventory", "asset nnn", "danh sach asset", "dac ta asset")),
-        ("asset-produce", 5, ("sprite sheet", "spritesheet", "pixel art", "3d model", "character art", "character design", "normal map", "multi pass", "dead cells", "hades painted", "smear frame", "ve nhan vat", "tao sprite", "tao model", "asset 2d", "asset 3d", "hoat anh nhan vat")),
-        ("asset-produce", 3, ("sprite", "sprites", "glb", "gltf", "portrait", "texture", "animation", "animations", "rigging", "hoat anh", "nhan vat")),
-        ("asset-audit", 5, ("asset audit", "audit asset", "orphan asset", "kiem tra asset", "kiem duyet asset")),
-        ("ux-design", 5, ("ux design", "ui design", "diegetic ui", "spatial ui", "inventory ui", "menu ui", "thiet ke ui", "thiet ke ux", "thiet ke giao dien", "man hinh menu", "giao dien hud")),
-        ("ux-design", 3, ("hud", "ui", "ux", "menu", "menus", "typography", "font", "fonts", "wireframe", "giao dien", "nut bam", "thanh mau")),
-        ("ux-review", 6, ("ux review", "ui review", "ui audit", "ux audit", "review giao dien", "danh gia ui", "danh gia ux")),
+        ("art-bible", 5, "art bible|visual identity|visual direction|art direction|gamut mask|gamut masking|dinh huong my thuat|phong cach hinh anh|phong cach my thuat"),
+        ("art-bible", 3, "art style|palette|bang mau|my thuat|silhouette"),
+        ("style-lock", 6, "style bible|style lock|master anchor|master anchors|palette lock|khoa style|khoa phong cach"),
+        ("asset-spec", 5, "asset spec|asset inventory|asset nnn|danh sach asset|dac ta asset"),
+        ("asset-produce", 5, "sprite sheet|spritesheet|pixel art|3d model|character art|character design|normal map|multi pass|dead cells|hades painted|smear frame|ve nhan vat|tao sprite|tao model|asset 2d|asset 3d|hoat anh nhan vat"),
+        ("asset-produce", 3, "sprite|sprites|glb|gltf|portrait|texture|animation|animations|rigging|hoat anh|nhan vat"),
+        ("asset-audit", 5, "asset audit|audit asset|orphan asset|kiem tra asset|kiem duyet asset"),
+        ("ux-design", 5, "ux design|ui design|diegetic ui|spatial ui|inventory ui|menu ui|thiet ke ui|thiet ke ux|thiet ke giao dien|man hinh menu|giao dien hud"),
+        ("ux-design", 3, "hud|ui|ux|menu|menus|typography|font|fonts|wireframe|giao dien|nut bam|thanh mau"),
+        ("ux-review", 6, "ux review|ui review|ui audit|ux audit|review giao dien|danh gia ui|danh gia ux"),
     ),
     "ags-vfx": (
-        ("lookdev-lighting", 5, ("lookdev", "look dev", "color script", "colored shadow", "colored shadows", "rim light", "bounce light", "global illumination", "negative fill", "fog banding", "atmospheric fog", "anh sang", "do bong", "bong do", "chieu sang", "suong mu")),
-        ("lookdev-lighting", 3, ("lighting", "notan", "tonemap", "tonemapping", "bloom", "shadow", "shadows")),
-        ("shader-recipe", 6, ("shader recipe", "ramp lut", "ao nudge", "cel shading", "cel shader", "toon shader", "outline shader", "material shader", "viet shader", "shader do bong")),
-        ("shader-recipe", 4, ("shader", "shaders", "hlsl", "gdshader", "wgsl", "glsl")),
-        ("vfx-particles", 6, ("vfx particles", "alpha erosion", "hieu ung don danh", "hieu ung ky nang", "hat particle", "hieu ung no", "hieu ung chem")),
-        ("vfx-particles", 4, ("vfx", "particle", "particles", "slash", "shockwave", "explosion", "sparks", "hieu ung", "tia lua")),
-        ("juice-matrix", 6, ("juice matrix", "game feel", "hitstop", "hit stop", "hit flash", "screenshake", "screen shake", "coyote time", "input buffer", "empty room test", "cam giac danh", "rung man hinh", "phan hoi don danh", "cam giac dieu khien")),
-        ("juice-matrix", 3, ("juice", "recoil", "3cs", "don danh", "luc danh")),
-        ("audit", 6, ("vfx audit", "shader audit", "kiem tra vfx", "kiem tra shader")),
+        ("lookdev-lighting", 5, "lookdev|look dev|color script|colored shadow|colored shadows|rim light|bounce light|global illumination|negative fill|fog banding|atmospheric fog|anh sang|do bong|bong do|chieu sang|suong mu"),
+        ("lookdev-lighting", 3, "lighting|notan|tonemap|tonemapping|bloom|shadow|shadows"),
+        ("shader-recipe", 6, "shader recipe|ramp lut|ao nudge|cel shading|cel shader|toon shader|outline shader|material shader|viet shader|shader do bong"),
+        ("shader-recipe", 4, "shader|shaders|hlsl|gdshader|wgsl|glsl"),
+        ("vfx-particles", 6, "vfx particles|alpha erosion|hieu ung don danh|hieu ung ky nang|hat particle|hieu ung no|hieu ung chem"),
+        ("vfx-particles", 4, "vfx|particle|particles|slash|shockwave|explosion|sparks|hieu ung|tia lua"),
+        ("juice-matrix", 6, "juice matrix|game feel|hitstop|hit stop|hit flash|screenshake|screen shake|coyote time|input buffer|empty room test|cam giac danh|rung man hinh|phan hoi don danh|cam giac dieu khien"),
+        ("juice-matrix", 3, "juice|recoil|3cs|don danh|luc danh"),
+        ("audit", 6, "vfx audit|shader audit|kiem tra vfx|kiem tra shader"),
     ),
     "ags-audio": (
-        ("sound-bible", 6, ("sound bible", "sonic identity", "audio pillar", "hdr audio", "living soundscape", "am thanh moi truong", "ban do am thanh", "thiet ke am thanh")),
-        ("sound-bible", 3, ("soundscape", "ambience", "ambient", "loudness", "lufs", "audio", "sound design", "am thanh")),
-        ("produce-sfx", 6, ("produce sfx", "sound effect", "sound effects", "synth sfx", "master audio", "combat sfx", "am thanh don danh", "am thanh va cham", "am thanh ui", "hieu ung am thanh", "tieng kiem")),
-        ("produce-sfx", 4, ("sfx", "foley", "mastering", "footstep", "footsteps", "tieng dong")),
-        ("middleware", 6, ("fmod", "wwise", "metasounds", "audio bus", "rtpc", "soundbank", "voice stealing", "polyphony", "audio middleware")),
-        ("adaptive-dsp", 6, ("adaptive music", "adaptive dsp", "dsp clock", "rhythm sync", "vertical layering", "horizontal resequencing", "nhac nen", "hoa sac", "phoi khi", "nhac boss", "nhac game", "ban nhac")),
-        ("adaptive-dsp", 4, ("ost", "music", "soundtrack", "bgm", "leitmotif", "orchestration", "am nhac", "giai dieu")),
-        ("audit", 6, ("audio audit", "silent action", "kiem tra am thanh", "audit am thanh")),
+        ("sound-bible", 6, "sound bible|sonic identity|audio pillar|hdr audio|living soundscape|am thanh moi truong|ban do am thanh|thiet ke am thanh"),
+        ("sound-bible", 3, "soundscape|ambience|ambient|loudness|lufs|audio|sound design|am thanh"),
+        ("produce-sfx", 6, "produce sfx|sound effect|sound effects|synth sfx|master audio|combat sfx|am thanh don danh|am thanh va cham|am thanh ui|hieu ung am thanh|tieng kiem"),
+        ("produce-sfx", 4, "sfx|foley|mastering|footstep|footsteps|tieng dong"),
+        ("middleware", 6, "fmod|wwise|metasounds|audio bus|rtpc|soundbank|voice stealing|polyphony|audio middleware"),
+        ("adaptive-dsp", 6, "adaptive music|adaptive dsp|dsp clock|rhythm sync|vertical layering|horizontal resequencing|nhac nen|hoa sac|phoi khi|nhac boss|nhac game|ban nhac"),
+        ("adaptive-dsp", 4, "ost|music|soundtrack|bgm|leitmotif|orchestration|am nhac|giai dieu"),
+        ("audit", 6, "audio audit|silent action|kiem tra am thanh|audit am thanh"),
     ),
     "ags-world": (
-        ("camera-system", 6, ("camera system", "look ahead", "ground latch", "dead zone", "deadzone", "dual framing", "camera follow", "camera game", "goc nhin", "may quay")),
-        ("camera-system", 4, ("camera",)),
-        ("cutscene-director", 6, ("cutscene director", "boss intro", "j cut", "l cut", "eye trace", "match cut", "cat canh", "dao dien canh", "phan canh", "canh quay")),
-        ("cutscene-director", 4, ("cutscene", "cutscenes", "cinematic", "cinematics", "shotlist", "letterbox", "dien anh")),
-        ("level-blockout", 6, ("level blockout", "level design", "depth stack", "depth layer", "procedural room", "spelunky", "map layout", "thiet ke man", "thiet ke man choi", "parallax nhieu lop")),
-        ("level-blockout", 3, ("level", "levels", "blockout", "greybox", "graybox", "parallax", "sightline", "sightlines", "landmark", "weenie", "man choi", "ban do", "chieu sau", "lop nen")),
-        ("ftue-pacing", 6, ("ftue", "kishotenketsu", "mario 1 1", "huong dan tan thu", "nhip do man choi", "onboarding")),
-        ("ftue-pacing", 3, ("tutorial", "pacing")),
-        ("narrative-voice", 6, ("narrative voice", "character voice", "reactive barks", "dialogue priority", "cot truyen", "hoi thoai", "loi thoai", "thoai nhan vat")),
-        ("narrative-voice", 4, ("narrative", "dialogue", "dialog", "bark", "barks", "lore", "scriptwriting", "kich ban", "truyen thuyet")),
+        ("camera-system", 6, "camera system|look ahead|ground latch|dead zone|deadzone|dual framing|camera follow|camera game|goc nhin|may quay"),
+        ("camera-system", 4, "camera"),
+        ("cutscene-director", 6, "cutscene director|boss intro|j cut|l cut|eye trace|match cut|cat canh|dao dien canh|phan canh|canh quay"),
+        ("cutscene-director", 4, "cutscene|cutscenes|cinematic|cinematics|shotlist|letterbox|dien anh"),
+        ("level-blockout", 6, "level blockout|level design|depth stack|depth layer|procedural room|spelunky|map layout|thiet ke man|thiet ke man choi|parallax nhieu lop"),
+        ("level-blockout", 3, "level|levels|blockout|greybox|graybox|parallax|sightline|sightlines|landmark|weenie|man choi|ban do|chieu sau|lop nen"),
+        ("ftue-pacing", 6, "ftue|kishotenketsu|mario 1 1|huong dan tan thu|nhip do man choi|onboarding"),
+        ("ftue-pacing", 3, "tutorial|pacing"),
+        ("narrative-voice", 6, "narrative voice|character voice|reactive barks|dialogue priority|cot truyen|hoi thoai|loi thoai|thoai nhan vat"),
+        ("narrative-voice", 4, "narrative|dialogue|dialog|bark|barks|lore|scriptwriting|kich ban|truyen thuyet"),
     ),
     "ags-ideate": (
-        ("brainstorm", 5, ("brainstorm", "game concept", "game idea", "game pillars", "design by subtraction", "y tuong game", "len y tuong", "concept game", "y tuong")),
-        ("brainstorm", 3, ("pitch", "pillars")),
-        ("prototype", 5, ("prototype", "throwaway", "spike", "nguyen mau", "thu nghiem co che")),
-        ("vertical-slice", 6, ("vertical slice", "slice gate", "ban cat doc", "ban choi thu")),
+        ("brainstorm", 5, "brainstorm|game concept|game idea|game pillars|design by subtraction|y tuong game|len y tuong|concept game|y tuong"),
+        ("brainstorm", 3, "pitch|pillars"),
+        ("prototype", 5, "prototype|throwaway|spike|nguyen mau|thu nghiem co che"),
+        ("vertical-slice", 6, "vertical slice|slice gate|ban cat doc|ban choi thu"),
     ),
     "ags-gdd": (
-        ("map-systems", 6, ("systems index", "map systems", "danh sach he thong")),
-        ("design-system", 5, ("game design doc", "game design document", "boss design", "combat design", "progression system", "skill tree", "crafting system", "thiet ke boss", "thiet ke he thong", "he thong chien dau", "tai lieu thiet ke")),
-        ("design-system", 4, ("gdd", "co che game")),
-        ("quick-design", 6, ("quick design", "tweak mechanic", "chinh sua co che")),
+        ("map-systems", 6, "systems index|map systems|danh sach he thong"),
+        ("design-system", 5, "game design doc|game design document|boss design|combat design|progression system|skill tree|crafting system|thiet ke boss|thiet ke he thong|he thong chien dau|tai lieu thiet ke"),
+        ("design-system", 4, "gdd|co che game"),
+        ("quick-design", 6, "quick design|tweak mechanic|chinh sua co che"),
     ),
     "ags-simulate": (
-        ("economy", 5, ("economy", "inflation", "faucet", "sink", "kinh te game", "lam phat", "can bang kinh te")),
-        ("combat-ttk", 6, ("combat ttk", "time to kill", "can bang sat thuong", "can bang combat", "combat balance")),
-        ("combat-ttk", 4, ("ttk", "dps", "ehp")),
-        ("odds", 5, ("gacha", "drop rate", "pity", "loot table", "hypergeometric", "ty le roi", "quay tuong", "xac suat roi")),
-        ("idle-curve", 6, ("idle curve", "exponential growth", "incremental curve")),
-        ("graph-solver", 6, ("graph solver", "softlock graph", "progression lock")),
-        ("throughput", 5, ("throughput", "factory ratio", "production chain")),
-        (None, 4, ("simulate", "simulation", "monte carlo", "mo phong", "can bang so lieu")),
+        ("economy", 5, "economy|inflation|faucet|sink|kinh te game|lam phat|can bang kinh te"),
+        ("combat-ttk", 6, "combat ttk|time to kill|can bang sat thuong|can bang combat|combat balance"),
+        ("combat-ttk", 4, "ttk|dps|ehp"),
+        ("odds", 5, "gacha|drop rate|pity|loot table|hypergeometric|ty le roi|quay tuong|xac suat roi"),
+        ("idle-curve", 6, "idle curve|exponential growth|incremental curve"),
+        ("graph-solver", 6, "graph solver|softlock graph|progression lock"),
+        ("throughput", 5, "throughput|factory ratio|production chain"),
+        (None, 4, "simulate|simulation|monte carlo|mo phong|can bang so lieu"),
     ),
-    "ags-design-review": (
-        (None, 6, ("design review", "review gdd", "cross gdd", "gdd consistency", "propagate gdd", "danh gia thiet ke", "review tai lieu thiet ke")),
-    ),
+    "ags-design-review": ((None, 6, "design review|review gdd|cross gdd|gdd consistency|propagate gdd|danh gia thiet ke|review tai lieu thiet ke"),),
     "ags-architect": (
-        (None, 5, ("architecture", "system architecture", "data schema", "state machine", "netcode architecture", "save schema", "ecs architecture", "thiet ke kien truc", "cau truc code")),
-        (None, 4, ("adr", "kien truc")),
+        (None, 5, "architecture|system architecture|data schema|state machine|netcode architecture|save schema|ecs architecture|thiet ke kien truc|cau truc code"),
+        (None, 4, "adr|kien truc"),
     ),
-    "ags-arch-review": (
-        (None, 6, ("arch review", "architecture review", "review adr", "adr graph", "cycle check", "danh gia kien truc", "review kien truc")),
-    ),
+    "ags-arch-review": ((None, 6, "arch review|architecture review|review adr|adr graph|cycle check|danh gia kien truc|review kien truc"),),
     "ags-plan": (
-        (None, 5, ("sprint plan", "story breakdown", "chia task", "chia story", "lap ke hoach")),
-        (None, 3, ("epic", "epics", "backlog", "milestone", "estimate", "ke hoach", "sprint")),
+        (None, 5, "sprint plan|story breakdown|chia task|chia story|lap ke hoach"),
+        (None, 3, "epic|epics|backlog|milestone|estimate|ke hoach|sprint"),
     ),
     "ags-dev": (
-        (None, 5, ("implement story", "build feature", "code feature", "write script", "implement mechanic", "code gameplay", "viet code", "code tinh nang", "trien khai story")),
-        (None, 3, ("implement", "lap trinh")),
+        (None, 5, "implement story|build feature|code feature|write script|implement mechanic|code gameplay|viet code|code tinh nang|trien khai story"),
+        (None, 3, "implement|lap trinh"),
     ),
-    "ags-verify": (
-        (None, 6, ("verify story", "code review", "checkpoint 2", "evidence audit", "close story", "review code", "nghiem thu", "xac minh")),
-    ),
+    "ags-verify": ((None, 6, "verify story|code review|checkpoint 2|evidence audit|close story|review code|nghiem thu|xac minh"),),
     "ags-qa": (
-        (None, 5, ("smoke check", "smoke test", "soak test", "test harness", "test setup", "playtest report", "kiem thu", "test game", "chay test", "bao cao playtest")),
-        (None, 4, ("qa", "playtest")),
+        (None, 5, "smoke check|smoke test|soak test|test harness|test setup|playtest report|kiem thu|test game|chay test|bao cao playtest"),
+        (None, 4, "qa|playtest"),
     ),
     "ags-bugs": (
-        (None, 5, ("bug report", "fix bug", "loi game", "sua loi", "bao loi", "bi crash", "bi loi")),
-        (None, 4, ("bug", "bugs", "crash", "defect", "glitch", "regression")),
+        (None, 5, "bug report|fix bug|loi game|sua loi|bao loi|bi crash|bi loi"),
+        (None, 4, "bug|bugs|crash|defect|glitch|regression"),
     ),
     "ags-diagnose": (
-        ("perf", 6, ("fps drop", "frame drop", "gc spike", "memory leak", "draw call", "draw calls", "tut fps", "giat lag", "toi uu hieu nang")),
-        ("perf", 4, ("profile", "profiling", "stutter", "optimize", "optimization", "performance", "toi uu", "hieu nang", "bo nho")),
-        ("security", 6, ("anti cheat", "save tamper", "security audit", "chong hack", "chong gian lan", "bao mat")),
-        ("security", 4, ("exploit",)),
+        ("perf", 6, "fps drop|frame drop|gc spike|memory leak|draw call|draw calls|tut fps|giat lag|toi uu hieu nang"),
+        ("perf", 4, "profile|profiling|stutter|optimize|optimization|performance|toi uu|hieu nang|bo nho"),
+        ("security", 6, "anti cheat|save tamper|security audit|chong hack|chong gian lan|bao mat"),
+        ("security", 4, "exploit"),
     ),
-    "ags-team": (
-        (None, 7, ("ags team", "multi discipline", "cross discipline", "team sprint", "full squad", "orchestrate team", "phoi hop team", "doi ngu", "nhom da nganh", "live ops", "liveops", "battle pass", "season event", "polish pass", "full polish")),
-    ),
-    "ags-gate": (
-        (None, 6, ("stage gate", "milestone gate", "phase gate", "advance stage", "chuyen giai doan", "duyet moc", "cong giai doan")),
-    ),
+    "ags-team": ((None, 7, "ags team|multi discipline|cross discipline|team sprint|full squad|orchestrate team|phoi hop team|doi ngu|nhom da nganh|live ops|liveops|battle pass|season event|polish pass|full polish"),),
+    "ags-gate": ((None, 6, "stage gate|milestone gate|phase gate|advance stage|chuyen giai doan|duyet moc|cong giai doan"),),
     "ags-localize": (
-        (None, 6, ("localize", "localization", "l10n", "i18n", "string table", "viet hoa", "ban dia hoa", "da ngon ngu", "dich thuat")),
-        (None, 4, ("translate", "translation")),
+        (None, 6, "localize|localization|l10n|i18n|string table|viet hoa|ban dia hoa|da ngon ngu|dich thuat"),
+        (None, 4, "translate|translation"),
     ),
     "ags-gtm": (
-        (None, 6, ("gtm", "go to market", "steam page", "store page", "press kit", "age rating", "pegi", "esrb", "quang ba", "trang steam", "marketing game")),
-        (None, 4, ("marketing", "wishlist", "compliance")),
+        (None, 6, "gtm|go to market|steam page|store page|press kit|age rating|pegi|esrb|quang ba|trang steam|marketing game"),
+        (None, 4, "marketing|wishlist|compliance"),
     ),
     "ags-release": (
-        (None, 6, ("release checklist", "launch checklist", "day one patch", "patch notes", "store submission", "phat hanh", "ra mat game", "ban va loi")),
-        (None, 4, ("release", "launch", "hotfix", "changelog")),
+        (None, 6, "release checklist|launch checklist|day one patch|patch notes|store submission|phat hanh|ra mat game|ban va loi"),
+        (None, 4, "release|launch|hotfix|changelog"),
     ),
     "ags-settings": (
-        (None, 6, ("configure project", "project yaml", "review mode", "switch engine", "cai dat du an", "cau hinh du an")),
-        (None, 4, ("settings", "rigor", "cau hinh")),
+        (None, 6, "configure project|project yaml|review mode|switch engine|cai dat du an|cau hinh du an"),
+        (None, 4, "settings|rigor|cau hinh"),
     ),
     "ags-adopt": (
-        (None, 6, ("adopt", "brownfield", "existing project", "audit repo", "tich hop ags", "chuyen doi du an cu")),
-        (None, 4, ("migrate",)),
+        (None, 6, "adopt|brownfield|existing project|audit repo|tich hop ags|chuyen doi du an cu"),
+        (None, 4, "migrate"),
     ),
-    "ags-new-game": (
-        (None, 6, ("new game", "init game", "bootstrap project", "create project", "tao game moi", "khoi tao du an moi")),
-    ),
+    "ags-new-game": ((None, 6, "new game|init game|bootstrap project|create project|tao game moi|khoi tao du an moi"),),
     "ags-start": (
-        (None, 6, ("what next", "where am i", "project status", "resume session", "tiep theo lam gi", "tinh trang du an")),
-        (None, 4, ("onboard", "bat dau")),
+        (None, 6, "what next|where am i|project status|resume session|tiep theo lam gi|tinh trang du an"),
+        (None, 4, "onboard|bat dau"),
     ),
-    "ags-skill-ops": (
-        (None, 6, ("skill ops", "audit skill", "lint skill", "create skill", "rubric skill", "kiem tra skill")),
-    ),
+    "ags-skill-ops": ((None, 6, "skill ops|audit skill|lint skill|create skill|rubric skill|kiem tra skill"),),
 }
 
-_TEAM_DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "audio": ("audio", "sound", "sfx", "music", "ost", "bgm", "soundscape", "ambience", "am thanh", "nhac nen", "hoa sac"),
-    "combat": ("combat", "parry", "melee", "boss", "hitstop", "attack", "combo", "chien dau", "don danh"),
-    "level": ("level", "levels", "map", "blockout", "parallax", "dungeon", "biome", "man choi", "ban do"),
-    "live-ops": ("live ops", "liveops", "season", "battle pass", "retention", "event cadence", "van hanh"),
-    "narrative": ("narrative", "dialogue", "dialog", "lore", "bark", "barks", "cot truyen", "hoi thoai", "loi thoai"),
-    "polish": ("polish", "polish pass", "juice", "frame pacing", "trau chuot", "danh bong"),
-    "qa": ("qa", "playtest", "smoke", "soak", "regression", "kiem thu", "test game"),
-    "release": ("release", "launch", "hotfix", "changelog", "cert", "phat hanh", "ra mat game"),
-    "ui": ("ui", "ux", "hud", "menu", "menus", "giao dien", "thanh mau"),
+_TEAM_DOMAIN_KEYWORDS: dict[str, str] = {
+    "audio": "audio|sound|sfx|music|ost|bgm|soundscape|ambience|am thanh|nhac nen|hoa sac",
+    "combat": "combat|parry|melee|boss|hitstop|attack|combo|chien dau|don danh",
+    "level": "level|levels|map|blockout|parallax|dungeon|biome|man choi|ban do",
+    "live-ops": "live ops|liveops|season|battle pass|retention|event cadence|van hanh",
+    "narrative": "narrative|dialogue|dialog|lore|bark|barks|cot truyen|hoi thoai|loi thoai",
+    "polish": "polish|polish pass|juice|frame pacing|trau chuot|danh bong",
+    "qa": "qa|playtest|smoke|soak|regression|kiem thu|test game",
+    "release": "release|launch|hotfix|changelog|cert|phat hanh|ra mat game",
+    "ui": "ui|ux|hud|menu|menus|giao dien|thanh mau",
 }
 
 _PATH_DOMAIN_ROUTE_BOOSTS: dict[str, tuple[tuple[str, str | None, int], ...]] = {
@@ -1620,8 +1600,8 @@ def route_request(
 
     # 2) Bilingual keyword & phrase scoring across all 26 skills + sub-modes
     for sk, rules in _SKILL_ROUTE_RULES.items():
-        for mode_name, weight, phrases in rules:
-            for phrase in phrases:
+        for mode_name, weight, phrases_s in rules:
+            for phrase in phrases_s.split("|"):
                 if f" {phrase} " in padded:
                     scores[sk] += float(weight)
                     signals_by_skill[sk].append(f"kw:{phrase}")
@@ -1631,8 +1611,8 @@ def route_request(
     # 3) Score all 9 ags-team domains
     domain_scores: dict[str, float] = {dom: 0.0 for dom in TEAM_DOMAIN_ROLES}
     domain_signals: dict[str, list[str]] = {dom: [] for dom in TEAM_DOMAIN_ROLES}
-    for dom, phrases in _TEAM_DOMAIN_KEYWORDS.items():
-        for phrase in phrases:
+    for dom, phrases_s in _TEAM_DOMAIN_KEYWORDS.items():
+        for phrase in phrases_s.split("|"):
             if f" {phrase} " in padded:
                 domain_scores[dom] += 2.0
                 domain_signals[dom].append(f"domain:{dom}:{phrase}")
@@ -1692,10 +1672,15 @@ def route_request(
 
     active_folded = _read_active_hints(resolved_root)
     if active_folded:
+        act_pad = f" {active_folded} "
         for sk in SKILL_ROLES:
-            if scores[sk] > 0 and f" {sk.replace('-', ' ')} " in f" {active_folded} ":
+            if scores[sk] > 0 and f" {sk.replace('-', ' ')} " in act_pad:
                 scores[sk] += 0.5
                 context_signals.append(f"active.md:{sk}")
+        for dom in TEAM_DOMAIN_ROLES:
+            if domain_scores[dom] > 0 and f" {dom.replace('-', ' ')} " in act_pad:
+                domain_scores[dom] += 0.5
+                context_signals.append(f"active.md:{dom}")
 
     # Rank skills deterministically
     ranked = sorted(
