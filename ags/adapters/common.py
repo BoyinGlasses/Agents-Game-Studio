@@ -20,7 +20,6 @@ from typing import Any
 
 from ags import PACKAGE_NAME, __version__
 from ags.adapters import ENGINE_PACK_MAP
-from ags.build import _snapshot_tree
 from ags.config import (
     _BLOCK_SCALAR_RE, _parse_block, _preprocess_lines, _split_key_value, _split_top_level, _strip_inline_comment,
     _unquote, get_nested, load_yaml, normalize_genre, parse_frontmatter, parse_yaml_with_diagnostics,
@@ -275,6 +274,19 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _snapshot_tree(root: Path, pattern: str = "*") -> dict[str, bytes]:
+    if not root.is_dir():
+        return {}
+    out: dict[str, bytes] = {}
+    for p in sorted(root.rglob(pattern)):
+        rel_p = p.relative_to(root)
+        if "__pycache__" in rel_p.parts or p.suffix == ".pyc" or p.name in (".DS_Store", "Thumbs.db"):
+            continue
+        if p.is_file():
+            out[str(rel_p).replace("\\", "/")] = p.read_bytes()
+    return out
+
+
 def resolve_python_command(for_windows: bool | None = None) -> str:
     """Resolve a runnable Python CLI command across Windows (python/py) and POSIX (python3/python)."""
     win = (os.name == "nt") if for_windows is None else for_windows
@@ -347,7 +359,7 @@ def collect_ags_sources() -> dict[str, str]:
 
     embedded = getattr(ags_pkg, "_EMBEDDED_MODULES", None)
     if isinstance(embedded, dict) and embedded:
-        return dict(embedded)
+        return {k: v for k, v in embedded.items() if k != "ags/build.py"}
 
     ags_dir = Path(__file__).resolve().parents[1]
     sources: dict[str, str] = {}
@@ -356,6 +368,8 @@ def collect_ags_sources() -> dict[str, str]:
         if "__pycache__" in rel_py.parts:
             continue
         rel = "ags/" + str(rel_py).replace("\\", "/")
+        if rel == "ags/build.py":
+            continue
         sources[rel] = py_file.read_text(encoding="utf-8")
     return sources
 
