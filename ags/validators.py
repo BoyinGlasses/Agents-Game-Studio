@@ -472,13 +472,13 @@ def scan_godot_csharp(rel: str, text: str, prefix: str = "") -> tuple[list[str],
 
 def scan_unreal_header(rel: str, text: str, prefix: str = "") -> tuple[bool, list[str], list[str]]:
     """Return `(has_umacro, errors, warnings)` for an Unreal C++ header."""
-    if not _UNREAL_UMACRO_RE.search(text):
+    clean_code = _strip_c_comments_and_strings(text)
+    if not _UNREAL_UMACRO_RE.search(clean_code):
         return False, [], []
     includes: list[tuple[int, str]] = []
     errors: list[str] = []
     warnings: list[str] = []
     in_block = False
-    clean_lines: list[tuple[int, str]] = []
 
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw
@@ -497,7 +497,6 @@ def scan_unreal_header(rel: str, text: str, prefix: str = "") -> tuple[bool, lis
                 in_block = True
                 break
         no_comment = line.split("//", 1)[0]
-        clean_lines.append((lineno, no_comment))
         m = _CPP_INCLUDE_RE.match(no_comment)
         if m:
             includes.append((lineno, m.group(1)))
@@ -511,8 +510,9 @@ def scan_unreal_header(rel: str, text: str, prefix: str = "") -> tuple[bool, lis
             f"{prefix}{rel}:{last_line}: .generated.h must be the last #include (found '{last_inc}' after it)"
         )
 
+    clean_lines = list(enumerate(clean_code.splitlines(), 1))
     has_replicated_prop = False
-    has_lifetime_decl = "GetLifetimeReplicatedProps" in text
+    has_lifetime_decl = any(re.search(r"\bGetLifetimeReplicatedProps\b", code) for _, code in clean_lines)
     prev_nonempty = ""
     raw_uobj_re = re.compile(r"^\s*(?:class\s+)?([AU][A-Za-z0-9_]+)\s*\*\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|;)")
 
