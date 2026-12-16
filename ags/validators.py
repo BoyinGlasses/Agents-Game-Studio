@@ -1384,13 +1384,45 @@ def scan_luau_security(rel: str, text: str, prefix: str = "") -> tuple[list[str]
 def scan_verse_syntax(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
     errs: list[str] = []
     warns: list[str] = []
-    for lineno, raw in enumerate(text.splitlines(), 1):
-        code = raw.split("#", 1)[0]
-        # Flag direct `Arr[Index]` assignment/call outside `if (...)` when not in `<decides>` signature
+    clean = _strip_verse_comments_and_strings(text)
+    decides_indent: int | None = None
+    decides_brace_base: int | None = None
+    if_block_indent: int | None = None
+    brace_depth = 0
+    for lineno, code in enumerate(clean.splitlines(), 1):
+        s = code.strip()
+        if not s:
+            continue
+        indent = len(code) - len(code.lstrip(" \t"))
+        if decides_indent is not None and indent <= decides_indent:
+            decides_indent = None
+        if if_block_indent is not None and (indent <= if_block_indent or re.match(r"^(?:then|else)\b", s)):
+            if_block_indent = None
+
+        has_decides = "<decides>" in code
+        in_failable = (
+            has_decides
+            or decides_indent is not None
+            or decides_brace_base is not None
+            or if_block_indent is not None
+        )
+        # Flag direct `Arr[Index]` assignment/call outside `if (...)`, `if:`, or `<decides>` scope.
         if re.search(r"\b[A-Za-z_][A-Za-z0-9_]*\[[^\]]+\]", code):
-            s = code.strip()
-            if not (s.startswith("if") or "<decides>" in text[: max(1, text.find(raw))] or "option{" in s or "set " in s):
+            if not (in_failable or re.match(r"^if\b", s) or "option{" in s or "set " in s):
                 warns.append(f"{prefix}{rel}:{lineno}: Verse array indexing is failable (`<decides>`) — guard inside `if (...)`")
+
+        open_braces = code.count("{")
+        close_braces = code.count("}")
+        if has_decides:
+            if open_braces > close_braces:
+                decides_brace_base = brace_depth
+            elif open_braces == 0 and close_braces == 0:
+                decides_indent = indent
+        if re.match(r"^if\s*:$", s):
+            if_block_indent = indent
+        brace_depth = max(0, brace_depth + open_braces - close_braces)
+        if decides_brace_base is not None and brace_depth <= decides_brace_base:
+            decides_brace_base = None
     return errs, warns
 
 
