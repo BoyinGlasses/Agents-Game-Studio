@@ -1275,11 +1275,14 @@ def validate_gamemaker(proj_root: Path, files: list[Path]) -> list[dict[str, Any
         except Exception as exc:
             errors.append(f"{rel}: invalid GameMaker .yyp manifest ({exc})")
 
-    full_gml = "\n".join(p.read_text(encoding="utf-8-sig", errors="replace") for p in gml_files)
+    full_gml = "\n".join(
+        _strip_c_comments_and_strings(p.read_text(encoding="utf-8-sig", errors="replace"), single_quotes=True)
+        for p in gml_files
+    )
     for ds_kind in ("ds_list", "ds_map", "ds_grid", "ds_priority", "ds_queue", "ds_stack"):
-        if f"{ds_kind}_create(" in full_gml and f"{ds_kind}_destroy(" not in full_gml:
+        if re.search(rf"\b{ds_kind}_create\s*\(", full_gml) and not re.search(rf"\b{ds_kind}_destroy\s*\(", full_gml):
             warnings.append(f"GML `{ds_kind}_create` found without matching `{ds_kind}_destroy` in project (memory leak risk)")
-    if "surface_create(" in full_gml and "surface_free(" not in full_gml:
+    if re.search(r"\bsurface_create\s*\(", full_gml) and not re.search(r"\bsurface_free\s*\(", full_gml):
         warnings.append("GML `surface_create` found without matching `surface_free` in project (VRAM leak risk)")
 
     return [
