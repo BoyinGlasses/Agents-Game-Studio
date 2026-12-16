@@ -376,25 +376,7 @@ def scan_unreal_header(rel: str, text: str, prefix: str = "") -> tuple[bool, lis
     includes: list[tuple[int, str]] = []
     errors: list[str] = []
     warnings: list[str] = []
-    in_block = False
-
-    for lineno, raw in enumerate(text.splitlines(), 1):
-        line = raw
-        if in_block:
-            if "*/" in line:
-                line = line.split("*/", 1)[1]
-                in_block = False
-            else:
-                continue
-        while "/*" in line:
-            before, after = line.split("/*", 1)
-            if "*/" in after:
-                line = before + " " + after.split("*/", 1)[1]
-            else:
-                line = before
-                in_block = True
-                break
-        no_comment = line.split("//", 1)[0]
+    for lineno, no_comment in enumerate(_strip_c_comments_and_strings(text, keep_strings=True).splitlines(), 1):
         m = _CPP_INCLUDE_RE.match(no_comment)
         if m:
             includes.append((lineno, m.group(1)))
