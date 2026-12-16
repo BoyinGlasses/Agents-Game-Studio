@@ -20,10 +20,10 @@ Owns 2D/3D lighting and biome color scripts (`lookdev-lighting`), branchless `Na
 Run once at startup and hold resolved settings (`engine`, `creative.dimension`, `modes.review_mode`, `modes.automation`):
 
 ```bash
-python .ags/cli.py preflight ags-vfx [mode]
+python .ags/cli.py preflight ags-vfx [mode] --brief
 ```
 
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-vfx --role <role>` when delegating read-only review roles via native harness subagents.
 
 | Mode | Trigger | Reference |
 |---|---|---|
