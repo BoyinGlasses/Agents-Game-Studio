@@ -21,7 +21,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(_REPO_ROOT))
 
 from ags import PACKAGE_NAME, __version__
-from ags.adapters.common import bundle_standalone_cli
+from ags.adapters.common import _compact_bundle_source, bundle_standalone_cli
 from ags.build import _snapshot_tree, _tree_drift
 from ags.config import parse_yaml
 
@@ -344,10 +344,11 @@ def check_standalone_cli(cli_py: Path) -> tuple[int, str]:
         if cli_py.read_bytes() != source_cli.read_bytes():
             return 1, "Standalone .ags/cli.py differs from source bundle\n"
         embedded = runpy.run_path(str(source_cli))["_BUNDLED_MODULES"]
-    # The bundler reads Python as text, so only embedded sources use universal newlines.
+    # The bundler excludes build-only ags/build.py and compacts comments/docstrings.
     modules = {
-        path.relative_to(_REPO_ROOT).as_posix(): path.read_text(encoding="utf-8")
-        for path in (_REPO_ROOT / "ags").rglob("*.py") if "__pycache__" not in path.parts
+        path.relative_to(_REPO_ROOT).as_posix(): _compact_bundle_source(path.read_text(encoding="utf-8"))
+        for path in (_REPO_ROOT / "ags").rglob("*.py")
+        if "__pycache__" not in path.parts and path.relative_to(_REPO_ROOT).as_posix() != "ags/build.py"
     }
     drifts = _tree_drift("Standalone bundle", modules, embedded)
     if drifts:
