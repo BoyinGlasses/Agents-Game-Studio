@@ -472,6 +472,176 @@ def compute_frame_stats(
     }
 
 
+def _median(vals: list[float]) -> float:
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    m = len(s)
+    return s[m // 2] if (m & 1) else 0.5 * (s[m // 2 - 1] + s[m // 2])
+
+
+def _frame_pair_diff(a: bytes, b: bytes) -> float:
+    """Normalized pixel/silhouette difference over opaque union in [0.0, 1.0]."""
+    union = 0
+    diff = 0.0
+    for p in range(0, len(a), 4):
+        oa = a[p + 3] >= 128
+        ob = b[p + 3] >= 128
+        if oa or ob:
+            union += 1
+            if oa != ob:
+                diff += 1.0
+            else:
+                diff += (abs(a[p] - b[p]) + abs(a[p + 1] - b[p + 1]) + abs(a[p + 2] - b[p + 2])) / 765.0
+    return (diff / union) if union else 0.0
+
+
+def analyze_sprite_continuity(
+    rgba: bytearray,
+    img_w: int,
+    cols: int,
+    rows: int,
+    ox: int,
+    oy: int,
+    fw: int,
+    fh: int,
+    allow_burst: bool = False,
+) -> tuple[dict[str, Any], list[str]]:
+    """Measure multi-frame sprite coverage, centroids, adjacent diffs, and loop-seam continuity."""
+    total_cells = cols * rows
+    step = max(1, math.isqrt((fw * fh) // 2048)) if fw * fh > 4096 else 1
+    xs = range(0, fw, step)
+    ys = range(0, fh, step)
+    cell_samples = len(xs) * len(ys)
+
+    coverages: list[float] = []
+    centroids: list[list[float] | None] = []
+    blank_frames: list[int] = []
+    active: list[tuple[int, bytes, float, float]] = []
+
+    idx = 0
+    for r_i in range(rows):
+        for c_i in range(cols):
+            fx, fy = ox + c_i * fw, oy + r_i * fh
+            buf = bytearray(cell_samples * 4)
+            out_p = opaque = sum_x = sum_y = 0
+            for ly in ys:
+                ro = ((fy + ly) * img_w + fx) * 4
+                for lx in xs:
+                    p = ro + lx * 4
+                    buf[out_p : out_p + 4] = rgba[p : p + 4]
+                    if rgba[p + 3] >= 128:
+                        opaque += 1
+                        sum_x += lx
+                        sum_y += ly
+                    out_p += 4
+            if opaque == 0 and step > 1:
+                for ly in range(fh):
+                    ro = ((fy + ly) * img_w + fx) * 4
+                    if max(rgba[ro + 3 : ro + fw * 4 : 4], default=0) >= 128:
+                        for lx in range(fw):
+                            if rgba[ro + lx * 4 + 3] >= 128:
+                                opaque += 1
+                                sum_x += lx
+                                sum_y += ly
+            cov = (100.0 * opaque / (fw * fh if (step > 1 and opaque > 0 and sum(buf[3::4]) == 0) else max(1, cell_samples))) if cell_samples else 0.0
+            coverages.append(round(cov, 2))
+            if opaque == 0:
+                centroids.append(None)
+                blank_frames.append(idx)
+            else:
+                cx, cy = sum_x / opaque, sum_y / opaque
+                centroids.append([round(cx, 2), round(cy, 2)])
+                active.append((idx, bytes(buf), cx, cy))
+            idx += 1
+
+    warns: list[str] = []
+    if blank_frames and active:
+        warns.append(
+            f"SPRITE_BLANK_FRAME: empty frame cell(s) {blank_frames} in {total_cells}-cell sprite sheet"
+        )
+
+    adj_deltas: list[float] = []
+    adj_pairs: list[tuple[int, int]] = []
+    cshifts: list[float] = []
+    scale_dim = float(max(1, fw, fh))
+    for i in range(len(active) - 1):
+        i0, b0, cx0, cy0 = active[i]
+        i1, b1, cx1, cy1 = active[i + 1]
+        adj_deltas.append(_frame_pair_diff(b0, b1))
+        adj_pairs.append((i0, i1))
+        cshifts.append(math.hypot(cx1 - cx0, cy1 - cy0))
+
+    med_adj = _median(adj_deltas)
+    max_adj = max(adj_deltas, default=0.0)
+    sorted_adj = sorted(adj_deltas)
+    # 33rd-percentile reference resists one bad interior frame inflating 2 adjacent transitions in 3-5 frame sheets.
+    ref_adj = sorted_adj[(len(sorted_adj) - 1) // 3] if sorted_adj else 0.0
+    jump_ratio = (max_adj / max(ref_adj, 0.08)) if max_adj > 0.0 else 0.0
+
+    max_cshift_px = max(cshifts, default=0.0)
+    sorted_cs = sorted(cshifts)
+    ref_cs_norm = (sorted_cs[(len(sorted_cs) - 1) // 3] / scale_dim) if sorted_cs else 0.0
+    max_cs_norm = max_cshift_px / scale_dim
+
+    if len(active) >= 2:
+        last_i, last_b, lcx, lcy = active[-1]
+        first_i, first_b, fcx, fcy = active[0]
+        seam_delta = _frame_pair_diff(last_b, first_b)
+        seam_cshift_px = math.hypot(fcx - lcx, fcy - lcy)
+    else:
+        last_i = first_i = 0
+        seam_delta = seam_cshift_px = 0.0
+
+    seam_ratio = (seam_delta / max(med_adj, 0.08)) if seam_delta > 0.0 else 0.0
+    med_cs_norm = (_median(cshifts) / scale_dim) if cshifts else 0.0
+    seam_cs_norm = seam_cshift_px / scale_dim
+
+    if len(active) >= 3:
+        pop_by_diff = (max_adj >= 0.35 and jump_ratio >= 2.2) or max_adj >= 0.75
+        pop_by_centroid = max_cs_norm >= 0.18 and max_cs_norm >= 2.5 * max(ref_cs_norm, 0.04)
+        if pop_by_diff or pop_by_centroid:
+            p_idx = (
+                max(range(len(adj_deltas)), key=lambda k: adj_deltas[k])
+                if pop_by_diff
+                else max(range(len(cshifts)), key=lambda k: cshifts[k])
+            )
+            a_i, b_i = adj_pairs[p_idx]
+            warns.append(
+                f"SPRITE_CONTINUITY_POP: abrupt frame jump {a_i}->{b_i} "
+                f"(delta={adj_deltas[p_idx]:.3f}, ratio={jump_ratio:.2f}x, centroid_shift={cshifts[p_idx]:.1f}px)"
+            )
+        if not allow_burst and (
+            (seam_delta >= 0.35 and seam_ratio >= 2.0)
+            or (seam_cs_norm >= 0.15 and seam_cs_norm >= 2.5 * max(med_cs_norm, 0.03))
+        ):
+            warns.append(
+                f"SPRITE_LOOP_SEAM_SNAP: jarring loop seam {last_i}->{first_i} "
+                f"(delta={seam_delta:.3f}, ratio={seam_ratio:.2f}x median={med_adj:.3f}, centroid_shift={seam_cshift_px:.1f}px)"
+            )
+    elif len(active) == 2 and max_adj >= 0.85 and max_cs_norm >= 0.25:
+        warns.append(
+            f"SPRITE_CONTINUITY_POP: abrupt frame jump {adj_pairs[0][0]}->{adj_pairs[0][1]} "
+            f"(delta={max_adj:.3f}, centroid_shift={max_cshift_px:.1f}px)"
+        )
+
+    metrics = {
+        "total_cells": total_cells,
+        "active_frames": len(active),
+        "blank_frames": blank_frames,
+        "coverage_pct_per_frame": coverages,
+        "centroids": centroids,
+        "adjacent_deltas": [round(d, 4) for d in adj_deltas],
+        "median_adjacent_delta": round(med_adj, 4),
+        "max_adjacent_delta": round(max_adj, 4),
+        "max_adjacent_jump_ratio": round(jump_ratio, 3),
+        "max_centroid_shift_px": round(max_cshift_px, 2),
+        "loop_seam_delta": round(seam_delta, 4),
+        "loop_seam_ratio": round(seam_ratio, 3),
+    }
+    return metrics, warns
+
+
 def extract_gltf_summary(tpath: Path) -> dict[str, Any]:
     """Parse .glb/.gltf 2.0 scene hierarchy, world AABB, attributes, skins, and embedded image dimensions."""
     raw = tpath.read_bytes()
@@ -595,8 +765,180 @@ def extract_gltf_summary(tpath: Path) -> dict[str, Any]:
     }
 
 
+_COMBAT_SFX_RE = re.compile(
+    r"(?:^|[_\-\s])(hit|slash|impact|attack|parry|boss|explosion)(?:$|[_\-\s\d])",
+    re.I,
+)
+
+
+def _tukey_window(n: int, alpha: float = 0.25) -> tuple[float, ...]:
+    if n <= 1:
+        return (1.0,) * max(0, n)
+    edge = max(1, int(alpha * (n - 1) * 0.5))
+    w = [1.0] * n
+    for i in range(edge):
+        v = 0.5 * (1.0 - math.cos(math.pi * i / edge))
+        w[i] = v
+        w[n - 1 - i] = v
+    return tuple(w)
+
+
+_TUKEY_1024: tuple[float, ...] = _tukey_window(1024, 0.25)
+
+
+def _rfft_power_1024(samples: list[float]) -> list[float]:
+    """Pure-stdlib iterative radix-2 FFT returning 513-bin power spectrum for real input."""
+    n = 1024
+    m = min(len(samples), n)
+    if m == 0:
+        return [0.0] * (n // 2 + 1)
+    mean = sum(samples[:m]) / m
+    win = _TUKEY_1024 if m == n else _tukey_window(m, 0.25)
+    a = [complex((samples[i] - mean) * win[i]) if i < m else 0j for i in range(n)]
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j ^= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    length = 2
+    while length <= n:
+        half = length >> 1
+        ang = -2.0 * math.pi / length
+        wlen = complex(math.cos(ang), math.sin(ang))
+        for i in range(0, n, length):
+            w = 1.0 + 0j
+            for k in range(half):
+                u = a[i + k]
+                v = a[i + k + half] * w
+                a[i + k] = u + v
+                a[i + k + half] = u - v
+                w *= wlen
+        length <<= 1
+    return [z.real * z.real + z.imag * z.imag for z in a[: n // 2 + 1]]
+
+
+def analyze_audio_spectral_craft(
+    arr: array.array,
+    channels: int,
+    sample_rate: int,
+    scale: float,
+    bias: float,
+    first_active: int,
+    peak_dbfs: float,
+    rms_dbfs: float,
+) -> dict[str, float]:
+    """Estimate 3-band spectral energy (sub/mid/high), crest factor, tonal dominance, and flatness."""
+    n_frames = len(arr) // max(1, channels)
+    crest_db = max(0.0, peak_dbfs - rms_dbfs) if rms_dbfs > -119.0 and peak_dbfs > -119.0 else 0.0
+    zero = {
+        "sub_pct": 0.0, "mid_pct": 0.0, "high_pct": 0.0,
+        "crest_factor_db": round(crest_db, 2), "tonal_dominance": 0.0, "spectral_flatness": 0.0,
+    }
+    if n_frames == 0 or first_active >= len(arr) or rms_dbfs <= -119.0:
+        return zero
+
+    start_fr = first_active // channels
+    # Pick loudest active channel so inverted-phase stereo cannot cancel to zero.
+    best_ch = 0
+    if channels > 1:
+        probe_end = min(n_frames, start_fr + 512)
+        ch_energy = [
+            sum(abs(arr[fr * channels + c] + bias) for fr in range(start_fr, probe_end))
+            for c in range(channels)
+        ]
+        best_ch = max(range(channels), key=lambda c: ch_energy[c])
+
+    decim = max(1, sample_rate // 22050)
+    eff_sr = sample_rate / decim
+    win_frames = 1024 * decim
+
+    scan_step = max(1, (n_frames - start_fr) // 2048)
+    pk_fr = start_fr
+    pk_val = -1.0
+    for fr in range(start_fr, n_frames, scan_step):
+        v = abs(arr[fr * channels + best_ch] + bias)
+        if v > pk_val:
+            pk_val, pk_fr = v, fr
+
+    starts = [start_fr]
+    pk_start = max(start_fr, pk_fr - win_frames // 4)
+    if pk_start - start_fr > win_frames // 2 and pk_start < n_frames:
+        starts.append(pk_start)
+
+    pwr = [0.0] * 513
+    for st in starts:
+        end_fr = min(n_frames, st + win_frames)
+        win: list[float] = []
+        if decim == 2:
+            for fr in range(st, end_fr, 2):
+                v0 = (arr[fr * channels + best_ch] + bias) * scale
+                if fr + 1 < n_frames:
+                    v1 = (arr[(fr + 1) * channels + best_ch] + bias) * scale
+                    win.append(0.5 * (v0 + v1))
+                else:
+                    win.append(v0)
+        else:
+            for fr in range(st, end_fr, decim):
+                win.append((arr[fr * channels + best_ch] + bias) * scale)
+        p = _rfft_power_1024(win[:1024])
+        for k in range(513):
+            pwr[k] += p[k]
+
+    df = eff_sr / 1024.0
+    sub = mid = high = 0.0
+    band_bins: list[tuple[int, float]] = []
+    for k, v in enumerate(pwr):
+        f = k * df
+        if 20.0 <= f <= 8000.0:
+            band_bins.append((k, v))
+            if f < 150.0:
+                sub += v
+            elif f < 2000.0:
+                mid += v
+            else:
+                high += v
+    tot = sub + mid + high
+    if tot <= 0.0 or not band_bins:
+        return zero
+    k_max = max(band_bins, key=lambda kv: kv[1])[0]
+    tonal = sum(v for k, v in band_bins if abs(k - k_max) <= 2) / tot
+    eps = tot * 1e-12
+    flat = math.exp(sum(math.log(v + eps) for _, v in band_bins) / len(band_bins)) / (tot / len(band_bins))
+    return {
+        "sub_pct": round(sub / tot, 4),
+        "mid_pct": round(mid / tot, 4),
+        "high_pct": round(high / tot, 4),
+        "crest_factor_db": round(crest_db, 2),
+        "tonal_dominance": round(min(1.0, tonal), 4),
+        "spectral_flatness": round(max(0.0, min(1.0, flat)), 4),
+    }
+
+
+def check_audio_craft_warnings(stem: str, metrics: dict[str, Any], loop: bool = False) -> list[str]:
+    """Emit advisory warning when a combat/impact SFX is an unlayered flat pure-sine tone."""
+    stem_l = stem.lower()
+    if loop or stem_l.startswith(("bgm_", "mus_", "amb_")) or not _COMBAT_SFX_RE.search(stem_l):
+        return []
+    if float(metrics.get("rms_dbfs", -120.0)) < -45.0:
+        return []
+    sc = metrics.get("spectral_craft")
+    if not isinstance(sc, dict):
+        return []
+    if sc.get("tonal_dominance", 0.0) > 0.92 and sc.get("high_pct", 1.0) < 0.02 and sc.get("crest_factor_db", 99.0) < 4.5:
+        return [
+            f"AUDIO_THIN_PURE_TONE: combat SFX '{stem}' is a flat single-frequency tone "
+            f"(tonal_dominance={sc['tonal_dominance']:.2f}, high_pct={sc['high_pct']:.3f}, "
+            f"crest_factor_db={sc['crest_factor_db']:.1f}); layer 4-zone Transient / Body / Sub / Tail"
+        ]
+    return []
+
+
 def analyze_wav_metrics(raw: bytes) -> dict[str, Any]:
-    """Compute peak/RMS dBFS, DC offset, duration, leading silence, and loop seam delta from WAV bytes."""
+    """Compute peak/RMS dBFS, DC offset, duration, leading silence, loop seam, and spectral craft."""
     fmt_tag, channels, sample_rate, bits, arr, scale, bias = parse_wav_samples(raw)
     n = len(arr)
     peak = max(abs((max(arr) + bias) * scale), abs((min(arr) + bias) * scale))
@@ -611,10 +953,12 @@ def analyze_wav_metrics(raw: bytes) -> dict[str, Any]:
     first_active = next((i for i, v in enumerate(arr) if abs(v + bias) >= thresh), n)
     lead_ms = (first_active // channels) * 1000.0 / sample_rate
     seam_delta = max(abs((arr[c] - arr[n - channels + c]) * scale) for c in range(channels))
+    spectral_craft = analyze_audio_spectral_craft(arr, channels, sample_rate, scale, bias, first_active, peak_dbfs, rms_dbfs)
     return {
         "format_tag": fmt_tag, "bits": bits, "channels": channels, "sample_rate_hz": sample_rate,
         "duration_ms": round(dur_ms, 2), "peak_dbfs": round(peak_dbfs, 2), "rms_dbfs": round(rms_dbfs, 2),
         "dc_offset": dc, "leading_silence_ms": round(lead_ms, 2), "loop_seam_delta": round(seam_delta, 4),
+        "spectral_craft": spectral_craft,
     }
 
 
