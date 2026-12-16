@@ -12,10 +12,10 @@ from typing import Any
 
 from ags._media_codecs import (
     LSTAR_LUT, SRGB_TO_LIN, aggregate_dir_checks, analyze_sprite_continuity, analyze_wav_metrics,
-    check_contact_sheet_png, check_ogg_audio, check_pbr_data_map, check_turntable_png, compute_frame_stats,
-    count_bright_halo_pixels, decode_png_rgba, delta_e76, detect_sprite_grid, extract_gltf_summary, fast_file_digest,
-    file_identity, finalize_media_receipt, hex_to_lab, iter_dir_files, load_anchor_frame_stats, media_verdict,
-    read_png_dimensions, rgb_to_lab, strip_font_comments,
+    check_audio_craft_warnings, check_contact_sheet_png, check_ogg_audio, check_pbr_data_map, check_turntable_png,
+    compute_frame_stats, count_bright_halo_pixels, decode_png_rgba, delta_e76, detect_sprite_grid,
+    extract_gltf_summary, fast_file_digest, file_identity, finalize_media_receipt, hex_to_lab, iter_dir_files,
+    load_anchor_frame_stats, media_verdict, read_png_dimensions, rgb_to_lab, strip_font_comments,
 )
 from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
@@ -412,6 +412,7 @@ def check_audio(target: str | Path | None = None, root: Path | None = None, loop
     max_lead = _sb_num(sb, "audio.max_leading_silence_ms", 25.0)
     if not loop and m["leading_silence_ms"] > max_lead: issues.append(f"Leading silence {m['leading_silence_ms']:.1f}ms > max_leading_silence_ms ({max_lead}ms)")
     if loop and m["loop_seam_delta"] > 0.15: issues.append(f"Loop wrap-boundary click delta {m['loop_seam_delta']:.3f} > 0.15")
+    warns.extend(check_audio_craft_warnings(tpath.stem, m, loop=loop))
     return {"kind": "audio", "target": str(tpath).replace("\\", "/"), "status": "FAIL" if issues else ("WARN" if warns else "PASS"), "metrics": {k: v for k, v in m.items() if k != "dc_offset"}, "issues": issues + warns}
 
 
