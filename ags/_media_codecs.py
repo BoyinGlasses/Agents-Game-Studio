@@ -874,17 +874,14 @@ def analyze_audio_spectral_craft(
     for st in starts:
         end_fr = min(n_frames, st + win_frames)
         win: list[float] = []
-        if decim == 2:
-            for fr in range(st, end_fr, 2):
-                v0 = (arr[fr * channels + best_ch] + bias) * scale
-                if fr + 1 < n_frames:
-                    v1 = (arr[(fr + 1) * channels + best_ch] + bias) * scale
-                    win.append(0.5 * (v0 + v1))
-                else:
-                    win.append(v0)
+        if decim == 1:
+            for fr in range(st, end_fr):
+                win.append((arr[fr * channels + best_ch] + bias) * scale)
         else:
             for fr in range(st, end_fr, decim):
-                win.append((arr[fr * channels + best_ch] + bias) * scale)
+                stop = min(n_frames, fr + decim)
+                blk = arr[fr * channels + best_ch : stop * channels : channels]
+                win.append((sum(blk) / (stop - fr) + bias) * scale)
         p = _rfft_power_1024(win[:1024])
         for k in range(513):
             pwr[k] += p[k]
