@@ -1493,7 +1493,12 @@ def _preflight_story(root: Path, skill: str, target: str | None) -> tuple[str, s
     return "", ""
 
 
-def preflight(skill: str, target: str | None = None, root: Path | None = None) -> dict[str, Any]:
+def preflight(
+    skill: str,
+    target: str | None = None,
+    root: Path | None = None,
+    full: bool = False,
+) -> dict[str, Any]:
     """Build deterministic O(1) preflight JSON payload for a skill invocation."""
     resolved_root = find_project_root(root)
     role_target = target
@@ -1567,7 +1572,8 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
     from ags.roles import normalize_skill_name, resolve_skill_roles
 
     values = cfg["values"]
-    story_type, handoff_class = _preflight_story(resolved_root, normalize_skill_name(skill), system)
+    norm_skill = normalize_skill_name(skill)
+    story_type, handoff_class = _preflight_story(resolved_root, norm_skill, system)
     networked = values["network.topology"] != "offline"
     multiplayer = values["platform.multiplayer"] == "true"
     if values["platform.multiplayer"] is None:
@@ -1592,18 +1598,14 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
         player_data=values["platform.player_data"] == "true",
     )
 
-    return {
+    payload: dict[str, Any] = {
         "skill": skill,
         "target": target,
         "system": system,
         **cfg,
         "creative": creative_summary,
         "roles": roles_info,
-        "genre_choices": list(GENRE_CHOICES),
-        "cert_target_choices": list(CERT_TARGET_CHOICES),
         "reserved_keys": list(RESERVED_KEYS),
-        "locally_overridable": sorted(LOCALLY_OVERRIDABLE),
-        "enums": {k: list(v) for k, v in ENUMS.items()},
         "session_state": {
             "enabled": session_state_enabled(resolved_root),
             "path": "production/session-state/active.md",
@@ -1614,3 +1616,9 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
         "sim_receipt": sim_info,
         "simulations": simulations,
     }
+    if full or norm_skill == "ags-settings":
+        payload["genre_choices"] = list(GENRE_CHOICES)
+        payload["cert_target_choices"] = list(CERT_TARGET_CHOICES)
+        payload["locally_overridable"] = sorted(LOCALLY_OVERRIDABLE)
+        payload["enums"] = {k: list(v) for k, v in ENUMS.items()}
+    return payload
