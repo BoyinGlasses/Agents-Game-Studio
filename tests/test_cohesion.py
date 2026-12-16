@@ -440,9 +440,9 @@ class TestCohesion(unittest.TestCase):
                 )
             self.assertTrue(gbody.strip(), f"{gpath.name} has empty body")
 
-        # Templates: 46 .md files and 0 orphaned templates
+        # Templates: 47 .md files and 0 orphaned templates
         templates = sorted(TEMPLATES_DIR.rglob("*.md"))
-        self.assertEqual(len(templates), 46, f"Expected 46 templates, got {len(templates)}")
+        self.assertEqual(len(templates), 47, f"Expected 47 templates, got {len(templates)}")
         skills_corpus = "\n".join(p.read_text(encoding="utf-8") for p in SKILLS_DIR.rglob("*.md"))
         for tpl in templates:
             rel = tpl.relative_to(TEMPLATES_DIR).as_posix()
@@ -450,6 +450,18 @@ class TestCohesion(unittest.TestCase):
                 rel in skills_corpus or tpl.name in skills_corpus,
                 f"Orphaned template {rel} is never referenced in core/skills/",
             )
+
+        # Markdown byte caps to prevent context-window bloat
+        for rpath in sorted(RULES_DIR.glob("*.md")):
+            cap = 12 * 1024 if rpath.name == "AGENTS.md" else 4 * 1024
+            size = rpath.stat().st_size
+            self.assertLessEqual(size, cap, f"{rpath.relative_to(ROOT)} exceeds {cap}B ({size}B)")
+        for spath in sorted(SKILLS_DIR.glob("*/SKILL.md")):
+            size = spath.stat().st_size
+            self.assertLessEqual(size, 16 * 1024, f"{spath.relative_to(ROOT)} exceeds 16KB ({size}B)")
+        for ref_path in sorted(SKILLS_DIR.glob("*/references/*.md")):
+            size = ref_path.stat().st_size
+            self.assertLessEqual(size, 24 * 1024, f"{ref_path.relative_to(ROOT)} exceeds 24KB ({size}B)")
 
         # Engine reference: 9 packs, 84 files, all modules/*.md <= 180 lines
         engine_refs = [p for p in ENGINE_REF_DIR.rglob("*") if p.is_file()]
