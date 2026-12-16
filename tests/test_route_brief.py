@@ -513,6 +513,21 @@ class TestCliMcpAndProactiveHooks(unittest.TestCase):
                         const out2 = { parts: [{ type: 'text', text: 'hey' }] };
                         await v1['chat.message']({ sessionID: 'rt1' }, out2);
                         assert.equal(out2.parts.length, 1);
+
+                        const chatHooks = new Map();
+                        const cleanup = await plugin.setup({
+                          location: { directory: process.cwd() },
+                          chat: { hook: async (name, fn) => chatHooks.set(name, fn) },
+                        });
+                        assert.ok(chatHooks.has('message'));
+                        const evPrompt = { sessionID: 'rt2', prompt: 'tạo âm thanh đòn đánh kiếm' };
+                        await chatHooks.get('message')(evPrompt);
+                        assert.ok(Array.isArray(evPrompt.parts) && evPrompt.parts.length === 1);
+                        assert.match(evPrompt.parts[0].text, /\\[AGS Route\\] ags-audio/);
+                        const evGreet = { sessionID: 'rt2', prompt: 'hey' };
+                        await chatHooks.get('message')(evGreet);
+                        assert.equal(evGreet.parts, undefined);
+                        if (typeof cleanup === 'function') cleanup();
                     """
                     proc = subprocess.run(
                         ["node", "--experimental-strip-types", "--input-type=module", "-e", node_script],
