@@ -10,12 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from ags.config import get_yaml_key, load_yaml, parse_yaml_with_diagnostics
-
-try:
-    import tomllib  # Python 3.11+
-except ModuleNotFoundError:  # pragma: no cover
-    tomllib = None  # type: ignore[assignment]
+from ags.config import get_yaml_key, load_yaml
 
 _GODOT3_LEGACY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("legacy Godot 3 yield()", re.compile(r"\byield\s*\(")),
@@ -43,6 +38,10 @@ _GODOT_EXT_RESOURCE_RE = re.compile(r'\[ext_resource\b[^\]]*\bpath\s*=\s*"res://
 _GODOT_SHADER_TYPE_RE = re.compile(r"\bshader_type\s+(?:canvas_item|spatial|particles|sky|fog)\s*;")
 _UNREAL_UMACRO_RE = re.compile(r"\bU(?:CLASS|STRUCT|INTERFACE)\s*\(")
 _CPP_INCLUDE_RE = re.compile(r'^\s*#\s*include\s+[<"]([^">]+)[">]')
+_UNITY_VEL_RE = re.compile(r"\b(?:rb|_rb|rigidbody)\.velocity\b", re.I)
+_UNITY_INPUT_RE = re.compile(
+    r"\b(?:UnityEngine\.)?Input\.(?:GetKey(?:Down|Up)?|GetButton(?:Down|Up)?|GetAxis(?:Raw)?|GetMouseButton(?:Down|Up)?)\s*\("
+)
 
 
 def _norm_path(path: Path | str) -> str:
@@ -117,29 +116,20 @@ def detect_engine(proj_root: Path, engine_override: str | None = None) -> str:
         return "godot"
     if (proj_root / "Assets").is_dir() and (
         (proj_root / "ProjectSettings").is_dir()
-        or any(proj_root.glob("*.csproj"))
-        or any(proj_root.glob("*.sln"))
-        or any(proj_root.glob("*.slnx"))
+        or any(proj_root.glob(p) for p in ("*.csproj", "*.sln", "*.slnx"))
     ):
         return "unity"
     if any(proj_root.glob("*.uproject")) or (proj_root / "Source").is_dir():
         return "unreal"
-    if (proj_root / "Cargo.toml").is_file():
-        cargo_txt = (proj_root / "Cargo.toml").read_text(encoding="utf-8-sig", errors="replace")
-        if "bevy" in cargo_txt:
-            return "bevy"
+    if (proj_root / "Cargo.toml").is_file() and "bevy" in (proj_root / "Cargo.toml").read_text(encoding="utf-8-sig", errors="replace"):
+        return "bevy"
     if (proj_root / "default.project.json").is_file():
         return "roblox"
     if any(proj_root.glob("*.yyp")):
         return "gamemaker"
-    if (proj_root / "game.project").is_file():
-        return "defold"
-    if (proj_root / "conf.lua").is_file() or (proj_root / "main.lua").is_file():
-        return "love2d"
-    if (proj_root / "package.json").is_file():
-        return "web"
-    if (proj_root / "CMakeLists.txt").is_file():
-        return "custom"
+    for marker, name in (("game.project", "defold"), ("conf.lua", "love2d"), ("main.lua", "love2d"), ("package.json", "web"), ("CMakeLists.txt", "custom")):
+        if (proj_root / marker).is_file():
+            return name
     return "none"
 
 
@@ -193,6 +183,16 @@ _LUA_STRIP_RE = re.compile(
 )
 
 
+def _strip_comments_by_regex(text: str, pat: re.Pattern[str], line_pfx: str, block_pfx: str, keep_strings: bool) -> str:
+    def _repl(m: re.Match[str]) -> str:
+        s = m.group(0)
+        if s.startswith(block_pfx) or s.startswith(line_pfx):
+            return "\n" * s.count("\n")
+        return s if keep_strings else (" " + "\n" * s.count("\n"))
+
+    return pat.sub(_repl, text)
+
+
 def _strip_c_comments_and_strings(
     text: str,
     *,
@@ -200,29 +200,11 @@ def _strip_c_comments_and_strings(
     backticks: bool = False,
     keep_strings: bool = False,
 ) -> str:
-    """Strip //, /* */, and optionally quoted literals while preserving newlines."""
-    pat = _C_STRIP_RES[(single_quotes, backticks)]
-
-    def _repl(m: re.Match[str]) -> str:
-        s = m.group(0)
-        if s.startswith("//"):
-            return ""
-        if s.startswith("/*"):
-            return "\n" * s.count("\n")
-        return s if keep_strings else (" " + "\n" * s.count("\n"))
-
-    return pat.sub(_repl, text)
+    return _strip_comments_by_regex(text, _C_STRIP_RES[(single_quotes, backticks)], "//", "/*", keep_strings)
 
 
 def _strip_lua_comments_and_strings(text: str, *, keep_strings: bool = False) -> str:
-    """Strip Lua/Luau comments and optionally string literals while preserving newlines."""
-    def _repl(m: re.Match[str]) -> str:
-        s = m.group(0)
-        if s.startswith("--"):
-            return "\n" * s.count("\n")
-        return s if keep_strings else (" " + "\n" * s.count("\n"))
-
-    return _LUA_STRIP_RE.sub(_repl, text)
+    return _strip_comments_by_regex(text, _LUA_STRIP_RE, "--", "--[", keep_strings)
 
 
 def _strip_verse_comments_and_strings(text: str) -> str:
@@ -230,10 +212,9 @@ def _strip_verse_comments_and_strings(text: str) -> str:
     out: list[str] = []
     i, n = 0, len(text)
     while i < n:
-        ch = text[i]
         if text.startswith("<#", i):
             depth, i = 1, i + 2
-            while i < n and depth > 0:
+            while i < n and depth:
                 if text.startswith("<#", i):
                     depth, i = depth + 1, i + 2
                 elif text.startswith("#>", i):
@@ -242,10 +223,9 @@ def _strip_verse_comments_and_strings(text: str) -> str:
                     if text[i] == "\n":
                         out.append("\n")
                     i += 1
-        elif ch == "#":
-            nl = text.find("\n", i)
-            i = n if nl < 0 else nl
-        elif ch == '"':
+        elif text[i] == "#":
+            i = n if (nl := text.find("\n", i)) < 0 else nl
+        elif text[i] == '"':
             out.append(" ")
             i += 1
             while i < n and text[i] != "\n":
@@ -257,7 +237,7 @@ def _strip_verse_comments_and_strings(text: str) -> str:
                 else:
                     i += 1
         else:
-            out.append(ch)
+            out.append(text[i])
             i += 1
     return "".join(out)
 
@@ -464,29 +444,26 @@ def validate_godot(
     for fpath in files:
         rel = _norm_path(fpath.relative_to(proj_root))
         ext = fpath.suffix.lower()
-        if ext == ".gd":
-            gd_count += 1
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            gd_errors.extend(scan_gdscript_legacy(rel, text))
-        elif ext in (".tscn", ".tres"):
-            scene_count += 1
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            local_root = _find_nearest_godot_root(proj_root, rel)
-            res_errors.extend(scan_godot_ext_resources(rel, text, local_root))
-        elif ext == ".gdshader":
-            shader_count += 1
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            shader_errors.extend(scan_gdshader(rel, text))
-        elif ext == ".cs":
-            cs_count += 1
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            e, _ = scan_godot_csharp(rel, text)
-            cs_errors.extend(e)
-        elif ext == ".uid":
-            # Godot 4.4+ .uid sidecar check: `foo.gd.uid` -> `foo.gd` must exist
+        if ext == ".uid":
             companion = fpath.with_name(fpath.name[:-4])
             if not companion.exists():
                 uid_warnings.append(f"{rel}: orphaned Godot .uid sidecar (missing {companion.name})")
+            continue
+        if ext not in (".gd", ".tscn", ".tres", ".gdshader", ".cs"):
+            continue
+        text = fpath.read_text(encoding="utf-8-sig", errors="replace")
+        if ext == ".gd":
+            gd_count += 1
+            gd_errors.extend(scan_gdscript_legacy(rel, text))
+        elif ext in (".tscn", ".tres"):
+            scene_count += 1
+            res_errors.extend(scan_godot_ext_resources(rel, text, _find_nearest_godot_root(proj_root, rel)))
+        elif ext == ".gdshader":
+            shader_count += 1
+            shader_errors.extend(scan_gdshader(rel, text))
+        elif ext == ".cs":
+            cs_count += 1
+            cs_errors.extend(scan_godot_csharp(rel, text)[0])
 
     checks.append(
         {
@@ -623,15 +600,10 @@ def validate_unity(
         pending_update = False
         depth = 0
         for lineno, code in enumerate(clean_text.splitlines(), 1):
-            if re.search(r"\b(?:rb|_rb|rigidbody)\.velocity\b", code, re.I):
+            if _UNITY_VEL_RE.search(code):
                 api_warnings.append(f"{rel}:{lineno}: Unity 6 deprecated `Rigidbody.velocity` (use `linearVelocity`)")
-            if re.search(
-                r"\b(?:UnityEngine\.)?Input\.(?:GetKey(?:Down|Up)?|GetButton(?:Down|Up)?|GetAxis(?:Raw)?|GetMouseButton(?:Down|Up)?)\s*\(",
-                code,
-            ):
-                api_warnings.append(
-                    f"{rel}:{lineno}: legacy `UnityEngine.Input` polling detected (prefer Unity Input System `InputAction`)"
-                )
+            if _UNITY_INPUT_RE.search(code):
+                api_warnings.append(f"{rel}:{lineno}: legacy `UnityEngine.Input` polling detected (prefer Unity Input System `InputAction`)")
             if not in_update:
                 m_upd = update_sig_re.search(code)
                 if m_upd:
@@ -1085,48 +1057,33 @@ def scan_luau_security(rel: str, text: str, prefix: str = "") -> tuple[list[str]
 
 
 def scan_verse_syntax(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
-    errs: list[str] = []
     warns: list[str] = []
-    clean = _strip_verse_comments_and_strings(text)
-    decides_indent: int | None = None
-    decides_brace_base: int | None = None
-    if_block_indent: int | None = None
-    brace_depth = 0
-    for lineno, code in enumerate(clean.splitlines(), 1):
-        s = code.strip()
-        if not s:
+    dec_ind = dec_brace = if_ind = None
+    bdepth = 0
+    for lineno, code in enumerate(_strip_verse_comments_and_strings(text).splitlines(), 1):
+        if not (s := code.strip()):
             continue
-        indent = len(code) - len(code.lstrip(" \t"))
-        if decides_indent is not None and indent <= decides_indent:
-            decides_indent = None
-        if if_block_indent is not None and (indent <= if_block_indent or re.match(r"^(?:then|else)\b", s)):
-            if_block_indent = None
-
-        has_decides = "<decides>" in code
-        in_failable = (
-            has_decides
-            or decides_indent is not None
-            or decides_brace_base is not None
-            or if_block_indent is not None
-        )
-        # Flag direct `Arr[Index]` assignment/call outside `if (...)`, `if:`, or `<decides>` scope.
-        if re.search(r"\b[A-Za-z_][A-Za-z0-9_]*\[[^\]]+\]", code):
-            if not (in_failable or re.match(r"^if\b", s) or "option{" in s or "set " in s):
-                warns.append(f"{prefix}{rel}:{lineno}: Verse array indexing is failable (`<decides>`) — guard inside `if (...)`")
-
-        open_braces = code.count("{")
-        close_braces = code.count("}")
-        if has_decides:
-            if open_braces > close_braces:
-                decides_brace_base = brace_depth
-            elif open_braces == 0 and close_braces == 0:
-                decides_indent = indent
+        ind = len(code) - len(code.lstrip(" \t"))
+        if dec_ind is not None and ind <= dec_ind:
+            dec_ind = None
+        if if_ind is not None and (ind <= if_ind or re.match(r"^(?:then|else)\b", s)):
+            if_ind = None
+        has_dec = "<decides>" in code
+        failable = has_dec or dec_ind is not None or dec_brace is not None or if_ind is not None
+        if re.search(r"\b[A-Za-z_]\w*\[[^\]]+\]", code) and not (failable or re.match(r"^if\b", s) or "option{" in s or "set " in s):
+            warns.append(f"{prefix}{rel}:{lineno}: Verse array indexing is failable (`<decides>`) — guard inside `if (...)`")
+        ob, cb = code.count("{"), code.count("}")
+        if has_dec:
+            if ob > cb:
+                dec_brace = bdepth
+            elif ob == cb == 0:
+                dec_ind = ind
         if re.match(r"^if\s*:$", s):
-            if_block_indent = indent
-        brace_depth = max(0, brace_depth + open_braces - close_braces)
-        if decides_brace_base is not None and brace_depth <= decides_brace_base:
-            decides_brace_base = None
-    return errs, warns
+            if_ind = ind
+        bdepth = max(0, bdepth + ob - cb)
+        if dec_brace is not None and bdepth <= dec_brace:
+            dec_brace = None
+    return [], warns
 
 
 def validate_ugc(proj_root: Path, files: list[Path], engine: str = "roblox") -> list[dict[str, Any]]:
@@ -1176,52 +1133,38 @@ def validate_single_engine_file(
     elif ext in (".tscn", ".tres") and eng in ("godot", "none"):
         g_root = _find_nearest_godot_root(root, norm_rel)
         errors.extend(scan_godot_ext_resources(norm_rel, clean, g_root, prefix="GODOT: "))
-    elif ext == ".gdshader":
-        gd_errs = scan_gdshader(norm_rel, clean, prefix="GODOT: ")
-        errors.extend(gd_errs)
+    elif ext in (".gdshader", ".shader", ".hlsl", ".usf", ".ush", ".wgsl", ".glsl"):
+        if ext == ".gdshader":
+            errors.extend(scan_gdshader(norm_rel, clean, prefix="GODOT: "))
         from ags.media import check_shader_text
 
         sh_res = check_shader_text(norm_rel, clean)
         for se in sh_res.get("errors") or []:
-            if "unbalanced braces" not in se and "shader_type" not in se:
+            if ext != ".gdshader" or ("unbalanced braces" not in se and "shader_type" not in se):
                 errors.append(se)
         warnings.extend(sh_res.get("warnings") or [])
-    elif ext in (".shader", ".hlsl", ".usf", ".ush", ".wgsl", ".glsl"):
-        from ags.media import check_shader_text
-
-        sh_res = check_shader_text(norm_rel, clean)
-        errors.extend(sh_res.get("errors") or [])
-        warnings.extend(sh_res.get("warnings") or [])
-    elif ext == ".cs":
-        if eng == "godot":
-            e, w = scan_godot_csharp(norm_rel, clean, prefix="GODOT: ")
-            errors.extend(e)
-            warnings.extend(w)
-        elif eng == "unity":
-            clean_cs = _strip_c_comments_and_strings(clean)
-            if re.search(r"\b(?:rb|_rb|rigidbody)\.velocity\b", clean_cs, re.I):
-                warnings.append(f"UNITY: {norm_rel}: deprecated `Rigidbody.velocity` (use `linearVelocity`)")
-            if re.search(
-                r"\b(?:UnityEngine\.)?Input\.(?:GetKey(?:Down|Up)?|GetButton(?:Down|Up)?|GetAxis(?:Raw)?|GetMouseButton(?:Down|Up)?)\s*\(",
-                clean_cs,
-            ):
-                warnings.append(f"UNITY: {norm_rel}: legacy `UnityEngine.Input` polling (prefer `InputAction`)")
+    elif ext == ".cs" and eng == "unity":
+        clean_cs = _strip_c_comments_and_strings(clean)
+        if _UNITY_VEL_RE.search(clean_cs):
+            warnings.append(f"UNITY: {norm_rel}: deprecated `Rigidbody.velocity` (use `linearVelocity`)")
+        if _UNITY_INPUT_RE.search(clean_cs):
+            warnings.append(f"UNITY: {norm_rel}: legacy `UnityEngine.Input` polling (prefer `InputAction`)")
     elif ext in (".h", ".hpp") and eng in ("unreal", "none"):
-        _, hdr_errs, hdr_warns = scan_unreal_header(norm_rel, clean, prefix="UNREAL: ")
-        errors.extend(hdr_errs)
-        warnings.extend(hdr_warns)
-    elif ext == ".rs" and eng in ("bevy", "none"):
-        e, w = scan_bevy_rust(norm_rel, clean, prefix="BEVY: ")
+        _, e, w = scan_unreal_header(norm_rel, clean, prefix="UNREAL: ")
         errors.extend(e)
         warnings.extend(w)
-    elif ext == ".luau" or (ext == ".lua" and eng == "roblox"):
-        e, w = scan_luau_security(norm_rel, clean, prefix="ROBLOX: ")
-        errors.extend(e)
-        warnings.extend(w)
-    elif ext == ".verse":
-        e, w = scan_verse_syntax(norm_rel, clean, prefix="UEFN: ")
-        errors.extend(e)
-        warnings.extend(w)
+    else:
+        for cond, fn, pfx in (
+            (ext == ".cs" and eng == "godot", scan_godot_csharp, "GODOT: "),
+            (ext == ".rs" and eng in ("bevy", "none"), scan_bevy_rust, "BEVY: "),
+            (ext == ".luau" or (ext == ".lua" and eng == "roblox"), scan_luau_security, "ROBLOX: "),
+            (ext == ".verse", scan_verse_syntax, "UEFN: "),
+        ):
+            if cond:
+                e, w = fn(norm_rel, clean, prefix=pfx)
+                errors.extend(e)
+                warnings.extend(w)
+                break
 
     from ags.studio_checks import scan_creativity_content
 
