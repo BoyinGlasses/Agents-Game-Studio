@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -249,14 +250,9 @@ TEAM_DOMAIN_ROLES: dict[str, dict[str, Any]] = {
 DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
     "shader/VFX": {
         "patterns": (
-            "assets/shaders/**",
-            "shaders/**",
-            "src/shaders/**",
-            "assets/vfx/**",
-            "content/vfx/**",
-            "src/vfx/**",
-            "assets/scripts/vfx/**",
-            "source/*/vfx/**",
+            "**/shaders/**",
+            "**/vfx/**",
+            "**/particles/**",
             "**/*.gdshader",
             "**/*.shader",
             "**/*.hlsl",
@@ -275,11 +271,9 @@ DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
     },
     "audio": {
         "patterns": (
-            "src/audio/**",
-            "assets/scripts/audio/**",
-            "source/*/audio/**",
-            "assets/audio/**",
-            "content/audio/**",
+            "**/audio/**",
+            "**/music/**",
+            "**/sfx/**",
             "design/audio/**",
         ),
         "lenses": ("sound-designer", "audio-tech-designer"),
@@ -287,11 +281,9 @@ DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
     },
     "UI/UX": {
         "patterns": (
-            "src/ui/**",
-            "assets/scripts/ui/**",
-            "source/*/ui/**",
-            "assets/ui/**",
-            "assets/fonts/**",
+            "**/ui/**",
+            "**/hud/**",
+            "**/fonts/**",
             "design/ux/**",
             "**/*.uss",
             "**/*.uxml",
@@ -302,66 +294,46 @@ DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
         "engine_domain": "ui",
     },
     "AI": {
-        "patterns": ("src/ai/**", "assets/scripts/ai/**", "source/*/ai/**", "**/features/*/ai/**"),
+        "patterns": ("**/ai/**", "**/features/*/ai/**"),
         "lenses": ("ai-programmer",),
         "engine_domain": None,
     },
     "networking": {
-        "patterns": (
-            "src/networking/**",
-            "assets/scripts/networking/**",
-            "source/*/networking/**",
-            "**/netcode/**",
-        ),
+        "patterns": ("**/networking/**", "**/netcode/**"),
         "lenses": ("network-programmer", "security-engineer"),
         "engine_domain": "network",
     },
+    "cutscenes/cinematics": {
+        "patterns": ("**/cutscenes/**", "**/cinematics/**"),
+        "lenses": ("cinematic-director", "camera-designer"),
+        "engine_domain": None,
+    },
     "animation": {
-        "patterns": (
-            "src/animation/**",
-            "assets/scripts/animation/**",
-            "source/*/animation/**",
-            "assets/animations/**",
-        ),
+        "patterns": ("**/animation/**", "**/animations/**", "**/anim/**"),
         "lenses": ("tech-animator",),
         "engine_domain": None,
     },
     "save/security": {
-        "patterns": (
-            "src/save/**",
-            "assets/scripts/save/**",
-            "source/*/save/**",
-            "src/security/**",
-            "assets/scripts/security/**",
-            "source/*/security/**",
-        ),
+        "patterns": ("**/save/**", "**/security/**"),
         "lenses": ("security-engineer", "engine-programmer"),
         "engine_domain": None,
     },
     "localization": {
-        "patterns": (
-            "localization/**",
-            "assets/localization/**",
-            "content/localization/**",
-            "**/*.po",
-            "**/*.pot",
-        ),
+        "patterns": ("**/localization/**", "**/*.po", "**/*.pot"),
         "lenses": ("localization-lead",),
         "engine_domain": None,
     },
     "narrative": {
-        "patterns": ("design/narrative/**", "src/narrative/**", "assets/dialogue/**", "content/dialogue/**"),
+        "patterns": ("**/narrative/**", "**/dialogue/**"),
         "lenses": ("narrative-director", "writer"),
         "engine_domain": None,
     },
     "levels/scenes": {
         "patterns": (
             "design/levels/**",
-            "src/levels/**",
-            "levels/**",
-            "scenes/**",
-            "assets/scenes/**",
-            "content/maps/**",
+            "**/levels/**",
+            "**/scenes/**",
+            "**/maps/**",
             "**/*.tscn",
             "**/*.unity",
             "**/*.umap",
@@ -371,7 +343,7 @@ DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
         "engine_domain": None,
     },
     "engine core": {
-        "patterns": ("src/core/**", "assets/scripts/core/**", "source/*/core/**"),
+        "patterns": ("src/core/**", "assets/scripts/core/**", "assets/_project/core/**", "source/*/core/**"),
         "lenses": ("engine-programmer", "performance-analyst"),
         "engine_domain": "perf",
     },
@@ -381,26 +353,29 @@ DOMAIN_PATH_LENSES: dict[str, dict[str, Any]] = {
         "engine_domain": None,
     },
     "art/assets": {
-        "patterns": ("design/art/**", "assets/models/**", "assets/textures/**", "assets/sprites/**"),
+        "patterns": (
+            "design/art/**",
+            "**/art/**",
+            "**/sprites/**",
+            "**/models/**",
+            "**/textures/**",
+            "**/parallax/**",
+            "**/*.glb",
+            "**/*.gltf",
+        ),
         "lenses": ("art-director", "asset-pipeline-artist"),
         "engine_domain": None,
     },
     "economy/data": {
-        "patterns": ("assets/data/**", "content/data/**"),
+        "patterns": ("assets/data/**", "content/data/**", "assets/_project/data/**"),
         "lenses": ("economy-designer", "systems-designer"),
         "engine_domain": None,
     },
     "combat/gameplay": {
         "patterns": (
-            "src/gameplay/**",
-            "assets/scripts/gameplay/**",
-            "source/*/gameplay/**",
-            "src/combat/**",
-            "assets/scripts/combat/**",
-            "source/*/combat/**",
-            "src/input/**",
-            "assets/scripts/input/**",
-            "source/*/input/**",
+            "**/gameplay/**",
+            "**/combat/**",
+            "**/input/**",
             "**/features/**",
         ),
         "lenses": ("combat-feel-designer", "systems-designer"),
@@ -881,13 +856,16 @@ def resolve_skill_roles(
 
 
 def _normalize_rel_path(raw: str) -> str | None:
-    """Normalize an in-repo relative path; reject parent-escape or external absolute paths."""
+    """Normalize an in-repo relative path; accept Godot res://, reject hidden/parent-escape/external paths."""
     p = str(raw or "").strip().replace("\\", "/")
+    if p.lower().startswith("res://"):
+        p = p[6:]
     while p.startswith("./"):
         p = p[2:]
     if not p or p.startswith("/") or (len(p) >= 2 and p[1] == ":"):
         return None
-    if ".." in p.split("/"):
+    parts = p.split("/")
+    if any(seg == ".." or seg.startswith(".") for seg in parts):
         return None
     return p.lower()
 
@@ -937,3 +915,949 @@ def suggest_lenses_for_paths(
             break  # First (most-specific) domain wins per edited path.
 
     return results
+
+
+# ---------------------------------------------------------------------------
+# Compact Role + Creative DNA Brief Compiler (AGS v4.5.0)
+# ---------------------------------------------------------------------------
+
+_SENSORY_FIRST_PRIORITY = (
+    "Visual #1 (silhouette, composition, depth, motion, light/shadow) "
+    "-> Audio #2 (5-layer OST, 3-layer soundscape, 4-zone SFX, Ma) "
+    "-> Backend #3 (solid, stutter-free systems)"
+)
+
+_ENGINE_DOC_PACK: dict[str, str] = {
+    "love2d": "love2d-defold",
+    "defold": "love2d-defold",
+    "roblox": "ugc",
+    "uefn": "ugc",
+}
+
+_ALL_ENGINE_ROLES: frozenset[str] = frozenset(
+    {r for rs in _ENGINE_GENERALISTS.values() for r in rs}
+    | {r for em in _ENGINE_DOMAIN_SPECIALISTS.values() for rs in em.values() for r in rs}
+)
+
+_CRAFT_CHECKLISTS: dict[str, tuple[str, ...]] = {
+    "art_asset": (
+        "2D Multi-Pass (*Dead Cells* Indexed Palette LUT + `_n.png` Normal + `_g.png` Glow) or *Hades* 3D-to-2D painted; NEVER raw geometric programmer art for heroes/bosses.",
+        "Lock silhouette readability, bottom-to-top value gradient (*TF2*), 60-30-10 focal palette + detail rest areas, gamut masking (*Gurney*), and grayscale staging first (*Framed Ink*).",
+        "Animation continuity: asymmetric anticipation (1-3f player vs telegraphed enemy), favoring keys, arc smears, seamless loop seam, and 1-2f overlapping follow-through.",
+        "Edge control (*Craig Mullins*): sharp edges & high contrast at focal points, soft/lost edges in periphery; verify with `ags media check sprite`.",
+    ),
+    "ui_ux": (
+        "Kinetic thematic UI (*Persona 5* motion choreography) or Diegetic/Spatial UI (*Dead Space*); ban flat SaaS-slop cards and default system fonts.",
+        "Apply *Don Norman* affordances, clear signifiers, and immediate visual/audio touch feedback; apply *Fumito Ueda* HUD subtraction (cut redundant chrome).",
+        "Enforce 3.5-5% safe areas, readable typography hierarchy (`>=16px` body + fallback fonts), and mandatory initial gamepad/keyboard focus.",
+        "Verify UI contrast, value separation, and font compliance via `ags media check font` and `ags media check value`.",
+    ),
+    "lighting_shader": (
+        "Lighting as 'Invisible Hand' (*Naughty Dog*): motivated Key-Fill-Rim, *Roger Deakins* Negative Fill subtraction, Bounce GI, and locked exposure.",
+        "Notan light/dark grouping first; Colored Shadows via Ramp LUT (never muddy grey/black); **AO-as-Shadow-Nudge** (modulate `N.L` BEFORE ramp lookup, never multiply AO on final RGB).",
+        "Crisp contact shadows + distance-matched penumbra; *Firewatch* atmospheric fog color banding; Selective HDR Bloom (`threshold >= 1.0`).",
+        "Keep shaders `NaN`-safe across platforms, pre-warm PSOs, and verify with `ags media check shader`.",
+    ),
+    "vfx_juice": (
+        "Shape Before Color & Read Priority (*Riot VFX*): readable in grayscale and NEVER obscure enemy telegraphs; 3-phase Fast-In Slow-Out (`0-30% / 10-20% / 50-80%`).",
+        "Use **Alpha Erosion** (`step`/`smoothstep` grayscale noise) + color temperature ramp (HDR white-yellow -> orange/red -> dark ash); ban linear alpha fade.",
+        "**5-Layer Impact Anatomy**: (1) Telegraph -> (2) Arc Smear Ribbon -> (3) 1-2f Impact Core + Dark Alpha Backing -> (4) Velocity Sparks/Debris -> (5) Shockwave/Point-Light/Eroding Smoke/Decal.",
+        "Hitstop Symphony (*Sakurai* / *Swink*): local hitstop + directional trauma^2 shake + hit-flash + recoil + 4-zone SFX; pass *Vlambeer* Empty Room Test & 3-frame VFX critique (`Telegraph/Peak/Dissolve`).",
+    ),
+    "parallax_level": (
+        "**7-Plane Parallax Depth Stack**: Sky (`0.05x`) -> Far Vista (`0.2x`) -> Mid-Far (`0.5x`) -> Action (`1.0x`) -> Mid-Atmo -> Near-Foreground Framing (`1.25x`) -> Post Grade + pixel-perfect snap.",
+        "*Kurosawa* living weather/wind/dust in every frame; *Valve/Disney* sightlines, macro Weenies, and environmental storytelling vignettes.",
+        "*Kishotenketsu* 4-beat evolution (`Ki->Sho->Ten->Ketsu`), *Mario 1-1* invisible FTUE (safe sandbox -> low-cost fail -> forced positive teach), and *Miyazaki Ma* quiet breathing vistas.",
+        "Hybrid Procedural (*Spelunky*): guaranteed critical path + handcrafted room templates + rule-based spawning (never raw noise maps).",
+    ),
+    "camera_cutscene": (
+        "Camera comfort (*Itay Keren*): dead-zone window, turnaround hysteresis (`0.18-0.30s`), ground-latch Y, exponential damp (`1 - exp(-lambda*dt)`), and boss/player dual-framing.",
+        "*Walter Murch* Rule of Six (`Emotion 51%` -> Story -> Rhythm -> Eye-Trace -> 2D -> 3D), *Fury Road* center-frame action editing, and J-cut/L-cut (`0.2-0.5s` audio lead).",
+        "*Spielberg* 3-plane depth staging + *Satoshi Kon* graphic/motion match cuts + *Kojima* musical needle-drop on vista reveal.",
+        "Cutscene Sandbox Contract: zero softlocks, seamless `0.4-0.8s` gameplay blend, and NO frozen idle actors (breathing, weight shift, gaze, cloth micro-acting).",
+    ),
+    "audio_music": (
+        "**5-Layer Music Orchestration**: Lead Melody + Counter-Melody + Open Harmonic Bed + Clean Bass Foundation + Ostinato/Rhythmic Engine with register separation & timbral contrast.",
+        "Transform 1-3 leitmotifs across 4 emotional states (Explore -> Tension -> Combat/Boss -> *Ma* `0.3-0.6s` silence + Reward) via vertical layering + bar-quantized horizontal transitions.",
+        "**3-Layer Living Ambient Soundscape**: seamless Base Bed (`-22 LUFS`) + Spatial Localized Emitters + Probabilistic Living Details (`4-18s`, EQ-pocketed) + `1.5-3s` zone reverb crossfade.",
+        "**4-Zone Phase-Aligned Combat SFX (`Weapon x Material`)**: Transient (`0-10ms`, `2-8kHz`) + Body (`100Hz-2kHz`) + Sub (`20-150Hz`) + Tail; **DICE HDR Audio** (`-14/-16 LUFS`, `-1.0 dBTP`, polyphony `<=4`, `>=40ms` cooldown).",
+    ),
+    "narrative": (
+        "*Hades* Contextual Dialogue Priority Queue: tag lines/barks with state metadata (weapon, last death, boss, bond) so failures advance story and kill repetitive lines.",
+        "*Yoko Taro* backwards emotional architecture: lock the climactic emotional payoff first, then shape pacing, UI, and audio toward that moment.",
+        "Distinct character voice rhythms (identifiable without speaker names), subtext-first economy, barks `<=2` lines, zero generic AI-cliche prose.",
+        "Keep every narrative/UI string localization-ready and free of hardcoded unextracted text.",
+    ),
+    "combat_design": (
+        "Boss & Combat Choreography ('The Dance'): clear conversational tempo (telegraph -> evade/parry -> punish window) with deceptive catch-frames.",
+        "Synchronize sharp audio telegraphs with readable visual wind-ups so cues cut through combat clutter; evolve boss phases via spatial rule shifts.",
+        "Risk/reward punish windows (light poke vs heavy stagger recovery) + player-driven baiting and *Hitchcock* suspense over cheap surprise.",
+        "Validate combat numbers with deterministic `ags simulate combat-ttk` and verify feel in an isolated Empty Room Test.",
+    ),
+    "engineering": (
+        "Uphold Sensory-First hierarchy (`Visual #1 -> Audio #2 -> Backend #3`): zero frame-time spikes, softlocks, or state drift under real gameplay.",
+        "Pin engine APIs against `docs/engine-reference/<engine>/VERSION.md` before coding; ban placeholder art/audio/fonts in Production+ stages.",
+        "Keep gameplay tuning data-driven (zero hardcoded magic numbers) and verify changes deterministically via `ags verify` / `ags media check all`.",
+        "Report every unrun check honestly as `NOT ASSESSED`; never fabricate receipts or bypass story/visual gates.",
+    ),
+}
+
+
+def _extract_style_dna(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+    from ags.config import get_nested, load_yaml
+
+    rel = str((cfg.get("creative") or {}).get("style_bible") or "design/art/style-bible.yaml")
+    path = root / rel
+    if not path.is_file():
+        return {"exists": False, "path": rel, "summary": f"missing ({rel})"}
+    data = load_yaml(path).data
+    dim = get_nested(data, "dimension") or (cfg.get("creative") or {}).get("dimension") or "unset"
+    art_style = get_nested(data, "art_style") or ""
+    render_mode = get_nested(data, "sprites_2d.render_mode") or ""
+    tonemapper = get_nested(data, "lighting.tonemapper") or ""
+    key_k = get_nested(data, "lighting.key_temp_k")
+    fill_k = get_nested(data, "lighting.fill_temp_k")
+    bloom = get_nested(data, "lighting.bloom_threshold")
+    pal = get_nested(data, "palette")
+    pal_bits: list[str] = []
+    if isinstance(pal, dict):
+        for k in ("background", "foreground", "accent", "danger"):
+            v = pal.get(k)
+            if isinstance(v, list) and v:
+                pal_bits.append(f"{k}={','.join(str(x) for x in v[:2])}")
+    parts = [f"dim={dim}"]
+    if art_style and not str(art_style).startswith("["):
+        parts.append(f"style={str(art_style)[:48]}")
+    if render_mode:
+        parts.append(f"render={render_mode}")
+    if pal_bits:
+        parts.append("palette(" + "; ".join(pal_bits[:3]) + ")")
+    light_bits = []
+    if tonemapper:
+        light_bits.append(str(tonemapper))
+    if key_k and fill_k:
+        light_bits.append(f"{key_k}K/{fill_k}K")
+    if bloom is not None:
+        light_bits.append(f"bloom>={bloom}")
+    if light_bits:
+        parts.append("light(" + ", ".join(light_bits) + ")")
+    return {
+        "exists": True,
+        "path": rel,
+        "dimension": str(dim),
+        "art_style": str(art_style),
+        "render_mode": str(render_mode),
+        "palette": pal_bits,
+        "lighting": light_bits,
+        "summary": " | ".join(parts),
+    }
+
+
+def _extract_sound_dna(root: Path) -> dict[str, Any]:
+    rel = "design/audio/sound-bible.md"
+    path = root / rel
+    if not path.is_file():
+        return {"exists": False, "path": rel, "summary": f"missing ({rel})"}
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return {"exists": False, "path": rel, "summary": f"unreadable ({rel})"}
+    pillars: list[str] = []
+    in_pillars = False
+    for raw in text.splitlines()[:140]:
+        line = raw.strip()
+        if re.match(r"^#{2,4}\s+.*(?:pillar|sonic identity|audio vision)", line, re.I):
+            in_pillars = True
+            continue
+        if line.startswith("#"):
+            in_pillars = False
+            continue
+        if in_pillars and line and not line.startswith(("|", "---", "[")):
+            cleaned = re.sub(r"^(?:[-*]|\d+\.)\s*", "", line).replace("**", "").strip()
+            if cleaned and not cleaned.startswith("[") and len(cleaned) >= 4:
+                pillars.append(cleaned[:72])
+                if len(pillars) >= 2:
+                    break
+    lufs = re.findall(r"-\d+(?:\.\d+)?\s*(?:LUFS|dBTP)", text, re.I)
+    loudness = ", ".join(dict.fromkeys(x.strip() for x in lufs[:3]))
+    parts = []
+    if pillars:
+        parts.append("pillars: " + "; ".join(pillars))
+    if loudness:
+        parts.append(f"loudness: {loudness}")
+    summary = " | ".join(parts) if parts else f"present ({rel})"
+    return {"exists": True, "path": rel, "pillars": pillars, "loudness": loudness, "summary": summary}
+
+
+def _extract_engine_pin(root: Path, engine_name: str | None) -> dict[str, Any]:
+    norm_eng = _normalize_engine(engine_name)
+    if not norm_eng:
+        return {"exists": False, "path": None, "summary": "engine unset"}
+    pack = _ENGINE_DOC_PACK.get(norm_eng, norm_eng)
+    rel = f"docs/engine-reference/{pack}/VERSION.md"
+    path = root / rel
+    if not path.is_file():
+        return {"exists": False, "path": rel, "summary": f"not mounted ({rel})"}
+    try:
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return {"exists": False, "path": rel, "summary": f"unreadable ({rel})"}
+    fields: dict[str, str] = {}
+    for line in text.splitlines()[:30]:
+        m = re.match(r"^\|\s*\*\*([^*]+)\*\*\s*\|\s*([^|]+)\|", line)
+        if m:
+            fields[m.group(1).strip().lower()] = m.group(2).strip()
+    pack_label = fields.get("engine pack") or pack
+    risk = fields.get("risk level") or (
+        f"cutoff {fields['llm knowledge cutoff']} (verify post-cutoff APIs)"
+        if "llm knowledge cutoff" in fields
+        else "check VERSION.md"
+    )
+    ver_val = next((v for k, v in fields.items() if k.startswith("engine version")), "")
+    bits = [pack_label[:54]]
+    if ver_val:
+        bits.append(f"v={ver_val}")
+    bits.append(f"risk={risk[:56]}")
+    return {"exists": True, "path": rel, "pack": pack, "version": ver_val, "risk": risk, "summary": " | ".join(bits)}
+
+
+def _select_craft_key(skill: str, mode: str | None, lenses: list[str], target: str | None, domain: str | None) -> str:
+    m = (mode or "").lower()
+    t = (target or "").lower()
+    lset = set(lenses)
+    if m in ("sound-bible", "produce-sfx", "middleware", "adaptive-dsp"):
+        return "audio_music"
+    if m in ("ux-design", "ux-review"):
+        return "ui_ux"
+    if m in ("art-bible", "style-lock", "asset-spec", "asset-produce", "asset-audit"):
+        return "art_asset"
+    if m in ("lookdev-lighting", "shader-recipe"):
+        return "lighting_shader"
+    if m in ("vfx-particles", "juice-matrix"):
+        return "vfx_juice"
+    if m in ("camera-system", "cutscene-director"):
+        return "camera_cutscene"
+    if m == "narrative-voice":
+        return "narrative"
+    if m in ("level-blockout", "ftue-pacing"):
+        return "parallax_level"
+    if skill == "ags-audio" or domain == "audio":
+        return "audio_music"
+    if domain == "ui":
+        return "ui_ux"
+    if skill == "ags-vfx":
+        return "lighting_shader" if any(k in t for k in ("shader", "light", "lookdev", "shadow")) else "vfx_juice"
+    if skill == "ags-art-ux":
+        return "ui_ux" if any(k in t for k in ("ui", "ux", "hud", "menu")) else "art_asset"
+    if domain == "narrative":
+        return "narrative"
+    if skill == "ags-world" or domain == "level":
+        return "parallax_level"
+    if domain == "combat" or (skill in ("ags-gdd", "ags-dev", "ags-ideate") and any(k in t for k in ("boss", "combat", "parry", "melee", "fight"))):
+        return "combat_design"
+    if lset & {"audio-director", "sound-designer", "audio-tech-designer"}:
+        return "audio_music"
+    if lset & {"ui-programmer", "ux-designer"}:
+        return "ui_ux"
+    if lset & {"vfx-specialist", "combat-feel-designer"}:
+        return "vfx_juice"
+    if "lighting-artist" in lset:
+        return "lighting_shader"
+    if lset & {"camera-designer", "cinematic-director"}:
+        return "camera_cutscene"
+    if lset & {"narrative-director", "writer"}:
+        return "narrative"
+    if "level-designer" in lset or "parallax" in t:
+        return "parallax_level"
+    if lset & {"art-director", "asset-pipeline-artist", "tech-animator"}:
+        return "art_asset"
+    return "engineering"
+
+
+def compile_role_brief(
+    root: Path,
+    skill: str,
+    role: str | None = None,
+    lenses: list[str] | None = None,
+    target: str | None = None,
+    mode: str | None = None,
+) -> dict[str, Any]:
+    """Compile a compact (~15-24 line) ready-to-paste role brief with Creative DNA and Craft Checklist."""
+    from ags.config import find_project_root, resolve_config
+
+    root_path = find_project_root(root)
+    norm_skill = normalize_skill_name(skill)
+    eff_target = target if target else mode
+    cfg = resolve_config(root_path)
+    vals = cfg["values"]
+    eng_name = cfg["engine"].get("name")
+    creative_cfg = cfg.get("creative") or {}
+
+    roles_info = resolve_skill_roles(
+        root_path,
+        norm_skill,
+        target=eff_target,
+        engine=eng_name,
+        review_mode=vals.get("review_mode"),
+        workflow=cfg.get("effective_workflow") or "standard",
+        team_size=vals.get("team.size") or "individual",
+        language=cfg["engine"].get("language"),
+        qa_level=vals.get("qa.level"),
+        strict_visual_gate=bool(creative_cfg.get("strict_visual_gate_effective", True)),
+        specialists=cfg.get("specialists"),
+    )
+
+    spec = TEAM_DOMAIN_ROLES.get(roles_info["domain"], {}) if roles_info.get("domain") else SKILL_ROLES.get(norm_skill, {})
+    mounted_primary = [r["name"] for r in roles_info["primary"]]
+    requested_core = [n for n in roles_info["roster"]["requested"] if n in CORE_ROLES]
+    active_role = (
+        role.strip().lower()
+        if role and role.strip()
+        else (mounted_primary[0] if mounted_primary else (requested_core[0] if requested_core else (spec.get("primary") or ("gameplay-coder",))[0]))
+    )
+    role_meta = _load_role_metadata(root_path, active_role)
+    sandbox_mode = role_meta["sandbox_mode"] if role_meta else ("read-only" if active_role in ("visual-critic", "code-reviewer", "scout") else "workspace-write")
+    role_path = role_meta["path"] if role_meta else f".ags/roles/{active_role}.md"
+    role_charter = role_meta["charter"] if role_meta else f"Specialist role `{active_role}` for {norm_skill}."
+
+    planned_lenses = [r["name"] for r in roles_info["lenses"]] or [
+        n for n in roles_info["roster"]["requested"] if n not in CORE_ROLES and n not in _ALL_ENGINE_ROLES
+    ]
+    resolved_lenses = _dedupe([*(x.strip().lower() for x in (lenses or []) if x and x.strip()), *planned_lenses])
+    resolved_engine = [r["name"] for r in roles_info["engine"]] or [
+        n for n in roles_info["roster"]["requested"] if n in _ALL_ENGINE_ROLES
+    ]
+
+    style_dna = _extract_style_dna(root_path, cfg)
+    sound_dna = _extract_sound_dna(root_path)
+    engine_pin = _extract_engine_pin(root_path, eng_name)
+    creative_dna = {
+        "engine": eng_name or "none",
+        "stage": vals.get("project.stage") or "unset",
+        "dimension": style_dna.get("dimension") or creative_cfg.get("dimension") or "unset",
+        "genres": list(cfg.get("genres") or []),
+        "review_mode": roles_info["review_mode"],
+        "style_bible": style_dna,
+        "sound_bible": sound_dna,
+        "engine_pin": engine_pin,
+    }
+
+    craft_key = _select_craft_key(norm_skill, mode, resolved_lenses, eff_target, roles_info.get("domain"))
+    craft_checklist = list(_CRAFT_CHECKLISTS[craft_key])
+
+    critics = [r["name"] for r in roles_info["active_review"]] or [r["name"] for r in roles_info["review"]] or list(spec.get("review", ()))
+    critics = _dedupe([c for c in critics if c != active_role])
+    if not critics:
+        critics = ["visual-critic" if norm_skill in ("ags-art-ux", "ags-vfx", "ags-world") else "code-reviewer"]
+    critic_protocol = {
+        "generator": active_role,
+        "critics": critics,
+        "independent": True,
+        "read_only_critic": True,
+        "max_passes": 2,
+        "rule": (
+            f"Generator (`{active_role}`) != Independent Critic ({', '.join(f'`{c}`' for c in critics)}, read-only). "
+            "Score against Mastercraft Checklist; cap targeted refinement at 1-2 passes to preserve artistic identity."
+        ),
+    }
+
+    header_suffix = f"/{mode}" if mode else (f"/{roles_info['domain']}" if roles_info.get("domain") else "")
+    lines = [
+        f"# AGS Brief: {norm_skill}{header_suffix} -- `{active_role}` ({sandbox_mode})",
+        f"- **Role**: `{role_path}` -- {role_charter}",
+        f"- **Lenses**: {', '.join(f'`{x}`' for x in resolved_lenses) or 'none'} | **Engine**: {', '.join(f'`{x}`' for x in resolved_engine) or 'none'}",
+        f"- **Sensory-First Priority**: {_SENSORY_FIRST_PRIORITY}",
+        (
+            f"- **Project**: engine={creative_dna['engine']} | stage={creative_dna['stage']} "
+            f"| dim={creative_dna['dimension']} | genres={','.join(creative_dna['genres']) or 'none'} "
+            f"| review={creative_dna['review_mode']}"
+        ),
+        f"- **Creative DNA (Art)**: {style_dna['summary']}",
+        f"- **Creative DNA (Audio)**: {sound_dna['summary']}",
+        f"- **Engine Risk Pin**: {engine_pin['summary']}",
+    ]
+    if target:
+        lines.append(f"- **Target**: {target}")
+    lines.append("## Mastercraft Checklist")
+    for item in craft_checklist:
+        lines.append(f"- {item}")
+    lines.append("## Bounded Critique Protocol (1-2 Passes Max)")
+    lines.append(f"- {critic_protocol['rule']}")
+
+    return {
+        "skill": norm_skill,
+        "mode": mode,
+        "domain": roles_info.get("domain"),
+        "target": target,
+        "role": active_role,
+        "role_path": role_path,
+        "sandbox_mode": sandbox_mode,
+        "lenses": resolved_lenses,
+        "engine_role": resolved_engine,
+        "priority": _SENSORY_FIRST_PRIORITY,
+        "craft_domain": craft_key,
+        "craft_checklist": craft_checklist,
+        "creative_dna": creative_dna,
+        "critic_protocol": critic_protocol,
+        "brief": "\n".join(lines),
+    }
+
+
+def _compile_subagent_briefs(
+    root: Path,
+    skill: str,
+    roles_info: dict[str, Any],
+    *,
+    lenses: list[str] | None = None,
+    target: str | None = None,
+    mode: str | None = None,
+) -> list[dict[str, Any]]:
+    """Compile concise briefs for planned primary, active review, and engine subagents."""
+    planned: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for kind, key in (("primary", "primary"), ("review", "active_review"), ("engine", "engine")):
+        for entry in roles_info.get(key) or []:
+            name = entry["name"]
+            if name not in seen:
+                seen.add(name)
+                planned.append((kind, name))
+    if not planned:
+        for name in (roles_info.get("roster") or {}).get("requested") or []:
+            if name in CORE_ROLES or name in _ALL_ENGINE_ROLES:
+                if name not in seen:
+                    seen.add(name)
+                    planned.append(("engine" if name in _ALL_ENGINE_ROLES else "primary", name))
+    out: list[dict[str, Any]] = []
+    for kind, rname in planned[:5]:
+        compiled = compile_role_brief(root, skill, role=rname, lenses=lenses, target=target, mode=mode)
+        out.append(
+            {
+                "role": rname,
+                "kind": kind,
+                "sandbox_mode": compiled["sandbox_mode"],
+                "role_path": compiled["role_path"],
+                "brief": compiled["brief"],
+            }
+        )
+    return out
+
+
+def attach_preflight_briefs(payload: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
+    """Attach compiled `brief` and `subagent_briefs` onto a preflight payload dict."""
+    resolved_root = Path(root) if root is not None else Path(payload.get("project_root") or ".")
+    skill = str(payload.get("skill") or "ags-start")
+    target = payload.get("system") or payload.get("target")
+    roles_info = payload.get("roles") or {}
+    sub = re.split(r"[\s:/]+", str(target or "").strip().lower(), maxsplit=1)[0].replace("_", "-") if target else None
+    mode = sub if sub and sub != roles_info.get("domain") else None
+    compiled = compile_role_brief(resolved_root, skill, target=str(target) if target else None, mode=mode)
+    return {
+        **payload,
+        "brief": compiled["brief"],
+        "brief_data": compiled,
+        "subagent_briefs": _compile_subagent_briefs(resolved_root, skill, roles_info, target=str(target) if target else None, mode=mode),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Deterministic Bilingual Request Router (EN + VI, AGS v4.5.0)
+# ---------------------------------------------------------------------------
+
+_GREETINGS: frozenset[str] = frozenset(
+    "hi|hello|hey|yo|hola|ok|okay|k|thanks|thank you|thx|ty|yes|no|yep|nope|sure|cool|nice|good|great|ping|test|h|hm|hmm|uh|um|bye|goodbye|good morning|good afternoon|good evening|chao|xin chao|alo|cam on|okela|oke|duoc|roi|vang|da|tam biet|chao ban|chao em|chao anh|chao buoi sang|chao buoi toi|haha|hehe|lol".split("|")
+)
+
+# Each skill maps to (mode_or_None, weight, "pipe|separated|folded|phrases") matching EN + VI w/ or w/o diacritics.
+_SKILL_ROUTE_RULES: dict[str, tuple[tuple[str | None, int, str], ...]] = {
+    "ags-art-ux": (
+        ("art-bible", 5, "art bible|visual identity|visual direction|art direction|gamut mask|gamut masking|dinh huong my thuat|phong cach hinh anh|phong cach my thuat"),
+        ("art-bible", 3, "art style|palette|bang mau|my thuat|silhouette"),
+        ("style-lock", 6, "style bible|style lock|master anchor|master anchors|palette lock|khoa style|khoa phong cach"),
+        ("asset-spec", 5, "asset spec|asset inventory|asset nnn|danh sach asset|dac ta asset"),
+        ("asset-produce", 5, "sprite sheet|spritesheet|pixel art|3d model|character art|character design|normal map|multi pass|dead cells|hades painted|smear frame|ve nhan vat|tao sprite|tao model|asset 2d|asset 3d|hoat anh nhan vat"),
+        ("asset-produce", 3, "sprite|sprites|glb|gltf|portrait|texture|animation|animations|rigging|hoat anh|nhan vat"),
+        ("asset-audit", 5, "asset audit|audit asset|orphan asset|kiem tra asset|kiem duyet asset"),
+        ("ux-design", 5, "ux design|ui design|diegetic ui|spatial ui|inventory ui|menu ui|thiet ke ui|thiet ke ux|thiet ke giao dien|man hinh menu|giao dien hud"),
+        ("ux-design", 3, "hud|ui|ux|menu|menus|typography|font|fonts|wireframe|giao dien|nut bam|thanh mau"),
+        ("ux-review", 6, "ux review|ui review|ui audit|ux audit|review giao dien|danh gia ui|danh gia ux"),
+    ),
+    "ags-vfx": (
+        ("lookdev-lighting", 5, "lookdev|look dev|color script|colored shadow|colored shadows|rim light|bounce light|global illumination|negative fill|fog banding|atmospheric fog|anh sang|do bong|bong do|chieu sang|suong mu"),
+        ("lookdev-lighting", 3, "lighting|notan|tonemap|tonemapping|bloom|shadow|shadows"),
+        ("shader-recipe", 6, "shader recipe|ramp lut|ao nudge|cel shading|cel shader|toon shader|outline shader|material shader|viet shader|shader do bong"),
+        ("shader-recipe", 4, "shader|shaders|hlsl|gdshader|wgsl|glsl"),
+        ("vfx-particles", 6, "vfx particles|alpha erosion|hieu ung don danh|hieu ung ky nang|hat particle|hieu ung no|hieu ung chem"),
+        ("vfx-particles", 4, "vfx|particle|particles|slash|shockwave|explosion|sparks|hieu ung|tia lua"),
+        ("juice-matrix", 6, "juice matrix|game feel|hitstop|hit stop|hit flash|screenshake|screen shake|coyote time|input buffer|empty room test|cam giac danh|rung man hinh|phan hoi don danh|cam giac dieu khien"),
+        ("juice-matrix", 3, "juice|recoil|3cs|don danh|luc danh"),
+        ("audit", 6, "vfx audit|shader audit|kiem tra vfx|kiem tra shader"),
+    ),
+    "ags-audio": (
+        ("sound-bible", 6, "sound bible|sonic identity|audio pillar|hdr audio|living soundscape|am thanh moi truong|ban do am thanh|thiet ke am thanh"),
+        ("sound-bible", 3, "soundscape|ambience|ambient|loudness|lufs|audio|sound design|am thanh"),
+        ("produce-sfx", 6, "produce sfx|sound effect|sound effects|synth sfx|master audio|combat sfx|am thanh don danh|am thanh va cham|am thanh ui|hieu ung am thanh|tieng kiem"),
+        ("produce-sfx", 4, "sfx|foley|mastering|footstep|footsteps|tieng dong"),
+        ("middleware", 6, "fmod|wwise|metasounds|audio bus|rtpc|soundbank|voice stealing|polyphony|audio middleware"),
+        ("adaptive-dsp", 6, "adaptive music|adaptive dsp|dsp clock|rhythm sync|vertical layering|horizontal resequencing|nhac nen|hoa sac|phoi khi|nhac boss|nhac game|ban nhac"),
+        ("adaptive-dsp", 4, "ost|music|soundtrack|bgm|leitmotif|orchestration|am nhac|giai dieu"),
+        ("audit", 6, "audio audit|silent action|kiem tra am thanh|audit am thanh"),
+    ),
+    "ags-world": (
+        ("camera-system", 6, "camera system|look ahead|ground latch|dead zone|deadzone|dual framing|camera follow|camera game|goc nhin|may quay"),
+        ("camera-system", 4, "camera"),
+        ("cutscene-director", 6, "cutscene director|boss intro|j cut|l cut|eye trace|match cut|cat canh|dao dien canh|phan canh|canh quay"),
+        ("cutscene-director", 4, "cutscene|cutscenes|cinematic|cinematics|shotlist|letterbox|dien anh"),
+        ("level-blockout", 6, "level blockout|level design|depth stack|depth layer|procedural room|spelunky|map layout|thiet ke man|thiet ke man choi|parallax nhieu lop"),
+        ("level-blockout", 3, "level|levels|blockout|greybox|graybox|parallax|sightline|sightlines|landmark|weenie|man choi|ban do|chieu sau|lop nen"),
+        ("ftue-pacing", 6, "ftue|kishotenketsu|mario 1 1|huong dan tan thu|nhip do man choi|onboarding"),
+        ("ftue-pacing", 3, "tutorial|pacing"),
+        ("narrative-voice", 6, "narrative voice|character voice|reactive barks|dialogue priority|cot truyen|hoi thoai|loi thoai|thoai nhan vat"),
+        ("narrative-voice", 4, "narrative|dialogue|dialog|bark|barks|lore|scriptwriting|kich ban|truyen thuyet"),
+    ),
+    "ags-ideate": (
+        ("brainstorm", 5, "brainstorm|game concept|game idea|game pillars|design by subtraction|y tuong game|len y tuong|concept game|y tuong"),
+        ("brainstorm", 3, "pitch|pillars"),
+        ("prototype", 5, "prototype|throwaway|spike|nguyen mau|thu nghiem co che"),
+        ("vertical-slice", 6, "vertical slice|slice gate|ban cat doc|ban choi thu"),
+    ),
+    "ags-gdd": (
+        ("map-systems", 6, "systems index|map systems|danh sach he thong"),
+        ("design-system", 5, "game design doc|game design document|boss design|combat design|progression system|skill tree|crafting system|thiet ke boss|thiet ke he thong|he thong chien dau|tai lieu thiet ke"),
+        ("design-system", 4, "gdd|co che game"),
+        ("quick-design", 6, "quick design|tweak mechanic|chinh sua co che"),
+    ),
+    "ags-simulate": (
+        ("economy", 5, "economy|inflation|faucet|sink|kinh te game|lam phat|can bang kinh te"),
+        ("combat-ttk", 6, "combat ttk|time to kill|can bang sat thuong|can bang combat|combat balance"),
+        ("combat-ttk", 4, "ttk|dps|ehp"),
+        ("odds", 5, "gacha|drop rate|pity|loot table|hypergeometric|ty le roi|quay tuong|xac suat roi"),
+        ("idle-curve", 6, "idle curve|exponential growth|incremental curve"),
+        ("graph-solver", 6, "graph solver|softlock graph|progression lock"),
+        ("throughput", 5, "throughput|factory ratio|production chain"),
+        (None, 4, "simulate|simulation|monte carlo|mo phong|can bang so lieu"),
+    ),
+    "ags-design-review": ((None, 6, "design review|review gdd|cross gdd|gdd consistency|propagate gdd|danh gia thiet ke|review tai lieu thiet ke"),),
+    "ags-architect": (
+        (None, 5, "architecture|system architecture|data schema|state machine|netcode architecture|save schema|ecs architecture|thiet ke kien truc|cau truc code"),
+        (None, 4, "adr|kien truc"),
+    ),
+    "ags-arch-review": ((None, 6, "arch review|architecture review|review adr|adr graph|cycle check|danh gia kien truc|review kien truc"),),
+    "ags-plan": (
+        (None, 5, "sprint plan|story breakdown|chia task|chia story|lap ke hoach"),
+        (None, 3, "epic|epics|backlog|milestone|estimate|ke hoach|sprint"),
+    ),
+    "ags-dev": (
+        (None, 5, "implement story|build feature|code feature|write script|implement mechanic|code gameplay|viet code|code tinh nang|trien khai story"),
+        (None, 3, "implement|lap trinh"),
+    ),
+    "ags-verify": ((None, 6, "verify story|code review|checkpoint 2|evidence audit|close story|review code|nghiem thu|xac minh"),),
+    "ags-qa": (
+        (None, 5, "smoke check|smoke test|soak test|test harness|test setup|playtest report|kiem thu|test game|chay test|bao cao playtest"),
+        (None, 4, "qa|playtest"),
+    ),
+    "ags-bugs": (
+        (None, 5, "bug report|fix bug|loi game|sua loi|bao loi|bi crash|bi loi"),
+        (None, 4, "bug|bugs|crash|defect|glitch|regression"),
+    ),
+    "ags-diagnose": (
+        ("perf", 6, "fps drop|frame drop|gc spike|memory leak|draw call|draw calls|tut fps|giat lag|toi uu hieu nang"),
+        ("perf", 4, "profile|profiling|stutter|optimize|optimization|performance|toi uu|hieu nang|bo nho"),
+        ("security", 6, "anti cheat|save tamper|security audit|chong hack|chong gian lan|bao mat"),
+        ("security", 4, "exploit"),
+    ),
+    "ags-team": ((None, 7, "ags team|multi discipline|cross discipline|team sprint|full squad|orchestrate team|phoi hop team|doi ngu|nhom da nganh|live ops|liveops|battle pass|season event|polish pass|full polish"),),
+    "ags-gate": ((None, 6, "stage gate|milestone gate|phase gate|advance stage|chuyen giai doan|duyet moc|cong giai doan"),),
+    "ags-localize": (
+        (None, 6, "localize|localization|l10n|i18n|string table|viet hoa|ban dia hoa|da ngon ngu|dich thuat"),
+        (None, 4, "translate|translation"),
+    ),
+    "ags-gtm": (
+        (None, 6, "gtm|go to market|steam page|store page|press kit|age rating|pegi|esrb|quang ba|trang steam|marketing game"),
+        (None, 4, "marketing|wishlist|compliance"),
+    ),
+    "ags-release": (
+        (None, 6, "release checklist|launch checklist|day one patch|patch notes|store submission|phat hanh|ra mat game|ban va loi"),
+        (None, 4, "release|launch|hotfix|changelog"),
+    ),
+    "ags-settings": (
+        (None, 6, "configure project|project yaml|review mode|switch engine|cai dat du an|cau hinh du an"),
+        (None, 4, "settings|rigor|cau hinh"),
+    ),
+    "ags-adopt": (
+        (None, 6, "adopt|brownfield|existing project|audit repo|tich hop ags|chuyen doi du an cu"),
+        (None, 4, "migrate"),
+    ),
+    "ags-new-game": ((None, 6, "new game|init game|bootstrap project|create project|tao game moi|khoi tao du an moi"),),
+    "ags-start": (
+        (None, 6, "what next|where am i|project status|resume session|tiep theo lam gi|tinh trang du an"),
+        (None, 4, "onboard|bat dau"),
+    ),
+    "ags-skill-ops": ((None, 6, "skill ops|audit skill|lint skill|create skill|rubric skill|kiem tra skill"),),
+}
+
+_TEAM_DOMAIN_KEYWORDS: dict[str, str] = {
+    "audio": "audio|sound|sfx|music|ost|bgm|soundscape|ambience|am thanh|nhac nen|hoa sac",
+    "combat": "combat|parry|melee|boss|hitstop|attack|combo|chien dau|don danh",
+    "level": "level|levels|map|blockout|parallax|dungeon|biome|man choi|ban do",
+    "live-ops": "live ops|liveops|season|battle pass|retention|event cadence|van hanh",
+    "narrative": "narrative|dialogue|dialog|lore|bark|barks|cot truyen|hoi thoai|loi thoai",
+    "polish": "polish|polish pass|juice|frame pacing|trau chuot|danh bong",
+    "qa": "qa|playtest|smoke|soak|regression|kiem thu|test game",
+    "release": "release|launch|hotfix|changelog|cert|phat hanh|ra mat game",
+    "ui": "ui|ux|hud|menu|menus|giao dien|thanh mau",
+}
+
+_PATH_DOMAIN_ROUTE_BOOSTS: dict[str, tuple[tuple[str, str | None, int], ...]] = {
+    "shader/VFX": (("ags-vfx", "vfx-particles", 4),),
+    "lighting/postprocess": (("ags-vfx", "lookdev-lighting", 4),),
+    "audio": (("ags-audio", "sound-bible", 4),),
+    "UI/UX": (("ags-art-ux", "ux-design", 4),),
+    "cutscenes/cinematics": (("ags-world", "cutscene-director", 4),),
+    "animation": (("ags-art-ux", "asset-produce", 4), ("ags-vfx", "juice-matrix", 2)),
+    "art/assets": (("ags-art-ux", "asset-produce", 4),),
+    "levels/scenes": (("ags-world", "level-blockout", 3),),
+    "narrative": (("ags-world", "narrative-voice", 4),),
+    "localization": (("ags-localize", None, 5),),
+    "tests/perf": (("ags-qa", None, 3), ("ags-diagnose", "perf", 2)),
+    "networking": (("ags-architect", None, 3), ("ags-diagnose", "security", 2)),
+    "save/security": (("ags-diagnose", "security", 3), ("ags-architect", None, 2)),
+    "economy/data": (("ags-simulate", "economy", 3), ("ags-gdd", "design-system", 2)),
+    "combat/gameplay": (("ags-dev", None, 2), ("ags-team", None, 2), ("ags-vfx", "juice-matrix", 1)),
+    "AI": (("ags-dev", None, 3), ("ags-gdd", "design-system", 2)),
+    "engine core": (("ags-architect", None, 3), ("ags-diagnose", "perf", 2)),
+}
+
+_STAGE_AFFINITY: dict[str, tuple[str, ...]] = {
+    "concept": ("ags-ideate",),
+    "systems design": ("ags-gdd", "ags-simulate"),
+    "technical setup": ("ags-architect",),
+    "pre-production": ("ags-art-ux", "ags-world", "ags-audio"),
+    "production": ("ags-dev",),
+    "polish": ("ags-vfx", "ags-audio", "ags-team"),
+    "release": ("ags-release", "ags-gtm"),
+}
+
+_SKILL_DEFAULT_DOMAIN: dict[str, str] = {
+    "ags-audio": "audio",
+    "ags-qa": "qa",
+    "ags-release": "release",
+}
+
+
+def _fold_text(text: str) -> str:
+    """Fold Unicode (including Vietnamese diacritics and đ/Đ) into lowercase ASCII words."""
+    replaced = str(text or "").replace("đ", "d").replace("Đ", "d").lower()
+    decomposed = unicodedata.normalize("NFD", replaced)
+    ascii_only = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return re.sub(r"[^a-z0-9]+", " ", ascii_only).strip()
+
+
+def _path_domains_for_paths(paths: list[str]) -> list[tuple[str, str, tuple[str, ...]]]:
+    """Return [(rel_low, domain_label, lenses)] for all matching paths without requiring mounted roles."""
+    matched: list[tuple[str, str, tuple[str, ...]]] = []
+    for raw in paths:
+        rel = _normalize_rel_path(raw)
+        if not rel:
+            continue
+        for dom, spec in DOMAIN_PATH_LENSES.items():
+            if any(_match_path_pattern(rel, pat) for pat in spec["patterns"]):
+                matched.append((rel, dom, tuple(spec["lenses"])))
+                break
+    return matched
+
+
+def _read_active_hints(root: Path) -> str:
+    active = root / "production" / "session-state" / "active.md"
+    if not active.is_file():
+        return ""
+    try:
+        lines = active.read_text(encoding="utf-8-sig", errors="replace").splitlines()[:60]
+    except OSError:
+        return ""
+    return _fold_text(" ".join(lines))
+
+
+def route_request(
+    request: str,
+    paths: list[str] | None = None,
+    root: Path | None = None,
+    include_brief: bool = False,
+) -> dict[str, Any]:
+    """Deterministically route an English or Vietnamese game-dev prompt to skill, mode, domain, roles, and briefs."""
+    from ags.config import find_project_root, resolve_config
+
+    raw_req = str(request or "").strip()
+    folded = _fold_text(raw_req)
+    padded = f" {folded} " if folded else " "
+    path_list = [p for p in (paths or []) if isinstance(p, str) and p.strip()]
+    words = folded.split()
+
+    def _empty_result() -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "matched": False,
+            "request": raw_req,
+            "skill": None,
+            "mode": None,
+            "domain": None,
+            "confidence": "low",
+            "score": 0.0,
+            "alternatives": [],
+            "matched_signals": [],
+            "roles": None,
+            "lenses": [],
+            "engine_role": [],
+            "subagent_plan": [],
+            "next_command": None,
+        }
+        if include_brief:
+            out["brief"] = None
+            out["subagent_briefs"] = []
+        return out
+
+    if not path_list and (not folded or folded in _GREETINGS):
+        return _empty_result()
+
+    scores: dict[str, float] = {sk: 0.0 for sk in SKILL_ROLES}
+    mode_scores: dict[str, dict[str, float]] = {sk: {} for sk in SKILL_ROLES}
+    signals_by_skill: dict[str, list[str]] = {sk: [] for sk in SKILL_ROLES}
+    explicit_skill: str | None = None
+
+    # 1) Explicit skill mentions (e.g., `/ags-vfx`, `ags-audio`, `ags-team combat`)
+    for sk in SKILL_ROLES:
+        sk_folded = sk.replace("-", " ")
+        if f" {sk_folded} " in padded:
+            scores[sk] += 12.0
+            signals_by_skill[sk].append(f"explicit:{sk}")
+            explicit_skill = sk
+
+    # 2) Bilingual keyword & phrase scoring across all 26 skills + sub-modes
+    for sk, rules in _SKILL_ROUTE_RULES.items():
+        for mode_name, weight, phrases_s in rules:
+            for phrase in phrases_s.split("|"):
+                if f" {phrase} " in padded:
+                    scores[sk] += float(weight)
+                    signals_by_skill[sk].append(f"kw:{phrase}")
+                    if mode_name:
+                        mode_scores[sk][mode_name] = mode_scores[sk].get(mode_name, 0.0) + float(weight)
+
+    # 3) Score all 9 ags-team domains
+    domain_scores: dict[str, float] = {dom: 0.0 for dom in TEAM_DOMAIN_ROLES}
+    domain_signals: dict[str, list[str]] = {dom: [] for dom in TEAM_DOMAIN_ROLES}
+    for dom, phrases_s in _TEAM_DOMAIN_KEYWORDS.items():
+        for phrase in phrases_s.split("|"):
+            if f" {phrase} " in padded:
+                domain_scores[dom] += 2.0
+                domain_signals[dom].append(f"domain:{dom}:{phrase}")
+        if f" team {dom.replace('-', ' ')} " in padded or f" ags team {dom.replace('-', ' ')} " in padded:
+            domain_scores[dom] += 8.0
+            scores["ags-team"] += 8.0
+            signals_by_skill["ags-team"].append(f"team:{dom}")
+
+    # 4) Path-based contextual signals
+    path_matches = _path_domains_for_paths(path_list)
+    path_lenses: list[str] = []
+    for rel_low, dom_label, dom_lenses in path_matches:
+        path_lenses.extend(dom_lenses)
+        for sk, pmode, boost in _PATH_DOMAIN_ROUTE_BOOSTS.get(dom_label, ()):
+            eff_mode = pmode
+            if dom_label == "shader/VFX" and rel_low.endswith((".hlsl", ".gdshader", ".shader", ".wgsl", ".glsl", ".usf", ".ush")):
+                eff_mode = "shader-recipe"
+            elif dom_label == "audio" and rel_low.endswith((".wav", ".ogg", ".mp3")):
+                eff_mode = "produce-sfx"
+            elif dom_label == "art/assets" and rel_low.startswith("design/art/"):
+                eff_mode = "style-lock" if rel_low.endswith(".yaml") else "art-bible"
+            scores[sk] += float(boost)
+            signals_by_skill[sk].append(f"path:{dom_label}")
+            if eff_mode:
+                mode_scores[sk][eff_mode] = mode_scores[sk].get(eff_mode, 0.0) + float(boost)
+
+    # 5) Project & active.md contextual signals (tie-breakers only; never force a match alone)
+    has_direct_signal = any(v > 0 for v in scores.values())
+    if not has_direct_signal:
+        return _empty_result()
+
+    context_signals: list[str] = []
+    resolved_root = find_project_root(root) if root is not None else find_project_root(None)
+    cfg = resolve_config(resolved_root) if (resolved_root / "project.yaml").is_file() else None
+    eng_name = cfg["engine"].get("name") if cfg else None
+    genres = list(cfg.get("genres") or []) if cfg else []
+    stage = (cfg["values"].get("project.stage") or "") if cfg else ""
+    dim = ((cfg.get("creative") or {}).get("dimension") or "") if cfg else ""
+
+    if cfg:
+        if eng_name:
+            context_signals.append(f"engine:{eng_name.lower()}")
+        if dim:
+            context_signals.append(f"dimension:{dim}")
+        if stage:
+            st_low = stage.strip().lower()
+            for sk in _STAGE_AFFINITY.get(st_low, ()):
+                if scores[sk] > 0:
+                    scores[sk] += 0.5
+                    context_signals.append(f"stage:{stage}")
+        if "rhythm" in genres and scores["ags-audio"] > 0:
+            mode_scores["ags-audio"]["adaptive-dsp"] = mode_scores["ags-audio"].get("adaptive-dsp", 0.0) + 1.5
+            context_signals.append("genre:rhythm")
+        if "mobile-idle-gacha" in genres and scores["ags-simulate"] > 0:
+            scores["ags-simulate"] += 0.5
+            context_signals.append("genre:mobile-idle-gacha")
+
+    active_folded = _read_active_hints(resolved_root)
+    if active_folded:
+        act_pad = f" {active_folded} "
+        for sk in SKILL_ROLES:
+            if scores[sk] > 0 and f" {sk.replace('-', ' ')} " in act_pad:
+                scores[sk] += 0.5
+                context_signals.append(f"active.md:{sk}")
+        for dom in TEAM_DOMAIN_ROLES:
+            if domain_scores[dom] > 0 and f" {dom.replace('-', ' ')} " in act_pad:
+                domain_scores[dom] += 0.5
+                context_signals.append(f"active.md:{dom}")
+
+    # Rank skills deterministically
+    ranked = sorted(
+        ((sk, sc) for sk, sc in scores.items() if sc > 0),
+        key=lambda item: (-item[1], item[0]),
+    )
+    if not ranked:
+        return _empty_result()
+
+    best_skill, best_score = ranked[0]
+    second_score = ranked[1][1] if len(ranked) > 1 else 0.0
+
+    # Short non-task noise (<=2 words with weak single hit < 3 and no paths) stays low/unmatched
+    if not path_list and len(words) <= 2 and best_score < 3.0 and explicit_skill is None:
+        return _empty_result()
+
+    best_mode: str | None = None
+    if mode_scores[best_skill]:
+        best_mode = sorted(mode_scores[best_skill].items(), key=lambda item: (-item[1], item[0]))[0][0]
+
+    best_domain: str | None = None
+    ranked_domains = sorted(((d, s) for d, s in domain_scores.items() if s > 0), key=lambda item: (-item[1], item[0]))
+    if best_skill == "ags-team":
+        if ranked_domains:
+            best_domain = ranked_domains[0][0]
+        elif "polish" in padded:
+            best_domain = "polish"
+        elif "live ops" in padded or "liveops" in padded:
+            best_domain = "live-ops"
+    else:
+        if best_mode in ("ux-design", "ux-review"):
+            best_domain = "ui"
+        elif best_mode in ("level-blockout", "ftue-pacing"):
+            best_domain = "level"
+        elif best_mode == "narrative-voice":
+            best_domain = "narrative"
+        elif best_skill in _SKILL_DEFAULT_DOMAIN:
+            best_domain = _SKILL_DEFAULT_DOMAIN[best_skill]
+        elif ranked_domains:
+            best_domain = ranked_domains[0][0]
+
+    if explicit_skill or best_score >= 6.0 or (best_score >= 4.0 and best_score - second_score >= 2.0):
+        confidence = "high"
+    elif best_score >= 3.0:
+        confidence = "medium"
+    else:
+        confidence = "low"
+
+    resolve_target = best_domain if best_skill == "ags-team" else (best_mode or (best_domain if best_skill in ("ags-dev", "ags-gdd") else None))
+    vals = cfg["values"] if cfg else {}
+    creative_cfg = (cfg.get("creative") or {}) if cfg else {}
+    roles_info = resolve_skill_roles(
+        resolved_root,
+        best_skill,
+        target=resolve_target,
+        engine=eng_name,
+        review_mode=vals.get("review_mode"),
+        workflow=(cfg.get("effective_workflow") if cfg else None) or "standard",
+        team_size=vals.get("team.size") or "individual",
+        language=(cfg["engine"].get("language") if cfg else None),
+        qa_level=vals.get("qa.level"),
+        strict_visual_gate=bool(creative_cfg.get("strict_visual_gate_effective", True)),
+        specialists=(cfg.get("specialists") if cfg else None),
+    )
+
+    mounted_lenses = [r["name"] for r in roles_info["lenses"]]
+    planned_lenses = mounted_lenses or [
+        n for n in roles_info["roster"]["requested"] if n not in CORE_ROLES and n not in _ALL_ENGINE_ROLES
+    ]
+    all_lenses = _dedupe([*planned_lenses, *path_lenses])
+    engine_roles = [r["name"] for r in roles_info["engine"]] or [
+        n for n in roles_info["roster"]["requested"] if n in _ALL_ENGINE_ROLES
+    ]
+
+    subagent_plan: list[dict[str, Any]] = []
+    seen_plan: set[str] = set()
+    for kind, key in (("primary", "primary"), ("review", "active_review"), ("engine", "engine")):
+        for entry in roles_info.get(key) or []:
+            if entry["name"] not in seen_plan:
+                seen_plan.add(entry["name"])
+                subagent_plan.append(
+                    {
+                        "role": entry["name"],
+                        "kind": kind,
+                        "sandbox_mode": entry["sandbox_mode"],
+                        "path": entry["path"],
+                        "lenses": all_lenses if kind == "primary" else [],
+                    }
+                )
+    if not subagent_plan:
+        for name in roles_info["roster"]["requested"]:
+            if name in CORE_ROLES or name in _ALL_ENGINE_ROLES:
+                if name not in seen_plan:
+                    seen_plan.add(name)
+                    kind = "engine" if name in _ALL_ENGINE_ROLES else "primary"
+                    subagent_plan.append(
+                        {
+                            "role": name,
+                            "kind": kind,
+                            "sandbox_mode": "read-only" if name in ("visual-critic", "code-reviewer", "scout") else "workspace-write",
+                            "path": f".ags/roles/{name}.md",
+                            "lenses": all_lenses if kind == "primary" else [],
+                        }
+                    )
+
+    alternatives: list[dict[str, Any]] = []
+    for alt_sk, alt_sc in ranked[1:4]:
+        alt_mode = sorted(mode_scores[alt_sk].items(), key=lambda item: (-item[1], item[0]))[0][0] if mode_scores[alt_sk] else None
+        alternatives.append({"skill": alt_sk, "mode": alt_mode, "score": round(alt_sc, 2)})
+
+    matched_signals = _dedupe([*signals_by_skill[best_skill], *(domain_signals.get(best_domain or "", [])[:2]), *context_signals])
+    cmd_arg = f" {resolve_target}" if resolve_target else ""
+    next_command = f"python .ags/cli.py preflight {best_skill}{cmd_arg}"
+
+    result: dict[str, Any] = {
+        "matched": True,
+        "request": raw_req,
+        "skill": best_skill,
+        "mode": best_mode,
+        "domain": best_domain,
+        "confidence": confidence,
+        "score": round(best_score, 2),
+        "alternatives": alternatives,
+        "matched_signals": matched_signals,
+        "roles": roles_info,
+        "lenses": all_lenses,
+        "engine_role": engine_roles,
+        "subagent_plan": subagent_plan,
+        "next_command": next_command,
+    }
+    if include_brief:
+        compiled = compile_role_brief(
+            resolved_root,
+            best_skill,
+            lenses=all_lenses,
+            target=resolve_target,
+            mode=best_mode,
+        )
+        result["brief"] = compiled["brief"]
+        result["subagent_briefs"] = _compile_subagent_briefs(
+            resolved_root,
+            best_skill,
+            roles_info,
+            lenses=all_lenses,
+            target=resolve_target,
+            mode=best_mode,
+        )
+    return result

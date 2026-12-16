@@ -55,15 +55,24 @@ class SessionOwnershipTests(unittest.TestCase):
                     identity = json.dumps({key: sid})
                     run_hook_cli(harness, "SessionStart", identity, root=self.root)
                     payload = json.dumps({key: sid, **call})
-                    for event, marker in (("PreToolUse", "ui-code.md"), ("PostToolUse", "ui-programmer.md")):
-                        for attempt in range(2):
-                            rc, out, err = run_hook_cli(harness, event, payload, root=self.root)
-                            self.assertEqual(rc, 0, err)
-                            if event == "PostToolUse" or harness in ("codex", "opencode"):
-                                self.assertEqual((out + err).count(marker), int(first and not attempt), out + err)
+                    for attempt in range(2):
+                        rc, out, err = run_hook_cli(harness, "PreToolUse", payload, root=self.root)
+                        self.assertEqual(rc, 0, err)
+                        self.assertEqual((out + err).count("ui-programmer.md"), int(first and not attempt), out + err)
+                        if harness in ("codex", "opencode"):
+                            self.assertEqual((out + err).count("ui-code.md"), int(first and not attempt), out + err)
+                    # PostToolUse shares session dedupe state with PreToolUse so the same lens is not spammed twice.
+                    for _ in range(2):
+                        rc, out, err = run_hook_cli(harness, "PostToolUse", payload, root=self.root)
+                        self.assertEqual(rc, 0, err)
+                        self.assertEqual((out + err).count("ui-programmer.md"), 0, out + err)
                     run_hook_cli(harness, "Stop", identity, root=self.root)
 
         self.assertFalse((self.root / ".ags/state/session-rules-seen.json").exists())
+        # Direct PostToolUse without prior PreToolUse still emits once and dedupes within its session.
+        direct_payload = json.dumps({"sessionID": "post-only", **calls["opencode"][1]})
+        self.assertIn("ui-programmer.md", run_hook_cli("opencode", "PostToolUse", direct_payload, root=self.root)[1])
+        self.assertNotIn("ui-programmer.md", run_hook_cli("opencode", "PostToolUse", direct_payload, root=self.root)[1])
         other = self.root / "other"
         other.mkdir()
         project(other)

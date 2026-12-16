@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from ags._media_codecs import (
-    LSTAR_LUT, SRGB_TO_LIN, aggregate_dir_checks, analyze_wav_metrics, check_contact_sheet_png,
-    check_ogg_audio, check_pbr_data_map, check_turntable_png, compute_frame_stats, count_bright_halo_pixels,
-    decode_png_rgba, delta_e76, detect_sprite_grid, extract_gltf_summary, fast_file_digest, file_identity,
-    finalize_media_receipt, hex_to_lab, iter_dir_files, load_anchor_frame_stats, media_verdict,
-    read_png_dimensions, rgb_to_lab, strip_font_comments,
+    LSTAR_LUT, SRGB_TO_LIN, aggregate_dir_checks, analyze_sprite_continuity, analyze_wav_metrics,
+    check_audio_craft_warnings, check_contact_sheet_png, check_ogg_audio, check_pbr_data_map, check_turntable_png,
+    compute_frame_stats, count_bright_halo_pixels, decode_png_rgba, delta_e76, detect_sprite_grid,
+    extract_gltf_summary, fast_file_digest, file_identity, finalize_media_receipt, hex_to_lab, iter_dir_files,
+    load_anchor_frame_stats, media_verdict, read_png_dimensions, rgb_to_lab, strip_font_comments,
 )
 from ags.config import DEFAULT_BANNED_DEFAULT_FONTS, find_project_root, load_yaml, resolve_code_root, resolve_config
 
@@ -220,6 +220,8 @@ def check_sprite(
         elif pal_labs and st["in_pal_pct"] < 85.0:
             warns.append(f"frame {fidx} CIE Lab Delta-E76 palette match {st['in_pal_pct']:.1f}% < 85% (max_delta_e={max_de})")
 
+    cont, cont_warns = analyze_sprite_continuity(rgba, w, cols, rows, ox, oy, fw, fh, allow_burst=allow_burst) if cols * rows > 1 else (None, [])
+    warns.extend(cont_warns)
     status = "FAIL" if issues else ("WARN" if warns else "PASS")
     return {
         "kind": "sprite", "target": str(tpath).replace("\\", "/"), "status": status,
@@ -227,6 +229,7 @@ def check_sprite(
             "width": w, "height": h, "cols": cols, "rows": rows, "active_frames": len(frames),
             "max_band_color_drift": round(max_seen_drift, 4), "max_scale_drift_pct": round(max_seen_scale, 2),
             "min_palette_match_pct": round(min(st["in_pal_pct"] for _, st in frames), 2),
+            **({"continuity": cont} if cont is not None else {}),
         },
         "issues": issues + warns,
     }
@@ -409,6 +412,7 @@ def check_audio(target: str | Path | None = None, root: Path | None = None, loop
     max_lead = _sb_num(sb, "audio.max_leading_silence_ms", 25.0)
     if not loop and m["leading_silence_ms"] > max_lead: issues.append(f"Leading silence {m['leading_silence_ms']:.1f}ms > max_leading_silence_ms ({max_lead}ms)")
     if loop and m["loop_seam_delta"] > 0.15: issues.append(f"Loop wrap-boundary click delta {m['loop_seam_delta']:.3f} > 0.15")
+    warns.extend(check_audio_craft_warnings(tpath.stem, m, loop=loop))
     return {"kind": "audio", "target": str(tpath).replace("\\", "/"), "status": "FAIL" if issues else ("WARN" if warns else "PASS"), "metrics": {k: v for k, v in m.items() if k != "dc_offset"}, "issues": issues + warns}
 
 

@@ -20,8 +20,24 @@ Before writing any quest, cutscene, or combat bark, lock a Voice Matrix for ever
 - **Action Over Exposition**: Characters speak to *want* something right now (warn, bargain, stall, brag, hide guilt) — never to recite wiki lore at the player.
 - **One Idea Per Beat**: Cut throat-clearing openers (*"Well, you see..."*, *"As you already know..."*, *"Listen carefully..."*). Enter every scene late and leave early.
 - **Zero Duplicate UI/Dialogue Info**: If the HUD or world visually shows the bridge collapsed, the companion reacts to the consequence (*"Great. We take the aqueduct."*) rather than narrating the obvious (*"Look! The bridge has collapsed!"*).
+- **Naughty Dog & Valve Subtext Economy (Neil Druckmann / Erik Wolpaw)**:
+  - **Withhold Direct Emotion (Naughty Dog)**: Characters rarely announce *"I'm terrified you'll leave me."* Express inner conflict through practical deflection, short pauses, or shifted focus; trust animation micro-acting and silence over melodramatic monologues.
+  - **Live-Play Reactive Delivery (Valve)**: Deliver character commentary and dark humor *while the player stays in motion* reacting directly to what the player just touched, broke, or ignored — never freeze controls to lecture backstory.
+- **Yoko Taro — Backwards Emotional Architecture**: Lock the **final emotional gut-punch or thematic inversion** first, then plant quiet verbal echoes, ironies, and character promises backward into early acts so ordinary early exchanges hit with devastating hindsight at the climax.
 
-## 3. Barks & Ambient Chatter State Rules
+## 3. Contextual Dialogue Priority Queue (*Hades*) & Reactive Bark Rules
+
+### A. Greg Kasavin (*Hades*) Contextual Priority Queue
+Eliminate dead repetitive NPC loops and turn player failure into **narrative forward momentum**:
+- **State-Tagged Entry Schema**: Tag every dialogue beat and reactive bark with lightweight runtime predicates (`last_death_cause`, `equipped_weapon`, `boss_met`, `quest_stage`, `relationship_tier`, `play_once: true`, `priority: 1..100`).
+- **Deterministic Selection Order**: Whenever an interaction or trigger fires, filter eligible lines by current world state and pop the **highest-priority unplayed line**:
+  1. `Critical Story / Progression Milestone` (unplayed once-only plot beat)
+  2. `Immediate Run Context` (specific enemy/trap that just killed the player, boss phase just reached, rare item just equipped)
+  3. `Character Relationship & Arc Evolution` (evolving multi-beat side arcs)
+  4. `Ambient / Generic Fallback` (only when higher buckets are exhausted, drawn from a shuffle-bag)
+- **Failure-as-Momentum Rule**: In roguelikes and challenging action games, losing a run should unlock a fresh reactive response acknowledging *how* the player fell — turning frustration into curiosity to return to the hub.
+
+### B. Barks & Ambient Chatter State Rules
 
 Define deterministic playback rules for every reactive bark bank so companions and enemies never spam or clash with critical audio:
 - **Per-Category Cooldown**: `8-20s` per speaker for combat barks, `45-90s` for idle exploration chatter; shared group cooldown (`4-6s`) so two NPCs never talk over each other.

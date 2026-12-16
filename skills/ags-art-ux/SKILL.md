@@ -29,12 +29,12 @@ python .ags/cli.py preflight ags-art-ux [mode-or-target]
 
 | Mode | Trigger | Reference |
 |---|---|---|
-| `art-bible` | 9-section visual identity bible or pattern-search retrofit | [references/art-bible.md](references/art-bible.md) |
+| `art-bible` | 9-section art bible (Gamut Masking, Framed Ink, Edge Control, Color Script, `ags-world` `parallax-and-depth.md`) | [references/art-bible.md](references/art-bible.md) |
 | `style-lock` | Lock `design/art/style-bible.yaml` (`style_bible_version: 1`) + Master Anchors | [references/asset-2d-pipeline.md](references/asset-2d-pipeline.md) |
 | `asset-spec` | Entity/screen inventory (`Phase 0b`) or `ASSET-NNN` specs | [references/asset-spec.md](references/asset-spec.md) |
-| `asset-produce` | Reference-locked 2D/3D production, `ags media process`, contact/turntable QA | [references/asset-2d-pipeline.md](references/asset-2d-pipeline.md), [references/asset-3d-pipeline.md](references/asset-3d-pipeline.md) |
+| `asset-produce` | Multi-pass 2D (*Dead Cells*/*Hades*) & stylized 3D (*TF2*/*Arcane*/*Xrd*) production QA | [references/asset-2d-pipeline.md](references/asset-2d-pipeline.md), [references/asset-3d-pipeline.md](references/asset-3d-pipeline.md) |
 | `asset-audit` | Read-only naming, media QA, format, size-budget, orphan, missing audit | [references/asset-audit.md](references/asset-audit.md) |
-| `ux-design` | Anti-slop UI/screen, `hud`, `patterns`, typography, or `accessibility` authoring | [references/ux-design.md](references/ux-design.md), [references/ui-craft-and-typography.md](references/ui-craft-and-typography.md) |
+| `ux-design` | Anti-slop UI (*Persona 5*, *Dead Space* diegetic, Don Norman affordances, typography, accessibility) | [references/ux-design.md](references/ux-design.md), [references/ui-craft-and-typography.md](references/ui-craft-and-typography.md) |
 | `ux-review` | Read-only UX spec, `hud`, `patterns`, or `all` validation (`visual-critic`) | [references/ux-review.md](references/ux-review.md) |
 
 ## Phases
@@ -57,7 +57,7 @@ python .ags/cli.py preflight ags-art-ux [mode-or-target]
 - **External API guard**: Any live external image/3D-generation API call MUST unconditionally prompt the user regardless of `modes.automation`.
 
 ### 4. Asset Production & Workshop Post-Processing (`asset-produce`)
-- Follow [references/asset-2d-pipeline.md](references/asset-2d-pipeline.md) (2D) or [references/asset-3d-pipeline.md](references/asset-3d-pipeline.md) (3D), staging raw inputs exclusively in `design/assets/raw/` (never inside runtime `assets/`/`Assets/`/`Content/`).
+- Follow [references/asset-2d-pipeline.md](references/asset-2d-pipeline.md) (2D multi-pass, animation craft & `ags-world` `parallax-and-depth.md` layering) or [references/asset-3d-pipeline.md](references/asset-3d-pipeline.md) (3D silhouette/planar/vertex-normal craft), staging raw inputs exclusively in `design/assets/raw/` (never inside runtime `assets/`/`Assets/`/`Content/`).
 - Run `python .ags/cli.py media process clean-sprite|clean-3d|contact-sheet|svg-icon` (honoring honest `TOOL_MISSING` when optional local binaries are absent), verify with `python .ags/cli.py media check sprite|gltf|all`, and dispatch strictly read-only `visual-critic` (`VC-VISUAL-QA` / `AD-VISUAL`) on contact/turntable PNGs citing `media_hash[:8]`.
 
 ### 5. Asset Audit (`asset-audit`) — Read-Only

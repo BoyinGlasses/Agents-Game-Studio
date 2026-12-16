@@ -27,9 +27,9 @@ python .ags/cli.py preflight ags-vfx [mode]
 
 | Mode | Trigger | Reference |
 |---|---|---|
-| `lookdev-lighting` | Act/biome color script, 2D sRGB vs 3D HDR lighting, tonemapping, bloom, GI | [references/lighting-and-color-script.md](references/lighting-and-color-script.md) |
-| `shader-recipe` | Multi-engine `NaN`-safe production shader specs, uniforms, PSO warmup | [references/shader-recipes.md](references/shader-recipes.md) |
-| `vfx-particles` | Particle budgets, pooling, telegraph readability, `<= 3 Hz` flash caps | [references/juice-timing-matrix.md](references/juice-timing-matrix.md) |
+| `lookdev-lighting` | Act/biome color script, Deakins/Fowkes lighting, 2D/3D HDR & depth fog (`ags-world` `parallax-and-depth.md`) | [references/lighting-and-color-script.md](references/lighting-and-color-script.md) |
+| `shader-recipe` | 14 multi-engine `NaN`-safe shader recipes (Colored-Shadow LUT, *Dead Cells* 2D, Depth Fog) | [references/shader-recipes.md](references/shader-recipes.md) |
+| `vfx-particles` | Riot VFX craft, Alpha Erosion, 5-layer impacts, pooling & `<= 3 Hz` flash caps | [references/juice-timing-matrix.md](references/juice-timing-matrix.md) |
 | `juice-matrix` | Kinesthetic 3Cs (coyote/buffer/gravity/nudge) + 6-channel impact matrix | [references/juice-timing-matrix.md](references/juice-timing-matrix.md) |
 | `audit` | Read-only shader safety, value squint, clear-color, hitstop & flash audit | [references/lighting-and-color-script.md](references/lighting-and-color-script.md) |
 
@@ -43,7 +43,7 @@ python .ags/cli.py preflight ags-vfx [mode]
 - Ban unconfigured engine clear colors (`#4D4D4D` Godot grey, `#314D79` Unity blue) on every production viewport.
 
 ### 2. Authoring Look-Dev, Shaders, VFX & Juice Artifacts
-- **`lookdev-lighting`**: Follow [references/lighting-and-color-script.md](references/lighting-and-color-script.md). Author biome color script and populate `.ags/templates/lookdev-shader-spec.md` -> `design/art/lookdev-shader-spec.md` with 60-30-10 value hierarchy, key/fill Kelvin temperatures, fog density, exposure bounds, and `dark_mood` rules.
+- **`lookdev-lighting`**: Follow [references/lighting-and-color-script.md](references/lighting-and-color-script.md) (and pair 2D/2.5D depth layering with `ags-world` `parallax-and-depth.md`). Author biome color script and populate `.ags/templates/lookdev-shader-spec.md` -> `design/art/lookdev-shader-spec.md` with 60-30-10 value hierarchy, key/fill Kelvin temperatures, motivated Deakins/Fowkes shadow craft, fog density, exposure bounds, and `dark_mood` rules.
 - **`shader-recipe`**: Follow [references/shader-recipes.md](references/shader-recipes.md). Author multi-engine shader specifications (`.gdshader`, `.hlsl`/`.shader`, `.usf`/`.ush`, `.wgsl`/`.glsl`) enforcing `: source_color`/`[MainColor]` linear tags, `clamp`/`saturate` before every `pow()`, `filter_nearest` on pixel-art samplers, zero texture fetches in hot loops, and PSO warmup lists.
 - **`vfx-particles` / `juice-matrix`**: Follow [references/juice-timing-matrix.md](references/juice-timing-matrix.md) and `.ags/templates/juice-matrix.md` -> `design/art/juice-matrix.md`. Lock kinesthetic 3Cs (Coyote `80-120ms`, Input Buffer `100-150ms`, asymmetric jump gravity, corner nudge) before layering the 6-channel Juice Matrix (Anticipation, Local-First Hitstop, Visual Impact, Trauma² Camera, Layered Audio, Dual-Motor Haptics). Ban `time_scale = 0` paired with scaled timers; cap allied VFX alpha and `<= 3 Hz` screen flash with a `screen_shake_scale` accessibility toggle.
 - Confirm file writes per `modes.automation` (`collaborative` confirms structure first; `guided`/`autonomous` writes design specs and summarizes). Never write engine gameplay source code inside `ags-vfx` — hand implementation off to `ags-dev`.

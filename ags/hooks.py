@@ -27,7 +27,7 @@ from ags.config import (
     session_state_enabled,
 )
 from ags.media import SHADER_EXTS, check_shader_text, compute_media_hash, is_media_hash_path, read_png_dimensions
-from ags.roles import suggest_lenses_for_paths
+from ags.roles import route_request, suggest_lenses_for_paths
 from ags.studio_checks import _CREATIVITY_SCAN_EXTS, check_lfs_files, scan_creativity_content
 
 HARNESSES = ("codex", "antigravity", "opencode", "claude")
@@ -80,6 +80,7 @@ _READONLY_TOOL_NAMES = frozenset(
         "ags_media_check",
         "ags_check",
         "ags_preflight",
+        "ags_route",
         "read_slices",
         "quick_outline",
     }
@@ -672,7 +673,7 @@ def _git_branch(root: Path) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 5 Unified Hooks
+# 6 Unified Hooks
 # ---------------------------------------------------------------------------
 
 def hook_session_start(root: Path, scope: HookScope | None = None) -> HookOutcome:
@@ -1532,6 +1533,7 @@ def hook_pre_edit(
     tool_input: dict[str, Any] | None = None,
     harness: str | None = None,
     scope: HookScope | None = None,
+    defer_advisories: bool = False,
 ) -> HookOutcome:
     """Block `.ags/state/**` edits/deletes, gate Story Status: Complete, guard code_root, and validate syntax."""
     for raw_path, _proposed in edits:
@@ -1563,6 +1565,7 @@ def hook_pre_edit(
     errors: list[str] = []
     warnings: list[str] = []
     rel_list: list[str] = []
+    persona_rels: list[str] = []
 
     checked_story_lock = False
     has_active_story = False
@@ -1570,6 +1573,8 @@ def hook_pre_edit(
     for raw_path, proposed_text in edits:
         rel = _rel_path_for_root(root, raw_path)
         rel_list.append(rel)
+        if proposed_text != _DELETED_FILE_SENTINEL:
+            persona_rels.append(rel)
 
         if code_root and (rel == code_root or rel.startswith(f"{code_root}/")) and not _is_exempt_code_path(rel):
             if rigor in ("full", "standard"):
@@ -1638,6 +1643,16 @@ def hook_pre_edit(
     if harness in ("codex", "opencode"):
         non_story_rels = [r for r in rel_list if not _STORY_PATH_RE.search(r)]
         warnings.extend(_collect_unseen_rule_reminders(root, non_story_rels, scope.session if scope else None))
+
+    if not defer_advisories and persona_rels and (root / ".ags" / "roles").is_dir():
+        warnings.extend(
+            _collect_unseen_persona_hints(
+                root,
+                persona_rels,
+                engine=cfg["engine"].get("name"),
+                session=scope.session if scope else None,
+            )
+        )
 
     msgs = [m for m in (gate_out.message, *warnings) if m]
     if msgs:
@@ -2298,6 +2313,82 @@ def hook_checkpoint_sync(root: Path, event_name: str, payload: dict[str, Any], s
     return HookOutcome()
 
 
+def _extract_prompt_and_paths(payload: dict[str, Any]) -> tuple[str, list[str]]:
+    """Extract user prompt text and optional workspace paths from UserPromptSubmit hook payloads."""
+    prompt = ""
+    for key in ("prompt", "user_prompt", "userPrompt", "message", "text", "input"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            prompt = val.strip()
+            break
+        if isinstance(val, dict):
+            for inner in ("prompt", "text", "content"):
+                iv = val.get(inner)
+                if isinstance(iv, str) and iv.strip():
+                    prompt = iv.strip()
+                    break
+            if not prompt and isinstance(val.get("parts"), list):
+                joined = "\n".join(
+                    str(p.get("text") or "").strip()
+                    for p in val["parts"]
+                    if isinstance(p, dict) and isinstance(p.get("text"), str) and p.get("text").strip()
+                ).strip()
+                if joined:
+                    prompt = joined
+            if prompt:
+                break
+    if not prompt and isinstance(payload.get("parts"), list):
+        prompt = "\n".join(
+            str(p.get("text") or "").strip()
+            for p in payload["parts"]
+            if isinstance(p, dict) and isinstance(p.get("text"), str) and p.get("text").strip()
+        ).strip()
+
+    paths: list[str] = []
+    for pkey in ("paths", "files", "mentioned_paths", "mentionedPaths"):
+        pval = payload.get(pkey)
+        if isinstance(pval, list):
+            paths.extend(str(p).strip() for p in pval if isinstance(p, str) and p.strip())
+    return prompt, paths
+
+
+def hook_user_prompt_submit(
+    root: Path,
+    prompt: str,
+    paths: list[str] | None = None,
+    scope: HookScope | None = None,
+) -> HookOutcome:
+    """Run lightweight bilingual route_request and emit a 1-2 line [AGS Route] hint on medium/high confidence."""
+    if not str(prompt or "").strip() and not paths:
+        return HookOutcome(scope=scope)
+    routed = route_request(prompt, paths=paths, root=root, include_brief=False)
+    if not routed.get("matched") or routed.get("confidence") not in ("high", "medium") or not routed.get("skill"):
+        return HookOutcome(scope=scope)
+
+    skill = routed["skill"]
+    mode_s = f"/{routed['mode']}" if routed.get("mode") else ""
+    dom_s = f" [{routed['domain']}]" if routed.get("domain") else ""
+    roles_info = routed.get("roles") or {}
+    prim = [r["name"] for r in (roles_info.get("primary") or [])] or [
+        p["role"] for p in (routed.get("subagent_plan") or []) if p.get("kind") == "primary"
+    ]
+    lenses = (routed.get("lenses") or [])[:3]
+    eng = (routed.get("engine_role") or [])[:2]
+    meta_parts = [
+        f"roles={','.join(prim)}" if prim else "",
+        f"lenses={','.join(lenses)}" if lenses else "",
+        f"engine={','.join(eng)}" if eng else "",
+    ]
+    meta_s = " | ".join(p for p in meta_parts if p)
+    line1 = (
+        f"[AGS Route] {skill}{mode_s}{dom_s} ({routed['confidence']}) | {meta_s}"
+        if meta_s
+        else f"[AGS Route] {skill}{mode_s}{dom_s} ({routed['confidence']})"
+    )
+    line2 = f"Next: `{routed['next_command']}` | `ags brief {skill}`"
+    return HookOutcome(message=f"{line1}\n{line2}", scope=scope)
+
+
 # ---------------------------------------------------------------------------
 # Dispatcher & Harness Formatter
 # ---------------------------------------------------------------------------
@@ -2306,6 +2397,9 @@ def _canonical_event_name(event: str) -> str:
     mapping = {
         "session_start": "SessionStart",
         "sessionstart": "SessionStart",
+        "userpromptsubmit": "UserPromptSubmit",
+        "user_prompt_submit": "UserPromptSubmit",
+        "prompt_submit": "UserPromptSubmit",
         "pre_command": "PreToolUse",
         "pretooluse": "PreToolUse",
         "post_edit": "PostToolUse",
@@ -2419,6 +2513,10 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
     if ev_low in ("session_start", "sessionstart"):
         return hook_session_start(proj_root, scope), canon_event
 
+    if canon_event == "UserPromptSubmit":
+        prompt_text, prompt_paths = _extract_prompt_and_paths(payload)
+        return hook_user_prompt_submit(proj_root, prompt_text, paths=prompt_paths, scope=scope), canon_event
+
     if ev_low == "story_gate":
         result = hook_story_gate(proj_root, edits, tool_input=tool_input)
         result.scope = scope
@@ -2429,7 +2527,8 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
         blocked_cmd = next((co for co in cmd_outs if co.blocked), None)
         edit_out = (
             hook_pre_edit(proj_root, tool_name, edits, tool_input=tool_input,
-                          harness=None if defer_rules else harness.lower(), scope=scope)
+                          harness=None if defer_rules else harness.lower(), scope=scope,
+                          defer_advisories=defer_rules)
             if has_edits and not (scope and blocked_cmd)
             else HookOutcome()
         )
@@ -2490,7 +2589,7 @@ def format_hook_response(harness: str, event: str, outcome: HookOutcome) -> tupl
         if outcome.blocked or outcome.error_feedback:
             return 2, "", (outcome.message + "\n" if outcome.message else "")
         if outcome.message:
-            if canon_event in ("PreToolUse", "PostToolUse"):
+            if canon_event in ("PreToolUse", "PostToolUse", "UserPromptSubmit"):
                 body = {
                     "hookSpecificOutput": {
                         "hookEventName": canon_event,
@@ -2528,7 +2627,7 @@ def format_hook_response(harness: str, event: str, outcome: HookOutcome) -> tupl
                 }
             return 0, json.dumps(body), ""
         if outcome.message:
-            if canon_event in ("SessionStart", "PreToolUse", "PostToolUse"):
+            if canon_event in ("SessionStart", "PreToolUse", "PostToolUse", "UserPromptSubmit"):
                 body = {
                     "hookSpecificOutput": {
                         "hookEventName": canon_event,
@@ -2541,7 +2640,7 @@ def format_hook_response(harness: str, event: str, outcome: HookOutcome) -> tupl
         return 0, "", ""
 
     if h == "antigravity":
-        if canon_event == "SessionStart":
+        if canon_event in ("SessionStart", "UserPromptSubmit"):
             if outcome.message:
                 body = {"injectSteps": [{"systemMessage": {"systemMessage": outcome.message}}]}
                 return 0, json.dumps(body), ""
@@ -2577,7 +2676,8 @@ def run_hook_cli(harness: str, event: str, stdin_text: str | None = None, root: 
     raw = stdin_text
     if raw is None:
         if sys.stdin is not None and not sys.stdin.isatty():
-            raw = sys.stdin.read()
+            buf = getattr(sys.stdin, "buffer", None)
+            raw = buf.read().decode("utf-8-sig", errors="replace") if buf is not None else sys.stdin.read()
         else:
             raw = ""
     payload: dict[str, Any] = {}

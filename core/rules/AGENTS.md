@@ -13,9 +13,13 @@ Multi-harness workspace rules for Codex, Antigravity, OpenCode, Claude Code, and
 2. **In-Scope Execution**: Routine code, test, and evidence edits proceed without per-file permission. Stop and surface `STATUS: BLOCKED_ON_DECISION` only when scope, criteria, governing ADRs, or engine choice change.
 3. **Checkpoint 2 (Acceptance)**: Run `python .ags/cli.py verify` (writes `.ags/state/receipt.json` with `verification_tier: FULL` or `STATIC_ONLY`) and `python .ags/cli.py media check all` (writes `.ags/state/media-receipt.json` for `Visual/Feel`, `UI`, `Asset`, `Audio`, or `Player-facing` stories), present evidence matching story type (with `visual-critic` sign-off where required), and wait for game-maker acceptance before marking `Status: Complete`.
 
+## Creative Priority & Taste Loop (Sensory-First)
+- **Sensory-First Hierarchy (`Visual #1 -> Audio #2 -> Backend #3`)**: Follow Walter Murch's *Emotion 51%* rule — never sacrifice moment-to-moment emotional truth for sterile technical neatness. (1) **Visual Illusion** (composition, parallax depth, lighting/colored shadows, silhouette, fluid motion) convinces in the first 3 seconds; (2) **Audio Craft** (5-layer orchestrated OST, 3-layer living soundscape, 4-zone combat SFX, *Ma* breathing silence) sustains emotional pull; (3) **Backend Logic** upholds that illusion reliably without hitching or state drift.
+- **Bounded 1–2 Pass Evaluator-Optimizer Loop**: Always separate **Generator != Critic** (authors never self-grade). Score against codified craft rubrics in `.ags/gates/` and skill references — never vague feedback. Cap targeted visual/audio polish iterations to **1–2 passes** so bold art direction never homogenizes into bland averages.
+
 ## Persona Activation Protocol
-1. Run `python .ags/cli.py preflight <skill> [target]` and inspect `roles.primary`, `roles.review`, `roles.engine`, and `roles.lenses`.
-2. Read the active `roles.primary` `.ags/roles/<role>.md` file (plus any task-relevant `roles.lenses` / `roles.engine` files) before starting Phase 1 — never role-play from memory.
+1. Route uncertain requests with `python .ags/cli.py route "<request>" --brief`, or run `python .ags/cli.py preflight <skill> [target] --brief` and inspect `roles.primary`, `roles.review`, `roles.engine`, and `roles.lenses`.
+2. Read the active `roles.primary` `.ags/roles/<role>.md` file (plus any task-relevant `roles.lenses` / `roles.engine` files) before starting Phase 1 — never role-play from memory. Use `python .ags/cli.py brief <skill> [--role ...] [--lens ...]` to pass compact persona + craft briefs into subagents.
 3. Emit a single disclosure line `Active Persona(s): <primary> [+ <lens/engine>]` in output.
 4. Delegate read-only review/gate roles (`code-reviewer`, `qa-lead`, `visual-critic`, `scout`, director gates) via native harness subagents (`.agents/agents/`, `.codex/agents/`, `.opencode/agents/`, or Claude Code harness agents).
 

@@ -42,9 +42,26 @@ Author from `.ags/templates/game-brief.md` (6 required fields + 2 optional one-l
 
 Check for existing `design/gdd/game-concept.md` and `design/gdd/game-pillars.md` (resume if found). Follow studio brainstorming principles: withhold judgment, encourage unusual ideas, build with "yes, and...", treat constraints as creative fuel, time-box each phase.
 
+### Sensory-First & Auteur Creative Direction Hierarchy
+
+Ground every concept, pillar, and loop decision in how players actually experience a game — never let spreadsheet backend mechanics starve the illusion on screen:
+
+1. **Sensory-First Priority (`Visual #1 -> Audio #2 -> Backend #3`)**:
+   - **#1 Visual Illusion & Frame Emotion** must persuade the player inside the **first 3 seconds** (silhouette, composition, depth, lighting, and movement).
+   - **#2 Audio Identity & Pacing** (musical palette, ambient soundscape, tactile impacts, and silence) hooks emotional retention and makes the world feel alive.
+   - **#3 Backend Systems & Architecture** exist to sustain that visual and sonic illusion cleanly, deterministically, and without breaks — never as the aesthetic excuse for bland visuals or silent rooms.
+2. **Walter Murch's Rule of Six ("Sacrifice Upward")**:
+   Rank creative tradeoffs strictly from top to bottom: **Emotion (`51%`) -> Story / Comprehension (`23%`) -> Rhythm (`10%`) -> Eye-Trace (`7%`) -> 2D Screen Plane (`5%`) -> 3D Spatial / Technical Continuity (`4%`)**. Whenever a mechanic, UI widget, or simulation rule forces a tradeoff, **sacrifice upward** — never kill the `51%` emotional payoff to preserve lower-tier pedantic symmetry or backend tidiness.
+3. **Yoko Taro — Backwards Scriptwriting from Emotional Climax**:
+   Lock the **peak final emotional moment** (the one image, revelation, or mechanical betrayal you want burned into the player's memory) *before* charting early content. Reverse-engineer the core verb, pacing curve, audio-visual motifs, and UI/mechanic inversions backward from that climax so every hour builds inevitable momentum toward it.
+4. **Fumito Ueda — Design by Subtraction**:
+   Carve the concept like marble: ruthlessly strip away minimaps, quest-marker bloat, filler crafting trees, redundant HUD bars, and secondary verbs that do not directly deepen the core atmosphere and emotional bond (e.g., replacing a minimap with a sunbeam cast off a raised sword in *Shadow of the Colossus*). Every anti-pillar should name concrete clutter you refuse to build.
+5. **Hayao Miyazaki — *Ma* (間, Breathing Space Against Emotional Numbness)**:
+   *"If you just have non-stop action with no breathing space at all, it's just busyness — constant 80-degree tension numbs the audience."* Design explicit **non-plot breathing beats** (wind across grass, quiet campfire audio, sweeping vista arrivals, calm traversal between clashes) directly into the session pacing so action climaxes hit 10x harder by contrast.
+
 ### Phase 1: Creative Discovery
 Ask conversationally:
-- **Emotional anchors**: A game moment that moved/thrilled you and why; an unfulfilled fantasy or power trip.
+- **Emotional anchors**: A game moment that moved/thrilled you and why; an unfulfilled fantasy or power trip; the **final emotional climax** you want players remembering 10 years later (Yoko Taro backwards anchor).
 - **Taste profile**: Top 3 games spent the most time with (ask in **plain text** for free-form game titles); genres loved/avoided; constrained preference prompt (`Challenge / Relax / Story / Express`).
 - **Practical constraints** (single multi-tab prompt with exact tab labels):
   - `Experience`: "What kind of experience do you most want players to have?" (`Challenge & Mastery` / `Story & Discovery` / `Expression & Creativity` / `Relaxation & Flow`)
@@ -66,13 +83,13 @@ Present each concept with: Working Title, Elevator Pitch (1-2 sentences, 10-seco
 ### Phase 3: Core Loop Design
 - **30-Second Loop**: Derive concept-specific prompts (with free-text escape) for (1) core action feel and (2) key design variable; evaluate intrinsic satisfaction (audio, visual juice, timing, tactical depth).
 - **5-Minute Loop**: Short-term cycles, "one more turn/run" hook, tactical choices.
-- **Session Loop (30-120 min)**: Complete session arc, stopping points, between-session hook.
+- **Session Loop (30-120 min)**: Complete session arc, stopping points, between-session hook, and explicit **Miyazaki *Ma* (間) breathing beats** (quiet vistas, restorative transitions, ambient stillness) alternating with tension peaks so players never go emotionally numb.
 - **Progression Loop (days/weeks)**: Growth axis (power/knowledge/options/story) and completion state.
 - **Self-Determination Theory (SDT) Check**: Autonomy (meaningful choice), Competence (felt mastery), Relatedness (characters/players/world).
 
 ### Phase 4: Pillars, Anti-Pillars & Parallel Visual/Pillar Gates
 1. Define **3-5 pillars**, each with name, one-sentence definition, and design test (`"If debating X vs Y, choose __"`). Pillars must create productive tension.
-2. Define **3+ anti-pillars** (`"We will NOT do [thing] because it would compromise [pillar]"`).
+2. Define **3+ anti-pillars** (`"We will NOT do [thing] because it would compromise [pillar]"`), applying **Ueda's Design by Subtraction** (explicitly naming HUD widgets, minimaps, quest trackers, or genre clutter carved away to protect immersion) and **Murch's Sacrifice-Upward rule** (preserving `51%` Emotion over lower-tier technical pedantry).
 3. **Pillar confirmation**:
    - Prompt `[A] Lock these in` / `[B] Rename or reframe one` / `[C] Swap a pillar out` / `[D] Something else`.
    - `collaborative`: repeat until `[A]`. `guided`: ask once, apply revision, lock. `autonomous`: draft, log decision, lock.

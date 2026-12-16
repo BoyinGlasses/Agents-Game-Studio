@@ -33,6 +33,12 @@ Confirm a fresh directory for each iteration. Start with `prototypes/[concept-na
 ```
 
 - **Quality standards** (higher than concept prototype): follow `docs/architecture/control-manifest.md` layer rules, `naming.*` from `project.yaml` (else legacy `technical-preferences.md`), no hardcoded gameplay constants (use external config/constants), basic error handling on critical paths, representative or clean placeholder art.
+- **Sensory-First Slice Proof Checklist (`Visual #1 -> Audio #2 -> Backend #3`)**: A slice with clean backend code but greybox lighting, silent impacts, and non-stop noise proves *nothing* about commercial viability. Before playtesting, verify all 5 sensory pillars:
+  1. **3-Second Visual Persuasion**: Representative biome lighting, figure-ground value contrast, depth/parallax framing, and animated hero/enemy readability hold up on the opening frame (zero engine clear-color voids, zero crude geometric programmer-art stand-ins for hero/boss focal points).
+  2. **Emotional Audio Presence**: Representative ambient bed, layered core-verb SFX, and at least one intentional music/silence transition run live — never evaluate feel on mute.
+  3. **Murch `Emotion 51%` Priority (Sacrifice Upward)**: If the schedule tightens, cut backend breadth (extra weapons, menus, save slots) before cutting lighting, hit-feel, animation polish, or audio impact on the 3-5 minute loop.
+  4. **Ueda Subtraction Pass**: Strip every debug widget, redundant HUD bar, or tutorial popup that breaks immersion; confirm the player reads goals through sightlines, signifiers, and lighting breadcrumbs.
+  5. **Miyazaki *Ma* (間) & Backwards Climax Beat**: Include at least one deliberate quiet breathing beat (`10-20s` atmospheric traversal or vista reveal) directly contrasting the slice's peak emotional climax (Yoko Taro backwards payoff).
 - **Day 3 Sunk-Cost Checkpoint**: If the full `[start -> challenge -> resolution]` loop is not demonstrable by Day 3, STOP and surface whether scope is too large or an architectural assumption failed before continuing.
 - **Playtest**: Conduct >=1 playtest once loop runs (naive external testers silent observation, team rotation, solo silent walkthrough, think-aloud UX capture, async Loom/OBS recording, or Wizard-of-Oz for incomplete AI/economy).
 
@@ -41,8 +47,8 @@ Confirm a fresh directory for each iteration. Start with `prototypes/[concept-na
 Instruct user to play the full `[start -> challenge -> resolution]` cycle cold without dev shortcuts. Ask **one at a time**:
 1. Completed full cycle unguided?
 2. Time to first meaningful action?
-3. Did it deliver `[core fantasy]` specifically?
-4. Blockers, confusion points, or breaks?
+3. Did it deliver `[core fantasy]` specifically — and did the **first 3 seconds** persuade visually and sonically (`Visual #1 -> Audio #2`, Walter Murch `Emotion 51%` check)?
+4. Did tension and quiet *Ma* breathing beats contrast cleanly, or did the slice feel flat/numbing? What blockers, confusion points, or breaks occurred?
 5. Developer pipeline check: is this quality achievable for the full game? What took unexpectedly long?
 6. Verdict (`PROCEED`, `PIVOT`, or `KILL` + specific reason).
 Follow up on vague answers until concrete moments are captured.
