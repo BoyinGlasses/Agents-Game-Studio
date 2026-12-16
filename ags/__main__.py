@@ -6,37 +6,43 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from ags import PACKAGE_NAME, __version__
-from ags.adapters import ENGINE_CHOICES
-from ags.bridge import bridge_install, bridge_probe, bridge_status
-from ags.checks import (
-    CheckResult,
-    adr_dep_graph,
-    artifact_check,
-    assets_check,
-    compliance_check,
-    creativity_check,
-    gdd_structure_check,
-    l10n_check,
-    lfs_check,
-    migrate_v1_config,
-    migrate_v2_check,
-    migrate_v3_check,
-    project_coherence,
-    review_receipts,
-    review_scope,
-    rotate_session_state,
-    save_compat_check,
-    verify_project,
+
+_ENGINE_CHOICES = (
+    "godot",
+    "unity",
+    "unreal",
+    "web",
+    "bevy",
+    "love2d",
+    "defold",
+    "gamemaker",
+    "custom",
+    "roblox",
+    "uefn",
+    "none",
 )
-from ags.config import find_project_root, preflight
-from ags.doctor import format_doctor_report, run_doctor
-from ags.hooks import HARNESSES, run_hook_cli
-from ags.media import MEDIA_CHECK_KINDS, run_media_check
-from ags.media_workshop import SFX_PRESETS, detect_workshop_tools, run_media_process, synth_sfx
-from ags.roles import attach_preflight_briefs, compile_role_brief, route_request
-from ags.sim import SIM_ENGINES, format_sim_markdown, load_sim_spec, run_simulation
+_HARNESSES = ("codex", "antigravity", "opencode", "claude")
+_MEDIA_CHECK_KINDS = ("sprite", "value", "gltf", "audio", "font", "shader", "all")
+_SFX_PRESETS = (
+    "ui_hover",
+    "ui_confirm",
+    "ui_back",
+    "ui_deny",
+    "hit_light",
+    "hit_heavy",
+    "parry_clang",
+    "jump",
+    "land",
+    "footstep",
+    "laser",
+    "explosion",
+    "pickup",
+    "whoosh",
+)
+_SIM_ENGINES = ("economy", "combat-ttk", "odds", "idle-curve", "graph-solver", "throughput")
 
 
 def _ensure_utf8_stdio() -> None:
@@ -47,7 +53,7 @@ def _ensure_utf8_stdio() -> None:
             pass
 
 
-def _emit_check_result(res: CheckResult) -> int:
+def _emit_check_result(res: Any) -> int:
     if res.stdout:
         sys.stdout.write(res.stdout)
     if res.stderr:
@@ -66,7 +72,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # init
     p_init = sub.add_parser("init", help="Initialize a new AGS v4 game project from core/.")
     p_init.add_argument("target", nargs="?", default=".", help="Target game project directory (default: .)")
-    p_init.add_argument("--engine", default="none", choices=list(ENGINE_CHOICES), help="Target game engine pack.")
+    p_init.add_argument("--engine", default="none", choices=list(_ENGINE_CHOICES), help="Target game engine pack.")
     p_init.add_argument(
         "--harness",
         action="append",
@@ -89,7 +95,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # sync
     p_sync = sub.add_parser("sync", help="Sync existing game project with core/ non-destructively and rebuild .ags/cli.py.")
     p_sync.add_argument("target", nargs="?", default=".", help="Target game project directory (default: .)")
-    p_sync.add_argument("--engine", default=None, choices=list(ENGINE_CHOICES))
+    p_sync.add_argument("--engine", default=None, choices=list(_ENGINE_CHOICES))
     p_sync.add_argument("--genre", action="append", default=None, help="Update mounted genre cartridges.")
     p_sync.add_argument("--harness", action="append", default=None, help="Harnesses to regenerate.")
     p_sync.add_argument(
@@ -111,7 +117,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ver = sub.add_parser("verify", help="Run universal & engine-aware checks and write two-tier .ags/state/receipt.json.")
     p_ver.add_argument("target", nargs="?", default=None, help="Project directory (default: auto-detect).")
     p_ver.add_argument("--root", default=None, help="Explicit project root directory.")
-    p_ver.add_argument("--engine", default=None, choices=list(ENGINE_CHOICES))
+    p_ver.add_argument("--engine", default=None, choices=list(_ENGINE_CHOICES))
     p_ver.add_argument("--fast", action="store_true", help="Skip commands.test and compiler CLI checks (STATIC_ONLY).")
     p_ver.add_argument("--no-receipt", action="store_true", help="Run checks without writing .ags/state/receipt.json.")
     p_ver.add_argument("--json", action="store_true", help="Emit full JSON receipt to stdout.")
@@ -212,7 +218,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mt.add_argument("--json", action="store_true", help="Emit JSON output.")
 
     p_mc = med_sub.add_parser("check", help="Run deterministic media QA checks (`all` writes media-receipt.json).")
-    p_mc.add_argument("kind", choices=list(MEDIA_CHECK_KINDS))
+    p_mc.add_argument("kind", choices=list(_MEDIA_CHECK_KINDS))
     p_mc.add_argument("target", nargs="?", default=None, help="Target file or directory.")
     p_mc.add_argument("--anchor", default=None, help="Reference Master Anchor PNG for sprite checks.")
     p_mc.add_argument("--cols", type=int, default=None)
@@ -226,7 +232,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mc.add_argument("--json", action="store_true")
 
     p_ms = med_sub.add_parser("synth-sfx", help="Synthesize 48kHz clip-free WAV SFX presets with pure stdlib.")
-    p_ms.add_argument("preset", choices=list(SFX_PRESETS))
+    p_ms.add_argument("preset", choices=list(_SFX_PRESETS))
     p_ms.add_argument("--out", required=True, help="Output WAV path (e.g. assets/audio/sfx_ui_hover_01.wav).")
     p_ms.add_argument("--variations", type=int, default=1)
     p_ms.add_argument("--seed", type=int, default=42)
@@ -251,7 +257,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # simulate
     p_sim = sub.add_parser("simulate", help="Run deterministic pure-stdlib simulation engines and write sim-receipt.json.")
-    p_sim.add_argument("sim_engine", choices=list(SIM_ENGINES), help="Simulation engine name.")
+    p_sim.add_argument("sim_engine", choices=list(_SIM_ENGINES), help="Simulation engine name.")
     p_sim.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed (default: 42).")
     p_sim.add_argument("--input", dest="input_file", default=None, help="JSON or YAML simulation spec file.")
     p_sim.add_argument("--params", default=None, help="Inline JSON overrides.")
@@ -267,21 +273,21 @@ def _build_parser() -> argparse.ArgumentParser:
     p_brg = sub.add_parser("bridge", help="Manage or probe the opt-in live Engine Bridge.")
     p_brg.add_argument("bridge_cmd", choices=["status", "probe", "install"], help="Bridge action.")
     p_brg.add_argument("--action", default="metrics", choices=["metrics", "scene_tree", "screenshot"])
-    p_brg.add_argument("--engine", default=None, choices=list(ENGINE_CHOICES))
+    p_brg.add_argument("--engine", default=None, choices=list(_ENGINE_CHOICES))
     p_brg.add_argument("--force", action="store_true", help="Overwrite existing bridge plugin scripts on install.")
     p_brg.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_brg.add_argument("--root", default=None, help="Optional project root directory.")
 
     # hook
     p_hook = sub.add_parser("hook", help="Execute a unified AGS lifecycle hook for a specific harness.")
-    p_hook.add_argument("--harness", required=True, choices=list(HARNESSES), help="Harness schema adapter.")
+    p_hook.add_argument("--harness", required=True, choices=list(_HARNESSES), help="Harness schema adapter.")
     p_hook.add_argument("event", help="Hook event name (e.g. SessionStart, PreToolUse, PostToolUse, story_gate, Stop).")
     p_hook.add_argument("--root", default=None, help="Optional project root override.")
 
     # build (repo-only maintainer command; hidden in standalone bundled .ags/cli.py)
     import ags as _ags_pkg
 
-    if not getattr(_ags_pkg, "_EMBEDDED_MODULES", None):
+    if not (getattr(_ags_pkg, "_EMBEDDED_MODULES", None) or getattr(_ags_pkg, "_IS_BUNDLED", False)):
         p_bld = sub.add_parser("build", help="Compile core/skills -> skills/, root hooks.json, and plugin manifests.")
         p_bld.add_argument("--check", action="store_true", help="Exit 0 only if all build outputs match core/.")
         p_bld.add_argument("--root", default=None, help="Optional repository root override.")
@@ -337,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if cmd == "doctor":
+        from ags.doctor import format_doctor_report, run_doctor
+
         root_arg = args.root or args.target
         root = Path(root_arg) if root_arg else None
         rep = run_doctor(root)
@@ -347,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if rep["ok"] else 1
 
     if cmd == "verify":
+        from ags.checks import verify_project
+
         root_arg = args.root or args.target
         root = Path(root_arg) if root_arg else None
         receipt = verify_project(
@@ -371,14 +381,20 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if receipt["verdict"] == "PASS" else 1
 
     if cmd == "preflight":
+        from ags.config import preflight
+
         root = Path(args.root) if args.root else None
         payload = preflight(args.skill, target=args.target, root=root)
         if args.brief:
+            from ags.roles import attach_preflight_briefs
+
             payload = attach_preflight_briefs(payload, root=root)
         sys.stdout.write(json.dumps(payload, indent=2) + "\n")
         return 0
 
     if cmd == "route":
+        from ags.roles import route_request
+
         root = Path(args.root) if args.root else None
         res = route_request(" ".join(args.request), paths=args.paths, root=root, include_brief=args.brief)
         if args.json:
@@ -398,6 +414,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if cmd == "brief":
+        from ags.roles import compile_role_brief
+
         root = Path(args.root) if args.root else Path.cwd()
         res = compile_role_brief(
             root,
@@ -414,6 +432,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if cmd == "check":
+        from ags.checks import (
+            adr_dep_graph,
+            artifact_check,
+            assets_check,
+            compliance_check,
+            creativity_check,
+            gdd_structure_check,
+            l10n_check,
+            lfs_check,
+            migrate_v1_config,
+            migrate_v2_check,
+            migrate_v3_check,
+            project_coherence,
+            review_receipts,
+            review_scope,
+            rotate_session_state,
+            save_compat_check,
+        )
+
         ccmd = args.check_cmd
         root_flag = getattr(args, "root", None)
         if ccmd == "adr-graph":
@@ -474,10 +511,14 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "media":
         mcmd = args.media_cmd
         if mcmd == "tools":
+            from ags.media_workshop import detect_workshop_tools
+
             rep = detect_workshop_tools()
             sys.stdout.write(json.dumps(rep, indent=2) + "\n")
             return 0
         if mcmd == "check":
+            from ags.media import run_media_check
+
             root = Path(args.root) if args.root else None
             try:
                 res = run_media_check(
@@ -500,6 +541,8 @@ def main(argv: list[str] | None = None) -> int:
             verdict = res.get("verdict") or res.get("status")
             return 1 if verdict == "FAIL" else 0
         if mcmd == "synth-sfx":
+            from ags.media_workshop import synth_sfx
+
             root = Path(args.root) if args.root else None
             res = synth_sfx(
                 args.preset,
@@ -512,6 +555,8 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(json.dumps(res, indent=2) + "\n")
             return 0 if res.get("status") != "FAIL" else 1
         if mcmd == "process":
+            from ags.media_workshop import run_media_process
+
             root = Path(args.root) if args.root else None
             in_list = list(args.inputs or [])
             params = {
@@ -536,6 +581,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if res.get("status") not in ("FAIL",) else 1
 
     if cmd == "simulate":
+        from ags.sim import format_sim_markdown, load_sim_spec, run_simulation
+
         try:
             spec = load_sim_spec(args.input_file)
             root = Path(args.root) if args.root else None
@@ -563,6 +610,8 @@ def main(argv: list[str] | None = None) -> int:
         return serve_mcp_stdio(Path(args.root) if args.root else None)
 
     if cmd == "bridge":
+        from ags.bridge import bridge_install, bridge_probe, bridge_status
+
         root = Path(args.root) if args.root else None
         if args.bridge_cmd == "status":
             res = bridge_status(root=root, engine_override=args.engine)
@@ -578,7 +627,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if res.get("ok") else 1
 
     if cmd == "hook":
-        root = find_project_root(args.root) if args.root else None
+        from ags.hooks import run_hook_cli
+
+        if args.root:
+            from ags.config import find_project_root
+
+            root = find_project_root(args.root)
+        else:
+            root = None
         rc, out, err = run_hook_cli(args.harness, args.event, root=root)
         if out:
             sys.stdout.write(out)
