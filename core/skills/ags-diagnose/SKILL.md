@@ -20,7 +20,7 @@ Static diagnostics across performance budgets and game security surfaces, with s
 Run once at startup and apply resolved values without re-deriving them:
 
 ```bash
-python .ags/cli.py preflight ags-diagnose [perf|security|both] [args]
+python .ags/cli.py preflight ags-diagnose [perf|security|both] [args] --brief
 ```
 
 - **`performance.enforce`** (`warn` default | `block` | `off`; locally overridable in `project.local.yaml`): governs whether budget violations in `perf` are blockers (`block` fails `ags-gate` Polish). Unrecognized values warn and fall back to `warn`.
@@ -32,7 +32,7 @@ python .ags/cli.py preflight ags-diagnose [perf|security|both] [args]
 - **`engine.name`, `engine.language`, and code root**: Resolve from `project.yaml` (or preflight legacy technical-preferences fallback). Unresolved engine or code root forces **`NOT ASSESSED`** — never default to `src/` or Godot patterns.
 - **`platform.multiplayer` / `platform.online`**: **Absent does NOT mean `false`.** Ask the user if online/multiplayer scope applies; if unconfirmed, run multiplayer security checks anyway and mark `NOT ASSESSED — multiplayer scope unconfirmed` (preventing `CLEAR TO SHIP`).
 - **`modes.automation`**: `collaborative` | `guided` | `autonomous` per `automation-modes`.
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-diagnose --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 
