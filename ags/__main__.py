@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 from pathlib import Path
@@ -61,7 +60,9 @@ def _emit_check_result(res: Any) -> int:
     return res.returncode
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser() -> Any:
+    import argparse
+
     parser = argparse.ArgumentParser(
         prog="ags",
         description=f"{PACKAGE_NAME} v{__version__} — Multi-harness game studio runtime CLI.",
@@ -295,8 +296,59 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _parse_hook_fast(raw_argv: list[str]) -> tuple[str, str, str | None] | None:
+    """Fast-path `ags hook --harness <h> [--root <r>] <event>` to skip building 30 subparsers."""
+    if not raw_argv or raw_argv[0] != "hook":
+        return None
+    harness = root = event = None
+    i = 1
+    n = len(raw_argv)
+    while i < n:
+        tok = raw_argv[i]
+        if tok in ("-h", "--help"):
+            return None
+        if tok == "--harness" and i + 1 < n:
+            harness = raw_argv[i + 1]
+            i += 2
+        elif tok.startswith("--harness="):
+            harness = tok.split("=", 1)[1]
+            i += 1
+        elif tok == "--root" and i + 1 < n:
+            root = raw_argv[i + 1]
+            i += 2
+        elif tok.startswith("--root="):
+            root = tok.split("=", 1)[1]
+            i += 1
+        elif tok.startswith("-"):
+            return None
+        elif event is None:
+            event = tok
+            i += 1
+        else:
+            return None
+    return (harness, event, root) if harness in _HARNESSES and event else None
+
+
 def main(argv: list[str] | None = None) -> int:
     _ensure_utf8_stdio()
+    fast_hook = _parse_hook_fast(sys.argv[1:] if argv is None else list(argv))
+    if fast_hook is not None:
+        from ags.hooks import run_hook_cli
+
+        h_name, h_event, h_root = fast_hook
+        if h_root:
+            from ags.config import find_project_root
+
+            root = find_project_root(h_root)
+        else:
+            root = None
+        rc, out, err = run_hook_cli(h_name, h_event, root=root)
+        if out:
+            sys.stdout.write(out)
+        if err:
+            sys.stderr.write(err)
+        return rc
+
     parser = _build_parser()
     args = parser.parse_args(argv)
 
