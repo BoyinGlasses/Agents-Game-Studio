@@ -1,6 +1,6 @@
 # AGS v4 Capability Parity & Expansion Ledger
 
-Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS v1 / Codex Port (`skills/ccgs-*` and `assets/template/`) AND documenting all **Agents Game Studio v3.0 through v4.4.2 (`core/`, `ags/`, `tests/eval/`)** expansions.
+Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS v1 / Codex Port (`skills/ccgs-*` and `assets/template/`) AND documenting all **Agents Game Studio v3.0 through v4.5.0 (`core/`, `ags/`, `tests/eval/`)** expansions.
 
 ---
 
@@ -12,12 +12,12 @@ Complete 1-to-1 traceability matrix verifying **zero capability loss** from CCGS
 | **Genre Cartridges** | 0 (implicit ARPG bias) | 12 composable genre cartridges (`core/genres/*.md`) | **12 canonical genres + alias resolver** |
 | **Agents / Roles** | 49 (`assets/template/.claude/agents/*.md`) | 84 files: 13 `core/` (`6 RO / 7 WW`) + 33 `engines/` (9 packs: `5x3` Tier-1 + `3x6` Tier-2) + 38 `lenses/` (`core/agents/`) | **49 / 49 legacy roles + 35 v3/v4 core/engine/lens roles (incl. `visual-critic`, `lighting-artist`, `asset-pipeline-artist`)** |
 | **Director Gates** | 28 (`assets/template/.claude/docs/director-gates/*.md`) | 38 gate specs + `INDEX.md` (`core/gates/`) | **28 / 28 legacy + 7 v3 + 3 v4 creative gates (`VC-VISUAL-QA`, `LF-LOOKDEV-JUICE`, `LD-LEVEL-FLOW`)** |
-| **Checks, Media, Sim, MCP & Bridge** | 8 (`assets/template/.claude/scripts/*.sh`) | 16 `ags check` subcommands + `ags media` QA/Workshop + two-tier `ags verify` + 6-engine `ags simulate` + 8-tool `ags mcp` + `ags bridge` (`ags/`) | **8 / 8 legacy + 8 v3/v4 checks + Media QA/Workshop + Sim/MCP/Bridge** |
+| **Checks, Media, Sim, MCP & Bridge** | 8 (`assets/template/.claude/scripts/*.sh`) | 16 `ags check` subcommands + `ags route`/`ags brief` + `ags media` QA/Workshop + two-tier `ags verify` + 6-engine `ags simulate` + 9-tool `ags mcp` + `ags bridge` (`ags/`) | **8 / 8 legacy + 8 v3/v4 checks + Bilingual Router/Brief + Media QA/Workshop + Sim/MCP/Bridge** |
 | **Path Rules & Routing** | 13 rules + `CLAUDE.md` / `AGENTS.md` | 22 hybrid path/domain rules + `<110`-line `AGENTS.md` (`core/rules/`) | **13 / 13 legacy + 7 v3 + 2 v4 creative rules (`lighting-postprocess`, `ui-typography-motion`)** |
-| **Hooks & Sync** | 14 `.claude/hooks/*.sh` + `.codex/hooks/bridge.py` | 5 hardened unified hooks (`ags/hooks.py`) + compressed `< 240KB` `.ags/cli.py` + manifest-tracked `ags sync` | **100% parity + creativity/anti-forgery dual-receipt `story_gate` + `.ags/state/**` tamper guards** |
+| **Hooks & Sync** | 14 `.claude/hooks/*.sh` + `.codex/hooks/bridge.py` | 6 hardened unified hooks (`ags/hooks.py`, incl. `UserPromptSubmit` & proactive `PreToolUse` persona hints) + compressed `< 240KB` `.ags/cli.py` + manifest-tracked `ags sync` | **100% parity + bilingual auto-routing + creativity/anti-forgery dual-receipt `story_gate` + `.ags/state/**` tamper guards** |
 | **Templates** | 46 `.md` + `project.yaml` (`assets/template/.claude/docs/templates/`) | 46 reconciled `.md` (zero orphans, 0 broken guidance links; +4 v4 creative templates) + `core/templates/project.yaml` (`schema_version: 3`) | **100% capability parity, 0 orphaned templates** |
 | **Engine Reference Docs** | 46 `.md` (`assets/template/docs/engine-reference/`) | 84 `.md` across 9 engine packs (`godot`, `unity`, `unreal`, `web`, `bevy`, `love2d-defold`, `gamemaker`, `custom`, `ugc`) | **46 / 46 legacy + 38 Tier-1/Tier-2 v3 reference docs** |
-| **Eval & Testing Suite** | `assets/template/CCGS Skill Testing Framework/` | `tests/eval/` (`26` skills + `84` roles mapped in `catalog.yaml`) + `tests/test_*.py` (incl. `test_media.py`) | **100% migrated + expanded through v4.4.2** |
+| **Eval & Testing Suite** | `assets/template/CCGS Skill Testing Framework/` | `tests/eval/` (`26` skills + `84` roles mapped in `catalog.yaml`) + `tests/test_*.py` (incl. `test_media.py`, `test_media_craft.py`, `test_route_brief.py`) | **100% migrated + expanded through v4.5.0** |
 
 ---
 
@@ -243,7 +243,7 @@ All 13 legacy rules plus 9 new v3/v4 domain rules (`<= 45` lines each) live in `
 
 - **Root (45)** includes 39 legacy templates, 2 planning templates (`epic.md`, `story.md`), and 4 v4 creative templates (`style-bible-template.md`, `lookdev-shader-spec.md`, `juice-matrix.md`, `cutscene-shotlist.md`). The skills reference all 45 Markdown templates, and no guidance links are broken.
 - **Guidance (1)**: `guidance/accessibility-requirements-guide.md` (the 6 duplicate UX/HUD/pattern guides were consolidated into `core/skills/ags-art-ux/references/sections-*.md` and all 6 template links updated).
-- **Config template**: `core/templates/project.yaml` (`schema_version: 3`, `version: 4.4.2`).
+- **Config template**: `core/templates/project.yaml` (`schema_version: 3`, `version: 4.5.0`).
 
 ### 6B. 84 Engine Reference Docs Across 9 Packs (`core/engine-reference/`)
 
