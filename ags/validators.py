@@ -1081,18 +1081,42 @@ def validate_love2d_defold(
 ) -> list[dict[str, Any]]:
     warnings: list[str] = []
     errors: list[str] = []
+    hot_re = re.compile(r"\bfunction\s+(?:love\.(?:update|draw)|update)\s*\(")
+    lua_block_re = re.compile(r"(?<![.:])\b(function|if|do|repeat|end|until)\b")
     lua_files = [p for p in files if p.suffix.lower() in (".lua", ".script", ".gui_script")]
     for fpath in lua_files:
         rel = _norm_path(fpath.relative_to(proj_root))
-        txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
-        in_hot = False
-        for lineno, line in enumerate(txt.splitlines(), 1):
-            code = line.split("--", 1)[0]
-            if re.search(r"\bfunction\s+(?:love\.(?:update|draw)|update)\s*\(", code):
-                in_hot = True
-            elif re.match(r"^end\b", code.strip()):
-                in_hot = False
-            elif in_hot and "{" in code and "local " in code:
+        txt = _strip_lua_comments_and_strings(fpath.read_text(encoding="utf-8-sig", errors="replace"))
+        hot_depth = 0
+        for lineno, code in enumerate(txt.splitlines(), 1):
+            if not code.strip():
+                continue
+            if hot_depth == 0:
+                m_hot = hot_re.search(code)
+                if not m_hot:
+                    continue
+                hot_end = len(code)
+                for tok in lua_block_re.finditer(code, m_hot.start()):
+                    if tok.group(1) in ("function", "if", "do", "repeat"):
+                        hot_depth += 1
+                    else:
+                        hot_depth = max(0, hot_depth - 1)
+                        if hot_depth == 0:
+                            hot_end = tok.start()
+                            break
+                active = code[m_hot.end() : hot_end]
+            else:
+                hot_end = len(code)
+                for tok in lua_block_re.finditer(code):
+                    if tok.group(1) in ("function", "if", "do", "repeat"):
+                        hot_depth += 1
+                    else:
+                        hot_depth = max(0, hot_depth - 1)
+                        if hot_depth == 0:
+                            hot_end = tok.start()
+                            break
+                active = code[:hot_end]
+            if "{" in active and re.search(r"\blocal\b", active):
                 warnings.append(f"{rel}:{lineno}: per-frame Lua table allocation inside update/draw hot loop")
 
     checks: list[dict[str, Any]] = [
