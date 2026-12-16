@@ -1006,13 +1006,53 @@ def _read_sim_json(path: Path) -> tuple[dict[str, Any], bytes]:
     return {}, b""
 
 
-def _lock_sim_receipts(lock: BinaryIO) -> None:
+_WIN32_LOCK_API: tuple[Any, Any] | None = None
+
+
+def _lock_sim_receipts(lock: BinaryIO, timeout: float = 10.0) -> None:
     """Lock a stable file across receipt replacements. Closing it or exiting releases the lock."""
     if sys.platform == "win32":
+        global _WIN32_LOCK_API
+        import ctypes
         import msvcrt
+        import time
 
-        lock.seek(0)
-        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        if _WIN32_LOCK_API is None:
+            from ctypes import wintypes
+
+            class _Overlapped(ctypes.Structure):
+                _fields_ = [
+                    ("Internal", ctypes.c_void_p),
+                    ("InternalHigh", ctypes.c_void_p),
+                    ("Offset", wintypes.DWORD),
+                    ("OffsetHigh", wintypes.DWORD),
+                    ("hEvent", wintypes.HANDLE),
+                ]
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            fn = k32.LockFileEx
+            fn.argtypes = [
+                wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(_Overlapped),
+            ]
+            fn.restype = wintypes.BOOL
+            _WIN32_LOCK_API = (fn, _Overlapped)
+
+        lock_fn, overlapped_cls = _WIN32_LOCK_API
+        handle = msvcrt.get_osfhandle(lock.fileno())
+        # Shared lock (0) for read-only callers like simulation_preflight; exclusive (0x2) for writers.
+        flags = 0x1 | (0x2 if lock.writable() else 0x0)
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        delay = 0.005
+        while True:
+            ov = overlapped_cls()
+            if lock_fn(handle, flags, 0, 1, 0, ctypes.byref(ov)):
+                return
+            err = ctypes.get_last_error()
+            if err != 33 or time.monotonic() >= deadline:
+                raise ctypes.WinError(err)
+            time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+            delay = min(0.05, delay * 1.5)
     else:
         import fcntl
 
