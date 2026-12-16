@@ -330,6 +330,26 @@ class TestAudioSpectralCraft(unittest.TestCase):
                     self.assertIn("crest_factor_db", sc)
                     self.assertGreater(sc["crest_factor_db"], 4.5)
 
+    def test_high_sample_rate_boxcar_decimation_suppresses_ultrasonic_aliasing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            # Ultrasonic tones at eff_sr + 440Hz alias straight into 440Hz mid-band under point-decimation,
+            # but boxcar/mean decimation across `decim` samples attenuates them by >30 dB.
+            for sr, ultra_hz in ((66150, 22490.0), (96000, 24440.0), (192000, 24440.0)):
+                with self.subTest(sr=sr):
+                    n = sr // 4
+                    samples = [
+                        0.15 * math.sin(2.0 * math.pi * 80.0 * i / sr)
+                        + 0.50 * math.sin(2.0 * math.pi * ultra_hz * i / sr)
+                        for i in range(n)
+                    ]
+                    wav = root / f"sfx_master_{sr}.wav"
+                    _write_wav(wav, samples, sr=sr, fmt=1)
+                    _, channels, sample_rate, _, arr, scale, bias = parse_wav_samples(wav.read_bytes())
+                    sc = analyze_audio_spectral_craft(arr, channels, sample_rate, scale, bias, 0, -3.5, -9.0)
+                    self.assertGreater(sc["sub_pct"], 0.90, f"sr={sr}: {sc}")
+                    self.assertLess(sc["mid_pct"], 0.05, f"sr={sr}: {sc}")
+
 
 if __name__ == "__main__":
     unittest.main()
