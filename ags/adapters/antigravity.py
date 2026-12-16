@@ -19,7 +19,7 @@ trigger: always_on
 Read `AGENTS.md` at the repository root and `project.yaml` before starting work.
 
 ## Core Execution Contract
-- **Preflight & Persona Activation**: Run `python .ags/cli.py preflight <skill> [target]` before running any skill in `.agents/skills/ags-*/SKILL.md`. Read the resolved `roles.primary` (plus task-relevant `roles.lenses` / `roles.engine`) from `.ags/roles/*.md` before Phase 1 and emit `Active Persona(s): <primary> [+ <lens/engine>]`.
+- **Preflight & Persona Activation**: Run `python .ags/cli.py preflight <skill> [target] --brief` before running any skill in `.agents/skills/ags-*/SKILL.md`. Read the resolved `roles.primary` (plus task-relevant `roles.lenses` / `roles.engine`) from `.ags/roles/*.md` before Phase 1 and emit `Active Persona(s): <primary> [+ <lens/engine>]`.
 - **Native Subagents & Gates**: Native core/engine subagents live in `.agents/agents/*.md`; full role and lens definitions live in `.ags/roles/*.md`; director gates live in `.ags/gates/*.md` (`.ags/gates/INDEX.md`). Delegate read-only review gates (`CD-*`, `TD-*`, `QL-*`, `LP-*`, `PR-*`, `AD-*`, `ND-*`, `UX-*`, `AU-*`, `VC-*`, `LF-*`, `LD-*`) to the matching read-only `.agents/agents/<role>.md` subagent (`code-reviewer`, `qa-lead`, `visual-critic`, `creative-director`, `technical-director`, `scout`) or read-only `research` fallback so reviewers cannot mutate files under inspection.
 - **Engine Reference**: Read `docs/engine-reference/<engine>/VERSION.md` before citing engine APIs.
 - **Verification**: Run `python .ags/cli.py verify` (and `python .ags/cli.py media check all` for creative/UI/asset/audio stories) to refresh receipts before marking a story `Status: Complete`.
