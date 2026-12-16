@@ -147,6 +147,35 @@ class TestSpriteCraftContinuity(unittest.TestCase):
             res_burst = check_sprite(sheet, cols=5, rows=1, allow_burst=True, force_stdlib=True)
             self.assertEqual(res_burst["status"], "PASS", res_burst)
 
+    def test_allow_burst_exempts_radial_vfx_pivot_jitter_and_band_color_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            # 4-frame radial explosion: small bright orange core -> large yellow flash -> expanding red ring -> dark gray smoke
+            w, h, fw = 64 * 4, 64, 64
+            buf = _make_canvas(w, h)
+            stages = (
+                (26, 26, 38, 38, (255, 160, 20, 255)),  # foot_y=37, orange fire
+                (16, 16, 48, 48, (255, 240, 80, 255)),  # foot_y=47, bright flash
+                (8, 8, 56, 56, (220, 60, 30, 255)),     # foot_y=55, expanding blast
+                (6, 6, 58, 58, (70, 72, 80, 255)),      # foot_y=57, dark smoke
+            )
+            for idx, (x0, y0, x1, y1, color) in enumerate(stages):
+                fx = idx * fw
+                _fill_rect(buf, w, fx + x0, y0, fx + x1, y1, color)
+            sheet = root / "spr_vfx_explosion_01.png"
+            sheet.write_bytes(encode_png_rgba(w, h, buf))
+
+            res_strict = check_sprite(sheet, cols=4, rows=1, allow_burst=False, force_stdlib=True)
+            self.assertEqual(res_strict["status"], "FAIL", res_strict)
+            self.assertTrue(any("band color drift" in i for i in res_strict["issues"]), res_strict["issues"])
+            self.assertTrue(any("foot-pivot jitter" in i for i in res_strict["issues"]), res_strict["issues"])
+            self.assertTrue(any("opaque scale drift" in i for i in res_strict["issues"]), res_strict["issues"])
+
+            res_burst = check_sprite(sheet, cols=4, rows=1, allow_burst=True, force_stdlib=True)
+            self.assertEqual(res_burst["status"], "PASS", res_burst)
+            self.assertEqual(res_burst["issues"], [])
+            self.assertGreater(res_burst["metrics"]["max_band_color_drift"], 0.28)
+
 
 def _write_wav(path: Path, samples: list[float], sr: int = 48000, fmt: int = 1, channels: int = 1) -> None:
     if fmt == 3:
