@@ -525,7 +525,7 @@ def run_check_assets(root: Path | None = None) -> tuple[int, str]:
         if d.is_dir()
     ]
     cfg = resolve_config(proj_root)
-    is_unreal_proj = (cfg["engine"].get("name") or "").strip().lower() == "unreal"
+    is_unreal_proj = (cfg["engine"].get("name") or "").strip().lower().startswith("unreal")
     checked = 0
     seen_files: set[Any] = set()
     media_exts = {
