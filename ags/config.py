@@ -1548,17 +1548,12 @@ def preflight(skill: str, target: str | None = None, root: Path | None = None) -
         except (OSError, ValueError):
             media_receipt_status = "INVALID"
 
-    try:
-        from ags.media_workshop import detect_workshop_tools as _detect_wt
-
-        workshop_tools = _detect_wt()["available"]
-    except Exception:
-        workshop_tools = {
-            "pillow": importlib.util.find_spec("PIL") is not None,
-            "imagemagick": bool(shutil.which("magick") or (os.name != "nt" and shutil.which("convert"))),
-            "ffmpeg": bool(shutil.which("ffmpeg")),
-            "blender": bool(shutil.which("blender")),
-        }
+    workshop_tools = {
+        "pillow": importlib.util.find_spec("PIL") is not None,
+        "imagemagick": bool(shutil.which("magick") or (os.name != "nt" and shutil.which("convert"))),
+        "ffmpeg": bool(shutil.which("ffmpeg")),
+        "blender": bool(shutil.which("blender")),
+    }
 
     creative_cfg = dict(cfg.get("creative") or {})
     style_bible_path = resolved_root / str(creative_cfg.get("style_bible") or "design/art/style-bible.yaml")
