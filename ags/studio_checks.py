@@ -187,11 +187,7 @@ def run_check_save_compat(root: Path | None = None) -> tuple[int, str]:
             if ext in (".gd", ".py"):
                 txt = _strip_gdscript_strings_and_comments(txt)
             elif ext == ".lua":
-                # Lua long strings and comments use matching brackets, e.g. --[=[ ... ]=].
-                txt = re.sub(
-                    r"""(?:--)?\[(=*)\[.*?\]\1\]|--[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""",
-                    " ", txt, flags=re.S,
-                )
+                txt = _strip_lua_comments_and_strings(txt)
             else:
                 txt = _strip_c_comments_and_strings(txt)
             for m in mig_re.finditer(txt):
