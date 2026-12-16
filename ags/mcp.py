@@ -28,6 +28,7 @@ from ags.config import find_project_root, preflight
 from ags.doctor import run_doctor
 from ags.media import MEDIA_CHECK_KINDS, run_media_check
 from ags.media_workshop import WORKSHOP_OPERATIONS, run_media_process
+from ags.roles import attach_preflight_briefs, route_request
 from ags.sim import SIM_ENGINES, load_sim_spec, run_simulation
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -41,9 +42,28 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "skill": {"type": "string", "description": "Skill name (e.g., ags-dev, ags-gdd)."},
                 "target": {"type": "string", "description": "Optional system slug or target."},
+                "include_brief": {"type": "boolean", "description": "Include compiled role brief and subagent briefs."},
                 "root": {"type": "string", "description": "Optional project root directory."},
             },
             "required": ["skill"],
+        },
+    },
+    {
+        "name": "ags_route",
+        "description": "Deterministically route a bilingual (EN/VI) request to canonical AGS skill, mode, domain, roles, lenses, and optional compact briefs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "request": {"type": "string", "description": "User prompt or task description (English or Vietnamese)."},
+                "paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional workspace-relative file paths for path-lens signals.",
+                },
+                "include_brief": {"type": "boolean", "description": "Include compiled role brief and subagent briefs."},
+                "root": {"type": "string", "description": "Optional project root directory."},
+            },
+            "required": ["request"],
         },
     },
     {
@@ -177,7 +197,17 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
     if name == "ags_preflight":
         skill = str(args.get("skill") or "ags-start")
         target = str(args["target"]) if args.get("target") else None
-        return False, preflight(skill, target=target, root=root)
+        payload = preflight(skill, target=target, root=root)
+        if bool(args.get("include_brief", False)):
+            payload = attach_preflight_briefs(payload, root=root)
+        return False, payload
+
+    if name == "ags_route":
+        req_text = str(args.get("request") or "")
+        raw_paths = args.get("paths")
+        path_list = [str(p) for p in raw_paths if isinstance(p, str)] if isinstance(raw_paths, list) else None
+        inc_brief = bool(args.get("include_brief", False))
+        return False, route_request(req_text, paths=path_list, root=root, include_brief=inc_brief)
 
     if name == "ags_verify":
         eng = str(args["engine"]) if args.get("engine") else None
