@@ -1108,7 +1108,11 @@ def _extract_engine_pin(root: Path, engine_name: str | None) -> dict[str, Any]:
         if m:
             fields[m.group(1).strip().lower()] = m.group(2).strip()
     pack_label = fields.get("engine pack") or pack
-    risk = fields.get("risk level") or "check VERSION.md"
+    risk = fields.get("risk level") or (
+        f"cutoff {fields['llm knowledge cutoff']} (verify post-cutoff APIs)"
+        if "llm knowledge cutoff" in fields
+        else "check VERSION.md"
+    )
     ver_val = next((v for k, v in fields.items() if k.startswith("engine version")), "")
     bits = [pack_label[:54]]
     if ver_val:
@@ -1121,24 +1125,52 @@ def _select_craft_key(skill: str, mode: str | None, lenses: list[str], target: s
     m = (mode or "").lower()
     t = (target or "").lower()
     lset = set(lenses)
-    if skill == "ags-audio" or domain == "audio" or m in ("sound-bible", "produce-sfx", "middleware", "adaptive-dsp") or lset & {"audio-director", "sound-designer", "audio-tech-designer"}:
+    if m in ("sound-bible", "produce-sfx", "middleware", "adaptive-dsp"):
         return "audio_music"
-    if m in ("ux-design", "ux-review") or domain == "ui" or lset & {"ui-programmer", "ux-designer"}:
+    if m in ("ux-design", "ux-review"):
         return "ui_ux"
-    if m in ("lookdev-lighting", "shader-recipe") or (skill == "ags-vfx" and "shader" in t) or ("lighting-artist" in lset and "vfx-specialist" not in lset and skill != "ags-world"):
-        return "lighting_shader"
-    if skill == "ags-vfx" or m in ("vfx-particles", "juice-matrix") or lset & {"vfx-specialist", "combat-feel-designer"}:
-        return "vfx_juice"
-    if m in ("camera-system", "cutscene-director") or lset & {"camera-designer", "cinematic-director"}:
-        return "camera_cutscene"
-    if m in ("narrative-voice",) or domain == "narrative" or lset & {"narrative-director", "writer"}:
-        return "narrative"
-    if skill == "ags-world" or m in ("level-blockout", "ftue-pacing") or domain == "level" or "level-designer" in lset or "parallax" in t:
-        return "parallax_level"
-    if skill == "ags-art-ux" or m in ("art-bible", "style-lock", "asset-spec", "asset-produce", "asset-audit") or lset & {"art-director", "asset-pipeline-artist", "tech-animator"}:
+    if m in ("art-bible", "style-lock", "asset-spec", "asset-produce", "asset-audit"):
         return "art_asset"
+    if m in ("lookdev-lighting", "shader-recipe"):
+        return "lighting_shader"
+    if m in ("vfx-particles", "juice-matrix"):
+        return "vfx_juice"
+    if m in ("camera-system", "cutscene-director"):
+        return "camera_cutscene"
+    if m == "narrative-voice":
+        return "narrative"
+    if m in ("level-blockout", "ftue-pacing"):
+        return "parallax_level"
+    if skill == "ags-audio" or domain == "audio":
+        return "audio_music"
+    if domain == "ui":
+        return "ui_ux"
+    if skill == "ags-vfx":
+        return "lighting_shader" if any(k in t for k in ("shader", "light", "lookdev", "shadow")) else "vfx_juice"
+    if skill == "ags-art-ux":
+        return "ui_ux" if any(k in t for k in ("ui", "ux", "hud", "menu")) else "art_asset"
+    if domain == "narrative":
+        return "narrative"
+    if skill == "ags-world" or domain == "level":
+        return "parallax_level"
     if domain == "combat" or (skill in ("ags-gdd", "ags-dev", "ags-ideate") and any(k in t for k in ("boss", "combat", "parry", "melee", "fight"))):
         return "combat_design"
+    if lset & {"audio-director", "sound-designer", "audio-tech-designer"}:
+        return "audio_music"
+    if lset & {"ui-programmer", "ux-designer"}:
+        return "ui_ux"
+    if lset & {"vfx-specialist", "combat-feel-designer"}:
+        return "vfx_juice"
+    if "lighting-artist" in lset:
+        return "lighting_shader"
+    if lset & {"camera-designer", "cinematic-director"}:
+        return "camera_cutscene"
+    if lset & {"narrative-director", "writer"}:
+        return "narrative"
+    if "level-designer" in lset or "parallax" in t:
+        return "parallax_level"
+    if lset & {"art-director", "asset-pipeline-artist", "tech-animator"}:
+        return "art_asset"
     return "engineering"
 
 
