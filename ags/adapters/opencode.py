@@ -101,6 +101,26 @@ export const AgsHooksPlugin = async ({ directory }: { directory: string }) => {
       const res = runAgsHook("SessionStart", scope(input));
       if (res.additionalContext) output.system.push(res.additionalContext);
     },
+    "chat.message": async (input: any, output: any) => {
+      const parts = Array.isArray(output?.parts) ? output.parts : Array.isArray(input?.parts) ? input.parts : [];
+      const prompt =
+        typeof input?.prompt === "string"
+          ? input.prompt
+          : typeof input?.message === "string"
+            ? input.message
+            : parts
+                .filter((p: any) => p && (p.type === "text" || typeof p.text === "string"))
+                .map((p: any) => String(p.text ?? ""))
+                .join("\\n")
+                .trim();
+      if (!prompt) return;
+      const res = runAgsHook("UserPromptSubmit", { ...scope(input), prompt });
+      if (res.additionalContext && Array.isArray(output?.parts)) {
+        if (!output.parts.some((p: any) => String(p?.text ?? "").includes("[AGS Route]"))) {
+          output.parts.push({ type: "text", text: res.additionalContext, synthetic: true });
+        }
+      }
+    },
     "tool.execute.before": async (input: any, output: any) => {
       const res = runAgsHook("PreToolUse", { ...scope(input), tool: input?.tool, input: output?.args ?? input, deferRules: true });
       if (res.blocked) throw new Error(res.reason || "Blocked by AGS pre-tool hook");
@@ -151,6 +171,12 @@ export default {
             if (!event.system.some((s: any) => String(s?.text ?? s) === text)) event.system.push({ type: "text", text });
           }
         }
+      });
+    }
+    if (ctx?.chat?.hook) {
+      await ctx.chat.hook("message", async (event: any) => {
+        const parts = Array.isArray(event?.parts) ? event.parts : [];
+        await hooks["chat.message"](event, { parts });
       });
     }
     if (ctx?.tool?.hook) {
