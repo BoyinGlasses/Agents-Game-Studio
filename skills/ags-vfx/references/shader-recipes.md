@@ -27,7 +27,7 @@ Branchless, `NaN`-safe production shader blueprints covering Godot 4 `.gdshader`
 | **Pixel-Art Nearest Sampler** | `uniform sampler2D tex : source_color, filter_nearest, repeat_disable;` | `TEXTURE2D(_MainTex); SAMPLER(sampler_point_clamp);` (`SAMPLE_TEXTURE2D`) | Texture Asset `Filter = TF_Nearest`, `AddressX/Y = TA_Clamp` (`Texture2DSample`) | `FilterMode::Nearest` + `AddressMode::ClampToEdge` sampler (or integer `textureLoad`) |
 | **Per-Instance Data** | `instance uniform float flash_amount;` | `UNITY_INSTANCING_BUFFER` / `MaterialPropertyBlock` (`SRP Batcher`-safe CBUFFER) | `PerInstanceCustomData` / `CustomPrimitiveData[idx]` | Storage/uniform array indexed by `@builtin(instance_index)` |
 
-## 3. Eleven Core Production Shader Blueprints
+## 3. Fourteen Core Production Shader Blueprints
 
 ### Recipe 1: Hit-Flash & Rim Damage Tint
 - **Purpose**: 1–2 frame readable hit confirmation without erasing silhouette.
@@ -368,6 +368,227 @@ Branchless, `NaN`-safe production shader blueprints covering Godot 4 `.gdshader`
     ```
   - **Overscan Native-Res Blit Shader (Smooth 60/120Hz Pan + Crisp Nearest Pixels)**:
     Render the 2D world to a native-resolution offscreen target padded by `+2px` (`(W + 2, H + 2)`), snap the world camera to `snapped_pos`, and shift the integer-upscaled display quad UV by `subpixel_residual_px / vec2(W + 2, H + 2)` using a **nearest** sampler (`filter_nearest` in Godot `SubViewportContainer`, `PointClamp` blit in Unity URP `PixelPerfectCamera`, `TF_Nearest` render target in Unreal Paper2D, `FilterMode::Nearest` blit in Bevy/Web WGSL).
+
+### Recipe 12: Stylized Colored-Shadow Ramp + AO-as-Shadow-Nudge (*BotW / Guilty Gear Xrd*)
+- **Purpose**: Rich hue-shifted shadows (cool indigo/violet or warm bounced crevices) without muddy dark-grey dirt. **STRICTLY BAN post-multiplying AO onto final RGB** (`final_rgb *= ao` desaturates shadows into mud); instead, inject AO and optional vertex-color shadow bias into `N·L` **BEFORE** sampling the 1D Colored-Shadow Ramp LUT so creases naturally step into vibrant colored shadows.
+- **Godot 4 (`.gdshader` — `spatial`)**:
+  ```glsl
+  shader_type spatial;
+  uniform sampler2D albedo_tex : source_color, filter_linear_mipmap;
+  uniform sampler2D ao_tex : filter_linear_mipmap;
+  uniform sampler2D shadow_ramp_tex : source_color, filter_linear, repeat_disable;
+  uniform vec4 rim_color : source_color = vec4(0.95, 0.88, 0.72, 1.0);
+  uniform float ao_nudge : hint_range(0.0, 1.0) = 0.55;
+  uniform float rim_power : hint_range(0.5, 8.0) = 3.5;
+  varying float v_ao;
+  void fragment() {
+      ALBEDO = texture(albedo_tex, UV).rgb;
+      v_ao = texture(ao_tex, UV).r * COLOR.r; // COLOR.r = optional Guilty Gear vertex shadow mask
+  }
+  void light() {
+      float ndotl = dot(normalize(NORMAL), normalize(LIGHT)) * 0.5 + 0.5;
+      float nudged = clamp(ndotl * ATTENUATION - (1.0 - v_ao) * ao_nudge, 0.0, 1.0);
+      vec3 ramp_col = texture(shadow_ramp_tex, vec2(nudged, 0.5)).rgb;
+      float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+      float rim = pow(clamp(1.0 - ndotv, 0.0, 1.0), max(0.001, rim_power)) * step(0.55, nudged);
+      DIFFUSE_LIGHT += ALBEDO * ramp_col * LIGHT_COLOR + rim_color.rgb * rim * 0.35;
+  }
+  ```
+- **Unity URP (`.hlsl` — `MainLight` stylized forward pass)**:
+  ```hlsl
+  // [MainColor] half4 _RimColor; TEXTURE2D(_ShadowRampTex); SAMPLER(sampler_linear_clamp);
+  Light mainLight = GetMainLight(shadowCoord);
+  half ndotl = dot(normalize(IN.normalWS), normalize(mainLight.direction)) * 0.5h + 0.5h;
+  half aoMask = SAMPLE_TEXTURE2D(_AoTex, sampler_AoTex, IN.uv).r * IN.color.r;
+  half nudged = saturate(ndotl * mainLight.shadowAttenuation - (1.0h - aoMask) * _AoNudge);
+  half3 rampCol = SAMPLE_TEXTURE2D(_ShadowRampTex, sampler_linear_clamp, half2(nudged, 0.5h)).rgb;
+  half ndotv = saturate(dot(normalize(IN.normalWS), normalize(viewDirWS)));
+  half rim = pow(saturate(1.0h - ndotv), max(0.001h, _RimPower)) * step(0.55h, nudged);
+  half3 litRgb = albedo * rampCol * mainLight.color + _RimColor.rgb * rim * 0.35h;
+  ```
+- **Unreal Material / `.usf` (Custom Stylized Lighting Node)**:
+  ```hlsl
+  // ShadowRampTex: SRGB = true, AddressX = TA_Clamp; AoTex: SRGB = false; RimColor: FLinearColor
+  float ndotl = dot(normalize(WorldNormal), normalize(LightDirWS)) * 0.5 + 0.5;
+  float aoMask = Texture2DSample(AoTex, AoTexSampler, UV).r * VertexColor.r;
+  float nudged = saturate(ndotl * ShadowAtten - (1.0 - aoMask) * AoNudge);
+  float3 rampCol = Texture2DSample(ShadowRampTex, ShadowRampTexSampler, float2(nudged, 0.5)).rgb;
+  float ndotv = saturate(dot(normalize(WorldNormal), normalize(CameraVector)));
+  float rim = pow(saturate(1.0 - ndotv), max(0.001, RimPower)) * step(0.55, nudged);
+  float3 outRgb = Albedo * rampCol * LightColor.rgb + RimColor.rgb * rim * 0.35;
+  ```
+- **Bevy / Web (`.wgsl` — Stylized Ramp Fragment)**:
+  ```wgsl
+  let ndotl = dot(normalize(in.world_normal), normalize(light.dir)) * 0.5 + 0.5;
+  let ao_mask = textureSample(ao_tex, linear_samp, in.uv).r * in.color.r;
+  let nudged = clamp(ndotl * shadow_atten - (1.0 - ao_mask) * u.ao_nudge, 0.0, 1.0);
+  let ramp_col = textureSample(shadow_ramp_tex, clamp_linear_samp, vec2<f32>(nudged, 0.5)).rgb;
+  let ndotv = clamp(dot(normalize(in.world_normal), normalize(view_dir)), 0.0, 1.0);
+  let rim = pow(clamp(1.0 - ndotv, 0.0, 1.0), max(0.001, u.rim_power)) * step(0.55, nudged);
+  let lit_rgb = albedo * ramp_col * light.color.rgb + u.rim_color.rgb * rim * 0.35;
+  ```
+
+### Recipe 13: *Dead Cells* Multi-Pass 2D Sprite Material (Indexed Palette LUT + `_n.png` Normal + `_g.png` Glow + Contact Shadow)
+- **Purpose**: Zero-AA pixel-art dynamic lighting & 50+ outfit swaps from 3 UV-locked sheets: Indexed Palette sheet (`.png` red channel -> `palette_lut` row), Tangent Normal sheet (`*_n.png`, Linear), and Selective HDR Glow mask (`*_g.png`) plus subtle foot contact-shadow grounding. Zero bilinear blur, zero hot-loop fetches.
+- **Godot 4 (`.gdshader` — `canvas_item`)**:
+  ```glsl
+  shader_type canvas_item;
+  uniform sampler2D index_tex : filter_nearest, repeat_disable;
+  uniform sampler2D normal_tex : filter_nearest, repeat_disable;
+  uniform sampler2D glow_tex : filter_nearest, repeat_disable;
+  uniform sampler2D palette_lut : source_color, filter_nearest, repeat_disable;
+  uniform vec4 ambient_color : source_color = vec4(0.24, 0.28, 0.42, 1.0);
+  uniform vec4 key_light_color : source_color = vec4(1.0, 0.88, 0.72, 1.0);
+  uniform vec4 glow_tint : source_color = vec4(1.0, 0.45, 0.15, 1.0);
+  uniform vec3 light_dir = vec3(0.45, -0.55, 0.70);
+  uniform float palette_row = 0.0;
+  uniform float palette_count = 8.0;
+  uniform float glow_hdr = 2.2;
+  uniform float foot_shadow_strength : hint_range(0.0, 0.6) = 0.22;
+  void fragment() {
+      vec4 idx_s = texture(index_tex, UV);
+      float idx = floor(clamp(idx_s.r, 0.0, 1.0) * 255.0 + 0.5);
+      vec2 lut_uv = vec2((idx + 0.5) / 256.0, (palette_row + 0.5) / max(1.0, palette_count));
+      vec3 base_rgb = texture(palette_lut, lut_uv).rgb;
+      vec3 n = normalize(texture(normal_tex, UV).rgb * 2.0 - 1.0);
+      vec3 l = light_dir / max(length(light_dir), 1e-4);
+      float ndotl = clamp(dot(n, l), 0.0, 1.0);
+      float foot_ao = 1.0 - smoothstep(0.84, 1.0, UV.y) * foot_shadow_strength;
+      float glow_m = texture(glow_tex, UV).r;
+      vec3 lit = base_rgb * (ambient_color.rgb + key_light_color.rgb * ndotl) * foot_ao;
+      vec3 emissive = max(base_rgb, glow_tint.rgb) * glow_hdr * glow_m;
+      COLOR = vec4(mix(lit, emissive, clamp(glow_m, 0.0, 1.0)), idx_s.a);
+  }
+  ```
+- **Unity URP 2D (`.hlsl` — `sampler_point_clamp`, `[MainColor]` / `[HDR] _GlowTint`)**:
+  ```hlsl
+  half4 idxS = SAMPLE_TEXTURE2D(_IndexTex, sampler_point_clamp, IN.uv);
+  half idx = floor(saturate(idxS.r) * 255.0h + 0.5h);
+  half2 lutUV = half2((idx + 0.5h) / 256.0h, (_PaletteRow + 0.5h) / max(1.0h, _PaletteCount));
+  half3 baseRgb = SAMPLE_TEXTURE2D(_PaletteLut, sampler_point_clamp, lutUV).rgb;
+  half3 n = normalize(SAMPLE_TEXTURE2D(_NormalTex, sampler_point_clamp, IN.uv).rgb * 2.0h - 1.0h);
+  half3 l = _LightDir.xyz / max(length(_LightDir.xyz), 1e-4h);
+  half ndotl = saturate(dot(n, l));
+  half footAo = 1.0h - smoothstep(0.84h, 1.0h, IN.uv.y) * _FootShadowStrength;
+  half glowM = SAMPLE_TEXTURE2D(_GlowTex, sampler_point_clamp, IN.uv).r;
+  half3 lit = baseRgb * (_AmbientColor.rgb + _KeyLightColor.rgb * ndotl) * footAo;
+  half3 emissive = max(baseRgb, _GlowTint.rgb) * _GlowHdr * glowM;
+  half4 outCol = half4(lerp(lit, emissive, saturate(glowM)), idxS.a);
+  ```
+- **Unreal Paper2D / `.usf` (`TF_Nearest`, `SRGB = false` on Index/Normal/Glow; `bFlipGreenChannel = true` on `_n.png`)**:
+  ```hlsl
+  float4 idxS = Texture2DSample(IndexTex, PointClampSampler, UV);
+  float idx = floor(saturate(idxS.r) * 255.0 + 0.5);
+  float2 lutUV = float2((idx + 0.5) / 256.0, (PaletteRow + 0.5) / max(1.0, PaletteCount));
+  float3 baseRgb = Texture2DSample(PaletteLut, PointClampSampler, lutUV).rgb;
+  float3 nRaw = Texture2DSample(NormalTex, PointClampSampler, UV).rgb * 2.0 - 1.0;
+  float3 n = normalize(float3(nRaw.x, -nRaw.y, nRaw.z)); // DirectX -Y parity with OpenGL +Y sheets
+  float3 l = LightDir / max(length(LightDir), 1e-4);
+  float ndotl = saturate(dot(n, l));
+  float footAo = 1.0 - smoothstep(0.84, 1.0, UV.y) * FootShadowStrength;
+  float glowM = Texture2DSample(GlowTex, PointClampSampler, UV).r;
+  float3 lit = baseRgb * (AmbientColor.rgb + KeyLightColor.rgb * ndotl) * footAo;
+  EmissiveColor = lerp(lit, max(baseRgb, GlowTint.rgb) * GlowHdr, saturate(glowM));
+  Opacity = idxS.a;
+  ```
+- **Bevy / Web (`.wgsl` — Integer `textureLoad` LUT + `FilterMode::Nearest` Maps)**:
+  ```wgsl
+  let idx_s = textureSample(index_tex, nearest_samp, in.uv);
+  let idx = i32(round(clamp(idx_s.r, 0.0, 1.0) * 255.0));
+  let base_rgb = textureLoad(palette_lut, vec2<i32>(idx, u.palette_row), 0).rgb;
+  let n = normalize(textureSample(normal_tex, nearest_samp, in.uv).rgb * 2.0 - 1.0);
+  let l = u.light_dir / max(length(u.light_dir), 1e-4);
+  let ndotl = clamp(dot(n, l), 0.0, 1.0);
+  let foot_ao = 1.0 - smoothstep(0.84, 1.0, in.uv.y) * u.foot_shadow_strength;
+  let glow_m = textureSample(glow_tex, nearest_samp, in.uv).r;
+  let lit = base_rgb * (u.ambient_color.rgb + u.key_light_color.rgb * ndotl) * foot_ao;
+  let emissive = max(base_rgb, u.glow_tint.rgb) * u.glow_hdr * glow_m;
+  let out_col = vec4<f32>(mix(lit, emissive, clamp(glow_m, 0.0, 1.0)), idx_s.a);
+  ```
+
+### Recipe 14: *Firewatch / Ori* Atmospheric Depth Fog & Parallax Aerial-Perspective
+- **Purpose**: Stratified illustration-style atmospheric fog slicing depth into `Near -> Mid -> Far` hue bands modulated by elevation height and directional sun/light-shaft Mie glow. Keeps the playable plane crisp while pushing background landmarks into cohesive aerial perspective (pairs with `ags-world` `parallax-and-depth.md`).
+- **Godot 4 (`.gdshader` — `spatial` overlay or post-process)**:
+  ```glsl
+  shader_type spatial;
+  render_mode unshaded, depth_test_disabled, cull_disabled;
+  uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
+  uniform sampler2D depth_tex : hint_depth_texture, filter_linear_mipmap;
+  uniform vec4 fog_near_color : source_color = vec4(0.88, 0.56, 0.36, 1.0);
+  uniform vec4 fog_mid_color : source_color = vec4(0.45, 0.29, 0.42, 1.0);
+  uniform vec4 fog_far_color : source_color = vec4(0.16, 0.14, 0.28, 1.0);
+  uniform vec4 shaft_color : source_color = vec4(1.0, 0.85, 0.55, 1.0);
+  uniform vec3 sun_dir_ws = vec3(0.4, 0.35, -0.84);
+  uniform float fog_start = 12.0;
+  uniform float fog_end = 140.0;
+  uniform float height_base = 0.0;
+  uniform float height_falloff = 0.04;
+  uniform float shaft_power : hint_range(1.0, 16.0) = 6.0;
+  uniform float shaft_strength : hint_range(0.0, 1.5) = 0.45;
+  void fragment() {
+      vec3 scene_rgb = texture(screen_tex, SCREEN_UV).rgb;
+      float raw_d = texture(depth_tex, SCREEN_UV).x;
+      vec4 vpos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, raw_d, 1.0);
+      vpos.xyz /= max(abs(vpos.w), 1e-4);
+      vec3 wpos = (INV_VIEW_MATRIX * vec4(vpos.xyz, 1.0)).xyz;
+      float dist = length(vpos.xyz);
+      float d_t = clamp((dist - fog_start) / max(fog_end - fog_start, 0.001), 0.0, 1.0);
+      float h_atten = exp(-max(0.0, wpos.y - height_base) * height_falloff);
+      vec3 band_rgb = mix(mix(fog_near_color.rgb, fog_mid_color.rgb, smoothstep(0.0, 0.5, d_t)),
+                          fog_far_color.rgb, smoothstep(0.45, 1.0, d_t));
+      vec3 v_ws = normalize(wpos - CAMERA_POSITION_WORLD);
+      vec3 s_ws = sun_dir_ws / max(length(sun_dir_ws), 1e-4);
+      float shaft = pow(clamp(dot(v_ws, s_ws), 0.0, 1.0), max(0.001, shaft_power)) * shaft_strength;
+      float fog_a = clamp(d_t * (0.45 + 0.55 * h_atten), 0.0, 0.92);
+      ALBEDO = mix(scene_rgb, band_rgb + shaft_color.rgb * shaft, fog_a);
+  }
+  ```
+- **Unity URP (`.hlsl` — Fullscreen Render Feature with `DeclareDepthTexture.hlsl` & `DeclareOpaqueTexture.hlsl`)**:
+  ```hlsl
+  // [MainColor] half4 _FogNearColor, _FogMidColor, _FogFarColor; [HDR] half4 _ShaftColor;
+  float rawD = SampleSceneDepth(screenUV);
+  float3 wpos = ComputeWorldSpacePosition(screenUV, rawD, UNITY_MATRIX_I_VP);
+  float dist = distance(_WorldSpaceCameraPos, wpos);
+  half dT = saturate((dist - _FogStart) / max(_FogEnd - _FogStart, 0.001));
+  half hAtten = exp(-max(0.0, wpos.y - _HeightBase) * _HeightFalloff);
+  half3 bandRgb = lerp(lerp(_FogNearColor.rgb, _FogMidColor.rgb, smoothstep(0.0h, 0.5h, dT)),
+                       _FogFarColor.rgb, smoothstep(0.45h, 1.0h, dT));
+  half3 vWS = normalize(wpos - _WorldSpaceCameraPos);
+  half3 sWS = _SunDirWS.xyz / max(length(_SunDirWS.xyz), 1e-4h);
+  half shaft = pow(saturate(dot(vWS, sWS)), max(0.001h, _ShaftPower)) * _ShaftStrength;
+  half fogA = clamp(dT * (0.45h + 0.55h * hAtten), 0.0h, 0.92h);
+  half3 outRgb = lerp(SampleSceneColor(screenUV), bandRgb + _ShaftColor.rgb * shaft, fogA);
+  ```
+- **Unreal Post-Process Material / `.usf` (Z-up & cm -> m conversion)**:
+  ```hlsl
+  float3 sceneRgb = SceneTextureLookup(ViewportUVToBufferUV(ViewportUV), 14, false).rgb;
+  float distM = CalcSceneDepth(ViewportUV) * 0.01;
+  float worldZM = AbsoluteWorldPosition.z * 0.01; // Z-up in Unreal
+  float dT = saturate((distM - FogStartM) / max(FogEndM - FogStartM, 0.001));
+  float hAtten = exp(-max(0.0, worldZM - HeightBaseM) * HeightFalloff);
+  float3 bandRgb = lerp(lerp(FogNearColor.rgb, FogMidColor.rgb, smoothstep(0.0, 0.5, dT)),
+                        FogFarColor.rgb, smoothstep(0.45, 1.0, dT));
+  float3 vWS = normalize(AbsoluteWorldPosition - ResolvedView.WorldCameraOrigin);
+  float3 sWS = SunDirWS / max(length(SunDirWS), 1e-4);
+  float shaft = pow(saturate(dot(vWS, sWS)), max(0.001, ShaftPower)) * ShaftStrength;
+  float fogA = clamp(dT * (0.45 + 0.55 * hAtten), 0.0, 0.92);
+  float3 outRgb = lerp(sceneRgb, bandRgb + ShaftColor.rgb * shaft, fogA);
+  ```
+- **Bevy / Web (`.wgsl` — Reverse-Z Depth Fog & 2D/2.5D Parallax Aerial Tint)**:
+  ```wgsl
+  let scene_rgb = textureSample(screen_tex, screen_samp, in.uv).rgb;
+  let raw_d = textureLoad(depth_tex, vec2<i32>(in.clip_pos.xy), 0);
+  let dist = view.z_near / max(raw_d, 1e-6); // Or pass fixed layer_depth for 2D parallax planes
+  let d_t = clamp((dist - u.fog_start) / max(u.fog_end - u.fog_start, 0.001), 0.0, 1.0);
+  let h_atten = exp(-max(0.0, world_pos.y - u.height_base) * u.height_falloff);
+  let band_rgb = mix(mix(u.fog_near_color.rgb, u.fog_mid_color.rgb, smoothstep(0.0, 0.5, d_t)),
+                     u.fog_far_color.rgb, smoothstep(0.45, 1.0, d_t));
+  let v_ws = normalize(world_pos - view.world_pos);
+  let s_ws = u.sun_dir_ws / max(length(u.sun_dir_ws), 1e-4);
+  let shaft = pow(clamp(dot(v_ws, s_ws), 0.0, 1.0), max(0.001, u.shaft_power)) * u.shaft_strength;
+  let fog_a = clamp(d_t * (0.45 + 0.55 * h_atten), 0.0, 0.92);
+  let out_rgb = mix(scene_rgb, band_rgb + u.shaft_color.rgb * shaft, fog_a);
+  ```
 
 ## 4. Validation
 Run `python .ags/cli.py media check shader [target]` on a single shader file (`.gdshader`, `.shader`, `.hlsl`, `.usf`, `.ush`, `.wgsl`, `.glsl`) or omit `[target]` (or pass a directory) for a project-wide shader sweep; resolve every `NaN` `pow()`, missing `source_color`, or hot-loop texture fetch, then run `python .ags/cli.py media check all` to write `.ags/state/media-receipt.json` before `ags-verify`.

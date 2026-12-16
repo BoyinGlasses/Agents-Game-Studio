@@ -35,7 +35,40 @@ Every high-frequency gameplay verb coordinates 6 feedback channels — never dum
 - **Trauma² Perlin Shake**: Accumulate `trauma = clamp(trauma + impulse, 0.0, 1.0)`, decay linearly (`trauma = max(0.0, trauma - decay * dt)`), and compute `shake = trauma * trauma * max_offset * screen_shake_scale` sampled from continuous Perlin/Simplex noise (never jerky white-noise random teleports).
 - **Audio Anti-Clipping**: Cap simultaneous identical impact events to `max_event_polyphony <= 4` with `>= 40ms` retrigger cooldown (or `0-15ms` micro-stagger on AoE multi-hits) + `±5-8%` pitch and `±1.5 dB` gain jitter.
 
-## 3. VFX Budgets & Anti-Over-Juice Safety Caps
+## 3. Game Feel Foundations (Swink, Vlambeer, Sakurai & Edgar Wright)
+
+- **Vlambeer Empty Room Test (Jan Willem Nijman)**: Strip away all textures, biomes, and music — test moving, jumping, aiming, and firing inside a bare grey box. Core controls and weapon kick MUST already feel exhilarating on raw timing, recoil, and response before decorative art is added.
+- **Steve Swink's 6 Pillars of Game Feel**: Validate every core verb across all 6 pillars: **Input** (physical hardware immediacy) -> **Response** (attack/decay/sustain/release velocity curves) -> **Context** (spatial scale & landmarks making speed palpable) -> **Polish** (multi-channel impact juice) -> **Metaphor** (visual/audio material identity matching weight) -> **Rules** (risk/reward feedback loops).
+- **Sakurai Hitstop Symphony**: Never rely on hitstop alone. Layer all 6 synchronized beats on every heavy blow: **Local Entity Hitstop + Directional Trauma² Shake + 1–2f Hit-Flash + Attacker/Victim Recoil Pose + Follow-Through Smear + Phase-Aligned Layered Audio**.
+- **Edgar Wright Micro-Frame Audio-Visual Sync**: Lock the sharpest audio transient (`0–10ms` crack/snap), peak hit-flash frame, and micro-camera impulse to the **exact same frame** (`0ms` offset) for visceral percussive rhythm during rapid combos and transitions.
+
+## 4. Riot Games VFX Craft, Alpha Erosion & 5-Layer Impact Anatomy
+
+### A. Riot Games VFX Style Guide (Jason Keyser)
+- **Shape Before Color**: Desaturate every VFX asset to grayscale — the effect's gameplay meaning MUST read cleanly from **silhouette and value contrast alone** before hue is introduced.
+- **Intentional Shape Language**:
+  - **Sharp / Jagged / Tapered Spikes**: Damage, bleed, lightning, slash lethality.
+  - **Round / Billowing / Soft Curves**: Healing, shields, vapor, protective buffs.
+  - **Directional Arcs / Velocity Streaks**: Trajectory, knockback vector, speed.
+- **Primary / Secondary / Tertiary Value Hierarchy**: Assign **1 unmistakable Primary focal shape** (the actual hitbox/gameplay read at peak brightness), **1–2 Secondary supporting layers** (sparks, streaks), and **subtle Tertiary aftermath** (embers, smoke wisps). Never let five overlapping emitters shout at equal luminance.
+- **Read Priority Law**: *"A gorgeous effect that hides the enemy silhouette or obscures an incoming attack telegraph is a BAD effect."*
+- **3-Phase Fast-In Slow-Out Pacing**: Partition every burst VFX lifetime strictly into **Anticipation (`0–30%`, compact gathering energy)** -> **Peak Impact + Brief Overshoot (`10–20%`, explosive scale & peak luminance)** -> **Dissipation (`50–80%`, organic breakup & quiet decay)**.
+
+### B. *Diablo* / *Simonschreibt* Alpha Erosion & Color Temperature Ramp (Julian Love / Simon Trümpler)
+- **STRICTLY BAN Linear Alpha Fade**: Never dissolve fire, magic, slashes, or smoke via uniform `alpha = 1.0 - age_t` (creates ghostly, translucent plastic sheets).
+- **Alpha Erosion + Temperature Ramp**: Drive opacity cutout with a scrolling grayscale noise mask (`smoothstep(erosion_t, erosion_t + softness, noise)`) paired with a **Color Temperature Ramp** across the eroding edge (**white-gold HDR core -> orange/crimson mid-burn -> dark charcoal ash**), so shapes break apart organically into embers and wisps.
+
+### C. 5-Layer Combat Impact Anatomy & 3-Frame VFX Critique
+Construct every melee/projectile impact from 5 orchestrated layers:
+1. **Telegraph**: Compact directional buildup matching asymmetric anticipation (`ags-art-ux`).
+2. **Slash / Motion Smear Ribbon**: 1–3f arc ribbon locked to the weapon swing plane (Shader Recipe 9).
+3. **1–2f Impact Core + Dark Alpha Backing**: Always layer a **soft dark alpha-blended backing disc directly behind bright additive cores** so hit flashes stay punchy and readable even on bright snow, sunlit sand, or HDR arenas.
+4. **Directional Velocity Sparks & Material Debris**: Velocity-stretched sparks biased along the impact normal plus surface-true debris (metal sparks, wood splinters, stone chips, energy motes).
+5. **Aftermath Pulse**: Brief (`60–100ms`) local point-light pulse + bounded radial distortion shockwave (Shader Recipe 10) + eroding smoke/dust plume + subtle floor scorch/slash decal.
+
+- **3-Frame VFX Critique (`Telegraph / Peak / Dissolve`)**: Freeze-capture every new combat effect at 3 checkpoints — **Telegraph frame** (clear threat/direction), **Peak frame** (unmistakable silhouette + Dark Alpha Backing contrast, zero enemy occlusion), and **Dissolve frame** (clean noise erosion, zero plastic fade) — before shipping to `LF-LOOKDEV-JUICE`.
+
+## 5. VFX Budgets & Anti-Over-Juice Safety Caps
 - **Overdraw & Emitter Caps**: Pool all hit sparks, decals, damage numbers, and trails; enforce hard per-emitter particle caps and off-screen culling; pre-warm GPU particle materials during load screens.
 - **Readability Priority**: Allied VFX alpha and size MUST NEVER obscure enemy attack telegraphs, danger decals, or player hurtboxes.
 - **Photosensitivity Cap (WCAG 2.3.1)**: Strictly cap full-screen or high-luminance flashes at `<= 3 Hz` (never rapid strobe hits).

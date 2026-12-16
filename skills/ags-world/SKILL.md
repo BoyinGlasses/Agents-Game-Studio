@@ -27,9 +27,9 @@ python .ags/cli.py preflight ags-world [mode]
 
 | Mode | Trigger | Reference |
 |---|---|---|
-| `camera-system` | Anti-whip look-ahead, ground-latch Y, exponential damp, occlusion & framing | [references/camera-and-cutscenes.md](references/camera-and-cutscenes.md) |
-| `cutscene-director` | Shotlists, boss intro stingers, and zero-softlock Cutscene Sandbox Contract | [references/camera-and-cutscenes.md](references/camera-and-cutscenes.md) |
-| `level-blockout` | `hero = 1u` Spatial Metric Kit, 3-tier landmarks, sightlines & blockout specs | [references/level-metrics-and-ftue.md](references/level-metrics-and-ftue.md) |
+| `camera-system` | Anti-whip look-ahead, Itay Keren window, ground-latch Y, parallax & framing | [references/camera-and-cutscenes.md](references/camera-and-cutscenes.md), [references/parallax-and-depth.md](references/parallax-and-depth.md) |
+| `cutscene-director` | Shotlists, Eye-Trace/J-L cuts, micro-acting & zero-softlock Cutscene Sandbox Contract | [references/camera-and-cutscenes.md](references/camera-and-cutscenes.md) |
+| `level-blockout` | `hero = 1u` Metric Kit, 3-tier landmarks, 7-plane parallax & Hybrid Procedural specs | [references/level-metrics-and-ftue.md](references/level-metrics-and-ftue.md), [references/parallax-and-depth.md](references/parallax-and-depth.md) |
 | `ftue-pacing` | Kishotenketsu 6-beat pacing & zero-modal 60-180s onboarding-by-play | [references/level-metrics-and-ftue.md](references/level-metrics-and-ftue.md) |
 | `narrative-voice` | Character Voice Matrix, subtext-first dialogue, barks & anti-cliché audit | [references/narrative-voice-craft.md](references/narrative-voice-craft.md) |
 
@@ -42,7 +42,7 @@ python .ags/cli.py preflight ags-world [mode]
 ### 2. Authoring World, Camera, Cutscene & Voice Specifications
 - **`camera-system`**: Follow [references/camera-and-cutscenes.md](references/camera-and-cutscenes.md). Enforce framerate-independent exponential damping (`1 - exp(-lambda * dt)`), turnaround hysteresis (`0.18-0.30s`), platformer ground-latch Y-rule, Trauma² shake, 3D SpringArm pullback + foreground dither, and room-bounds clamping.
 - **`cutscene-director`**: Follow [references/camera-and-cutscenes.md](references/camera-and-cutscenes.md) and `.ags/templates/cutscene-shotlist.md`. Specify shot grammar (Establishing -> Medium -> Close-Up, 180° axis lock), `0.4-0.8s` camera blends, Boss Intro Stingers, and the mandatory **Cutscene Sandbox Contract** (invulnerability + clear projectiles/DoT + zero velocity on enter; `0.6s` Hold-to-Skip + atomic transform snap + `0.5s` grace + `finally` HUD/input restore on exit).
-- **`level-blockout` / `ftue-pacing`**: Follow [references/level-metrics-and-ftue.md](references/level-metrics-and-ftue.md) and `.ags/templates/level-design-document.md`. Structure every zone with 3-tier landmarks (Macro beacon, Meso anchor, Micro leading lines), Kishotenketsu 6-beat pacing (*Safe Intro -> Teach -> Test -> Twist -> Climax -> Breather/Reward*), and 60-180s zero-modal FTUE with live-device button glyphs.
+- **`level-blockout` / `ftue-pacing`**: Follow [references/level-metrics-and-ftue.md](references/level-metrics-and-ftue.md), [references/parallax-and-depth.md](references/parallax-and-depth.md) (7-plane parallax depth, atmospheric perspective, near-foreground framing & living weather), and `.ags/templates/level-design-document.md`. Structure every zone with 3-tier landmarks (Macro beacon, Meso anchor, Micro leading lines), Kishotenketsu 4-beat/6-beat pacing (*Safe Intro -> Teach -> Test -> Twist -> Climax -> Breather/Reward*), *Mario 1-1* zero-modal FTUE, and *Spelunky* Hybrid Procedural templates where applicable.
 - **`narrative-voice`**: Follow [references/narrative-voice-craft.md](references/narrative-voice-craft.md) and `.ags/templates/narrative-character-sheet.md`. Build distinct Character Voice Matrices, keep barks/bubbles `<= 2` lines with cooldown/interrupt rules, and strip every entry in the Anti-AI-Cliché Lexicon.
 - Confirm file writes per `modes.automation`; delegate engine scene/code implementation to `ags-dev`.
 
