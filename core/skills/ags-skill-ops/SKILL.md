@@ -1,11 +1,11 @@
 ---
 name: ags-skill-ops
-description: "Use when auditing, linting, behavior-testing, rubric-checking, or iteratively improving AGS v3 skills, contracts, genres, and agent role specs. Do NOT use when testing game source code (-> ags-qa) or verifying game story completion (-> ags-verify)."
+description: "Use when auditing, linting, behavior-testing, rubric-checking, or iteratively improving AGS v4 skills, contracts, genres, and agent role specs. Do NOT use when testing game source code (-> ags-qa) or verifying game story completion (-> ags-verify)."
 ---
 
 # Skill Testing & Iterative Improvement
 
-Validates AGS v3 skills (`core/skills/ags-*/SKILL.md` in framework repo or `.agents/skills/ags-*/SKILL.md` in a game project), `CONTRACT.md` pipeline specs, genre cartridges (`core/genres/` / `.ags/genres/`), and role/lens definitions (`core/agents/` / `.ags/roles/`), executing the `baseline -> diagnose -> targeted fix -> retest -> keep or revert` improvement loop.
+Validates AGS v4 skills (`core/skills/ags-*/SKILL.md` in framework repo or `.agents/skills/ags-*/SKILL.md` in a game project), `CONTRACT.md` pipeline specs, genre cartridges (`core/genres/` / `.ags/genres/`), and role/lens definitions (`core/agents/` / `.ags/roles/`), executing the `baseline -> diagnose -> targeted fix -> retest -> keep or revert` improvement loop.
 
 ## Contract
 - **Inputs**: `core/skills/*/SKILL.md` or `.agents/skills/*/SKILL.md`, `core/skills/*/CONTRACT.md`, `.ags/templates/SKILL-CONTRACT-TEMPLATE.md`, `core/genres/*.md` or `.ags/genres/*.md`, `core/agents/` or `.ags/roles/`, `tests/eval/{catalog.yaml,quality-rubric.md,skills/**,agents/**,templates/skill-test-spec.md}`, `tests/test_cohesion.py`
