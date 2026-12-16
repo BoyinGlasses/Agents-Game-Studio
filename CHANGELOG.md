@@ -5,6 +5,35 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.6.0] - 2026-12-17
+
+**Agents Game Studio v4.6.0** is the **pre-v5 LTS hardening release** of AGS v4 (`schema_version: 3`), delivering multi-fold hook latency reductions via lazy imports and warm `.pyc` bundle caching, 54%+ slimmer `preflight --brief` payloads, native Codex `UserPromptSubmit` parity and the 10th MCP tool (`ags_brief`), hardened multi-engine static validators, studio checks, media QA/workshop, and Win32 simulation locks, modularized VFX shader packs, deepened engine references across Tier-1 and Tier-2 packs, and the AGS v5.0.0 architectural readiness blueprint.
+
+### Added, Hardened & Optimized
+
+- **Hook Latency, Bundle Compaction, Multi-Harness Parity & 10-Tool MCP (`ags/__main__.py`, `ags/hooks.py`, `ags/adapters/{common,codex,antigravity}.py`, `ags/doctor.py`, `ags/mcp.py`, `tests/test_{hooks,doctor,mcp}.py`)**:
+  - Lazy-imports heavy subcommand and hook modules on demand, fast-paths `ags hook` dispatch to skip `argparse` subparser construction, and adds safe `.pyc` bytecode caching (`.ags/state/__pycache__/`, keyed by Python version and bundle hash) with lazy payload unpacking in `_BundledLoader` (cutting warm Windows `UserPromptSubmit` median latency to `< 150 ms`).
+  - Excludes build-only `ags/build.py` from standalone `.ags/cli.py`, compacts comments/blank lines/standalone docstrings at bundle time without modifying readable `ags/*.py` source files, and switches to a length-framed payload keeping `.ags/cli.py` strictly under `230 KiB` (`> 10 KiB` headroom below the `240 KiB` / `245,760 B` cap).
+  - Registers native `UserPromptSubmit` in Codex `.codex/hooks.json`, requires `UserPromptSubmit` across Claude, Codex, and OpenCode in `ags doctor`, emits standalone `python .ags/cli.py preflight ... --brief` / `brief` hints, aligns Antigravity workspace rules to `--brief`, and defers Antigravity `[AGS Persona]` reminders from `PreToolUse` (where `allow.reason` is swallowed) to `PostToolUse` stderr once per session.
+  - Adds `ags_brief` as the 10th stdio MCP tool wrapping `compile_role_brief` and maps unexpected runtime/OS errors to JSON-RPC `-32603`.
+- **Roles, Bilingual Router & Slim Preflight (`ags/config.py`, `ags/roles.py`, `tests/test_{config,route_brief}.py`)**:
+  - Ignores local `engine.name` overrides when resolving `resolve_code_root`, probes workshop tools directly in `preflight()` without importing `ags.media_workshop`, and omits static choice tables from default preflight outside `ags-settings` / `full=True`.
+  - Includes all 6 read-only core roles in sandbox fallback, enforces `Generator != Critic` when the active role is a critic, validates skill mode prefixes in `attach_preflight_briefs`, closes bilingual EN/VI router blind spots while prioritizing bug/QA intent, computes shared config/roles/Creative DNA once per brief batch (`6x -> 1x`), and drops duplicate `brief_data` / redundant subagent fields (slimming `preflight --brief` JSON by `54%–55.5%`).
+- **Media QA, Codecs, Workshop & Simulation Hardening (`ags/{media,_media_codecs,media_workshop,_workshop_exports,sim}.py`, `tests/test_{media,media_craft,media_workshop,sim}.py`)**:
+  - Exempts `allow_burst=True` VFX sheets from pivot jitter and color drift, adds sprite-candidate and VFX-burst classifiers in `check_media_all` (auto-bursting VFX, skipping UI banners, discovering sprite dirs), and uses boxcar anti-alias decimation for `decim >= 3` (`66/96/192 kHz`).
+  - Extracts Blender `bpy` script generation to `ags/_workshop_exports.py` (keeping `ags/media.py <= 650` lines and `ags/media_workshop.py <= 450` lines), validates SVG palette hex colors and `master_audio`/`clean_3d` enum arguments, and probes duration/peak on non-WAV audio mastering inputs.
+  - Decouples `ags/sim.py` from `ags.checks`, validates `soft_pity_start` bounds against `hard_pity` in `_sim_odds`, and uses Win32 `LockFileEx` shared/exclusive locks for simulation receipts on Windows.
+- **Static Validators, Studio Checks, Verify & Bridge Honesty (`ags/{validators,studio_checks,checks,bridge}.py`, `tests/test_{checks,studio_checks,bridge}.py`)**:
+  - Hardens static validators with Lua block-depth tracking (`validate_love2d_defold`), comment/string-stripped C/C++/C#/JS/GML/Lua/Luau/Verse scanning (fixing Unreal replication/UCLASS checks, `O(N^2)` Godot C# scanning, and block-scoped Verse `<decides>` / `if:` tracking), and Bevy `Query<&mut T>` duplicate + per-pair `Without<T>` checks.
+  - Makes `ags check creativity` report honest `EXEMPT` / `NOT_ASSESSED` statuses when stage/rigor exempts or 0 files match, prunes `_SKIP_WALK_DIRS` during walks, strips comments and matches real multi-engine UI text calls in `l10n`, parses actual `Provenance` table cells in `compliance`, and checks `engine.startswith("unreal")` in `assets`.
+  - Honors `commands.build` and `commands.lint` across all 11 engines in `ags verify`, resolves `resolve_code_root` for Godot Jolt 2D checks, adds real `project_coherence` checks across all 8 Tier-2 engines, and distinguishes `BRIDGE_STATUS_ONLY` (`port_probe_only`) on `web` and `unreal` from runtime-probe bridges.
+- **Core Content, Modular Shaders, Engine Reference Depth & v5 Blueprint (`core/`, `docs/architecture/ags-v5-readiness.md`, `skills/`, `tests/test_cohesion.py`)**:
+  - Tightens `ai-code.md`, `ui-code.md`, and `network-code.md` with segment-bounded globs, updates `AGENTS.md` and all 26 `core/skills/*/SKILL.md` to `preflight <skill> [target] --brief` / `brief` / `route --brief`, removes stale `AGS v3` prose, and adds `core/templates/asset-manifest.md` (47 templates total, validated by `run_check_assets`) plus markdown byte-cap regression tests (`<= 24 KB` references).
+  - Splits VFX shaders into `shader-recipes-{2d,3d-lighting,postfx}.md` + 62-line index and fixes Unreal Paper2D double Y-flip (Recipe 13), Godot 4 Compatibility NDC Z / `vpos.w` divide, and Bevy/Web WGSL `world_pos` reconstruction (Recipe 14).
+  - Deepens 8 Unity 6.3 LTS modules, 7 Unreal 5.7 modules, and all 6 Tier-2 engine packs (adding `Support Tier: Tier-2` metadata and honest Web CDP port-probe notes), publishes `docs/architecture/ags-v5-readiness.md`, updates `_archive_inventory`, and synchronizes all package/plugin/template/doc manifests and compiled `skills/` to `4.6.0`.
+
+---
+
 ## [4.5.0] - 2026-12-16
 
 **Agents Game Studio v4.5.0** delivers bilingual request auto-routing and compact Role + Creative DNA brief compilation, proactive multi-harness persona/route hooks, pure-stdlib sprite continuity and audio spectral craft diagnostics, and an 18-pillar Creativity & Craft Mastery upgrade across visual/audio playbooks, 4-engine shaders, path rules, codified taste gates, and studio personas.
