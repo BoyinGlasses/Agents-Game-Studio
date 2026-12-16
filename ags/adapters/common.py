@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from types import ModuleType
@@ -196,9 +197,11 @@ _TAG = f"py{sys.version_info[0]}{sys.version_info[1]}-{_SHA}"
 def _unpack():
     global _BUNDLED_MODULES, _CORE_FILES
     if _BUNDLED_MODULES is None:
-        _BUNDLED_MODULES, _CORE_FILES = json.loads(
-            bz2.decompress(base64.b85decode(_BUNDLED_PAYLOAD.encode("ascii"))).decode("utf-8")
-        )
+        meta, _, blob = bz2.decompress(base64.b85decode(_BUNDLED_PAYLOAD.encode("ascii"))).partition(b"\\0")
+        idx, _CORE_FILES = json.loads(meta.decode("utf-8"))
+        _BUNDLED_MODULES, pos = {}, 0
+        for k, n in idx:
+            _BUNDLED_MODULES[k], pos = blob[pos : pos + n].decode("utf-8"), pos + n
     return _BUNDLED_MODULES, _CORE_FILES
 
 def _cache_dir():
@@ -411,20 +414,94 @@ def _require_bz2() -> ModuleType:
     return bz2
 
 
+@lru_cache(maxsize=64)
+def _compact_bundle_source(src: str) -> str:
+    """Strip comments, non-code blank lines, and standalone docstrings for standalone CLI bundling."""
+    import ast
+    import io
+    import tokenize
+
+    try:
+        tree = ast.parse(src)
+        tokens = list(tokenize.generate_tokens(io.StringIO(src).readline))
+    except (SyntaxError, tokenize.TokenError, IndentationError):
+        return src
+
+    skip = {
+        tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE,
+        tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER, tokenize.ENCODING,
+    }
+    comment_spans: dict[int, list[tuple[int, int]]] = {}
+    keep_lines: set[int] = set()
+    line_tokens: dict[int, list[tokenize.TokenInfo]] = {}
+    for tok in tokens:
+        if tok.type == tokenize.COMMENT:
+            comment_spans.setdefault(tok.start[0], []).append((tok.start[1], tok.end[1]))
+        elif tok.type not in skip:
+            for row in range(tok.start[0], tok.end[0] + 1):
+                keep_lines.add(row)
+                line_tokens.setdefault(row, []).append(tok)
+
+    doc_lines: set[int] = set()
+    doc_replace: dict[int, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+                and (isinstance(node, ast.Module) or first.lineno > node.lineno)
+            ):
+                end_row = first.end_lineno or first.lineno
+                if all(
+                    all(t.type == tokenize.STRING for t in line_tokens.get(r, ()))
+                    for r in range(first.lineno, end_row + 1)
+                ):
+                    if len(node.body) == 1 and not isinstance(node, ast.Module):
+                        doc_replace[first.lineno] = (" " * first.col_offset) + "pass\n"
+                        doc_lines.update(range(first.lineno + 1, end_row + 1))
+                    else:
+                        doc_lines.update(range(first.lineno, end_row + 1))
+
+    out: list[str] = []
+    for row, line in enumerate(src.splitlines(keepends=True), 1):
+        if row in doc_replace:
+            out.append(doc_replace[row])
+            continue
+        if row in doc_lines or row not in keep_lines:
+            continue
+        if row in comment_spans:
+            nl = "\n" if line.endswith("\n") else ""
+            body = line[:-1] if nl else line
+            for scol, ecol in sorted(comment_spans[row], reverse=True):
+                body = body[:scol] + body[ecol:]
+            line = body.rstrip() + nl
+        out.append(line)
+    return "".join(out)
+
+
 def bundle_standalone_cli(dest_cli: Path) -> None:
     """Write a self-contained bz2+Base85-compressed `.ags/cli.py` (<240 KB) runnable with zero external deps."""
     bz2 = _require_bz2()
-    sources = collect_ags_sources()
+    sources = {k: _compact_bundle_source(v) for k, v in collect_ags_sources().items()}
     dest_cli.parent.mkdir(parents=True, exist_ok=True)
     # Store each directory once, using only release metadata, never the supplied --core tree.
     core: dict[str, list[str]] = {}
     for path in sorted(_core_inventory()):
         directory, slash, name = path.rpartition("/")
         core.setdefault(directory + slash, []).append(name)
-    raw_json = json.dumps((sources, core), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    bundle_sha = _sha256_bytes(raw_json)[:8]
-    encoded = base64.b85encode(bz2.compress(raw_json, compresslevel=9)).decode("ascii")
-    stems = [k.removeprefix("ags/").removesuffix(".py") for k in sorted(sources)]
+    items = sorted(sources.items())
+    blobs = [v.encode("utf-8") for _, v in items]
+    meta = json.dumps(
+        ([(k, len(b)) for (k, _), b in zip(items, blobs)], core),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    raw_payload = meta + b"\0" + b"".join(blobs)
+    bundle_sha = _sha256_bytes(raw_payload)[:8]
+    encoded = base64.b85encode(bz2.compress(raw_payload, compresslevel=9)).decode("ascii")
+    stems = [k.removeprefix("ags/").removesuffix(".py") for k, _ in items]
     rendered = (
         _BUNDLE_TEMPLATE
         .replace("__BUNDLE_SHA__", repr(bundle_sha))
