@@ -12,7 +12,7 @@ Manages `project.yaml` (shared team config), `project.local.yaml` (gitignored pe
 - **Inputs**: `project.yaml`, `project.local.yaml`, `design/gdd/game-concept.md` (`standard`/`full`) or `design/game-brief.md` (`minimal`), `docs/engine-reference/<engine>/`, and installed engine binary probes.
 - **Roles**: `technical-director` (optional upgrade risk review), `godot-specialist`, `unity-specialist`, `unreal-specialist`.
 - **Outputs**: Updated `project.yaml` or `project.local.yaml` (config modes), plus updated `docs/engine-reference/<engine>/*` and `project.godot` when absent (engine modes; `AGENTS.md` stays the thin static router).
-- **Verification**: Validate `schema_version: 3` (compat `v1`/`v2`), `genres`, `creative.dimension`, `creative.strict_visual_gate`, `testing.strict.{asset,audio}`, `network.topology`, `platform.cert_targets`, enums, and local-override whitelist via `python .ags/cli.py preflight ags-settings`; run `python .ags/cli.py check coherence` and `python .ags/cli.py doctor` after engine/genre writes (invoking `.ags/gates/td-engine-risk.md` `TD-ENGINE-RISK` in `full` review mode on post-cutoff engine upgrades) and report every `[DIFFERS]` and `[NOT CHECKED]` line.
+- **Verification**: Validate `schema_version: 3` (compat `v1`/`v2`), `genres`, `creative.dimension`, `creative.strict_visual_gate`, `testing.strict.{asset,audio}`, `network.topology`, `platform.cert_targets`, enums, and local-override whitelist via `python .ags/cli.py preflight ags-settings [target] --brief`; run `python .ags/cli.py check coherence` and `python .ags/cli.py doctor` after engine/genre writes (invoking `.ags/gates/td-engine-risk.md` `TD-ENGINE-RISK` in `full` review mode on post-cutoff engine upgrades) and report every `[DIFFERS]` and `[NOT CHECKED]` line.
 - **Next Skill**: `ags-ideate`, `ags-design-review` (when `modes.workflow` changed), `ags-arch-review` (after engine `upgrade`), or `ags-start`
 
 ## Preflight
@@ -20,7 +20,7 @@ Manages `project.yaml` (shared team config), `project.local.yaml` (gitignored pe
 Run:
 
 ```bash
-python .ags/cli.py preflight ags-settings
+python .ags/cli.py preflight ags-settings [target] --brief
 ```
 
 Use resolved values (`modes.rigor` expansion, `modes.workflow`, `modes.automation`, `modes.automation_always_ask`, `engine.*`, schema notes, and reserved-key metadata) directly.
@@ -31,7 +31,7 @@ For engine setup, refresh, or upgrade, run coherence verification after writes:
 python .ags/cli.py check coherence
 ```
 
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-settings --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 
