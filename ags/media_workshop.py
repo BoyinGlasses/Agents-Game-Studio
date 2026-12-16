@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ags._media_codecs import clean_sprite_rgba, decode_png_rgba, encode_png_rgba, parse_palette_entries
-from ags._workshop_exports import staged_3d_export
+from ags._workshop_exports import build_clean_3d_bpy_script, staged_3d_export
 from ags.config import find_project_root
 from ags.media import check_audio, load_style_bible
 
@@ -319,89 +319,6 @@ def master_audio(
     if proc.returncode != 0:
         return {"status": "FAIL", "operation": "master-audio", "error": (proc.stderr or proc.stdout).strip()}
     return {"status": "PASS", "operation": "master-audio", "kind": eff_kind, "path": str(dst).replace("\\", "/")}
-
-
-def build_clean_3d_bpy_script(
-    in_path: Path, out_path: Path, turntable_path: Path, max_tris: int = 3000,
-    pivot_rule: str = "bottom_center", make_lods: bool = True,
-) -> str:
-    """Build Blender 3.6 LTS & 4.x LTS headless `bpy` script preserving UV0 & Armature, plus LODs + turntable."""
-    return (
-        "import bpy, math, mathutils, os, tempfile\n"
-        f"IN_PATH, OUT_PATH, TURNTABLE_PATH = {str(in_path)!r}, {str(out_path)!r}, {str(turntable_path)!r}\n"
-        f"MAX_TRIS, PIVOT_RULE, MAKE_LODS = {int(max_tris)}, {pivot_rule!r}, {bool(make_lods)!r}\n"
-        "bpy.ops.wm.read_factory_settings(use_empty=True)\n"
-        "bpy.ops.import_scene.fbx(filepath=IN_PATH) if IN_PATH.lower().endswith('.fbx') else bpy.ops.import_scene.gltf(filepath=IN_PATH)\n"
-        "meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']\n"
-        "if not meshes: raise RuntimeError('No meshes imported')\n"
-        "has_armature = any(o.type == 'ARMATURE' for o in bpy.context.scene.objects)\n"
-        "for obj in meshes:\n"
-        "    bpy.ops.object.select_all(action='DESELECT')\n"
-        "    bpy.context.view_layer.objects.active = obj; obj.select_set(True)\n"
-        "    has_base_tex = any(getattr(n, 'type', '') == 'TEX_IMAGE' for m in obj.data.materials if m and m.use_nodes for n in m.node_tree.nodes)\n"
-        "    if not has_armature:\n"
-        "        bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')\n"
-        "        bpy.ops.mesh.remove_doubles(threshold=0.0001); bpy.ops.mesh.normals_make_consistent(inside=False)\n"
-        "        bpy.ops.object.mode_set(mode='OBJECT')\n"
-        "        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)\n"
-        "        tris = sum(max(1, len(p.vertices) - 2) for p in obj.data.polygons)\n"
-        "        if tris > MAX_TRIS:\n"
-        "            mod = obj.modifiers.new('AGS_Decimate', 'DECIMATE')\n"
-        "            mod.ratio = max(0.05, MAX_TRIS / float(tris)); mod.delimit = {'UV', 'MATERIAL', 'SEAM'}\n"
-        "            bpy.ops.object.modifier_apply(modifier=mod.name)\n"
-        "        if not obj.data.uv_layers and not has_base_tex:\n"
-        "            bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.smart_project(angle_limit=1.15); bpy.ops.object.mode_set(mode='OBJECT')\n"
-        "        if len(obj.data.uv_layers) < 2: obj.data.uv_layers.new(name='TEXCOORD_1')\n"
-        "    if bpy.app.version >= (4, 1, 0): bpy.ops.object.shade_smooth_by_angle(angle=0.523599)\n"
-        "    else: obj.data.use_auto_smooth = True; obj.data.auto_smooth_angle = 0.523599\n"
-        "if meshes and not has_armature and PIVOT_RULE == 'bottom_center':\n"
-        "    bpy.context.view_layer.update()\n    all_bb = [o.matrix_world @ mathutils.Vector(c) for o in meshes for c in o.bound_box]\n"
-        "    dx, dy, dz = -0.5 * (min(v.x for v in all_bb) + max(v.x for v in all_bb)), -0.5 * (min(v.y for v in all_bb) + max(v.y for v in all_bb)), -min(v.z for v in all_bb)\n"
-        "    roots = []\n    for o in meshes:\n        r = o\n        while r.parent: r = r.parent\n        if r not in roots: roots.append(r)\n"
-        "    for r in roots:\n        r.matrix_world = mathutils.Matrix.Translation((dx, dy, dz)) @ r.matrix_world\n    bpy.context.view_layer.update()\n    for r in roots:\n        if r.type == 'MESH' and not r.children:\n            bpy.ops.object.select_all(action='DESELECT'); bpy.context.view_layer.objects.active = r; r.select_set(True); bpy.ops.object.transform_apply(location=True, rotation=False, scale=False)\n"
-        "rna_props = {p.identifier for p in bpy.ops.export_scene.gltf.get_rna_type().properties}\n"
-        "def _export_glb(fp):\n"
-        "    kw = {'filepath': fp, 'export_format': 'GLB'}\n"
-        "    if 'export_tangents' in rna_props: kw['export_tangents'] = True\n"
-        "    bpy.ops.export_scene.gltf(**kw)\n"
-        "_export_glb(OUT_PATH)\n"
-        "sc = bpy.context.scene; cam_d = bpy.data.cameras.new('AGS_Cam'); cam_d.type = 'ORTHO'\n"
-        "cam = bpy.data.objects.new('AGS_Cam', cam_d); sc.collection.objects.link(cam); sc.camera = cam\n"
-        "sun = bpy.data.objects.new('AGS_Sun', bpy.data.lights.new('AGS_Sun', type='SUN')); sun.data.energy = 3.0; sun.rotation_euler = (0.7, 0.2, 0.6); sc.collection.objects.link(sun)\n"
-        "pts = [o.matrix_world @ mathutils.Vector(c) for o in meshes for c in o.bound_box] or [mathutils.Vector((0, 0, 0)), mathutils.Vector((1, 1, 1))]\n"
-        "ctr = sum(pts, mathutils.Vector()) / len(pts); span = max(0.5, max((p - ctr).length for p in pts) * 2.4); cam_d.ortho_scale = span\n"
-        "sc.world = sc.world or bpy.data.worlds.new('AGS_W'); sc.world.color = (0.12, 0.13, 0.16); sc.render.image_settings.file_format = 'PNG'; sc.render.resolution_x = sc.render.resolution_y = 256\n"
-        "try:\n    sc.render.engine = 'CYCLES'\n    if hasattr(sc, 'cycles'): sc.cycles.device = 'CPU'; sc.cycles.samples = 16\nexcept Exception: pass\n"
-        "tiles = []\n"
-        "views = [(math.radians(a), math.radians(15)) for a in (0, 90, 180, 270)] + [(0.0, math.radians(89))]\n"
-        "with tempfile.TemporaryDirectory() as td:\n"
-        "    for vi, (yaw, pitch) in enumerate(views):\n"
-        "        cam.location = ctr + mathutils.Vector((math.sin(yaw)*math.cos(pitch), -math.cos(yaw)*math.cos(pitch), math.sin(pitch))) * span\n"
-        "        cam.rotation_euler = (ctr - cam.location).to_track_quat('-Z', 'Y').to_euler()\n"
-        "        fp = os.path.join(td, f'v{vi}.png'); sc.render.filepath = fp; bpy.ops.render.render(write_still=True)\n"
-        "        im = bpy.data.images.load(fp); tiles.append(list(im.pixels[:])); bpy.data.images.remove(im)\n"
-        "out_im = bpy.data.images.new('AGS_TT', width=512, height=512, alpha=True)\n"
-        "px = [0.12, 0.13, 0.16, 1.0] * (512 * 512)\n"
-        "for qi, (qx, qy) in enumerate(((0, 256), (256, 256), (0, 0), (256, 0))):\n"
-        "    t = tiles[qi]\n"
-        "    for y in range(256):\n"
-        "        o0, o1 = y * 256 * 4, ((qy + y) * 512 + qx) * 4; px[o1 : o1 + 1024] = t[o0 : o0 + 1024]\n"
-        "top_t = tiles[4]\n"
-        "for y in range(128):\n"
-        "    for x in range(128):\n"
-        "        s0, d0 = ((y * 2) * 256 + (x * 2)) * 4, ((192 + y) * 512 + (192 + x)) * 4; px[d0 : d0 + 4] = top_t[s0 : s0 + 4]\n"
-        "out_im.pixels.foreach_set(px); out_im.filepath_raw = TURNTABLE_PATH; out_im.file_format = 'PNG'; out_im.save()\n"
-        "bpy.data.objects.remove(cam, do_unlink=True); bpy.data.objects.remove(sun, do_unlink=True)\n"
-        "if MAKE_LODS and not has_armature:\n"
-        "    stem, ext = os.path.splitext(OUT_PATH)\n"
-        "    for tag, ratio in (('_lod1', 0.5), ('_lod2', 0.5)):\n"
-        "        for obj in meshes:\n"
-        "            bpy.ops.object.select_all(action='DESELECT'); bpy.context.view_layer.objects.active = obj; obj.select_set(True)\n"
-        "            m = obj.modifiers.new('AGS_LOD', 'DECIMATE'); m.ratio = ratio; m.delimit = {'UV', 'MATERIAL', 'SEAM'}\n"
-        "            bpy.ops.object.modifier_apply(modifier=m.name)\n"
-        "        _export_glb(f'{stem}{tag}{ext}')\n"
-        "elif MAKE_LODS: open(OUT_PATH + '.armature', 'x').close()\n"
-    )
 
 
 def clean_3d(
