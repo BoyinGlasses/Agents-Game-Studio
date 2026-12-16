@@ -2313,6 +2313,82 @@ def hook_checkpoint_sync(root: Path, event_name: str, payload: dict[str, Any], s
     return HookOutcome()
 
 
+def _extract_prompt_and_paths(payload: dict[str, Any]) -> tuple[str, list[str]]:
+    """Extract user prompt text and optional workspace paths from UserPromptSubmit hook payloads."""
+    prompt = ""
+    for key in ("prompt", "user_prompt", "userPrompt", "message", "text", "input"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            prompt = val.strip()
+            break
+        if isinstance(val, dict):
+            for inner in ("prompt", "text", "content"):
+                iv = val.get(inner)
+                if isinstance(iv, str) and iv.strip():
+                    prompt = iv.strip()
+                    break
+            if not prompt and isinstance(val.get("parts"), list):
+                joined = "\n".join(
+                    str(p.get("text") or "").strip()
+                    for p in val["parts"]
+                    if isinstance(p, dict) and isinstance(p.get("text"), str) and p.get("text").strip()
+                ).strip()
+                if joined:
+                    prompt = joined
+            if prompt:
+                break
+    if not prompt and isinstance(payload.get("parts"), list):
+        prompt = "\n".join(
+            str(p.get("text") or "").strip()
+            for p in payload["parts"]
+            if isinstance(p, dict) and isinstance(p.get("text"), str) and p.get("text").strip()
+        ).strip()
+
+    paths: list[str] = []
+    for pkey in ("paths", "files", "mentioned_paths", "mentionedPaths"):
+        pval = payload.get(pkey)
+        if isinstance(pval, list):
+            paths.extend(str(p).strip() for p in pval if isinstance(p, str) and p.strip())
+    return prompt, paths
+
+
+def hook_user_prompt_submit(
+    root: Path,
+    prompt: str,
+    paths: list[str] | None = None,
+    scope: HookScope | None = None,
+) -> HookOutcome:
+    """Run lightweight bilingual route_request and emit a 1-2 line [AGS Route] hint on medium/high confidence."""
+    if not str(prompt or "").strip() and not paths:
+        return HookOutcome(scope=scope)
+    routed = route_request(prompt, paths=paths, root=root, include_brief=False)
+    if not routed.get("matched") or routed.get("confidence") not in ("high", "medium") or not routed.get("skill"):
+        return HookOutcome(scope=scope)
+
+    skill = routed["skill"]
+    mode_s = f"/{routed['mode']}" if routed.get("mode") else ""
+    dom_s = f" [{routed['domain']}]" if routed.get("domain") else ""
+    roles_info = routed.get("roles") or {}
+    prim = [r["name"] for r in (roles_info.get("primary") or [])] or [
+        p["role"] for p in (routed.get("subagent_plan") or []) if p.get("kind") == "primary"
+    ]
+    lenses = (routed.get("lenses") or [])[:3]
+    eng = (routed.get("engine_role") or [])[:2]
+    meta_parts = [
+        f"roles={','.join(prim)}" if prim else "",
+        f"lenses={','.join(lenses)}" if lenses else "",
+        f"engine={','.join(eng)}" if eng else "",
+    ]
+    meta_s = " | ".join(p for p in meta_parts if p)
+    line1 = (
+        f"[AGS Route] {skill}{mode_s}{dom_s} ({routed['confidence']}) | {meta_s}"
+        if meta_s
+        else f"[AGS Route] {skill}{mode_s}{dom_s} ({routed['confidence']})"
+    )
+    line2 = f"Next: `{routed['next_command']}` | `ags brief {skill}`"
+    return HookOutcome(message=f"{line1}\n{line2}", scope=scope)
+
+
 # ---------------------------------------------------------------------------
 # Dispatcher & Harness Formatter
 # ---------------------------------------------------------------------------
@@ -2321,6 +2397,9 @@ def _canonical_event_name(event: str) -> str:
     mapping = {
         "session_start": "SessionStart",
         "sessionstart": "SessionStart",
+        "userpromptsubmit": "UserPromptSubmit",
+        "user_prompt_submit": "UserPromptSubmit",
+        "prompt_submit": "UserPromptSubmit",
         "pre_command": "PreToolUse",
         "pretooluse": "PreToolUse",
         "post_edit": "PostToolUse",
@@ -2434,6 +2513,10 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
     if ev_low in ("session_start", "sessionstart"):
         return hook_session_start(proj_root, scope), canon_event
 
+    if canon_event == "UserPromptSubmit":
+        prompt_text, prompt_paths = _extract_prompt_and_paths(payload)
+        return hook_user_prompt_submit(proj_root, prompt_text, paths=prompt_paths, scope=scope), canon_event
+
     if ev_low == "story_gate":
         result = hook_story_gate(proj_root, edits, tool_input=tool_input)
         result.scope = scope
@@ -2506,7 +2589,7 @@ def format_hook_response(harness: str, event: str, outcome: HookOutcome) -> tupl
         if outcome.blocked or outcome.error_feedback:
             return 2, "", (outcome.message + "\n" if outcome.message else "")
         if outcome.message:
-            if canon_event in ("PreToolUse", "PostToolUse"):
+            if canon_event in ("PreToolUse", "PostToolUse", "UserPromptSubmit"):
                 body = {
                     "hookSpecificOutput": {
                         "hookEventName": canon_event,
@@ -2544,7 +2627,7 @@ def format_hook_response(harness: str, event: str, outcome: HookOutcome) -> tupl
                 }
             return 0, json.dumps(body), ""
         if outcome.message:
-            if canon_event in ("SessionStart", "PreToolUse", "PostToolUse"):
+            if canon_event in ("SessionStart", "PreToolUse", "PostToolUse", "UserPromptSubmit"):
                 body = {
                     "hookSpecificOutput": {
                         "hookEventName": canon_event,
@@ -2557,7 +2640,7 @@ def format_hook_response(harness: str, event: str, outcome: HookOutcome) -> tupl
         return 0, "", ""
 
     if h == "antigravity":
-        if canon_event == "SessionStart":
+        if canon_event in ("SessionStart", "UserPromptSubmit"):
             if outcome.message:
                 body = {"injectSteps": [{"systemMessage": {"systemMessage": outcome.message}}]}
                 return 0, json.dumps(body), ""
