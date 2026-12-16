@@ -12,7 +12,7 @@ Audits existing project artifacts for format compliance (`full`, `gdds`, `adrs`,
 - **Inputs**: `project.yaml`, legacy v1 files (`production/stage.txt`, `production/review-mode.txt`), design docs (`design/`), ADRs (`docs/architecture/adr-*.md`), stories (`production/epics/**/story-*.md`), infra artifacts, `docs/engine-reference/`, templates under `.ags/templates/`, and resolved code root or `prototypes/` (`reverse` mode).
 - **Roles**: `scout`, `game-designer`, `technical-director` (optional assistance when tracing complex legacy code or clarifying intent).
 - **Outputs**: `docs/adoption-plan-[date].md` (`audit`), migrated `project.yaml` + `production/migration-report.md` (`migrate-v1`), optional `modes.review_mode` + `production/review-mode.txt`, or provenance-stamped reverse-documented GDD / game brief / ADR / concept doc (`reverse`).
-- **Verification**: Run `python .ags/cli.py preflight ags-adopt`, `python .ags/cli.py check gdd <path>` one file at a time (audit), and `python .ags/cli.py check migrate-v1 --dry-run` / `python .ags/cli.py check migrate-v2 --dry-run` / `python .ags/cli.py check migrate-v3 --dry-run` before AGS v4 config migration (`--finalize` on `migrate-v1` only after inspecting `production/migration-report.md`); enforce the Sufficiency Check before drafting in `reverse` mode.
+- **Verification**: Run `python .ags/cli.py preflight ags-adopt --brief`, `python .ags/cli.py check gdd <path>` one file at a time (audit), and `python .ags/cli.py check migrate-v1 --dry-run` / `python .ags/cli.py check migrate-v2 --dry-run` / `python .ags/cli.py check migrate-v3 --dry-run` before AGS v4 config migration (`--finalize` on `migrate-v1` only after inspecting `production/migration-report.md`); enforce the Sufficiency Check before drafting in `reverse` mode.
 - **Next Skill**: `ags-gdd`, `ags-architect`, `ags-arch-review`, `ags-design-review`, or `ags-start`
 
 ## Preflight
@@ -20,12 +20,12 @@ Audits existing project artifacts for format compliance (`full`, `gdds`, `adrs`,
 Run:
 
 ```bash
-python .ags/cli.py preflight ags-adopt [target-path]
+python .ags/cli.py preflight ags-adopt [target-path] --brief
 ```
 
 Resolve `modes.automation`, `modes.automation_always_ask`, `modes.workflow`, `workflow_overrides.system_overrides`, `engine.name`, and code root before auditing or scanning code.
 
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-adopt --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 
