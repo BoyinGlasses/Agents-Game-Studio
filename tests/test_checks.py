@@ -1975,9 +1975,10 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "lint.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+            lint_only_cmd = json.dumps(f'"{sys.executable}" -B lint.py')
             (root / "project.yaml").write_text(
                 "schema_version: 3\nengine:\n  name: Unreal\ncommands:\n"
-                f"  lint: {json.dumps(f'\"{sys.executable}\" -B lint.py')}\n",
+                f"  lint: {lint_only_cmd}\n",
                 encoding="utf-8",
             )
             rec_fail = verify_project(root=root, write_receipt=False)
@@ -1998,10 +1999,12 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             (root / "data.json").write_text('{"v": 1}\n', encoding="utf-8")
             (root / "b.py").write_text("from pathlib import Path\nPath('data.json').write_text('{\"v\": 2}\\n')\n", encoding="utf-8")
             (root / "t.py").write_text("from pathlib import Path\nPath('data.json').write_text('{\"v\": 1}\\n')\n", encoding="utf-8")
+            inv_build_cmd = json.dumps(f'"{sys.executable}" -B b.py')
+            inv_test_cmd = json.dumps(f'"{sys.executable}" -B t.py')
             (root / "project.yaml").write_text(
                 "schema_version: 3\nengine:\n  name: Unreal\ncommands:\n"
-                f"  build: {json.dumps(f'\"{sys.executable}\" -B b.py')}\n"
-                f"  test: {json.dumps(f'\"{sys.executable}\" -B t.py')}\n",
+                f"  build: {inv_build_cmd}\n"
+                f"  test: {inv_test_cmd}\n",
                 encoding="utf-8",
             )
             rec_inv = verify_project(root=root, write_receipt=False)
