@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -11,13 +13,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 try:
     import tomllib  # type: ignore[import-not-found]
 except ModuleNotFoundError:  # Python 3.10 fallback
     tomllib = None  # type: ignore[assignment]
 
-from ags.adapters import ENGINE_PACK_MAP
+from ags import __main__ as _ags_main, init_cmd
+from ags.adapters import ENGINE_PACK_MAP, common as _common
 from ags.checks import _validate_toml_fallback
 from ags.config import parse_frontmatter
 
@@ -90,17 +94,47 @@ ENGINE_PREFIXES = {
 class TestAdaptersInit(unittest.TestCase):
     """Test `ags init` & `ags sync` engine isolation, harness configs, MCP, genres, and `.ags/cli.py`."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        inv = frozenset(_common._core_inventory())
+        with tempfile.TemporaryDirectory() as td:
+            cli = Path(td) / "cli.py"
+            _common.bundle_standalone_cli(cli)
+            cli_bytes = cli.read_bytes()
+
+        def _fast_bundle(dest_cli: Path) -> None:
+            dest_cli.parent.mkdir(parents=True, exist_ok=True)
+            dest_cli.write_bytes(cli_bytes)
+
+        for mod, attr, replacement in (
+            (_common, "_core_inventory", lambda: set(inv)),
+            (_common, "bundle_standalone_cli", _fast_bundle),
+            (init_cmd, "bundle_standalone_cli", _fast_bundle),
+        ):
+            patcher = patch.object(mod, attr, replacement)
+            patcher.start()
+            cls.addClassCleanup(patcher.stop)
+
+    def _run_cli(self, args: list[str]) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                rc = _ags_main.main(args)
+            except SystemExit as exc:
+                rc = exc.code if isinstance(exc.code, int) else 1
+        return rc, out.getvalue(), err.getvalue()
+
     def _run_init(
         self,
         target: Path,
         engine: str,
         harness: str,
         extra_args: list[str] | None = None,
+        *,
+        use_subprocess: bool = False,
     ) -> dict:
-        cmd = [
-            sys.executable,
-            "-B",
-            str(CLI_PATH),
+        cli_args = [
             "init",
             str(target),
             "--engine",
@@ -113,17 +147,21 @@ class TestAdaptersInit(unittest.TestCase):
             f"Test-{engine}",
         ]
         if extra_args:
-            cmd.extend(extra_args)
-        proc = subprocess.run(
-            cmd,
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=60,
-        )
-        self.assertEqual(proc.returncode, 0, f"init failed:\n{proc.stdout}\n{proc.stderr}")
-        return json.loads(proc.stdout)
+            cli_args.extend(extra_args)
+        if use_subprocess:
+            proc = subprocess.run(
+                [sys.executable, "-B", str(CLI_PATH), *cli_args],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
+        else:
+            rc, stdout, stderr = self._run_cli(cli_args)
+        self.assertEqual(rc, 0, f"init failed:\n{stdout}\n{stderr}")
+        return json.loads(stdout)
 
     def test_init_all_engines_isolated_and_standalone_cli_works(self) -> None:
         all_harnesses = "codex,antigravity,opencode,claude"
@@ -131,7 +169,12 @@ class TestAdaptersInit(unittest.TestCase):
             for engine in ("godot", "unity", "unreal"):
                 proj = Path(tmp) / f"proj_{engine}"
                 with self.subTest(engine=engine):
-                    res = self._run_init(proj, engine=engine, harness=all_harnesses)
+                    res = self._run_init(
+                        proj,
+                        engine=engine,
+                        harness=all_harnesses,
+                        use_subprocess=(engine == "godot"),
+                    )
                     self.assertEqual(res["engine"], engine)
 
                     # Core common files present
@@ -373,15 +416,8 @@ class TestAdaptersInit(unittest.TestCase):
                     self.assertEqual((proj / "project.yaml").read_text(encoding="utf-8").count("genres:"), 1)
                     if engine == "web":
                         # Subsequent `ags sync` without --mcp preserves MCP server configs
-                        sync_mcp = subprocess.run(
-                            [sys.executable, "-B", str(CLI_PATH), "sync", str(proj)],
-                            cwd=ROOT,
-                            capture_output=True,
-                            text=True,
-                            encoding="utf-8",
-                            timeout=60,
-                        )
-                        self.assertEqual(sync_mcp.returncode, 0, sync_mcp.stderr)
+                        rc, _, err = self._run_cli(["sync", str(proj)])
+                        self.assertEqual(rc, 0, err)
                         self.assertTrue((proj / ".mcp.json").is_file())
                         self.assertIn(
                             "ags-studio",
@@ -482,31 +518,17 @@ class TestAdaptersInit(unittest.TestCase):
             managed_gate.write_text("# Locally Customized Gate\n", encoding="utf-8")
 
             # 3) Run `ags sync` -> custom files stay intact AND local edit on managed gate is preserved!
-            sync_proc = subprocess.run(
-                [sys.executable, "-B", str(CLI_PATH), "sync", str(proj)],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=60,
-            )
-            self.assertEqual(sync_proc.returncode, 0, sync_proc.stderr)
-            sync_data = json.loads(sync_proc.stdout)
+            sync_rc, sync_out, sync_err = self._run_cli(["sync", str(proj)])
+            self.assertEqual(sync_rc, 0, sync_err)
+            sync_data = json.loads(sync_out)
             self.assertTrue(custom_skill.is_file(), "Custom user skill was wiped by ags sync!")
             self.assertTrue(custom_agent.is_file(), "Custom Claude agent was wiped by ags sync!")
             self.assertEqual(managed_gate.read_text(encoding="utf-8"), "# Locally Customized Gate\n")
             self.assertIn(".ags/gates/cd-pillars.md", sync_data["preserved_local_edits"])
 
             # 4) Run `ags sync --force` -> managed file refreshed, custom files STILL intact!
-            force_proc = subprocess.run(
-                [sys.executable, "-B", str(CLI_PATH), "sync", str(proj), "--force"],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=60,
-            )
-            self.assertEqual(force_proc.returncode, 0, force_proc.stderr)
+            force_rc, _, force_err = self._run_cli(["sync", str(proj), "--force"])
+            self.assertEqual(force_rc, 0, force_err)
             self.assertNotEqual(managed_gate.read_text(encoding="utf-8"), "# Locally Customized Gate\n")
             self.assertTrue(custom_skill.is_file())
             self.assertTrue(custom_agent.is_file())
@@ -533,15 +555,8 @@ class TestAdaptersInit(unittest.TestCase):
             self.assertTrue(custom_agent.is_file())
 
             # 6) Engine switch via `ags sync --engine unity` removes stale godot-specialist.md while keeping custom-bot.md!
-            switch_proc = subprocess.run(
-                [sys.executable, "-B", str(CLI_PATH), "sync", str(proj), "--engine", "unity"],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=60,
-            )
-            self.assertEqual(switch_proc.returncode, 0, switch_proc.stderr)
+            sw_rc, _, sw_err = self._run_cli(["sync", str(proj), "--engine", "unity"])
+            self.assertEqual(sw_rc, 0, sw_err)
             self.assertFalse((proj / ".claude" / "agents" / "godot-specialist.md").exists())
             self.assertTrue((proj / ".claude" / "agents" / "unity-specialist.md").is_file())
             self.assertTrue(custom_agent.is_file())
@@ -554,16 +569,9 @@ class TestAdaptersInit(unittest.TestCase):
             (proj / "project.yaml").write_text(custom_yaml, encoding="utf-8")
 
             # Second init without --force must fail and preserve project.yaml
-            blocked = subprocess.run(
-                [sys.executable, "-B", str(CLI_PATH), "init", str(proj), "--engine", "unity"],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=30,
-            )
-            self.assertEqual(blocked.returncode, 2)
-            self.assertIn("ags sync", blocked.stderr)
+            blk_rc, _, blk_err = self._run_cli(["init", str(proj), "--engine", "unity"])
+            self.assertEqual(blk_rc, 2)
+            self.assertIn("ags sync", blk_err)
             self.assertEqual((proj / "project.yaml").read_text(encoding="utf-8"), custom_yaml)
 
             # Bundled CLI hides framework-only `build` command
@@ -580,25 +588,8 @@ class TestAdaptersInit(unittest.TestCase):
 
             # Jam/minimal rigor omits heavy templates/guidance directory
             jam_proj = Path(tmp) / "jam_proj"
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-B",
-                    str(CLI_PATH),
-                    "init",
-                    str(jam_proj),
-                    "--engine",
-                    "godot",
-                    "--rigor",
-                    "jam",
-                ],
-                cwd=ROOT,
-                check=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=30,
-            )
+            jam_rc, _, jam_err = self._run_cli(["init", str(jam_proj), "--engine", "godot", "--rigor", "jam"])
+            self.assertEqual(jam_rc, 0, jam_err)
             self.assertFalse((jam_proj / ".ags" / "templates" / "guidance").exists())
             self.assertTrue((jam_proj / ".ags" / "templates" / "story.md").is_file())
 
@@ -607,27 +598,10 @@ class TestAdaptersInit(unittest.TestCase):
             # 1) --rigor indie and --rigor studio enable ags-studio MCP by default without --mcp
             for rigor in ("indie", "studio"):
                 proj = Path(tmp) / f"mcp_default_{rigor}"
-                proc = subprocess.run(
-                    [
-                        sys.executable,
-                        "-B",
-                        str(CLI_PATH),
-                        "init",
-                        str(proj),
-                        "--engine",
-                        "godot",
-                        "--harness",
-                        "codex,opencode,claude",
-                        "--rigor",
-                        rigor,
-                    ],
-                    cwd=ROOT,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    timeout=60,
+                rc, _, err = self._run_cli(
+                    ["init", str(proj), "--engine", "godot", "--harness", "codex,opencode,claude", "--rigor", rigor]
                 )
-                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(rc, 0, err)
                 self.assertTrue((proj / ".mcp.json").is_file(), rigor)
                 self.assertIn(
                     "ags-studio",
@@ -644,11 +618,8 @@ class TestAdaptersInit(unittest.TestCase):
 
             # 2) Explicit --no-mcp opts out even under --rigor studio
             opt_out = Path(tmp) / "mcp_opt_out"
-            proc_no = subprocess.run(
+            rc_no, _, err_no = self._run_cli(
                 [
-                    sys.executable,
-                    "-B",
-                    str(CLI_PATH),
                     "init",
                     str(opt_out),
                     "--engine",
@@ -658,14 +629,9 @@ class TestAdaptersInit(unittest.TestCase):
                     "--rigor",
                     "studio",
                     "--no-mcp",
-                ],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=60,
+                ]
             )
-            self.assertEqual(proc_no.returncode, 0, proc_no.stderr)
+            self.assertEqual(rc_no, 0, err_no)
             self.assertFalse((opt_out / ".mcp.json").exists())
             self.assertNotIn(
                 "mcp_servers",
@@ -678,90 +644,36 @@ class TestAdaptersInit(unittest.TestCase):
 
             # 3) --rigor jam (minimal) keeps MCP off unless --mcp is passed
             jam = Path(tmp) / "mcp_jam"
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-B",
-                    str(CLI_PATH),
-                    "init",
-                    str(jam),
-                    "--engine",
-                    "godot",
-                    "--harness",
-                    "claude",
-                    "--rigor",
-                    "jam",
-                ],
-                cwd=ROOT,
-                check=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=60,
-            )
+            rc_jam, _, err_jam = self._run_cli(["init", str(jam), "--engine", "godot", "--harness", "claude", "--rigor", "jam"])
+            self.assertEqual(rc_jam, 0, err_jam)
             self.assertFalse((jam / ".mcp.json").exists())
 
             # 4) `ags sync --no-mcp` cleanly disables MCP, removes .mcp.json, and persists across subsequent `ags sync`
             indie_proj = Path(tmp) / "mcp_default_indie"
-            sync_off = subprocess.run(
-                [sys.executable, "-B", str(CLI_PATH), "sync", str(indie_proj), "--no-mcp"],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=60,
-            )
-            self.assertEqual(sync_off.returncode, 0, sync_off.stderr)
+            rc_off, _, err_off = self._run_cli(["sync", str(indie_proj), "--no-mcp"])
+            self.assertEqual(rc_off, 0, err_off)
             self.assertFalse((indie_proj / ".mcp.json").exists())
-            sync_again = subprocess.run(
-                [sys.executable, "-B", str(CLI_PATH), "sync", str(indie_proj)],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=60,
-            )
-            self.assertEqual(sync_again.returncode, 0, sync_again.stderr)
+            rc_again, _, err_again = self._run_cli(["sync", str(indie_proj)])
+            self.assertEqual(rc_again, 0, err_again)
             self.assertFalse((indie_proj / ".mcp.json").exists())
 
             # 5) Editing modes.rigor in project.yaml (unset -> studio -> jam) dynamically toggles default MCP on `ags sync`
             unseeded = Path(tmp) / "mcp_unseeded"
-            subprocess.run(
-                [sys.executable, "-B", str(CLI_PATH), "init", str(unseeded), "--engine", "godot", "--harness", "claude"],
-                cwd=ROOT,
-                check=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=60,
-            )
+            rc_un, _, err_un = self._run_cli(["init", str(unseeded), "--engine", "godot", "--harness", "claude"])
+            self.assertEqual(rc_un, 0, err_un)
             self.assertFalse((unseeded / ".mcp.json").exists())
 
             py_txt = (unseeded / "project.yaml").read_text(encoding="utf-8")
             (unseeded / "project.yaml").write_text(py_txt.rstrip() + "\n\nmodes:\n  rigor: studio\n", encoding="utf-8")
-            subprocess.run(
-                [sys.executable, "-B", str(CLI_PATH), "sync", str(unseeded)],
-                cwd=ROOT,
-                check=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=60,
-            )
+            rc_st, _, err_st = self._run_cli(["sync", str(unseeded)])
+            self.assertEqual(rc_st, 0, err_st)
             self.assertTrue((unseeded / ".mcp.json").is_file())
 
             studio_proj = Path(tmp) / "mcp_default_studio"
             st_yaml = (studio_proj / "project.yaml").read_text(encoding="utf-8").replace("rigor: studio", "rigor: jam")
             (studio_proj / "project.yaml").write_text(st_yaml, encoding="utf-8")
-            subprocess.run(
-                [sys.executable, "-B", str(CLI_PATH), "sync", str(studio_proj)],
-                cwd=ROOT,
-                check=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=60,
-            )
+            rc_jm, _, err_jm = self._run_cli(["sync", str(studio_proj)])
+            self.assertEqual(rc_jm, 0, err_jm)
             self.assertFalse((studio_proj / ".mcp.json").exists())
 
     def test_claude_sync_refreshes_generated_mcp_fields_and_keeps_local_options(self) -> None:

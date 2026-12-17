@@ -18,12 +18,12 @@ Scaffolds a fresh, harness-neutral Agents Game Studio (AGS v4, `schema_version: 
 ## Preflight
 
 1. Check whether the current working directory already contains `project.yaml`:
-   - If `project.yaml` exists and the user wants to configure or inspect the current project, run `python .ags/cli.py preflight ags-new-game` and hand off to `ags-start` or `ags-settings` instead of creating a nested project.
+   - If `project.yaml` exists and the user wants to configure or inspect the current project, run `python .ags/cli.py preflight ags-new-game --brief` and hand off to `ags-start` or `ags-settings` instead of creating a nested project.
    - If refreshing runtime files in an existing project, run `ags sync` per [references/multi-harness-setup.md](references/multi-harness-setup.md).
 2. Verify the AGS launcher (`python <repo>/ags_cli.py --help` or `ags --help`). Stop and report `BLOCKED` if unreachable.
 3. Confirm target path, `--engine`, and `--harness` choices before running initialization.
 
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-new-game --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 

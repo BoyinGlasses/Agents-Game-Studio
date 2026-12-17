@@ -13,7 +13,7 @@ from typing import Any
 from ags._media_codecs import (
     LSTAR_LUT, SRGB_TO_LIN, aggregate_dir_checks, analyze_sprite_continuity, analyze_wav_metrics,
     check_audio_craft_warnings, check_contact_sheet_png, check_ogg_audio, check_pbr_data_map, check_turntable_png,
-    compute_frame_stats, count_bright_halo_pixels, decode_png_rgba, delta_e76, detect_sprite_grid,
+    classify_sprite_candidate, compute_frame_stats, count_bright_halo_pixels, decode_png_rgba, delta_e76, detect_sprite_grid,
     extract_gltf_summary, fast_file_digest, file_identity, finalize_media_receipt, hex_to_lab, iter_dir_files,
     load_anchor_frame_stats, media_verdict, read_png_dimensions, rgb_to_lab, strip_font_comments,
 )
@@ -197,7 +197,7 @@ def check_sprite(
         for bi, bname in enumerate(("top", "mid", "bottom")):
             dist = 0.5 * sum(abs(a - b) for a, b in zip(st["hists"][bi], color_ref["hists"][bi]))
             max_seen_drift = max(max_seen_drift, dist)
-            if dist > max_drift:
+            if not allow_burst and dist > max_drift:
                 issues.append(f"frame {fidx} {bname} band color drift {dist:.3f} > max_band_color_drift ({max_drift})")
         if not allow_burst:
             h_drift = abs(st["height"] - geom_ref["height"]) / max(1, geom_ref["height"]) * 100.0
@@ -205,8 +205,8 @@ def check_sprite(
             max_seen_scale = max(max_seen_scale, h_drift, m_drift)
             if h_drift > max_scale or m_drift > max_scale:
                 issues.append(f"frame {fidx} opaque scale drift (h={h_drift:.1f}%, mass={m_drift:.1f}%) > max_scale_drift_pct ({max_scale}%)")
-        if abs(st["foot_y"] - geom_ref["foot_y"]) > max_jitter or abs(st["cx"] - geom_ref["cx"]) > max_jitter * 2.0:
-            issues.append(f"frame {fidx} foot-pivot jitter exceeds max_pivot_jitter_px ({max_jitter}px)")
+            if abs(st["foot_y"] - geom_ref["foot_y"]) > max_jitter or abs(st["cx"] - geom_ref["cx"]) > max_jitter * 2.0:
+                issues.append(f"frame {fidx} foot-pivot jitter exceeds max_pivot_jitter_px ({max_jitter}px)")
         if render_mode == "pixel_art":
             semi_pct = 100.0 * st["semi"] / max(1, st["opaque"] + st["semi"])
             if semi_pct > 2.0:
@@ -566,8 +566,8 @@ def check_media_all(root: Path | None = None, write_receipt: bool = True) -> dic
                     checks.append(res)
                     if in_ev and res["status"] in ("PASS", "WARN"):
                         evidence_pngs.append(rel)
-                elif (_SPRITE_NAME_RE.search(stem_l) or "/sprites/" in f"/{low}") and not _VIEWPORT_NAME_RE.search(stem_l):
-                    res = check_sprite(fp, root=proj_root, style_bible=sb)
+                elif (spr_cls := classify_sprite_candidate(fp, low, stem_l, _SPRITE_NAME_RE, _VIEWPORT_NAME_RE, sb))[0]:
+                    res = check_sprite(fp, root=proj_root, allow_burst=spr_cls[1], style_bible=sb)
                     res["target"] = rel
                     checks.append(res)
                     dims = read_png_dimensions(fp)

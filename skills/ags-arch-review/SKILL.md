@@ -12,7 +12,7 @@ Audits GDD-to-ADR traceability, cross-ADR conflicts and dependency cycles, engin
 - **Inputs**: `project.yaml`, `project.local.yaml`, `design/gdd/*.md`, `design/gdd/systems-index.md`, `docs/architecture/{architecture.md,adr-*.md,tr-registry.yaml,architecture-review-*.md}`, `docs/engine-reference/<engine>/{VERSION,breaking-changes,deprecated-apis}.md`, referenced `docs/engine-reference/<engine>/modules/*.md`, `docs/consistency-failures.md`, `docs/tech-debt-register.md`, `production/epics/**/*.md`, `production/sprints/sprint-*.md`, `production/milestones/*.md`, `tests/{unit,integration}/**/*_test.*`, resolved code root (`src/`, `Assets/`, `Source/`)
 - **Roles**: `technical-director` (read-only conflict/engine audit), `code-reviewer` (read-only review lens), `producer` (scope/milestone tracking), `scout` (optional codebase/doc scan), `godot-specialist`, `unity-specialist`, `unreal-specialist`
 - **Outputs**: `docs/architecture/architecture-review-[date].md`, `docs/architecture/architecture-traceability.md`, `docs/architecture/requirements-traceability.md` (`rtm`), `docs/architecture/tr-registry.yaml` (append/update without renumbering), `docs/consistency-failures.md` (append `CONFLICT` entries if file exists), `docs/tech-debt-register.md` (`tech-debt` write modes), `production/session-state/active.md` (`review`), read-only reports (`scope` and `tech-debt report`)
-- **Verification**: `python .ags/cli.py preflight ags-arch-review [target]`, `python .ags/cli.py check receipts ...`, `python .ags/cli.py check adr-graph`, engine specialist consultation, and code-root/baseline denominator checks
+- **Verification**: `python .ags/cli.py preflight ags-arch-review [target] --brief`, `python .ags/cli.py check receipts ...`, `python .ags/cli.py check adr-graph`, engine specialist consultation, and code-root/baseline denominator checks
 - **Next Skill**: `ags-architect` (missing/Proposed ADRs or manifest), `ags-plan` (re-planning or scheduling debt), `ags-qa` (`test-setup`), `ags-art-ux` (`ux-design`), or `ags-gate` (when pre-gate items pass)
 
 ## Preflight
@@ -20,12 +20,12 @@ Audits GDD-to-ADR traceability, cross-ADR conflicts and dependency cycles, engin
 Run once at startup and hold the resolved configuration for the run:
 
 ```bash
-python .ags/cli.py preflight ags-arch-review [target]
+python .ags/cli.py preflight ags-arch-review [target] --brief
 ```
 
 Capture `automation`, `workflow`, `engine.*` (including resolved `code_root`), and `review_mode`. Follow `modes.automation` (`collaborative` prompts at decisions and writes; `guided` prompts on major choices and new files; `autonomous` logs to `production/session-logs/decision-log.md` except `automation_always_ask` categories).
 
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-arch-review --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 

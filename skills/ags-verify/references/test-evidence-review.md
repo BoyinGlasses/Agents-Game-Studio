@@ -15,9 +15,9 @@ Collect `## Test Evidence` and `## Acceptance Criteria` via targeted section sca
 Locate per story type:
 - **Logic**: `tests/unit/[system]/[story-slug]_test.*` (fallback search for slug in `tests/unit/[system]/`)
 - **Integration**: `tests/integration/[system]/[story-slug]_test.*` + `production/session-logs/` playtest records
-- **Visual/Feel & UI**: `production/qa/evidence/[story-slug]-evidence.*` + `>= 320x180` viewport PNG in `.ags/state/media-receipt.json` `viewport_pngs` + `visual-critic` (`VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`) + `media_hash[:8]`
-- **Asset**: `production/qa/evidence/[story-slug]/*_{contact,turntable}.png` + `.ags/state/media-receipt.json` `evidence_pngs` + `visual-critic` (`VC-VISUAL-QA`) + `media_hash[:8]`
-- **Audio**: `.ags/state/media-receipt.json` (`ags media check all`) + `AU-SOUND-BIBLE` + `media_hash[:8]` (no PNG required)
+- **Visual/Feel & UI**: `production/qa/evidence/[story-slug]-evidence.*` + `>= 320x180` viewport PNG in `.ags/state/media-receipt.json` `viewport_pngs` + `visual-critic` (`VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`) + full 64-char `media_hash` (display shorthand `media_hash[:8]` in prose only; Story Review v1 JSON `evidence_hash` requires all 64 hex chars)
+- **Asset**: `production/qa/evidence/[story-slug]/*_{contact,turntable}.png` + `.ags/state/media-receipt.json` `evidence_pngs` + `visual-critic` (`VC-VISUAL-QA`) + full 64-char `media_hash` (prose display `media_hash[:8]`)
+- **Audio**: `.ags/state/media-receipt.json` (`ags media check all`) + `AU-SOUND-BIBLE` + full 64-char `media_hash` (prose display `media_hash[:8]`; no PNG required)
 - **Config/Data**: `production/qa/smoke-*.md`
 
 ### Automated Test Quality (`Logic` / `Integration`)
@@ -31,9 +31,9 @@ Locate per story type:
 
 ### Creative & Manual Evidence Quality (`Visual/Feel` / `UI` / `Asset` / `Audio`)
 - **Criterion linkage**: Every story AC must appear in the evidence doc (`.ags/templates/test-evidence.md`).
-- **Dual-receipt & independent sign-off**: Verify fresh `.ags/state/media-receipt.json` (`scope: project`, `verdict != FAIL`, matching `media_hash[:8]`) plus checked Developer, independent read-only `visual-critic` (`VC-VISUAL-QA`/`LF-LOOKDEV-JUICE` for Visual/Feel/UI/Asset) or `AU-SOUND-BIBLE` (for Audio), and QA Lead sign-off rows (`[x] Approved`). Unchecked rows or author self-approval -> `INCOMPLETE`.
+- **Dual-receipt & independent sign-off**: Verify fresh `.ags/state/media-receipt.json` (`scope: project`, `verdict != FAIL`, matching full 64-char `media_hash` in Story Review v1 JSON `evidence_hash`; `media_hash[:8]` is prose display only) plus checked Developer, independent read-only `visual-critic` (`VC-VISUAL-QA`/`LF-LOOKDEV-JUICE` for Visual/Feel/UI/Asset) or `AU-SOUND-BIBLE` (for Audio), and QA Lead sign-off rows (`[x] Approved`). Unchecked rows or author self-approval -> `INCOMPLETE`.
 - **Screenshot / contact / turntable completeness**: `Visual/Feel` and `UI` require `>= 320x180` viewport PNGs on disk in `viewport_pngs` (a `_contact.png` alone fails); `Asset` accepts `_contact.png`/`_turntable.png` in `evidence_pngs`; UI stories also require gamepad focus & interaction walkthrough verification. Missing image -> `INCOMPLETE` (BLOCKING by default).
-- **Freshness**: Evidence date or `media_hash[:8]` predating latest media/story update -> flag `POTENTIALLY STALE`.
+- **Freshness**: Evidence date, full `media_hash` / `evidence_hash`, or prose `media_hash[:8]` predating latest media/story update -> flag `POTENTIALLY STALE`.
 
 ## 3. Verdict Precedence & Report
 

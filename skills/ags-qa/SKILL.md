@@ -20,7 +20,7 @@ Unified QA workflow covering test setup, test helper generation, sprint QA plann
 Run once at startup and apply the resolved values without re-deriving them:
 
 ```bash
-python .ags/cli.py preflight ags-qa [sub-mode] [args]
+python .ags/cli.py preflight ags-qa [sub-mode] [args] --brief
 ```
 
 - **`modes.automation`**: `collaborative` (ask before every decision and write), `guided` (ask on major decisions and new files; proceed with summary on updates), `autonomous` (pick recommended options, write directly, log choices to `production/session-logs/decision-log.md` except `modes.automation_always_ask`).
@@ -29,7 +29,7 @@ python .ags/cli.py preflight ags-qa [sub-mode] [args]
 - **`qa.level`** (`minimal` | `standard` | `full`): Independent axis from `workflow` — controls whether automated tests are required (`qa-plan`), whether smoke failures block (`smoke-check`), and whether `regression-suite` runs (`minimal` stops early).
 - **`testing.strict.config`** controls smoke hand-off at `standard` or `full` (defaults to **blocking**). Neither this setting nor `qa.level: minimal` waives a data integrity failure, an unresolved required check, or a mandatory smoke gate.
 - **`engine.name` / `testing.framework` / `performance.*`**: Read from preflight (`project.yaml` plus any legacy technical-preferences fallback). Never guess an unconfigured engine or fall back to Godot defaults.
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-qa --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 

@@ -12,7 +12,7 @@ Breaks approved design and architecture (or `minimal` game briefs) into layer-or
 - **Inputs**: `project.yaml`, `project.local.yaml`, `.ags/templates/{epic.md,story.md,sprint-plan.md,milestone-definition.md,risk-register-entry.md}`, `design/gdd/*.md` (`systems-index.md`) or `design/game-brief.md` (`minimal`), `docs/architecture/{architecture.md,adr-*.md,control-manifest.md,tr-registry.yaml}`, `docs/engine-reference/<engine>/VERSION.md`, `production/epics/**/EPIC.md`, `production/epics/**/story-*.md`, `production/sprints/sprint-*.md`, `production/sprint-status.yaml`, `production/milestones/*.md`, `production/risk-register/*.md`, `production/qa/qa-plan-*.md`, `production/retrospectives/*.md`, resolved code root (`src/`, `Assets/`, `Source/`)
 - **Roles**: `producer` (gates PR-EPIC, PR-SPRINT, PR-MILESTONE), `qa-lead` (read-only gate QL-STORY-READY), `technical-director` (read-only dependency consultation), `creative-director` (milestone scope escalations), `scout` (optional read-only scan)
 - **Outputs**: `production/epics/[epic-slug]/EPIC.md`, `production/epics/index.md`, `production/epics/[epic-slug]/story-NNN-[slug].md`, `production/sprints/sprint-[N].md`, `production/sprint-status.yaml`, `production/milestones/[name]-review.md`, `production/retrospectives/retro-*.md`, `production/session-logs/decision-log.md` (`autonomous`), read-only outputs (`estimate`, `status`)
-- **Verification**: `python .ags/cli.py preflight ags-plan [target]`, tier-appropriate GDD/ADR/TR checks, `VERSION.md` risk lookup, `PR-EPIC`/`QL-STORY-READY`/`PR-SPRINT`/`PR-MILESTONE` gates per `modes.review_mode`, and stale-story/insufficient-input guards
+- **Verification**: `python .ags/cli.py preflight ags-plan [target] --brief`, tier-appropriate GDD/ADR/TR checks, `VERSION.md` risk lookup, `PR-EPIC`/`QL-STORY-READY`/`PR-SPRINT`/`PR-MILESTONE` gates per `modes.review_mode`, and stale-story/insufficient-input guards
 - **Next Skill**: `ags-dev` (`readiness` / `implement`), `ags-qa` (`qa-plan`), `ags-arch-review` (`scope`), `ags-architect` (missing/Proposed ADRs), `ags-ideate` (`prototype` spike), or `ags-gate`
 
 ## Preflight
@@ -20,12 +20,12 @@ Breaks approved design and architecture (or `minimal` game briefs) into layer-or
 Run once at startup and hold the resolved configuration for the session:
 
 ```bash
-python .ags/cli.py preflight ags-plan [target]
+python .ags/cli.py preflight ags-plan [target] --brief
 ```
 
 Capture `review_mode`, `automation`, `workflow`, `docs.density`, `story_granularity`, `qa.level`, `engine.*` (including resolved `code_root`), and `system_overrides`. An inline `--review [full|lean|solo]` overrides `modes.review_mode`. Follow `modes.automation` (`collaborative` prompts always; `guided` major choices & new files; `autonomous` logs to `production/session-logs/decision-log.md` except `automation_always_ask` categories).
 
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-plan --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 

@@ -16,7 +16,6 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from ags.checks import _GDD_PLACEHOLDER_RE
 from ags.config import (
     _parse_block,
     _preprocess_lines,
@@ -25,6 +24,8 @@ from ags.config import (
     parse_frontmatter,
     parse_yaml_with_diagnostics,
 )
+
+_GDD_PLACEHOLDER_RE = re.compile(r"\[To be designed\]|\bTODO\b|\bTBD\b", re.I)
 
 SIM_ENGINES: tuple[str, ...] = (
     "economy",
@@ -404,11 +405,20 @@ def _sim_odds(spec: dict[str, Any], seed: int) -> tuple[dict[str, Any], str, lis
 
     # 2. Markov Gacha Soft-Pity & 50/50
     base_rate = float(spec.get("base_rate", 0.006))
+    hard_pity = max(1, int(spec.get("hard_pity", 90)))
     raw_soft = spec.get("soft_pity_start")
     if raw_soft is None:
-        raw_soft = spec.get("soft_pity", 74)
-    soft_start = int(raw_soft)
-    hard_pity = max(1, int(spec.get("hard_pity", 90)))
+        raw_soft = spec.get("soft_pity")
+    if raw_soft is not None:
+        if isinstance(raw_soft, bool):
+            raise ValueError("Simulation 'soft_pity_start' must be an integer")
+        soft_start = int(raw_soft)
+        if not (1 <= soft_start <= hard_pity):
+            raise ValueError(
+                f"Simulation 'soft_pity_start' ({soft_start}) must satisfy 1 <= soft_pity_start <= hard_pity ({hard_pity})"
+            )
+    else:
+        soft_start = min(74, hard_pity)
     step_rate = float(spec.get("step_rate", (1.0 - base_rate) / max(1, hard_pity - soft_start + 1)))
     fifty_fifty = bool(spec.get("fifty_fifty", False))
 
@@ -996,13 +1006,53 @@ def _read_sim_json(path: Path) -> tuple[dict[str, Any], bytes]:
     return {}, b""
 
 
-def _lock_sim_receipts(lock: BinaryIO) -> None:
+_WIN32_LOCK_API: tuple[Any, Any] | None = None
+
+
+def _lock_sim_receipts(lock: BinaryIO, timeout: float = 10.0) -> None:
     """Lock a stable file across receipt replacements. Closing it or exiting releases the lock."""
     if sys.platform == "win32":
+        global _WIN32_LOCK_API
+        import ctypes
         import msvcrt
+        import time
 
-        lock.seek(0)
-        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        if _WIN32_LOCK_API is None:
+            from ctypes import wintypes
+
+            class _Overlapped(ctypes.Structure):
+                _fields_ = [
+                    ("Internal", ctypes.c_void_p),
+                    ("InternalHigh", ctypes.c_void_p),
+                    ("Offset", wintypes.DWORD),
+                    ("OffsetHigh", wintypes.DWORD),
+                    ("hEvent", wintypes.HANDLE),
+                ]
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            fn = k32.LockFileEx
+            fn.argtypes = [
+                wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(_Overlapped),
+            ]
+            fn.restype = wintypes.BOOL
+            _WIN32_LOCK_API = (fn, _Overlapped)
+
+        lock_fn, overlapped_cls = _WIN32_LOCK_API
+        handle = msvcrt.get_osfhandle(lock.fileno())
+        # Shared lock (0) for read-only callers like simulation_preflight; exclusive (0x2) for writers.
+        flags = 0x1 | (0x2 if lock.writable() else 0x0)
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        delay = 0.005
+        while True:
+            ov = overlapped_cls()
+            if lock_fn(handle, flags, 0, 1, 0, ctypes.byref(ov)):
+                return
+            err = ctypes.get_last_error()
+            if err != 33 or time.monotonic() >= deadline:
+                raise ctypes.WinError(err)
+            time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+            delay = min(0.05, delay * 1.5)
     else:
         import fcntl
 

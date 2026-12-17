@@ -26,7 +26,11 @@ from ags.config import (
     resolve_genres,
 )
 from ags.media import scan_banned_fonts_in_text
-from ags.validators import _strip_c_comments_and_strings, _strip_gdscript_strings_and_comments
+from ags.validators import (
+    _strip_c_comments_and_strings,
+    _strip_gdscript_strings_and_comments,
+    _strip_lua_comments_and_strings,
+)
 
 _LFS_HEAVY_EXTS = frozenset({".psd", ".wav", ".ogg", ".fbx", ".glb", ".uasset", ".umap", ".blend", ".mp4", ".hdr", ".exr", ".ktx2"})
 _ASSET_NAME_RE = re.compile(r"^[a-z0-9]+_[a-z0-9]+_[a-z0-9_]+_[a-z0-9]+\.[a-z0-9]+$")
@@ -50,7 +54,9 @@ _CREATIVITY_SCAN_EXTS = frozenset(
 _VALID_PROVENANCE = frozenset({"human", "ai-assisted", "ai-generated"})
 _PLACEHOLDER_RE = re.compile(r"\{([A-Za-z0-9_]+)\}|%([sdif])")
 _HARDCODED_UI_RE = re.compile(
-    r"""(?:\.text|\.SetText|Label\.new\(\)|Button\.new\(\))\s*(?:=|\()\s*"([A-Za-z][^"{}%]{2,})" """.strip()
+    r"""(?:\.(?:text|tooltip_text|placeholder_text|textContent|innerText)\s*=\s*|"""
+    r"""(?:\.|->)(?:SetText|set_text)\s*\(\s*(?:FText::FromString\s*\(\s*(?:TEXT\s*\(\s*)?)?)"""
+    r"""["']([A-Za-z][^"'{}\n%]{2,})["']"""
 )
 
 _SKIP_WALK_DIRS = frozenset(
@@ -58,16 +64,19 @@ _SKIP_WALK_DIRS = frozenset(
 )
 
 
-def _iter_repo_files(root: Path) -> list[Path]:
+def _walk_pruned(base_dir: Path) -> list[Path]:
     out: list[Path] = []
-    if not root.is_dir():
+    if not base_dir.is_dir():
         return out
-    for p in sorted(root.rglob("*")):
-        if any(part in _SKIP_WALK_DIRS for part in p.relative_to(root).parts):
-            continue
-        if p.is_file():
-            out.append(p)
+    for dirpath, dirnames, filenames in os.walk(base_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_WALK_DIRS)
+        cur = Path(dirpath)
+        out.extend(cur / fn for fn in sorted(filenames))
     return out
+
+
+def _iter_repo_files(root: Path) -> list[Path]:
+    return _walk_pruned(root)
 
 
 def parse_gitattributes_lfs_patterns(root: Path) -> list[str]:
@@ -161,8 +170,12 @@ def run_check_save_compat(root: Path | None = None) -> tuple[int, str]:
     if (proj_root / "tests").is_dir():
         scan_dirs.append(proj_root / "tests")
 
+    seen_paths: set[Path] = set()
     for sdir in scan_dirs:
-        for fpath in sdir.rglob("*"):
+        for fpath in _walk_pruned(sdir):
+            if fpath in seen_paths:
+                continue
+            seen_paths.add(fpath)
             ext = fpath.suffix.lower()
             if ext not in (".gd", ".cs", ".cpp", ".h", ".rs", ".ts", ".lua", ".py", ".gml") or not fpath.is_file():
                 continue
@@ -172,11 +185,7 @@ def run_check_save_compat(root: Path | None = None) -> tuple[int, str]:
             if ext in (".gd", ".py"):
                 txt = _strip_gdscript_strings_and_comments(txt)
             elif ext == ".lua":
-                # Lua long strings and comments use matching brackets, e.g. --[=[ ... ]=].
-                txt = re.sub(
-                    r"""(?:--)?\[(=*)\[.*?\]\1\]|--[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""",
-                    " ", txt, flags=re.S,
-                )
+                txt = _strip_lua_comments_and_strings(txt)
             else:
                 txt = _strip_c_comments_and_strings(txt)
             for m in mig_re.finditer(txt):
@@ -225,6 +234,25 @@ def _extract_placeholders(text: str) -> set[str]:
     return {m.group(1) or f"%{m.group(2)}" for m in _PLACEHOLDER_RE.finditer(text)}
 
 
+_GD_COMMENT_RE = re.compile(
+    r'"""[\s\S]*?(?:"""|$)|\'\'\'[\s\S]*?(?:\'\'\'|$)|"(?:[^"\\\n]|\\.)*"?|\'(?:[^\'\\\n]|\\.)*\'?|#[^\n]*'
+)
+
+
+def _strip_comments_preserve_strings(text: str, ext: str) -> str:
+    """Strip line/block comments while preserving string literals and newlines for l10n scanning."""
+    if ext in (".gd", ".py"):
+        return _GD_COMMENT_RE.sub(lambda m: "" if m.group(0).startswith("#") else m.group(0), text)
+    if ext in (".lua", ".luau"):
+        return _strip_lua_comments_and_strings(text, keep_strings=True)
+    return _strip_c_comments_and_strings(
+        text,
+        single_quotes=ext in (".ts", ".tsx", ".js", ".mjs", ".gml"),
+        backticks=ext in (".ts", ".tsx", ".js", ".mjs"),
+        keep_strings=True,
+    )
+
+
 def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
     """Check hardcoded UI strings, locale key parity, `{placeholder}` safety, and string freeze."""
     proj_root = find_project_root(root)
@@ -232,13 +260,16 @@ def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
     errors: list[str] = []
     warnings: list[str] = []
 
+    l10n_exts = (".gd", ".cs", ".cpp", ".h", ".hpp", ".ts", ".tsx", ".js", ".mjs", ".lua", ".luau", ".rs")
     if code_root and (proj_root / code_root).is_dir():
-        for fpath in sorted((proj_root / code_root).rglob("*")):
-            if not fpath.is_file() or fpath.suffix.lower() not in (".gd", ".cs", ".ts", ".tsx", ".lua", ".rs"):
+        for fpath in _walk_pruned(proj_root / code_root):
+            ext = fpath.suffix.lower()
+            if not fpath.is_file() or ext not in l10n_exts:
                 continue
             rel = str(fpath.relative_to(proj_root)).replace("\\", "/")
-            for lineno, line in enumerate(fpath.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1):
-                if "tr(" in line or "Localize" in line or "i18n" in line:
+            cleaned = _strip_comments_preserve_strings(fpath.read_text(encoding="utf-8-sig", errors="replace"), ext)
+            for lineno, line in enumerate(cleaned.splitlines(), 1):
+                if any(tok in line for tok in ("tr(", "Localize", "i18n", "LOCTEXT", "NSLOCTEXT")):
                     continue
                 if _HARDCODED_UI_RE.search(line):
                     warnings.append(f"L10N_HARDCODED: {rel}:{lineno}: hardcoded UI string assignment")
@@ -298,6 +329,43 @@ def run_check_l10n(root: Path | None = None) -> tuple[int, str]:
     return (1 if errors else 0), "\n".join(lines) + "\n"
 
 
+def _parse_manifest_provenance(text: str) -> tuple[bool, bool, list[tuple[int, str, str]]]:
+    """Parse Markdown `Provenance` table cells; returns `(has_data_tables, has_prov_table, rows)`."""
+    tables: list[list[str]] = []
+    cur: list[str] = []
+    in_fence = False
+    for ln in text.splitlines():
+        s = ln.strip()
+        if s.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            if cur:
+                tables.append(cur)
+                cur = []
+        elif not in_fence and s.startswith("|"):
+            if not re.match(r"^\|\s*[-:]+(?:\s*\|\s*[-:]+)*\s*\|?$", s):
+                cur.append(s)
+        elif cur:
+            tables.append(cur)
+            cur = []
+    if cur:
+        tables.append(cur)
+    data_tables = [t for t in tables if len(t) > 1]
+    if not data_tables:
+        return False, False, []
+    has_prov = False
+    rows: list[tuple[int, str, str]] = []
+    for tbl in data_tables:
+        prov_idx = next((i for i, c in enumerate(tbl[0].strip("|").split("|")) if "provenance" in c.lower()), -1)
+        if prov_idx < 0:
+            continue
+        has_prov = True
+        for r_idx, row in enumerate(tbl[1:], 2):
+            cells = [c.strip() for c in row.strip("|").split("|")]
+            raw = cells[prov_idx] if prov_idx < len(cells) else ""
+            rows.append((r_idx, raw, raw.lower().strip("`* ")))
+    return True, has_prov, rows
+
+
 def run_check_assets(root: Path | None = None) -> tuple[int, str]:
     """Validate studio asset naming (`[category]_[context]_[name]_[variant].[ext]`) and AI provenance manifest."""
     proj_root = find_project_root(root)
@@ -307,43 +375,22 @@ def run_check_assets(root: Path | None = None) -> tuple[int, str]:
     manifest = proj_root / "design" / "assets" / "asset-manifest.md"
     if manifest.is_file():
         txt = manifest.read_text(encoding="utf-8-sig", errors="replace")
-        tables: list[list[str]] = []
-        cur_table: list[str] = []
-        for ln in txt.splitlines():
-            s = ln.strip()
-            if s.startswith("|"):
-                if not re.match(r"^\|\s*[-:]+(?:\s*\|\s*[-:]+)*\s*\|?$", s):
-                    cur_table.append(s)
-            elif cur_table:
-                tables.append(cur_table)
-                cur_table = []
-        if cur_table:
-            tables.append(cur_table)
-        data_tables = [t for t in tables if len(t) > 1]
-        if data_tables:
-            prov_tables = [t for t in data_tables if "provenance" in t[0].lower()]
-            if not prov_tables:
-                errors.append("ASSET_MANIFEST: design/assets/asset-manifest.md is missing mandatory `Provenance` column")
-            else:
-                for tbl in prov_tables:
-                    cols = [c.strip().lower() for c in tbl[0].strip("|").split("|")]
-                    prov_idx = next((i for i, c in enumerate(cols) if "provenance" in c), -1)
-                    for r_idx, row in enumerate(tbl[1:], 2):
-                        cells = [c.strip() for c in row.strip("|").split("|")]
-                        if prov_idx >= 0:
-                            raw_prov = cells[prov_idx] if prov_idx < len(cells) else ""
-                            pval = raw_prov.lower().strip("`*")
-                            if pval not in _VALID_PROVENANCE:
-                                errors.append(
-                                    f"ASSET_PROVENANCE: row {r_idx} has invalid provenance '{raw_prov}' (expected: human | ai-assisted | ai-generated)"
-                                )
+        has_data_tables, has_prov_table, prov_rows = _parse_manifest_provenance(txt)
+        if has_data_tables and not has_prov_table:
+            errors.append("ASSET_MANIFEST: design/assets/asset-manifest.md is missing mandatory `Provenance` column")
+        else:
+            for r_idx, raw_prov, pval in prov_rows:
+                if pval not in _VALID_PROVENANCE:
+                    errors.append(
+                        f"ASSET_PROVENANCE: row {r_idx} has invalid provenance '{raw_prov}' (expected: human | ai-assisted | ai-generated)"
+                    )
 
     asset_dirs = [
         d for d in (proj_root / "assets", proj_root / "Assets" / "Art", proj_root / "Assets" / "Audio", proj_root / "Content")
         if d.is_dir()
     ]
     cfg = resolve_config(proj_root)
-    is_unreal_proj = (cfg["engine"].get("name") or "").strip().lower() == "unreal"
+    is_unreal_proj = (cfg["engine"].get("name") or "").strip().lower().startswith("unreal")
     checked = 0
     seen_files: set[Any] = set()
     media_exts = {
@@ -422,8 +469,9 @@ def run_check_compliance(root: Path | None = None) -> tuple[int, str]:
 
     manifest = proj_root / "design" / "assets" / "asset-manifest.md"
     if manifest.is_file():
-        mtxt = manifest.read_text(encoding="utf-8-sig", errors="replace").lower()
-        if ("ai-generated" in mtxt or "ai-assisted" in mtxt) and "steam" in cert_targets:
+        mtxt = manifest.read_text(encoding="utf-8-sig", errors="replace")
+        _, _, prov_rows = _parse_manifest_provenance(mtxt)
+        if any(pval in ("ai-generated", "ai-assisted") for _, _, pval in prov_rows) and "steam" in cert_targets:
             triggers.append("Steam Valve AI Disclosure: Pre-Generated AI Content declaration required")
 
     status = "FAIL" if errors else ("WARN" if warnings else "PASS")
@@ -689,10 +737,7 @@ def _scan_tscn_color_rects(rel: str, lines: list[str]) -> list[tuple[int, str]]:
 
 
 def _extract_call_args(text: str, start_idx: int) -> list[str]:
-    """Extract top-level comma-separated arguments inside balanced parentheses starting after `(`."""
-    depth = 1
-    in_quote: str | None = None
-    escaped = False
+    depth, in_quote, escaped = 1, None, False
     buf: list[str] = []
     args: list[str] = []
     for ch in text[start_idx:]:
@@ -707,26 +752,40 @@ def _extract_call_args(text: str, start_idx: int) -> list[str]:
             continue
         if ch in ("'", '"'):
             in_quote = ch
-            buf.append(ch)
         elif ch in "([{":
             depth += 1
-            buf.append(ch)
         elif ch in ")]}":
             depth -= 1
             if depth == 0:
                 break
-            buf.append(ch)
         elif ch == "," and depth == 1:
-            part = "".join(buf).strip()
-            if part:
+            if part := "".join(buf).strip():
                 args.append(part)
             buf = []
-        else:
-            buf.append(ch)
-    tail = "".join(buf).strip()
-    if tail:
+            continue
+        buf.append(ch)
+    if tail := "".join(buf).strip():
         args.append(tail)
     return args
+
+
+def _creativity_exempt_reason(cfg: dict[str, Any]) -> str | None:
+    """Return an explicit exemption reason when creativity checks do not apply, else None."""
+    rigor = cfg["values"].get("rigor") or "minimal"
+    raw_stage = cfg["values"].get("project.stage")
+    if not raw_stage:
+        return "project.stage is unset"
+    if rigor == "minimal":
+        return "rigor=minimal"
+    norm_stage = str(raw_stage).strip().lower().replace("_", "-").replace(" ", "-")
+    creative_cfg = cfg.get("creative") or {}
+    allow_stages = set(
+        creative_cfg.get("allow_placeholders_in_stages")
+        or ("concept", "systems-design", "technical-setup", "pre-production")
+    )
+    if norm_stage in allow_stages:
+        return f"stage '{norm_stage}' is in allow_placeholders_in_stages"
+    return None
 
 
 def scan_creativity_content(
@@ -744,15 +803,10 @@ def scan_creativity_content(
         return [], []
 
     resolved = cfg or resolve_config(root)
+    if _creativity_exempt_reason(resolved) is not None:
+        return [], []
     rigor = resolved["values"].get("rigor") or "minimal"
-    raw_stage = resolved["values"].get("project.stage")
-    if not raw_stage or rigor == "minimal":
-        return [], []
-    norm_stage = str(raw_stage).strip().lower().replace("_", "-").replace(" ", "-")
     creative_cfg = resolved.get("creative") or {}
-    allow_stages = set(creative_cfg.get("allow_placeholders_in_stages") or ("concept", "systems-design", "technical-setup", "pre-production"))
-    if norm_stage in allow_stages:
-        return [], []
 
     prefix = "CREATIVITY_BLOCKER" if rigor == "full" else "CREATIVITY_ADVISORY"
     findings: list[str] = []
@@ -845,6 +899,12 @@ def run_check_creativity(root: Path | None = None) -> tuple[int, str]:
     """Run context-aware creativity checks across `code_root` and UI/scene files."""
     proj_root = find_project_root(root)
     cfg = resolve_config(proj_root)
+    exempt_reason = _creativity_exempt_reason(cfg)
+    if exempt_reason is not None:
+        return (
+            0,
+            f"CREATIVITY_CHECK: status=EXEMPT assessed=false files_checked=0 errors=0 warnings=0 reason={exempt_reason}\n",
+        )
     code_root, _ = resolve_code_root(proj_root)
     scan_dirs: list[Path] = []
     for d in ((proj_root / code_root) if code_root else None, proj_root / "scenes", proj_root / "ui", proj_root / "assets" / "ui", proj_root / "Assets" / "UI"):
@@ -858,10 +918,8 @@ def run_check_creativity(root: Path | None = None) -> tuple[int, str]:
     checked = 0
     seen: set[Path] = set()
     for sdir in scan_dirs:
-        for fpath in sorted(sdir.rglob("*")):
+        for fpath in _walk_pruned(sdir):
             if not fpath.is_file() or fpath in seen:
-                continue
-            if any(part in _SKIP_WALK_DIRS for part in fpath.relative_to(proj_root).parts):
                 continue
             if fpath.suffix.lower() not in _CREATIVITY_SCAN_EXTS:
                 continue
@@ -875,6 +933,12 @@ def run_check_creativity(root: Path | None = None) -> tuple[int, str]:
             errors.extend(e)
             warnings.extend(w)
 
+    if checked == 0:
+        return (
+            0,
+            "CREATIVITY_CHECK: status=NOT_ASSESSED assessed=false files_checked=0 errors=0 warnings=0 "
+            "reason=no scannable source files found\n",
+        )
     status = "FAIL" if errors else ("WARN" if warnings else "PASS")
     lines = [f"CREATIVITY_CHECK: status={status} files_checked={checked} errors={len(errors)} warnings={len(warnings)}"]
     lines.extend(errors)

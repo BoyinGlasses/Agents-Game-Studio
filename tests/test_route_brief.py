@@ -9,16 +9,22 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import ags.config as config_mod
+import ags.roles as roles_mod
 from ags.adapters.claude import apply_claude
 from ags.adapters.common import bundle_standalone_cli
 from ags.adapters.opencode import apply_opencode
+from ags.config import preflight
 from ags.hooks import hook_post_tool_use, hook_pre_edit, run_hook_cli
 from ags.mcp import handle_mcp_request
 from ags.roles import (
+    READ_ONLY_CORE_ROLES,
     SKILL_ROLES,
     TEAM_DOMAIN_ROLES,
     _SKILL_ROUTE_RULES,
+    attach_preflight_briefs,
     compile_role_brief,
     route_request,
     suggest_lenses_for_paths,
@@ -240,6 +246,40 @@ class TestBilingualRouter(unittest.TestCase):
             self.assertIn("Visual #1", res_brief["brief"])
             self.assertTrue(res_brief["subagent_briefs"])
 
+    def test_router_domain_fallback_bug_qa_priority_and_bilingual_cues(self) -> None:
+        cases = [
+            ("design a boss fight with 3 phases", "ags-gdd", "design-system"),
+            ("build a parry and combo system", "ags-dev", None),
+            ("parry and combo timing", "ags-team", None),
+            ("fix crash in audio manager when playing bgm", "ags-bugs", None),
+            ("sửa lỗi crash khi vào menu", "ags-bugs", None),
+            ("test menu ui with gamepad", "ags-qa", None),
+            ("write unit tests for audio manager", "ags-qa", None),
+            ("viết unit test cho hệ thống lưu game", "ags-qa", None),
+            ("implement enemy patrol behavior", "ags-dev", None),
+            ("add gamepad support for movement", "ags-dev", None),
+            ("build save data persistence", "ags-dev", None),
+            ("save data schema architecture", "ags-architect", None),
+            ("tạo game hành động 2d mới", "ags-new-game", None),
+            ("lên ý tưởng tạo game roguelike mới", "ags-ideate", "brainstorm"),
+            ("create a new 2d platformer game", "ags-new-game", None),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _setup_creative_project(Path(tmp), engine="Unity")
+            for prompt, exp_skill, exp_mode in cases:
+                with self.subTest(prompt=prompt):
+                    res = route_request(prompt, root=root)
+                    self.assertTrue(res["matched"], prompt)
+                    self.assertEqual(res["skill"], exp_skill, (prompt, res))
+                    if exp_mode is not None:
+                        self.assertEqual(res["mode"], exp_mode, (prompt, res))
+                    self.assertIn(res["confidence"], ("high", "medium"))
+
+            for noise in ("hi", "hello", "cam on", "cảm ơn", "cảm ơn bạn", "test", "map", "attack"):
+                with self.subTest(noise=noise):
+                    res = route_request(noise, root=root)
+                    self.assertFalse(res["matched"], (noise, res))
+
 
 class TestBriefCompilerAndPathLenses(unittest.TestCase):
     def test_compile_role_brief_extracts_dna_priority_checklists_and_critic_protocol(self) -> None:
@@ -335,6 +375,123 @@ class TestBriefCompilerAndPathLenses(unittest.TestCase):
                 ),
                 [],
             )
+
+    def test_unmounted_fallback_keeps_all_six_read_only_core_roles(self) -> None:
+        expected_ro = {
+            "creative-director",
+            "technical-director",
+            "qa-lead",
+            "visual-critic",
+            "code-reviewer",
+            "scout",
+        }
+        self.assertEqual(READ_ONLY_CORE_ROLES, expected_ro)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\nmodes:\n  rigor: full\n", encoding="utf-8")
+            for r in sorted(expected_ro):
+                with self.subTest(read_only_role=r):
+                    b = compile_role_brief(root, "ags-dev", role=r)
+                    self.assertEqual(b["sandbox_mode"], "read-only")
+            for r in ("gameplay-coder", "tech-artist", "producer", "game-designer"):
+                with self.subTest(write_role=r):
+                    b = compile_role_brief(root, "ags-dev", role=r)
+                    self.assertEqual(b["sandbox_mode"], "workspace-write")
+
+            # Unmounted route_request subagent_plan also preserves read-only for technical-director / qa-lead / creative-director
+            res_arch = route_request("design system architecture adr", root=root)
+            by_role = {x["role"]: x["sandbox_mode"] for x in res_arch["subagent_plan"]}
+            self.assertEqual(by_role.get("technical-director"), "read-only")
+
+            pf_qa = attach_preflight_briefs(preflight("ags-qa", root=root), root=root)
+            qa_sb = {x["role"]: x["sandbox_mode"] for x in pf_qa["subagent_briefs"]}
+            self.assertEqual(qa_sb.get("qa-lead"), "read-only")
+
+    def test_generator_never_equals_critic_even_for_critic_roles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _setup_creative_project(Path(tmp), engine="Unity", with_dna=False)
+            pairs = [
+                ("ags-vfx", "visual-critic", None),
+                ("ags-art-ux", "visual-critic", "asset-produce"),
+                ("ags-world", "visual-critic", "camera-system"),
+                ("ags-verify", "code-reviewer", "code-review"),
+                ("ags-diagnose", "code-reviewer", "security"),
+                ("ags-architect", "code-reviewer", None),
+                ("ags-custom-unknown", "code-reviewer", None),
+            ]
+            for sk, active, md in pairs:
+                with self.subTest(skill=sk, role=active, mode=md):
+                    b = compile_role_brief(root, sk, role=active, mode=md)
+                    critics = b["critic_protocol"]["critics"]
+                    self.assertTrue(critics)
+                    self.assertNotIn(active, critics)
+                    self.assertTrue(b["critic_protocol"]["independent"])
+
+    def test_attach_preflight_briefs_only_assigns_valid_skill_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _setup_creative_project(Path(tmp), engine="Unity", with_dna=False)
+            p_story = attach_preflight_briefs(
+                preflight("ags-dev", target="production/stories/story-01-jump.md", root=root), root=root
+            )
+            self.assertNotIn("ags-dev/production", p_story["brief"])
+            self.assertTrue(p_story["brief"].startswith("# AGS Brief: ags-dev -- "))
+
+            p_sys = attach_preflight_briefs(preflight("ags-gdd", target="inventory", root=root), root=root)
+            self.assertNotIn("ags-gdd/inventory", p_sys["brief"])
+            self.assertTrue(p_sys["brief"].startswith("# AGS Brief: ags-gdd -- "))
+
+            p_path = attach_preflight_briefs(preflight("ags-qa", target="qa/smoke.py", root=root), root=root)
+            self.assertNotIn("ags-qa/qa", p_path["brief"])
+
+            p_valid_dev = attach_preflight_briefs(
+                preflight("ags-dev", target="implement production/stories/story-01-jump.md", root=root), root=root
+            )
+            self.assertTrue(p_valid_dev["brief"].startswith("# AGS Brief: ags-dev/implement -- "))
+
+            p_valid_ux = attach_preflight_briefs(preflight("ags-art-ux", target="ux-design", root=root), root=root)
+            self.assertTrue(p_valid_ux["brief"].startswith("# AGS Brief: ags-art-ux/ux-design -- "))
+
+            p_team = attach_preflight_briefs(preflight("ags-team", target="combat", root=root), root=root)
+            self.assertTrue(p_team["brief"].startswith("# AGS Brief: ags-team/combat -- "))
+
+    def test_preflight_brief_single_pass_reads_and_compact_delta_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _setup_creative_project(Path(tmp), engine="Unity", with_dna=True)
+            with (
+                mock.patch.object(config_mod, "resolve_config", wraps=config_mod.resolve_config) as m_cfg,
+                mock.patch.object(roles_mod, "_extract_style_dna", wraps=roles_mod._extract_style_dna) as m_style,
+                mock.patch.object(roles_mod, "_extract_sound_dna", wraps=roles_mod._extract_sound_dna) as m_sound,
+                mock.patch.object(roles_mod, "_extract_engine_pin", wraps=roles_mod._extract_engine_pin) as m_pin,
+            ):
+                pf = preflight("ags-vfx", target="vfx-particles", root=root)
+                pf_b = attach_preflight_briefs(pf, root=root)
+                self.assertEqual(m_cfg.call_count, 1)
+                self.assertEqual(m_style.call_count, 1)
+                self.assertEqual(m_sound.call_count, 1)
+                self.assertEqual(m_pin.call_count, 1)
+
+            # No redundant brief_data copy; subagent_briefs carry concise per-role deltas without duplicated DNA/checklists
+            self.assertNotIn("brief_data", pf_b)
+            self.assertGreaterEqual(len(pf_b["subagent_briefs"]), 4)
+            for sub in pf_b["subagent_briefs"]:
+                self.assertNotIn("## Mastercraft Checklist", sub["brief"])
+                self.assertNotIn("Creative DNA (Art)", sub["brief"])
+                self.assertLessEqual(len(sub["brief"]), 650)
+            self.assertLess(len(json.dumps(pf_b, indent=2)), 18000)
+
+            # route_request(..., include_brief=True) also computes config & DNA once
+            with (
+                mock.patch.object(config_mod, "resolve_config", wraps=config_mod.resolve_config) as m_cfg2,
+                mock.patch.object(roles_mod, "_extract_style_dna", wraps=roles_mod._extract_style_dna) as m_style2,
+                mock.patch.object(roles_mod, "_extract_sound_dna", wraps=roles_mod._extract_sound_dna) as m_sound2,
+                mock.patch.object(roles_mod, "_extract_engine_pin", wraps=roles_mod._extract_engine_pin) as m_pin2,
+            ):
+                routed = route_request("create boss slash vfx", root=root, include_brief=True)
+                self.assertTrue(routed["subagent_briefs"])
+                self.assertEqual(m_cfg2.call_count, 1)
+                self.assertEqual(m_style2.call_count, 1)
+                self.assertEqual(m_sound2.call_count, 1)
+                self.assertEqual(m_pin2.call_count, 1)
 
 
 class TestCliMcpAndProactiveHooks(unittest.TestCase):

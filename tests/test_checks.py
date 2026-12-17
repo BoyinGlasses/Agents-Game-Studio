@@ -1729,6 +1729,400 @@ class TestEngineValidatorsAndReceipts(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertNotIn("PLACEHOLDER", res.stdout, res.stdout)
 
+    def test_m5_validator_scoping_and_comment_stripping_regressions(self) -> None:
+        from ags.validators import (
+            scan_bevy_rust,
+            scan_godot_csharp,
+            scan_luau_security,
+            scan_unreal_header,
+            scan_verse_syntax,
+            validate_custom,
+            validate_gamemaker,
+            validate_love2d_defold,
+            validate_single_engine_file,
+            validate_unity,
+            validate_web,
+        )
+
+        # 1) Lua hot-loop depth: nested if/for/while/repeat/function blocks must not clear in_hot
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lua = root / "main.lua"
+            lua.write_text(
+                "function love.update(dt)\n"
+                "  if paused then\n"
+                "    return\n"
+                "  end\n"
+                "  for i = 1, 3 do\n"
+                "    local s = 'end'\n"
+                "  end\n"
+                "  repeat\n"
+                "    x = x - 1\n"
+                "  until x <= 0\n"
+                "  local cb = function() return 1 end\n"
+                "  local hot_alloc = { x = 1 }\n"
+                "  --[[ local fake_alloc = {} ]]\n"
+                "end\n"
+                "local outside_alloc = { ok = true }\n",
+                encoding="utf-8",
+            )
+            lua_chks = validate_love2d_defold(root, [lua], fast=True)
+            lua_warns = {c["name"]: c for c in lua_chks}["lua_static_checks"]["warnings"]
+            self.assertEqual(len(lua_warns), 1, lua_warns)
+            self.assertIn("main.lua:12:", lua_warns[0])
+
+            # 2) Unreal header: commented/stringified GetLifetimeReplicatedProps must not bypass FAIL
+            hdr_comment = (
+                '#pragma once\n#include "CoreMinimal.h"\n#include "Hero.generated.h"\n'
+                "UCLASS()\nclass AHero : public AActor {\n"
+                "  UPROPERTY(Replicated)\n  int32 Hp;\n"
+                "  // TODO: GetLifetimeReplicatedProps\n"
+                '  const char* Note = "GetLifetimeReplicatedProps";\n};\n'
+            )
+            has_u, ue_errs, _ = scan_unreal_header("Hero.h", hdr_comment)
+            self.assertTrue(has_u)
+            self.assertTrue(any("GetLifetimeReplicatedProps" in e for e in ue_errs), ue_errs)
+            has_u_ok, ue_errs_ok, _ = scan_unreal_header(
+                "Hero.h",
+                hdr_comment + "  virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;\n",
+            )
+            self.assertTrue(has_u_ok)
+            self.assertEqual(ue_errs_ok, [])
+            self.assertEqual(scan_unreal_header("Plain.h", "// UCLASS() doc note\nstruct Plain {};\n")[0], False)
+
+            # 3) Bevy Rust: mut-mut conflicts & per-pair Without<T> scoping
+            self.assertEqual(
+                len(scan_bevy_rust("s.rs", "fn dup(mut a: Query<&mut Transform>, mut b: Query<&mut Transform>) {}")[0]),
+                1,
+            )
+            self.assertEqual(
+                len(
+                    scan_bevy_rust(
+                        "s.rs",
+                        "fn bad(mut a: Query<&mut Transform, Without<Dead>>, b: Query<&Transform>) {}",
+                    )[0]
+                ),
+                1,
+            )
+            self.assertEqual(
+                len(
+                    scan_bevy_rust(
+                        "s.rs",
+                        "fn bad3(mut a: Query<&mut Transform>, b: Query<&Transform>, c: Query<&Health, Without<Dead>>) {}",
+                    )[0]
+                ),
+                1,
+            )
+            self.assertEqual(
+                len(
+                    scan_bevy_rust(
+                        "s.rs",
+                        "fn bad_opt(mut a: Query<(&mut Transform, Option<&Player>)>, mut b: Query<&mut Transform, Without<Player>>) {}",
+                    )[0]
+                ),
+                1,
+            )
+            self.assertEqual(
+                len(
+                    scan_bevy_rust(
+                        "s.rs",
+                        "fn bad_lt(mut a: Query<'w, 's, &mut Transform>, b: Query<'w, 's, &Transform>) {}",
+                    )[0]
+                ),
+                1,
+            )
+            self.assertEqual(
+                scan_bevy_rust(
+                    "s.rs",
+                    "fn ok_pair(mut a: Query<&mut Transform, With<Player>>, mut b: Query<&mut Transform, Without<Player>>) {}",
+                )[0],
+                [],
+            )
+            self.assertEqual(
+                scan_bevy_rust(
+                    "s.rs",
+                    "fn ok_data(mut a: Query<(&mut Transform, &Player)>, b: Query<&Transform, Without<Player>>) {}",
+                )[0],
+                [],
+            )
+
+            # 4) Custom C/C++: ignore SDL_QUIT/SDL_WINDOW_SHOWN in comments/strings, catch real use
+            (root / "CMakeLists.txt").write_text("find_package(SDL3 REQUIRED)\n", encoding="utf-8")
+            ok_cpp = root / "clean.cpp"
+            ok_cpp.write_text(
+                '// Migrated from SDL_QUIT and SDL_WINDOW_SHOWN\n'
+                '/* SDL_QUIT */\n'
+                'const char* s = "SDL_WINDOW_SHOWN";\n'
+                "int main() { return SDL_EVENT_QUIT; }\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(validate_custom(root, [ok_cpp], fast=True)[0]["errors"], [])
+            bad_h = root / "no_guard.h"
+            bad_h.write_text("// #pragma once\nint x;\n", encoding="utf-8")
+            self.assertTrue(validate_custom(root, [bad_h], fast=True)[0]["warnings"])
+
+            # 5) Unity C#: strip /* */ and strings before MonoBehaviour match and Update() brace counting
+            cs = root / "Hero.cs"
+            cs.write_text(
+                "/* public class WrongName : MonoBehaviour {} */\n"
+                "public class Hero : MonoBehaviour {\n"
+                "  void Update() {\n"
+                '    string s = "}";\n'
+                "    char c = '}';\n"
+                "    /* } */\n"
+                "    var rb = GetComponent<Rigidbody>();\n"
+                "  }\n"
+                "  void Start() {\n"
+                '    string open = "{";\n'
+                "    /* rb.velocity = Vector3.zero; Input.GetKeyDown(KeyCode.A); */\n"
+                "    var ok = GetComponent<Rigidbody>();\n"
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            u_warns = {c["name"]: c for c in validate_unity(root, [cs], fast=True)}["unity_update_antipatterns"]["warnings"]
+            self.assertEqual(len(u_warns), 1, u_warns)
+            self.assertIn("Hero.cs:7:", u_warns[0])
+            _, hook_u_warns = validate_single_engine_file("Hero.cs", "/* rb.velocity = 0; Input.GetKeyDown(0); */\n", root, "unity")
+            self.assertEqual(hook_u_warns, [])
+
+            # 6) Godot C#: strip /* */ and catch [Signal] across comments without O(N^2)
+            self.assertEqual(scan_godot_csharp("N.cs", "/* using Godot; class Bad : Node {} */\n")[0], [])
+            gd_cs_errs, _ = scan_godot_csharp(
+                "Sig.cs",
+                "using Godot;\npublic partial class Sig : Node {\n"
+                "  /* class Fake : Node {} */\n"
+                "  [Signal]\n  // doc comment\n  public delegate void Damaged();\n"
+                "  /* [Signal] */\n  public delegate void PlainCallback();\n}\n",
+            )
+            self.assertEqual(len(gd_cs_errs), 1, gd_cs_errs)
+            self.assertIn("Damaged", gd_cs_errs[0])
+
+            # 7) Web, GameMaker, Luau comment/string stripping
+            w_bad = root / "loop.ts"
+            w_bad.write_text("requestAnimationFrame(tick); // TODO: clamp dt\n", encoding="utf-8")
+            self.assertEqual(len(validate_web(root, [w_bad], fast=True)[0]["warnings"]), 1)
+            w_ok = root / "doc.ts"
+            w_ok.write_text('// requestAnimationFrame(tick)\nconst msg = "requestAnimationFrame";\n', encoding="utf-8")
+            self.assertEqual(validate_web(root, [w_ok], fast=True)[0]["warnings"], [])
+
+            g_bad = root / "leak.gml"
+            g_bad.write_text("var a = ds_list_create(); // ds_list_destroy(a);\n", encoding="utf-8")
+            self.assertEqual(len(validate_gamemaker(root, [g_bad])[0]["warnings"]), 1)
+            g_ok = root / "note.gml"
+            g_ok.write_text("/* ds_list_create(); */\n", encoding="utf-8")
+            self.assertEqual(validate_gamemaker(root, [g_ok])[0]["warnings"], [])
+
+            luau_errs, _ = scan_luau_security(
+                "shop.server.luau",
+                "--!strict\nRemote.OnServerEvent:Connect(function(p, x)\n  -- TODO: typeof(x)\nend)\n",
+            )
+            self.assertEqual(len(luau_errs), 1, luau_errs)
+            self.assertEqual(
+                scan_luau_security("note.luau", "--!strict\n-- Remote.OnServerEvent:Connect(fn)\n")[0],
+                [],
+            )
+
+            # 8) Verse <decides> scoped per block (does not leak across later functions)
+            verse_src = (
+                "Helper()<decides><transacts>:int =\n"
+                "    Players[0]\n\n"
+                "OnBegin<override>()<suspends>:void =\n"
+                "    <# Players[0] #>\n"
+                '    Msg := "Players[0]"\n'
+                "    if:\n"
+                "        Safe := Players[0]\n"
+                "    then:\n"
+                "        Unsafe := Players[1]\n"
+            )
+            _, v_warns = scan_verse_syntax("game.verse", verse_src)
+            self.assertEqual(len(v_warns), 1, v_warns)
+            self.assertIn("game.verse:10:", v_warns[0])
+
+    def test_h8_verify_project_commands_build_and_lint_all_engines(self) -> None:
+        import sys
+
+        for engine in ("Unreal", "GameMaker", "Roblox", "UEFN", "Custom"):
+            with self.subTest(engine=engine), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "build_ok.py").write_text("print('built')\n", encoding="utf-8")
+                (root / "lint_ok.py").write_text("print('linted')\n", encoding="utf-8")
+                build_cmd = json.dumps(f'"{sys.executable}" -B build_ok.py')
+                lint_cmd = json.dumps(f'"{sys.executable}" -B lint_ok.py')
+                (root / "project.yaml").write_text(
+                    f"schema_version: 3\nengine:\n  name: {engine}\ncommands:\n"
+                    f"  build: {build_cmd}\n"
+                    f"  lint: {lint_cmd}\n",
+                    encoding="utf-8",
+                )
+                with mock.patch("ags.checks.shutil.which", return_value=None):
+                    rec = verify_project(root=root, write_receipt=False)
+                self.assertEqual(rec["verdict"], "PASS", rec["errors"])
+                self.assertEqual(rec["verification_tier"], "FULL")
+                self.assertEqual(rec["capabilities"]["compilation"], "PASS")
+                by_name = {c["name"]: c for c in rec["checks"]}
+                self.assertEqual(by_name["project_commands_build"]["status"], "PASS")
+                self.assertEqual(by_name["project_commands_lint"]["status"], "PASS")
+
+                # --fast skips both build and lint commands
+                rec_fast = verify_project(root=root, write_receipt=False, fast=True)
+                self.assertEqual(rec_fast["verification_tier"], "STATIC_ONLY")
+                fast_by_name = {c["name"]: c for c in rec_fast["checks"]}
+                self.assertEqual(fast_by_name["project_commands_build"]["status"], "SKIPPED")
+                self.assertEqual(fast_by_name["project_commands_lint"]["status"], "SKIPPED")
+
+        # Failing lint fails verdict; passing lint alone stays STATIC_ONLY (honest tier)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lint.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+            lint_only_cmd = json.dumps(f'"{sys.executable}" -B lint.py')
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nengine:\n  name: Unreal\ncommands:\n"
+                f"  lint: {lint_only_cmd}\n",
+                encoding="utf-8",
+            )
+            rec_fail = verify_project(root=root, write_receipt=False)
+            self.assertEqual(rec_fail["verdict"], "FAIL")
+            self.assertEqual(rec_fail["capabilities"]["static"], "FAIL")
+            self.assertEqual(rec_fail["verification_tier"], "STATIC_ONLY")
+
+            (root / "lint.py").write_text("print('clean')\n", encoding="utf-8")
+            rec_lint_only = verify_project(root=root, write_receipt=False)
+            self.assertEqual(rec_lint_only["verdict"], "PASS", rec_lint_only["errors"])
+            self.assertEqual(rec_lint_only["verification_tier"], "STATIC_ONLY")
+            self.assertEqual(rec_lint_only["capabilities"]["static"], "PASS")
+            self.assertEqual(rec_lint_only["capabilities"]["compilation"], "NOT VERIFIED")
+
+        # Non-Unity commands.build mutating inputs invalidates receipt before commands.test runs
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data.json").write_text('{"v": 1}\n', encoding="utf-8")
+            (root / "b.py").write_text("from pathlib import Path\nPath('data.json').write_text('{\"v\": 2}\\n')\n", encoding="utf-8")
+            (root / "t.py").write_text("from pathlib import Path\nPath('data.json').write_text('{\"v\": 1}\\n')\n", encoding="utf-8")
+            inv_build_cmd = json.dumps(f'"{sys.executable}" -B b.py')
+            inv_test_cmd = json.dumps(f'"{sys.executable}" -B t.py')
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nengine:\n  name: Unreal\ncommands:\n"
+                f"  build: {inv_build_cmd}\n"
+                f"  test: {inv_test_cmd}\n",
+                encoding="utf-8",
+            )
+            rec_inv = verify_project(root=root, write_receipt=False)
+            self.assertEqual(rec_inv["verdict"], "FAIL")
+            self.assertTrue(rec_inv["invalidated"])
+            self.assertEqual(rec_inv["capabilities"]["tests"], "NOT VERIFIED")
+            self.assertNotIn("project_commands_test", {c["name"] for c in rec_inv["checks"]})
+
+    def test_m8_project_coherence_godot_code_root_and_tier2_engines(self) -> None:
+        # 1) Godot Jolt 2D check uses resolve_code_root (engine.code_root) instead of hardcoded src/
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text(
+                "schema_version: 3\nengine:\n  name: Godot\n  physics: Jolt\n  code_root: scripts\n",
+                encoding="utf-8",
+            )
+            (root / "project.godot").write_text("config_version=5\n", encoding="utf-8")
+            (root / "scripts").mkdir()
+            (root / "scripts" / "hero.gd").write_text("extends CharacterBody2D\n", encoding="utf-8")
+            with mock.patch("ags.checks.shutil.which", return_value=None):
+                res = project_coherence(root=root)
+            self.assertIn("[DIFFERS]", res.stdout)
+            self.assertIn("2D nodes were found under scripts/", res.stdout)
+
+        # 2) All 8 Tier-2 engines run real coherence checks instead of "unsupported engine"
+        cases = [
+            (
+                "bevy",
+                "engine:\n  name: bevy\n  version: '0.15'\n",
+                {"Cargo.toml": '[dependencies]\nbevy = "0.15.2"\n'},
+                "agrees with Cargo.toml bevy",
+                {"Cargo.toml": '[dependencies]\nbevy = "0.14.0"\n'},
+                "Cargo.toml declares bevy '0.14.0'",
+            ),
+            (
+                "web",
+                "engine:\n  name: web\ncommands:\n  build: npm run build\n",
+                {"package.json": '{"scripts":{"build":"vite build"},"devDependencies":{"typescript":"^5.6"}}', "tsconfig.json": "{}"},
+                "tsconfig.json exists",
+                {"package.json": '{"scripts":{},"devDependencies":{"typescript":"^5.6"}}'},
+                "absent from package.json scripts",
+            ),
+            (
+                "gamemaker",
+                "engine:\n  name: gamemaker\n  version: '2024.11'\n",
+                {"Game.yyp": '{"MetaData": {"IDEVersion": "2024.11.0.179",},}'},
+                "agrees with Game.yyp IDEVersion",
+                {"Game.yyp": '{"MetaData": {"IDEVersion": "2023.8.0.1"}}'},
+                "Game.yyp IDEVersion is '2023.8.0.1'",
+            ),
+            (
+                "love2d",
+                "engine:\n  name: love2d\n  version: '11.5'\n",
+                {"main.lua": "function love.load() end\n", "conf.lua": 'function love.conf(t) t.version = "11.5" end\n'},
+                "agrees with conf.lua (11.5)",
+                {"main.lua": "function love.load() end\n", "conf.lua": 'function love.conf(t) t.version = "11.3" end\n'},
+                "conf.lua sets t.version = '11.3'",
+            ),
+            (
+                "defold",
+                "engine:\n  name: defold\n",
+                {"game.project": "[bootstrap]\nmain_collection = /main/main.collectionc\n", "main/main.collection": ""},
+                "main_collection target exists (main/main.collection)",
+                {"game.project": "[bootstrap]\nmain_collection = /main/missing.collectionc\n"},
+                "does not exist",
+            ),
+            (
+                "custom",
+                "engine:\n  name: custom\n",
+                {"CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\nproject(MyGame)\n"},
+                "CMakeLists.txt declares project()",
+                {"CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\n"},
+                "missing a project(...) declaration",
+            ),
+            (
+                "roblox",
+                "engine:\n  name: roblox\n",
+                {"default.project.json": '{"name":"G","tree":{"$className":"DataModel","src":{"$path":"src"}}}', "src/init.luau": ""},
+                "default.project.json tree and $path entries exist",
+                {"default.project.json": '{"name":"G","tree":{"$className":"DataModel","src":{"$path":"missing_src"}}}'},
+                "missing_src",
+            ),
+            (
+                "uefn",
+                "engine:\n  name: uefn\n",
+                {"Island.uefnproject": '{"version": 1}', "Content/game.verse": ""},
+                "UEFN Content/ directory exists",
+                {"Island.uefnproject": "{invalid json"},
+                "not valid JSON",
+            ),
+        ]
+        for eng, py_yaml, good_files, expect_match, bad_files, expect_diff in cases:
+            with self.subTest(engine=eng):
+                with tempfile.TemporaryDirectory() as tmp:
+                    g_root = Path(tmp) / "good"
+                    g_root.mkdir()
+                    (g_root / "project.yaml").write_text(py_yaml, encoding="utf-8")
+                    for rel, content in good_files.items():
+                        fp = g_root / rel
+                        fp.parent.mkdir(parents=True, exist_ok=True)
+                        fp.write_text(content, encoding="utf-8")
+                    res_ok = project_coherence(root=g_root)
+                    self.assertNotIn("unsupported engine", res_ok.stdout)
+                    self.assertIn("[MATCH]", res_ok.stdout)
+                    self.assertIn(expect_match, res_ok.stdout)
+
+                    b_root = Path(tmp) / "bad"
+                    b_root.mkdir()
+                    (b_root / "project.yaml").write_text(py_yaml, encoding="utf-8")
+                    for rel, content in bad_files.items():
+                        fp = b_root / rel
+                        fp.parent.mkdir(parents=True, exist_ok=True)
+                        fp.write_text(content, encoding="utf-8")
+                    res_bad = project_coherence(root=b_root)
+                    self.assertNotIn("unsupported engine", res_bad.stdout)
+                    self.assertIn("[DIFFERS]", res_bad.stdout)
+                    self.assertIn(expect_diff, res_bad.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

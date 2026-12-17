@@ -250,17 +250,33 @@ def resolve_bridge_endpoint(root: Path | None = None, engine_override: str | Non
     explicit_port = (cfg.get("bridge") or {}).get("port")
 
     port = explicit_port or DEFAULT_BRIDGE_PORTS.get(eng)
-    mode = "BRIDGE_SUPPORTED" if port else "BRIDGE_UNCONFIGURED"
+    probe_actions = _PROBE_ACTIONS.get(eng, ())
     if eng in HEADLESS_ONLY_ENGINES:
-        mode = "BRIDGE_HEADLESS_ONLY"
-    return {
+        mode, level = "BRIDGE_HEADLESS_ONLY", "headless_only"
+    elif not port:
+        mode, level = "BRIDGE_UNCONFIGURED", "unconfigured"
+    elif probe_actions:
+        mode, level = "BRIDGE_SUPPORTED", "runtime_probe"
+    else:
+        mode, level = "BRIDGE_STATUS_ONLY", "port_probe_only"
+
+    ep: dict[str, Any] = {
         "project_root": str(proj_root).replace("\\", "/"),
         "engine": eng,
         "mode": mode,
+        "capability_level": level,
         "host": host,
         "port": port,
-        "supported_actions": ["status", *_PROBE_ACTIONS.get(eng, ())],
+        "supported_actions": ["status", *probe_actions],
+        "capabilities": {
+            "status": mode in ("BRIDGE_SUPPORTED", "BRIDGE_STATUS_ONLY"),
+            **{a: a in probe_actions for a in ("metrics", "scene_tree", "screenshot")},
+        },
     }
+    if mode == "BRIDGE_STATUS_ONLY":
+        target = "CDP port" if eng == "web" else f"port {port}"
+        ep["note"] = f"Port-probe diagnostic only (TCP status on {target}); runtime metrics, scene_tree, and screenshot probes are unsupported via ags bridge."
+    return ep
 
 
 def _tcp_reachable(host: str, port: int, timeout: float = 0.6) -> bool:
@@ -495,25 +511,13 @@ def bridge_install(root: Path | None = None, engine_override: str | None = None,
         notes.append(f"Enable 'AGS Bridge' under Project -> Project Settings -> Plugins in Godot 4 (127.0.0.1:{port}).")
     elif eng == "unity":
         ed_dir = proj_root / "Assets" / "Editor" / "AgsBridge"
-        files_to_write.append((ed_dir / "AgsBridgeServer.cs", _UNITY_BRIDGE_CS.replace("http://127.0.0.1:6078/", f"http://127.0.0.1:{port}/")))
-        files_to_write.append(
-            (
-                proj_root / "Assets" / "Editor.meta",
-                "fileFormatVersion: 2\nguid: a65b70bffb704c2c9d8f4a7c2e190001\nfolderAsset: yes\n",
-            )
-        )
-        files_to_write.append(
-            (
-                proj_root / "Assets" / "Editor" / "AgsBridge.meta",
-                "fileFormatVersion: 2\nguid: a65b70bffb704c2c9d8f4a7c2e190002\nfolderAsset: yes\n",
-            )
-        )
-        files_to_write.append(
-            (
-                ed_dir / "AgsBridgeServer.cs.meta",
-                "fileFormatVersion: 2\nguid: a65b70bffb704c2c9d8f4a7c2e190003\nMonoImporter:\n  serializedVersion: 2\n",
-            )
-        )
+        meta = lambda idx, tail: f"fileFormatVersion: 2\nguid: a65b70bffb704c2c9d8f4a7c2e19000{idx}\n{tail}\n"
+        files_to_write.extend([
+            (ed_dir / "AgsBridgeServer.cs", _UNITY_BRIDGE_CS.replace("http://127.0.0.1:6078/", f"http://127.0.0.1:{port}/")),
+            (proj_root / "Assets" / "Editor.meta", meta(1, "folderAsset: yes")),
+            (proj_root / "Assets" / "Editor" / "AgsBridge.meta", meta(2, "folderAsset: yes")),
+            (ed_dir / "AgsBridgeServer.cs.meta", meta(3, "MonoImporter:\n  serializedVersion: 2")),
+        ])
         notes.append(f"Unity Editor will compile Assets/Editor/AgsBridge/AgsBridgeServer.cs and listen on 127.0.0.1:{port}.")
     elif eng == "unreal":
         py_dir = proj_root / "Content" / "Python"

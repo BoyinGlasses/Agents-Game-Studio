@@ -24,6 +24,7 @@ from ags.config import (
     load_yaml,
     parse_frontmatter,
     parse_yaml_with_diagnostics,
+    resolve_code_root,
     resolve_config,
 )
 from ags.studio_checks import (
@@ -37,6 +38,8 @@ from ags.studio_checks import (
     run_check_save_compat,
 )
 from ags.validators import (
+    _run_compiler_check,
+    _strip_c_comments_and_strings,
     detect_engine as _detect_engine,
     validate_bevy,
     validate_custom,
@@ -152,48 +155,23 @@ def _run_cmd(args: list[str], cwd: Path, stdin_bytes: bytes | None = None, timeo
     )
 
 
+def _git_blob_hash_bytes(data: bytes, path: Path | None = None) -> str:
+    """Hash raw bytes or a file via `git hash-object`, falling back to git blob SHA-1."""
+    git_bin = shutil.which("git")
+    if git_bin:
+        args = [git_bin, "hash-object", "--", str(path)] if path is not None else [git_bin, "hash-object", "--stdin"]
+        try:
+            proc = subprocess.run(args, input=None if path is not None else data, capture_output=True, timeout=10, check=False)
+            if proc.returncode == 0 and (out := proc.stdout.decode("utf-8", errors="replace").strip()):
+                return out
+        except OSError:
+            pass
+    raw = path.read_bytes() if path is not None else data
+    return hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw).hexdigest()
+
+
 def _git_blob_hash_file(path: Path) -> str:
-    """Hash a file via `git hash-object`, falling back to pure-Python git blob SHA-1."""
-    git_bin = shutil.which("git")
-    if git_bin:
-        try:
-            proc = subprocess.run(
-                [git_bin, "hash-object", "--", str(path)],
-                capture_output=True,
-                timeout=10,
-                check=False,
-            )
-            if proc.returncode == 0:
-                out = proc.stdout.decode("utf-8", errors="replace").strip()
-                if out:
-                    return out
-        except OSError:
-            pass
-    data = path.read_bytes()
-    header = f"blob {len(data)}\0".encode("ascii")
-    return hashlib.sha1(header + data).hexdigest()
-
-
-def _git_blob_hash_bytes(data: bytes) -> str:
-    """Hash raw bytes via `git hash-object --stdin`, falling back to git blob SHA-1."""
-    git_bin = shutil.which("git")
-    if git_bin:
-        try:
-            proc = subprocess.run(
-                [git_bin, "hash-object", "--stdin"],
-                input=data,
-                capture_output=True,
-                timeout=10,
-                check=False,
-            )
-            if proc.returncode == 0:
-                out = proc.stdout.decode("utf-8", errors="replace").strip()
-                if out:
-                    return out
-        except OSError:
-            pass
-    header = f"blob {len(data)}\0".encode("ascii")
-    return hashlib.sha1(header + data).hexdigest()
+    return _git_blob_hash_bytes(b"", path=path)
 
 
 # ---------------------------------------------------------------------------
@@ -1243,7 +1221,28 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             "Build, test and smoke commands target the declared version."
         )
 
+    def _load_json(path: Path, strip_trailing: bool = False) -> Any:
+        try:
+            raw = path.read_text(encoding="utf-8-sig", errors="replace")
+            if strip_trailing:
+                raw = re.sub(r",\s*([}\]])", r"\1", raw)
+            return json.loads(raw)
+        except Exception:
+            return None
+
+    def _check_ver(source_label: str, found_ver: str, detail: str = "") -> None:
+        if declared and declared == version_series(found_ver):
+            match(f"engine.version ({version}) agrees with {source_label} ({found_ver})")
+        else:
+            diff(f"engine.version is '{version}' but {detail or f'{source_label} sets {found_ver!r}'}.")
+
     godot_file = proj_root / "project.godot"
+    def _no_proj(what: str) -> None:
+        skip(f"project-file checks — no {what} in this repo")
+
+    def _bad_json(name: str) -> None:
+        diff(f"{name} is not valid JSON.")
+
     if engine_lc == "godot":
         if not godot_file.is_file():
             skip("project-file checks — no project.godot in this repo")
@@ -1279,23 +1278,31 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             elif "jolt" in physics.lower():
                 node2d_re = re.compile(r"\b(Node2D|CharacterBody2D|RigidBody2D|Area2D|StaticBody2D)\b")
                 found_2d = False
-                src_dir = proj_root / "src"
+                code_root_rel, _ = resolve_code_root(proj_root, base_data=data)
+                code_root_label = f"{code_root_rel.rstrip('/')}/" if code_root_rel and code_root_rel != "." else "./"
+                src_dir = proj_root / code_root_rel if code_root_rel else proj_root
                 if src_dir.is_dir():
-                    for p in src_dir.rglob("*"):
-                        if p.is_file() and p.suffix in (".gd", ".tscn"):
-                            try:
-                                if node2d_re.search(p.read_text(encoding="utf-8-sig", errors="replace")):
-                                    found_2d = True
-                                    break
-                            except OSError:
-                                pass
+                    for dirpath, dirnames, filenames in os.walk(src_dir):
+                        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
+                        cur = Path(dirpath)
+                        for fname in sorted(filenames):
+                            p = cur / fname
+                            if p.suffix in (".gd", ".tscn"):
+                                try:
+                                    if node2d_re.search(p.read_text(encoding="utf-8-sig", errors="replace")):
+                                        found_2d = True
+                                        break
+                                except OSError:
+                                    pass
+                        if found_2d:
+                            break
                 if found_2d:
                     diff(
-                        "engine.physics is 'Jolt', but 2D nodes were found under src/. "
+                        f"engine.physics is 'Jolt', but 2D nodes were found under {code_root_label}. "
                         "Jolt is Godot's 3D engine; 2D uses Godot Physics 2D."
                     )
                 else:
-                    match(f"engine.physics ({physics}) — no 2D nodes found under src/ to contradict it")
+                    match(f"engine.physics ({physics}) — no 2D nodes found under {code_root_label} to contradict it")
             else:
                 match(f"engine.physics ({physics})")
     elif engine_lc == "unity":
@@ -1305,49 +1312,129 @@ def project_coherence(root: Path | None = None) -> CheckResult:
             skip("project-file checks — no ProjectSettings/ProjectVersion.txt or Packages/manifest.json in this repo")
         else:
             if pv_file.is_file() and version:
-                pv_text = pv_file.read_text(encoding="utf-8-sig", errors="replace")
-                m_ver = re.search(r"^m_EditorVersion:\s*(\S+)", pv_text, re.M)
-                editor_ver = m_ver.group(1) if m_ver else ""
-                if editor_ver:
-                    if declared and declared == version_series(editor_ver):
-                        match(f"engine.version ({version}) agrees with ProjectVersion.txt ({editor_ver})")
-                    else:
-                        diff(f"engine.version is '{version}' but ProjectVersion.txt sets '{editor_ver}'.")
+                m_ver = re.search(r"^m_EditorVersion:\s*(\S+)", pv_file.read_text(encoding="utf-8-sig", errors="replace"), re.M)
+                if m_ver:
+                    _check_ver("ProjectVersion.txt", m_ver.group(1), f"ProjectVersion.txt sets '{m_ver.group(1)}'")
             if manifest_file.is_file() and rendering:
-                try:
-                    deps = json.loads(manifest_file.read_text(encoding="utf-8-sig")).get("dependencies", {})
-                except Exception:
-                    deps = {}
-                r_low = rendering.lower()
-                if r_low == "urp":
-                    if "com.unity.render-pipelines.universal" in deps:
-                        match("engine.rendering (URP) agrees with Packages/manifest.json")
+                deps = (_load_json(manifest_file) or {}).get("dependencies", {})
+                pkg_map = {"urp": ("URP", "com.unity.render-pipelines.universal"), "hdrp": ("HDRP", "com.unity.render-pipelines.high-definition")}
+                if rendering.lower() in pkg_map:
+                    r_lbl, pkg_id = pkg_map[rendering.lower()]
+                    if pkg_id in deps:
+                        match(f"engine.rendering ({r_lbl}) agrees with Packages/manifest.json")
                     else:
-                        diff("engine.rendering is 'URP' but com.unity.render-pipelines.universal is absent from manifest.json.")
-                elif r_low == "hdrp":
-                    if "com.unity.render-pipelines.high-definition" in deps:
-                        match("engine.rendering (HDRP) agrees with Packages/manifest.json")
-                    else:
-                        diff("engine.rendering is 'HDRP' but com.unity.render-pipelines.high-definition is absent from manifest.json.")
-    elif engine_lc == "unreal":
+                        diff(f"engine.rendering is '{r_lbl}' but {pkg_id} is absent from manifest.json.")
+    elif engine_lc.startswith("unreal"):
         uprojects = sorted(proj_root.glob("*.uproject"))
         if not uprojects:
-            skip("project-file checks — no *.uproject in this repo")
+            _no_proj("*.uproject")
         elif version:
-            try:
-                uproj_data = json.loads(uprojects[0].read_text(encoding="utf-8-sig"))
-                assoc = str(uproj_data.get("EngineAssociation") or "").strip()
-            except Exception:
-                assoc = ""
+            uproj_data = _load_json(uprojects[0]) or {}
+            assoc = str(uproj_data.get("EngineAssociation") or "").strip() if isinstance(uproj_data, dict) else ""
             if not assoc:
                 skip(f"project-file checks — {uprojects[0].name} has no EngineAssociation")
+            elif assoc.startswith("{"):
+                skip(f"project-file checks — {uprojects[0].name} uses source-build GUID EngineAssociation")
             else:
-                if declared and declared == version_series(assoc):
-                    match(f"engine.version ({version}) agrees with {uprojects[0].name} ({assoc})")
-                elif assoc.startswith("{"):
-                    skip(f"project-file checks — {uprojects[0].name} uses source-build GUID EngineAssociation")
-                else:
-                    diff(f"engine.version is '{version}' but {uprojects[0].name} EngineAssociation is '{assoc}'.")
+                _check_ver(uprojects[0].name, assoc, f"{uprojects[0].name} EngineAssociation is '{assoc}'")
+    elif engine_lc == "bevy":
+        cargo_file = proj_root / "Cargo.toml"
+        if not cargo_file.is_file():
+            _no_proj("Cargo.toml")
+        else:
+            cargo_txt = cargo_file.read_text(encoding="utf-8-sig", errors="replace")
+            bevy_spec, cargo_err = None, False
+            if tomllib is not None:
+                try:
+                    cdata = tomllib.loads(cargo_txt)
+                    bevy_spec = (cdata.get("dependencies") or {}).get("bevy", ((cdata.get("workspace") or {}).get("dependencies") or {}).get("bevy"))
+                except Exception:
+                    cargo_err = True
+            else:
+                m_bv = re.search(r'^\s*bevy\s*=\s*(?:"([^"]+)"|\{[^}]*version\s*=\s*"([^"]+)")', cargo_txt, re.M)
+                bevy_spec = (m_bv.group(1) or m_bv.group(2)) if m_bv else None
+            if cargo_err:
+                diff("Cargo.toml is not valid TOML.")
+            elif bevy_spec is None:
+                diff("Cargo.toml does not declare a `bevy` dependency.")
+            else:
+                bver = bevy_spec if isinstance(bevy_spec, str) else (str(bevy_spec.get("version") or "") if isinstance(bevy_spec, dict) else "")
+                _check_ver("Cargo.toml bevy", bver, f"Cargo.toml declares bevy '{bver}'") if (version and bver) else match("Cargo.toml declares a bevy dependency")
+    elif engine_lc == "web":
+        pkg_file = proj_root / "package.json"
+        if not pkg_file.is_file():
+            _no_proj("package.json")
+        elif not isinstance(pkg := _load_json(pkg_file), dict):
+            _bad_json("package.json")
+        else:
+            match("package.json is valid JSON")
+            if "typescript" in {**(pkg.get("dependencies") or {}), **(pkg.get("devDependencies") or {})}:
+                match("tsconfig.json exists for TypeScript dependency") if (proj_root / "tsconfig.json").is_file() else diff("package.json declares typescript but tsconfig.json is missing.")
+            if m_s := re.search(r"\b(?:npm|pnpm|yarn|bun)\s+run\s+([A-Za-z0-9:_-]+)", get_yaml_key(data, "commands.build") or ""):
+                sn = m_s.group(1)
+                match(f"commands.build script '{sn}' exists in package.json") if sn in (pkg.get("scripts") or {}) else diff(f"commands.build script '{sn}' is absent from package.json scripts.")
+    elif engine_lc == "gamemaker":
+        yyps = sorted(proj_root.glob("*.yyp"))
+        if not yyps:
+            _no_proj("*.yyp")
+        elif not isinstance(yyp := _load_json(yyps[0], strip_trailing=True), dict):
+            _bad_json(yyps[0].name)
+        else:
+            ide_ver = str((yyp.get("MetaData") or {}).get("IDEVersion") or "").strip()
+            _check_ver(f"{yyps[0].name} IDEVersion", ide_ver, f"{yyps[0].name} IDEVersion is '{ide_ver}'") if (version and ide_ver) else match(f"{yyps[0].name} is valid JSON")
+    elif engine_lc == "love2d" or (engine_lc == "love2d-defold" and not (proj_root / "game.project").is_file()):
+        main_lua, conf_lua = proj_root / "main.lua", proj_root / "conf.lua"
+        if not main_lua.is_file() and not conf_lua.is_file():
+            _no_proj("main.lua or conf.lua")
+        else:
+            match("LOVE2D entry point main.lua exists") if main_lua.is_file() else diff("conf.lua exists but main.lua is missing.")
+            if conf_lua.is_file() and version and (m_lv := re.search(r"""\bt\.version\s*=\s*["']([0-9]+\.[0-9]+[^"']*)["']""", conf_lua.read_text(encoding="utf-8-sig", errors="replace"))):
+                _check_ver("conf.lua", m_lv.group(1), f"conf.lua sets t.version = '{m_lv.group(1)}'")
+    elif engine_lc in ("defold", "love2d-defold"):
+        gp = proj_root / "game.project"
+        if not gp.is_file():
+            _no_proj("game.project")
+        elif m_mc := re.search(r"^\s*main_collection\s*=\s*(\S+)", gp.read_text(encoding="utf-8-sig", errors="replace"), re.M):
+            mc_rel = m_mc.group(1).lstrip("/")
+            mc_src = mc_rel[:-1] if mc_rel.endswith(".collectionc") else mc_rel
+            match(f"game.project main_collection target exists ({mc_src})") if ((proj_root / mc_src).is_file() or (proj_root / mc_rel).is_file()) else diff(f"game.project main_collection '{mc_src}' does not exist.")
+        else:
+            match("game.project manifest exists")
+    elif engine_lc == "custom":
+        found = next((n for n in ("CMakeLists.txt", "Makefile", "meson.build", "build.zig") if (proj_root / n).is_file()), "")
+        if not found:
+            _no_proj("CMakeLists.txt, Makefile, meson.build, or build.zig")
+        else:
+            match(f"custom build manifest exists ({found})")
+            if found == "CMakeLists.txt":
+                c_txt = "\n".join(ln.split("#", 1)[0] for ln in (proj_root / found).read_text(encoding="utf-8-sig", errors="replace").splitlines())
+                match("CMakeLists.txt declares project()") if re.search(r"\bproject\s*\(", c_txt, re.I) else diff("CMakeLists.txt is missing a project(...) declaration.")
+    elif engine_lc == "roblox" or (engine_lc == "ugc" and (proj_root / "default.project.json").is_file()):
+        rf = proj_root / "default.project.json"
+        if not rf.is_file():
+            _no_proj("default.project.json")
+        elif not isinstance(rojo := _load_json(rf), dict):
+            _bad_json("default.project.json")
+        elif not isinstance(rojo.get("tree"), dict):
+            diff("default.project.json is missing `tree` mapping.")
+        else:
+            missing: list[str] = []
+            stack: list[Any] = [rojo["tree"]]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, dict):
+                    if isinstance(pv := node.get("$path"), str) and pv.strip() and not (proj_root / pv).exists():
+                        missing.append(pv)
+                    stack.extend(v for v in node.values() if isinstance(v, dict))
+            diff(f"default.project.json $path '{missing[0]}' does not exist.") if missing else match("default.project.json tree and $path entries exist")
+    elif engine_lc in ("uefn", "ugc"):
+        uefn_projs, content_dir = sorted(proj_root.glob("*.uefnproject")), proj_root / "Content"
+        if not uefn_projs and not content_dir.is_dir():
+            _no_proj("*.uefnproject or Content/")
+        else:
+            if uefn_projs:
+                match(f"{uefn_projs[0].name} is valid JSON") if isinstance(_load_json(uefn_projs[0]), dict) else _bad_json(uefn_projs[0].name)
+            match("UEFN Content/ directory exists") if content_dir.is_dir() else diff(f"{uefn_projs[0].name} exists but Content/ is missing.")
     else:
         skip(f"project-file checks — unsupported engine '{engine}'")
 
@@ -1452,28 +1539,17 @@ def review_receipts(args: list[str], root: Path | None = None) -> CheckResult:
     if mode == "check":
         if len(rest) < 2:
             return CheckResult(2, "", "review-receipts: check mode needs a receipt file and at least one file\n")
-        receipt_arg = rest[0]
-        file_args = rest[1:]
+        receipt_arg, file_args = rest[0], rest[1:]
         receipt_path = resolve_path(receipt_arg)
-        if not receipt_path.is_file() or receipt_path.stat().st_size == 0:
-            lines = ["RECEIPT: NONE"]
-            for farg in file_args:
-                if not resolve_path(farg).is_file():
-                    if _is_unexpanded_glob(farg):
-                        lines.append(f"UNRESOLVED: {_norm_path(farg)}")
-                    continue
-                lines.append(f"NEW: {_norm_path(farg)}")
-            return CheckResult(0, "\n".join(lines) + "\n")
-
-        receipt_lines = receipt_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        has_receipt = receipt_path.is_file() and receipt_path.stat().st_size > 0
         latest_hashes: dict[str, str] = {}
-        for rline in receipt_lines:
-            if rline.startswith("Reviewed-Content-Hash: "):
-                parts = rline[len("Reviewed-Content-Hash: ") :].rsplit(" ", 1)
-                if len(parts) == 2:
-                    latest_hashes[parts[0]] = parts[1].strip()
-
-        out = [f"RECEIPT: {_norm_path(receipt_arg)}"]
+        if has_receipt:
+            for rline in receipt_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+                if rline.startswith("Reviewed-Content-Hash: "):
+                    parts = rline[23:].rsplit(" ", 1)
+                    if len(parts) == 2:
+                        latest_hashes[parts[0]] = parts[1].strip()
+        out = [f"RECEIPT: {_norm_path(receipt_arg)}" if has_receipt else "RECEIPT: NONE"]
         for farg in file_args:
             fpath = resolve_path(farg)
             if not fpath.is_file():
@@ -1484,9 +1560,8 @@ def review_receipts(args: list[str], root: Path | None = None) -> CheckResult:
             stored = latest_hashes.get(norm)
             if not stored:
                 out.append(f"NEW: {norm}")
-                continue
-            current = _git_blob_hash_file(fpath)
-            out.append(f"{'UNCHANGED' if current == stored else 'CHANGED'}: {norm}")
+            else:
+                out.append(f"{'UNCHANGED' if _git_blob_hash_file(fpath) == stored else 'CHANGED'}: {norm}")
         return CheckResult(0, "\n".join(out) + "\n")
 
     if mode == "sections-hash":
@@ -1863,17 +1938,11 @@ def _trim_first_line(path: Path) -> str:
 
 
 def _tp_configured(tp_path: Path) -> bool:
-    if not tp_path.is_file():
-        return False
-    for line in tp_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
-        if _TP_KEYS_RE.match(line):
-            return True
-    return False
+    return tp_path.is_file() and any(_TP_KEYS_RE.match(ln) for ln in tp_path.read_text(encoding="utf-8-sig", errors="replace").splitlines())
 
 
 def _tp_get(tp_text: str, section: str, key_pat: str) -> str:
-    in_sec = False
-    grab = False
+    in_sec = grab = False
     val = ""
     pat = re.compile(rf"^-\s+\*\*{key_pat}\*\*:\s*(.*)$")
     for line in tp_text.splitlines():
@@ -1887,14 +1956,9 @@ def _tp_get(tp_text: str, section: str, key_pat: str) -> str:
                 val = f"{val} {line.strip()}".strip()
                 continue
             break
-        if in_sec:
-            m = pat.match(line)
-            if m:
-                val = m.group(1).strip()
-                grab = True
-    if val.startswith("[TO BE CONFIGURED"):
-        return ""
-    return val
+        if in_sec and (m := pat.match(line)):
+            val, grab = m.group(1).strip(), True
+    return "" if val.startswith("[TO BE CONFIGURED") else val
 
 
 def _strip_unit(raw: str) -> str:
@@ -1906,10 +1970,7 @@ def _is_num(raw: str) -> bool:
 
 
 def _yaml_str(raw: str) -> str:
-    if not raw:
-        return "null"
-    escaped = raw.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    return "null" if not raw else f'"{raw.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}"'
 
 
 def _yaml_num(raw: str) -> str:
@@ -1917,35 +1978,22 @@ def _yaml_num(raw: str) -> str:
 
 
 def _split_top_commas(raw: str) -> list[str]:
-    if not raw:
-        return []
     parts: list[str] = []
-    depth = 0
-    buf: list[str] = []
-    for ch in raw:
-        if ch == "(":
-            depth += 1
-        elif ch == ")" and depth > 0:
-            depth -= 1
+    start = depth = 0
+    for i, ch in enumerate(raw):
+        depth += 1 if ch == "(" else (-1 if ch == ")" and depth > 0 else 0)
         if ch == "," and depth == 0:
-            item = "".join(buf).strip()
-            if item:
+            if item := raw[start:i].strip():
                 parts.append(item)
-            buf = []
-        else:
-            buf.append(ch)
-    tail = "".join(buf).strip()
-    if tail:
+            start = i + 1
+    if tail := raw[start:].strip():
         parts.append(tail)
     return parts
 
 
 def _yaml_list(raw: str) -> str:
     items = _split_top_commas(raw)
-    if not items:
-        return "[]"
-    formatted = ", ".join(_yaml_str(item) for item in items)
-    return f"[{formatted}]"
+    return "[]" if not items else f"[{', '.join(_yaml_str(item) for item in items)}]"
 
 
 def _agent_name(raw: str) -> str:
@@ -1978,25 +2026,27 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
         pat = re.compile(rf'^\s*{re.escape(key)}:\s*"?{re.escape(want)}"?\s*$', re.M)
         return bool(pat.search(txt))
 
-    if finalize:
-        if not py_path.is_file():
-            return CheckResult(3, "REFUSED: project.yaml does not exist. Run migration first.\n")
-        failed: list[str] = []
+    def _legacy_mismatches() -> list[str]:
+        bad: list[str] = []
         if stage_path.is_file():
             want = _trim_first_line(stage_path)
             if want and not _yaml_contains_key_val("stage", want):
-                failed.append("production/stage.txt")
+                bad.append("production/stage.txt")
         if review_path.is_file():
             want = _trim_first_line(review_path)
-            if want == "none":
-                want = "solo"
+            want = "solo" if want == "none" else want
             if want and not _yaml_contains_key_val("review_mode", want):
-                failed.append("production/review-mode.txt")
+                bad.append("production/review-mode.txt")
         if tp_has_data:
-            eng_raw = _tp_get(tp_text, "Engine & Language", "Engine")
-            eng_first = eng_raw.split()[0] if eng_raw.split() else ""
-            if eng_first and not _yaml_contains_key_val("name", eng_first):
-                failed.append(".claude/docs/technical-preferences.md")
+            ev = _tp_get(tp_text, "Engine & Language", "Engine").split()
+            if ev and not _yaml_contains_key_val("name", ev[0]):
+                bad.append(".claude/docs/technical-preferences.md")
+        return bad
+
+    if finalize:
+        if not py_path.is_file():
+            return CheckResult(3, "REFUSED: project.yaml does not exist. Run migration first.\n")
+        failed = _legacy_mismatches()
         if failed:
             msg = (
                 f"REFUSED: content not preserved in project.yaml for: {' '.join(failed)}\n"
@@ -2017,35 +2067,13 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
         )
         return CheckResult(0, "\n".join(out_lines) + "\n")
 
-    # Preflight conflict guard
     if py_path.is_file() and legacy_present:
-        conflict = False
-        if stage_path.is_file():
-            sv = _trim_first_line(stage_path)
-            if sv and not _yaml_contains_key_val("stage", sv):
-                conflict = True
-        if review_path.is_file():
-            rv = _trim_first_line(review_path)
-            if rv == "none":
-                rv = "solo"
-            if rv and not _yaml_contains_key_val("review_mode", rv):
-                conflict = True
-        if tp_has_data:
-            ev = _tp_get(tp_text, "Engine & Language", "Engine").split()
-            if ev and not _yaml_contains_key_val("name", ev[0]):
-                conflict = True
-
-        if conflict:
+        disagree = bool(_legacy_mismatches())
+        if disagree or report_path.is_file():
+            suffix = ", and their values DISAGREE" if disagree else ""
             return CheckResult(
                 3,
-                "REFUSED: both project.yaml and legacy files exist, and their values DISAGREE.\n"
-                "  Resolve which is authoritative before migrating.\n"
-                "  If you already migrated, the next step is: ags check migrate-v1 --finalize\n",
-            )
-        if report_path.is_file():
-            return CheckResult(
-                3,
-                "REFUSED: both project.yaml and legacy files exist.\n"
+                f"REFUSED: both project.yaml and legacy files exist{suffix}.\n"
                 "  Resolve which is authoritative before migrating.\n"
                 "  If you already migrated, the next step is: ags check migrate-v1 --finalize\n",
             )
@@ -2164,26 +2192,21 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
     )
     manuals.append("Decide `modes.rigor`: leave unset for minimal, or pin `standard`")
 
-    for guard, dkey, val in (
-        (eng_name, "engine.version", eng_ver),
-        (eng_name, "engine.language", lang),
-        (eng_name, "engine.rendering", render),
-        (eng_name, "engine.physics", physics),
-        (s_code + s_shader + s_ui + s_add, "specialists.code", s_code),
-        (s_code + s_shader + s_ui + s_add, "specialists.shader", s_shader),
-        (s_code + s_shader + s_ui + s_add, "specialists.ui", s_ui),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.classes", n_classes),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.variables", n_vars),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.constants", n_const),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.signals", n_sig),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.files", n_files),
-        (n_classes + n_vars + n_const + n_sig + n_files + n_scenes, "naming.scenes", n_scenes),
-        (targets + primary_input + gamepad + touch, "platform.primary_input", primary_input),
-        (targets + primary_input + gamepad + touch, "platform.gamepad_support", gamepad),
-        (targets + primary_input + gamepad + touch, "platform.touch_support", touch),
+    for section, fields in (
+        ("engine", (("version", eng_ver), ("language", lang), ("rendering", render), ("physics", physics))),
+        ("specialists", (("code", s_code), ("shader", s_shader), ("ui", s_ui))),
+        ("naming", (("classes", n_classes), ("variables", n_vars), ("constants", n_const), ("signals", n_sig), ("files", n_files), ("scenes", n_scenes))),
+        ("platform", (("primary_input", primary_input), ("gamepad_support", gamepad), ("touch_support", touch))),
     ):
-        if guard and not val:
-            warnings.append(f"{dkey} written as `null` — technical-preferences.md had no value for it")
+        guard = eng_name if section == "engine" else (
+            (s_code or s_shader or s_ui or s_add) if section == "specialists" else (
+                (targets or primary_input or gamepad or touch) if section == "platform" else any(v for _, v in fields)
+            )
+        )
+        if guard:
+            for fk, fv in fields:
+                if not fv:
+                    warnings.append(f"{section}.{fk} written as `null` — technical-preferences.md had no value for it")
 
     if dry_run:
         lines = [
@@ -2223,64 +2246,15 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
         yaml_lines.extend(["project:", f'  stage: "{stage}"', ""])
     if review:
         yaml_lines.extend(["modes:", f"  review_mode: {review}", ""])
-    if eng_name:
-        yaml_lines.extend(
-            [
-                "engine:",
-                f"  name: {_yaml_str(eng_name)}",
-                f"  version: {_yaml_str(eng_ver)}",
-                f"  language: {_yaml_str(lang)}",
-                f"  rendering: {_yaml_str(render)}",
-                f"  physics: {_yaml_str(physics)}",
-                "",
-            ]
-        )
-    if s_code or s_shader or s_ui or s_add:
-        yaml_lines.extend(
-            [
-                "specialists:",
-                f"  code: {_yaml_str(s_code)}",
-                f"  shader: {_yaml_str(s_shader)}",
-                f"  ui: {_yaml_str(s_ui)}",
-                f"  additional: {_yaml_list(s_add)}",
-                "",
-            ]
-        )
-    if n_classes or n_vars or n_const or n_sig or n_files or n_scenes:
-        yaml_lines.extend(
-            [
-                "naming:",
-                f"  classes: {_yaml_str(n_classes)}",
-                f"  variables: {_yaml_str(n_vars)}",
-                f"  constants: {_yaml_str(n_const)}",
-                f"  signals: {_yaml_str(n_sig)}",
-                f"  files: {_yaml_str(n_files)}",
-                f"  scenes: {_yaml_str(n_scenes)}",
-                "",
-            ]
-        )
-    if p_fps or p_budget or p_draw or p_mem:
-        yaml_lines.extend(
-            [
-                "performance:",
-                f"  target_framerate: {_yaml_num(p_fps)}",
-                f"  frame_budget_ms: {_yaml_num(p_budget)}",
-                f"  draw_call_limit: {_yaml_num(p_draw)}",
-                f"  memory_ceiling_mb: {_yaml_num(p_mem)}",
-                "",
-            ]
-        )
-    if targets or primary_input or gamepad or touch:
-        yaml_lines.extend(
-            [
-                "platform:",
-                f"  targets: {_yaml_list(targets)}",
-                f"  primary_input: {_yaml_str(primary_input)}",
-                f"  gamepad_support: {_yaml_str(gamepad)}",
-                f"  touch_support: {_yaml_str(touch)}",
-                "",
-            ]
-        )
+    for sec, guard, rows in (
+        ("engine", eng_name, (("name", _yaml_str(eng_name)), ("version", _yaml_str(eng_ver)), ("language", _yaml_str(lang)), ("rendering", _yaml_str(render)), ("physics", _yaml_str(physics)))),
+        ("specialists", s_code or s_shader or s_ui or s_add, (("code", _yaml_str(s_code)), ("shader", _yaml_str(s_shader)), ("ui", _yaml_str(s_ui)), ("additional", _yaml_list(s_add)))),
+        ("naming", n_classes or n_vars or n_const or n_sig or n_files or n_scenes, (("classes", _yaml_str(n_classes)), ("variables", _yaml_str(n_vars)), ("constants", _yaml_str(n_const)), ("signals", _yaml_str(n_sig)), ("files", _yaml_str(n_files)), ("scenes", _yaml_str(n_scenes)))),
+        ("performance", p_fps or p_budget or p_draw or p_mem, (("target_framerate", _yaml_num(p_fps)), ("frame_budget_ms", _yaml_num(p_budget)), ("draw_call_limit", _yaml_num(p_draw)), ("memory_ceiling_mb", _yaml_num(p_mem)))),
+        ("platform", targets or primary_input or gamepad or touch, (("targets", _yaml_list(targets)), ("primary_input", _yaml_str(primary_input)), ("gamepad_support", _yaml_str(gamepad)), ("touch_support", _yaml_str(touch)))),
+    ):
+        if guard:
+            yaml_lines.extend([f"{sec}:", *(f"  {k}: {v}" for k, v in rows), ""])
     if test_fw:
         yaml_lines.extend(["testing:", f"  framework: {_yaml_str(test_fw)}", ""])
     if _is_num(test_cov):
@@ -2305,36 +2279,28 @@ def migrate_v1_config(dry_run: bool = False, finalize: bool = False, root: Path 
     if tp_has_data:
         rep_lines.append("- `.claude/docs/technical-preferences.md`")
     rep_lines.extend(["", "## Values preserved", "", "| Setting | Value | From |", "|---|---|---|"])
-    preserved_rows = [
+    tp_rel = ".claude/docs/technical-preferences.md"
+    for skey, sval, sfrom in (
         ("project.stage", stage, "production/stage.txt"),
         ("modes.review_mode", review, "production/review-mode.txt"),
-        ("engine.name", eng_name, ".claude/docs/technical-preferences.md"),
-        ("engine.version", eng_ver, ".claude/docs/technical-preferences.md"),
-        ("engine.language", lang, ".claude/docs/technical-preferences.md"),
-        ("testing.framework", test_fw, ".claude/docs/technical-preferences.md"),
-        ("qa.coverage_minimum", test_cov if _is_num(test_cov) else "", ".claude/docs/technical-preferences.md"),
-        ("specialists.code", s_code, ".claude/docs/technical-preferences.md"),
-        ("engine.rendering", render, ".claude/docs/technical-preferences.md"),
-        ("engine.physics", physics, ".claude/docs/technical-preferences.md"),
-        ("specialists.shader", s_shader, ".claude/docs/technical-preferences.md"),
-        ("specialists.ui", s_ui, ".claude/docs/technical-preferences.md"),
-        ("specialists.additional", s_add, ".claude/docs/technical-preferences.md"),
-        ("naming.classes", n_classes, ".claude/docs/technical-preferences.md"),
-        ("naming.variables", n_vars, ".claude/docs/technical-preferences.md"),
-        ("naming.constants", n_const, ".claude/docs/technical-preferences.md"),
-        ("naming.signals", n_sig, ".claude/docs/technical-preferences.md"),
-        ("naming.files", n_files, ".claude/docs/technical-preferences.md"),
-        ("naming.scenes", n_scenes, ".claude/docs/technical-preferences.md"),
-        ("platform.targets", targets, ".claude/docs/technical-preferences.md"),
-        ("platform.primary_input", primary_input, ".claude/docs/technical-preferences.md"),
-        ("platform.gamepad_support", gamepad, ".claude/docs/technical-preferences.md"),
-        ("platform.touch_support", touch, ".claude/docs/technical-preferences.md"),
-        ("performance.target_framerate", p_fps if _is_num(p_fps) else "", ".claude/docs/technical-preferences.md"),
-        ("performance.frame_budget_ms", p_budget if _is_num(p_budget) else "", ".claude/docs/technical-preferences.md"),
-        ("performance.draw_call_limit", p_draw if _is_num(p_draw) else "", ".claude/docs/technical-preferences.md"),
-        ("performance.memory_ceiling_mb", p_mem if _is_num(p_mem) else "", ".claude/docs/technical-preferences.md"),
-    ]
-    for skey, sval, sfrom in preserved_rows:
+        *[
+            (k, v, tp_rel)
+            for k, v in (
+                ("engine.name", eng_name), ("engine.version", eng_ver), ("engine.language", lang),
+                ("testing.framework", test_fw), ("qa.coverage_minimum", test_cov if _is_num(test_cov) else ""),
+                ("specialists.code", s_code), ("engine.rendering", render), ("engine.physics", physics),
+                ("specialists.shader", s_shader), ("specialists.ui", s_ui), ("specialists.additional", s_add),
+                ("naming.classes", n_classes), ("naming.variables", n_vars), ("naming.constants", n_const),
+                ("naming.signals", n_sig), ("naming.files", n_files), ("naming.scenes", n_scenes),
+                ("platform.targets", targets), ("platform.primary_input", primary_input),
+                ("platform.gamepad_support", gamepad), ("platform.touch_support", touch),
+                ("performance.target_framerate", p_fps if _is_num(p_fps) else ""),
+                ("performance.frame_budget_ms", p_budget if _is_num(p_budget) else ""),
+                ("performance.draw_call_limit", p_draw if _is_num(p_draw) else ""),
+                ("performance.memory_ceiling_mb", p_mem if _is_num(p_mem) else ""),
+            )
+        ],
+    ):
         if sval:
             rep_lines.append(f"| `{skey}` | {sval} | {sfrom} |")
     rep_lines.extend(["", "## Warnings", ""])
@@ -2538,10 +2504,9 @@ def _validate_toml_fallback(text: str) -> str | None:
     stack: list[str] = []
     closers = {"[": "]", "{": "}"}
 
-    def _strip_toml_comment(segment: str) -> str:
+    def _find_unquoted(segment: str, target: str) -> int:
         quote: str | None = None
-        i = 0
-        n = len(segment)
+        i, n = 0, len(segment)
         while i < n:
             ch = segment[i]
             if quote:
@@ -2550,37 +2515,21 @@ def _validate_toml_fallback(text: str) -> str | None:
                     continue
                 if ch == quote:
                     quote = None
-                i += 1
-                continue
-            if ch == "#":
-                return segment[:i]
-            if ch in ('"', "'"):
-                quote = ch
-            i += 1
-        return segment
-
-    def _find_top_level_eq(line: str) -> int:
-        quote: str | None = None
-        i = 0
-        n = len(line)
-        while i < n:
-            ch = line[i]
-            if quote:
-                if quote == '"' and ch == "\\":
-                    i += 2
-                    continue
-                if ch == quote:
-                    quote = None
-                i += 1
-                continue
-            if ch == "#":
-                return -1
-            if ch in ('"', "'"):
-                quote = ch
-            elif ch == "=":
+            elif ch == target:
                 return i
+            elif ch == "#":
+                return -1
+            elif ch in ('"', "'"):
+                quote = ch
             i += 1
         return -1
+
+    def _strip_toml_comment(segment: str) -> str:
+        idx = _find_unquoted(segment, "#")
+        return segment if idx < 0 else segment[:idx]
+
+    def _find_top_level_eq(line: str) -> int:
+        return _find_unquoted(line, "=")
 
     def _scan_value(segment: str, lineno: int) -> str | None:
         nonlocal in_ml_quote
@@ -2689,42 +2638,31 @@ _JSONC_TRAILING_COMMA_RE = re.compile(r'"(?:\\.|[^"\\])*"|(,)(?=\s*[}\]])')
 
 def _strip_jsonc(text: str) -> str:
     """Strip // and /* */ comments and trailing commas outside JSON strings for tsconfig/jsconfig."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    in_str = False
-    while i < n:
-        ch = text[i]
-        if in_str:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if ch == '"':
-                in_str = False
-            i += 1
-            continue
-        if ch == '"':
-            in_str = True
-            out.append(ch)
-            i += 1
-        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
-            i += 2
-            while i < n and text[i] != "\n":
-                i += 1
-        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
-            i += 2
-            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
-                if text[i] == "\n":
-                    out.append("\n")
-                i += 1
-            i += 2
-        else:
-            out.append(ch)
-            i += 1
-    no_comments = "".join(out)
+    no_comments = _strip_c_comments_and_strings(text, keep_strings=True)
     return _JSONC_TRAILING_COMMA_RE.sub(lambda m: "" if m.group(1) else m.group(0), no_comments)
+
+
+def _validate_syntax_text(rel: str, text: str, fmt_prefix: str = "") -> list[str]:
+    ext = Path(rel).suffix.lower()
+    if ext in (".json", ".jsonc"):
+        try:
+            json.loads(_strip_jsonc(text) if _is_jsonc_path(rel) else text)
+        except Exception as exc:
+            msg = f"FORMAT: {rel} is not valid JSON — fix syntax errors before continuing ({exc})" if fmt_prefix else f"{rel}: invalid JSON ({exc})"
+            return [msg]
+        return []
+    if ext in (".yaml", ".yml"):
+        diag = parse_yaml_with_diagnostics(text)
+        return [f"{fmt_prefix}{rel}: {e}" for e in diag.errors]
+    if ext == ".toml":
+        try:
+            if tomllib is not None:
+                tomllib.loads(text)
+            elif err := _validate_toml_fallback(text):
+                return [f"{fmt_prefix}{rel}: invalid TOML ({err})"]
+        except Exception as exc:
+            return [f"{fmt_prefix}{rel}: invalid TOML ({exc})"]
+    return []
 
 
 def _validate_universal_syntax(proj_root: Path, files: list[Path]) -> tuple[list[str], int]:
@@ -2736,70 +2674,46 @@ def _validate_universal_syntax(proj_root: Path, files: list[Path]) -> tuple[list
             continue
         checked += 1
         rel = _norm_path(fpath.relative_to(proj_root))
-        if ext in (".json", ".jsonc"):
-            try:
-                raw_json = fpath.read_text(encoding="utf-8-sig")
-                json.loads(_strip_jsonc(raw_json) if _is_jsonc_path(rel) else raw_json)
-            except Exception as exc:
-                errors.append(f"{rel}: invalid JSON ({exc})")
-        elif ext in (".yaml", ".yml"):
-            try:
-                diag = load_yaml(fpath)
-                errors.extend(f"{rel}: {e}" for e in diag.errors)
-            except Exception as exc:
-                errors.append(f"{rel}: invalid YAML ({exc})")
-        elif ext == ".toml":
-            try:
-                content = fpath.read_text(encoding="utf-8-sig")
-                if tomllib is not None:
-                    tomllib.loads(content)
-                else:
-                    err = _validate_toml_fallback(content)
-                    if err:
-                        errors.append(f"{rel}: invalid TOML ({err})")
-            except Exception as exc:
-                errors.append(f"{rel}: invalid TOML ({exc})")
+        try:
+            content = fpath.read_text(encoding="utf-8-sig")
+        except Exception as exc:
+            kind = "JSON" if ext in (".json", ".jsonc") else ("YAML" if ext in (".yaml", ".yml") else "TOML")
+            errors.append(f"{rel}: invalid {kind} ({exc})")
+            continue
+        errors.extend(_validate_syntax_text(rel, content))
     return errors, checked
 
 
 def lfs_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_lfs(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_lfs(root=root))
 
 
 def save_compat_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_save_compat(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_save_compat(root=root))
 
 
 def l10n_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_l10n(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_l10n(root=root))
 
 
 def assets_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_assets(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_assets(root=root))
 
 
 def compliance_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_compliance(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_compliance(root=root))
 
 
 def migrate_v2_check(dry_run: bool = False, root: Path | None = None) -> CheckResult:
-    rc, out = _migrate_v2_impl(dry_run=dry_run, root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*_migrate_v2_impl(dry_run=dry_run, root=root))
 
 
 def migrate_v3_check(dry_run: bool = False, root: Path | None = None) -> CheckResult:
-    rc, out = _migrate_v3_impl(dry_run=dry_run, root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*_migrate_v3_impl(dry_run=dry_run, root=root))
 
 
 def creativity_check(root: Path | None = None) -> CheckResult:
-    rc, out = run_check_creativity(root=root)
-    return CheckResult(rc, out)
+    return CheckResult(*run_check_creativity(root=root))
 
 
 def validate_file_content(
@@ -2809,40 +2723,11 @@ def validate_file_content(
     engine: str | None = None,
 ) -> tuple[list[str], list[str]]:
     """Run fast O(1) single-file syntax and engine static checks; return (errors, warnings)."""
-    errors: list[str] = []
-    warnings: list[str] = []
     norm_rel = _norm_path(rel_path)
-    ext = Path(norm_rel).suffix.lower()
-    eng = (engine or _detect_engine(root)).lower()
     clean = text.lstrip("\ufeff")
-
-    if ext in (".json", ".jsonc"):
-        try:
-            json.loads(_strip_jsonc(clean) if _is_jsonc_path(norm_rel) else clean)
-        except Exception as exc:
-            errors.append(
-                f"FORMAT: {norm_rel} is not valid JSON — fix syntax errors before continuing ({exc})"
-            )
-        return errors, warnings
-
-    if ext in (".yaml", ".yml"):
-        diag = parse_yaml_with_diagnostics(clean)
-        errors.extend(f"FORMAT: {norm_rel}: {e}" for e in diag.errors)
-        return errors, warnings
-
-    if ext == ".toml":
-        try:
-            if tomllib is not None:
-                tomllib.loads(clean)
-            else:
-                err = _validate_toml_fallback(clean)
-                if err:
-                    errors.append(f"FORMAT: {norm_rel}: invalid TOML ({err})")
-        except Exception as exc:
-            errors.append(f"FORMAT: {norm_rel}: invalid TOML ({exc})")
-        return errors, warnings
-
-    return validate_single_engine_file(norm_rel, clean, root, eng)
+    if Path(norm_rel).suffix.lower() in _SYNTAX_SUFFIXES:
+        return _validate_syntax_text(norm_rel, clean, fmt_prefix="FORMAT: "), []
+    return validate_single_engine_file(norm_rel, clean, root, (engine or _detect_engine(root)).lower())
 
 
 def _verification_capabilities(checks: list[dict[str, Any]]) -> dict[str, str]:
@@ -2850,6 +2735,7 @@ def _verification_capabilities(checks: list[dict[str, Any]]) -> dict[str, str]:
     capabilities = dict.fromkeys(("static", "tests", "compilation", "game_run", "playtest"), "NOT VERIFIED")
     check_types = {
         "project_commands_test": "tests",
+        "project_commands_build": "compilation",
         "godot_headless_check": "compilation",
         "unity_dotnet_build": "compilation",
         "web_tsc_check": "compilation",
@@ -2893,66 +2779,39 @@ def verify_project(
 
     py_data = load_yaml(proj_root / "project.yaml").data if (proj_root / "project.yaml").is_file() else {}
     build_cmd = (get_yaml_key(py_data, "commands.build") or "").strip()
+    lint_cmd = (get_yaml_key(py_data, "commands.lint") or "").strip()
 
-    if engine == "godot":
-        checks.extend(validate_godot(proj_root, project_files, which_fn=shutil.which, fast=fast))
-    elif engine == "unity":
-        checks.extend(
-            validate_unity(
-                proj_root,
-                project_files,
-                which_fn=shutil.which,
-                fast=fast,
-                build_cmd=build_cmd,
-            )
-        )
-    elif engine == "unreal":
-        checks.extend(validate_unreal(proj_root, project_files))
-    elif engine == "web":
-        checks.extend(validate_web(proj_root, project_files, which_fn=shutil.which, fast=fast))
-    elif engine == "bevy":
-        checks.extend(validate_bevy(proj_root, project_files, which_fn=shutil.which, fast=fast))
+    validators: dict[str, Any] = {
+        "godot": lambda: validate_godot(proj_root, project_files, which_fn=shutil.which, fast=fast),
+        "unity": lambda: validate_unity(proj_root, project_files, which_fn=shutil.which, fast=fast, build_cmd=build_cmd),
+        "unreal": lambda: validate_unreal(proj_root, project_files),
+        "web": lambda: validate_web(proj_root, project_files, which_fn=shutil.which, fast=fast),
+        "bevy": lambda: validate_bevy(proj_root, project_files, which_fn=shutil.which, fast=fast),
+        "gamemaker": lambda: validate_gamemaker(proj_root, project_files),
+        "custom": lambda: validate_custom(proj_root, project_files, which_fn=shutil.which, fast=fast),
+    }
+    if engine in validators:
+        checks.extend(validators[engine]())
     elif engine in ("love2d", "defold", "love2d-defold"):
-        try:
-            checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "love2d_luac_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
-    elif engine == "gamemaker":
-        checks.extend(validate_gamemaker(proj_root, project_files))
-    elif engine == "custom":
-        checks.extend(validate_custom(proj_root, project_files, which_fn=shutil.which, fast=fast))
+        checks.extend(validate_love2d_defold(proj_root, project_files, which_fn=shutil.which, fast=fast))
     elif engine in ("roblox", "uefn", "ugc"):
         checks.extend(validate_ugc(proj_root, project_files, engine=engine))
 
     # Check compiler output before another command can undo an input change.
     current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
-    # Execute `commands.test` from project.yaml if configured (unless --fast)
-    test_cmd = (get_yaml_key(py_data, "commands.test") or "").strip()
-    if test_cmd and not fast and current_inputs == inputs:
-        try:
-            proc = subprocess.run(
-                test_cmd,
-                cwd=str(proj_root),
-                shell=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=90,
-                check=False,
-            )
-            t_errs = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
-            checks.append(
-                {
-                    "name": "project_commands_test",
-                    "tier": "test",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": t_errs,
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "project_commands_test", "tier": "test", "status": "FAIL", "errors": [str(exc)]})
-        current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
+    for name, tier, cmd, skip_on_fast in (
+        ("project_commands_build", "compiler", "" if engine == "unity" else build_cmd, True),
+        ("project_commands_lint", "lint", lint_cmd, True),
+        ("project_commands_test", "test", (get_yaml_key(py_data, "commands.test") or "").strip(), False),
+    ):
+        if not cmd:
+            continue
+        if fast:
+            if skip_on_fast:
+                checks.append({"name": name, "tier": tier, "status": "SKIPPED", "reason": "--fast"})
+        elif current_inputs == inputs:
+            checks.append(_run_compiler_check(name, cmd, tier=tier, cwd=proj_root, timeout=90, shell=True))
+            current_inputs = _input_hashes(proj_root, _walk_project_files(proj_root))
 
     capabilities = _verification_capabilities(checks)
     all_errors = [error for check in checks for error in check.get("errors", [])]

@@ -28,6 +28,17 @@ CORE_ROLES: frozenset[str] = frozenset(
     }
 )
 
+READ_ONLY_CORE_ROLES: frozenset[str] = frozenset(
+    {
+        "code-reviewer",
+        "creative-director",
+        "qa-lead",
+        "scout",
+        "technical-director",
+        "visual-critic",
+    }
+)
+
 # Authoritative routing table matching core/rules/AGENTS.md across all 26 ags-* skills.
 SKILL_ROLES: dict[str, dict[str, Any]] = {
     "ags-new-game": {
@@ -1174,6 +1185,28 @@ def _select_craft_key(skill: str, mode: str | None, lenses: list[str], target: s
     return "engineering"
 
 
+def _select_independent_critics(
+    norm_skill: str,
+    active_role: str,
+    roles_info: dict[str, Any],
+    spec: dict[str, Any],
+) -> list[str]:
+    for tier in (
+        [r["name"] for r in roles_info.get("active_review") or ()],
+        [r["name"] for r in roles_info.get("review") or ()],
+        list(spec.get("review", ())),
+    ):
+        critics = _dedupe([c for c in tier if c != active_role])
+        if critics:
+            return critics
+    fallbacks = (
+        ("visual-critic", "creative-director", "art-ux-director")
+        if norm_skill in ("ags-art-ux", "ags-vfx", "ags-world")
+        else ("code-reviewer", "technical-director", "qa-lead")
+    )
+    return [next(c for c in fallbacks if c != active_role)]
+
+
 def compile_role_brief(
     root: Path,
     skill: str,
@@ -1181,6 +1214,9 @@ def compile_role_brief(
     lenses: list[str] | None = None,
     target: str | None = None,
     mode: str | None = None,
+    *,
+    _cfg: dict[str, Any] | None = None,
+    _roles_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compile a compact (~15-24 line) ready-to-paste role brief with Creative DNA and Craft Checklist."""
     from ags.config import find_project_root, resolve_config
@@ -1188,12 +1224,12 @@ def compile_role_brief(
     root_path = find_project_root(root)
     norm_skill = normalize_skill_name(skill)
     eff_target = target if target else mode
-    cfg = resolve_config(root_path)
+    cfg = _cfg if _cfg is not None else resolve_config(root_path)
     vals = cfg["values"]
     eng_name = cfg["engine"].get("name")
     creative_cfg = cfg.get("creative") or {}
 
-    roles_info = resolve_skill_roles(
+    roles_info = _roles_info if _roles_info is not None else resolve_skill_roles(
         root_path,
         norm_skill,
         target=eff_target,
@@ -1215,8 +1251,11 @@ def compile_role_brief(
         if role and role.strip()
         else (mounted_primary[0] if mounted_primary else (requested_core[0] if requested_core else (spec.get("primary") or ("gameplay-coder",))[0]))
     )
-    role_meta = _load_role_metadata(root_path, active_role)
-    sandbox_mode = role_meta["sandbox_mode"] if role_meta else ("read-only" if active_role in ("visual-critic", "code-reviewer", "scout") else "workspace-write")
+    role_meta = next(
+        (r for k in ("primary", "review", "active_review", "engine", "consult") for r in roles_info.get(k) or () if r.get("name") == active_role),
+        None,
+    ) or _load_role_metadata(root_path, active_role)
+    sandbox_mode = role_meta["sandbox_mode"] if role_meta else ("read-only" if active_role in READ_ONLY_CORE_ROLES else "workspace-write")
     role_path = role_meta["path"] if role_meta else f".ags/roles/{active_role}.md"
     role_charter = role_meta["charter"] if role_meta else f"Specialist role `{active_role}` for {norm_skill}."
 
@@ -1245,10 +1284,7 @@ def compile_role_brief(
     craft_key = _select_craft_key(norm_skill, mode, resolved_lenses, eff_target, roles_info.get("domain"))
     craft_checklist = list(_CRAFT_CHECKLISTS[craft_key])
 
-    critics = [r["name"] for r in roles_info["active_review"]] or [r["name"] for r in roles_info["review"]] or list(spec.get("review", ()))
-    critics = _dedupe([c for c in critics if c != active_role])
-    if not critics:
-        critics = ["visual-critic" if norm_skill in ("ags-art-ux", "ags-vfx", "ags-world") else "code-reviewer"]
+    critics = _select_independent_critics(norm_skill, active_role, roles_info, spec)
     critic_protocol = {
         "generator": active_role,
         "critics": critics,
@@ -1307,17 +1343,20 @@ def _compile_subagent_briefs(
     root: Path,
     skill: str,
     roles_info: dict[str, Any],
+    parent: dict[str, Any],
     *,
-    lenses: list[str] | None = None,
     target: str | None = None,
     mode: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Compile concise briefs for planned primary, active review, and engine subagents."""
+    """Compile concise per-role delta briefs sharing the parent brief's Creative DNA and checklist."""
+    norm_skill = normalize_skill_name(skill)
     planned: list[tuple[str, str]] = []
+    meta_by_name: dict[str, dict[str, Any]] = {}
     seen: set[str] = set()
     for kind, key in (("primary", "primary"), ("review", "active_review"), ("engine", "engine")):
         for entry in roles_info.get(key) or []:
             name = entry["name"]
+            meta_by_name.setdefault(name, entry)
             if name not in seen:
                 seen.add(name)
                 planned.append((kind, name))
@@ -1327,35 +1366,96 @@ def _compile_subagent_briefs(
                 if name not in seen:
                     seen.add(name)
                     planned.append(("engine" if name in _ALL_ENGINE_ROLES else "primary", name))
+    spec = TEAM_DOMAIN_ROLES.get(roles_info["domain"], {}) if roles_info.get("domain") else SKILL_ROLES.get(norm_skill, {})
+    suffix = f"/{mode}" if mode else (f"/{roles_info['domain']}" if roles_info.get("domain") else "")
+    lenses_s = ", ".join(f"`{x}`" for x in parent.get("lenses") or ()) or "none"
+    craft_key = parent.get("craft_domain") or "engineering"
     out: list[dict[str, Any]] = []
     for kind, rname in planned[:5]:
-        compiled = compile_role_brief(root, skill, role=rname, lenses=lenses, target=target, mode=mode)
+        meta = meta_by_name.get(rname) or _load_role_metadata(root, rname)
+        sandbox_mode = meta["sandbox_mode"] if meta else ("read-only" if rname in READ_ONLY_CORE_ROLES else "workspace-write")
+        role_path = meta["path"] if meta else f".ags/roles/{rname}.md"
+        charter = meta["charter"] if meta else f"Specialist role `{rname}` for {norm_skill}."
+        critics = _select_independent_critics(norm_skill, rname, roles_info, spec)
+        scope = [f"craft={craft_key}"]
+        if kind == "primary":
+            scope.append(f"lenses={lenses_s}")
+        if target:
+            scope.append(f"target={target}")
+        mandate = (
+            f"- **Critique**: Independent read-only critic (`{rname}` != generator); "
+            "score against parent brief's Creative DNA & Mastercraft Checklist (max 2 passes)."
+            if kind == "review"
+            else f"- **Protocol**: Apply parent brief's Creative DNA & Mastercraft Checklist; "
+            f"independent critic: {', '.join(f'`{c}`' for c in critics)} (read-only, max 2 passes)."
+        )
         out.append(
             {
                 "role": rname,
                 "kind": kind,
-                "sandbox_mode": compiled["sandbox_mode"],
-                "role_path": compiled["role_path"],
-                "brief": compiled["brief"],
+                "sandbox_mode": sandbox_mode,
+                "role_path": role_path,
+                "brief": "\n".join(
+                    [
+                        f"# Subagent Brief: {norm_skill}{suffix} -- `{rname}` ({kind}, {sandbox_mode})",
+                        f"- **Role**: `{role_path}` -- {charter}",
+                        f"- **Scope**: {' | '.join(scope)}",
+                        mandate,
+                    ]
+                ),
             }
         )
     return out
 
 
+_EXTRA_SKILL_MODES: dict[str, tuple[str, ...]] = {
+    "ags-dev": ("implement", "readiness"),
+    "ags-verify": ("evidence", "code-review"),
+    "ags-qa": ("test-setup", "test-helpers", "smoke-check", "soak-test", "playtest-report"),
+    "ags-bugs": ("report", "triage", "fix"),
+    "ags-plan": ("stories", "epics", "sprint", "milestone"),
+    "ags-architect": ("manifest", "adr"),
+    "ags-gdd": ("map", "next", "quick"),
+    "ags-design-review": ("propagate", "consistency"),
+    "ags-simulate": ("monetization",),
+    "ags-gtm": ("compliance", "playtest-demo", "press-trailer"),
+    "ags-localize": ("cultural-review", "qa"),
+    "ags-release": ("release-checklist", "launch-checklist", "hotfix", "day-one-patch"),
+    "ags-arch-review": ("scope",),
+    "ags-settings": ("engine",),
+    "ags-start": ("contributor",),
+}
+
+
+def _valid_modes_for_skill(norm_skill: str) -> frozenset[str]:
+    modes = {m for m, _, _ in _SKILL_ROUTE_RULES.get(norm_skill, ()) if m}
+    modes.update(_EXTRA_SKILL_MODES.get(norm_skill, ()))
+    return frozenset(modes)
+
+
 def attach_preflight_briefs(payload: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
     """Attach compiled `brief` and `subagent_briefs` onto a preflight payload dict."""
+    from ags.config import resolve_config
+
     resolved_root = Path(root) if root is not None else Path(payload.get("project_root") or ".")
     skill = str(payload.get("skill") or "ags-start")
+    norm_skill = normalize_skill_name(skill)
     target = payload.get("system") or payload.get("target")
     roles_info = payload.get("roles") or {}
-    sub = re.split(r"[\s:/]+", str(target or "").strip().lower(), maxsplit=1)[0].replace("_", "-") if target else None
-    mode = sub if sub and sub != roles_info.get("domain") else None
-    compiled = compile_role_brief(resolved_root, skill, target=str(target) if target else None, mode=mode)
+    sub = re.split(r"[\s:]+", str(target or "").strip().lower(), maxsplit=1)[0].replace("_", "-") if target else None
+    mode = sub if sub and sub in _valid_modes_for_skill(norm_skill) else None
+    shared_cfg = payload if ("values" in payload and "engine" in payload) else resolve_config(resolved_root)
+    shared_roles = roles_info if ("roster" in roles_info and "primary" in roles_info) else None
+    tgt_str = str(target) if target else None
+    compiled = compile_role_brief(
+        resolved_root, norm_skill, target=tgt_str, mode=mode, _cfg=shared_cfg, _roles_info=shared_roles,
+    )
     return {
         **payload,
         "brief": compiled["brief"],
-        "brief_data": compiled,
-        "subagent_briefs": _compile_subagent_briefs(resolved_root, skill, roles_info, target=str(target) if target else None, mode=mode),
+        "subagent_briefs": _compile_subagent_briefs(
+            resolved_root, norm_skill, roles_info, compiled, target=tgt_str, mode=mode,
+        ),
     }
 
 
@@ -1448,16 +1548,19 @@ _SKILL_ROUTE_RULES: dict[str, tuple[tuple[str | None, int, str], ...]] = {
     ),
     "ags-dev": (
         (None, 5, "implement story|build feature|code feature|write script|implement mechanic|code gameplay|viet code|code tinh nang|trien khai story"),
+        (None, 4, "patrol|pathfinding|enemy ai|behavior tree|tuan tra|gamepad|controller|tay cam|save data|save system|save load|du lieu luu|luu game"),
         (None, 3, "implement|lap trinh"),
     ),
     "ags-verify": ((None, 6, "verify story|code review|checkpoint 2|evidence audit|close story|review code|nghiem thu|xac minh"),),
     "ags-qa": (
+        (None, 6, "unit test|unit tests|integration test|automated test|test suite|viet unit test|viet test"),
         (None, 5, "smoke check|smoke test|soak test|test harness|test setup|playtest report|kiem thu|test game|chay test|bao cao playtest"),
         (None, 4, "qa|playtest"),
     ),
     "ags-bugs": (
-        (None, 5, "bug report|fix bug|loi game|sua loi|bao loi|bi crash|bi loi"),
-        (None, 4, "bug|bugs|crash|defect|glitch|regression"),
+        (None, 6, "fix crash|sua crash|sua bug|null reference|unhandled exception|bi crash|bi treo|bi vang"),
+        (None, 5, "bug report|fix bug|loi game|sua loi|bao loi|bi loi"),
+        (None, 4, "bug|bugs|crash|crashes|crashing|defect|glitch|regression"),
     ),
     "ags-diagnose": (
         ("perf", 6, "fps drop|frame drop|gc spike|memory leak|draw call|draw calls|tut fps|giat lag|toi uu hieu nang"),
@@ -1497,7 +1600,7 @@ _SKILL_ROUTE_RULES: dict[str, tuple[tuple[str | None, int, str], ...]] = {
 
 _TEAM_DOMAIN_KEYWORDS: dict[str, str] = {
     "audio": "audio|sound|sfx|music|ost|bgm|soundscape|ambience|am thanh|nhac nen|hoa sac",
-    "combat": "combat|parry|melee|boss|hitstop|attack|combo|chien dau|don danh",
+    "combat": "combat|parry|melee|boss|boss fight|boss fights|hitstop|attack|combo|chien dau|don danh|danh boss",
     "level": "level|levels|map|blockout|parallax|dungeon|biome|man choi|ban do",
     "live-ops": "live ops|liveops|season|battle pass|retention|event cadence|van hanh",
     "narrative": "narrative|dialogue|dialog|lore|bark|barks|cot truyen|hoi thoai|loi thoai",
@@ -1542,6 +1645,24 @@ _SKILL_DEFAULT_DOMAIN: dict[str, str] = {
     "ags-qa": "qa",
     "ags-release": "release",
 }
+
+_BUG_INTENT_RE = re.compile(
+    r"\b(?:fix(?:ing)?|debug(?:ging)?|resolve|repro(?:duce)?|sua|khac phuc)\s+(?:a\s+|the\s+|this\s+)?"
+    r"(?:bug|bugs|crash|crashes|crashing|glitch|defect|error|exception|freeze|softlock|regression|loi)\b"
+    r"|\b(?:crash(?:es|ing|ed)?|bi crash|bi vang|bi treo|null reference|nullpointer|segfault|unhandled exception)\b"
+)
+_FIX_BUG_RE = re.compile(r"\b(?:fix(?:ing)?|debug(?:ging)?|sua)\b.*\b(?:crash(?:es|ing)?|bug|bugs|loi)\b")
+_QA_INTENT_RE = re.compile(
+    r"\b(?:unit tests?|integration tests?|automated tests?|smoke tests?|soak tests?|test suite|test cases?|test coverage|playtest(?:ing)?|kiem thu)\b"
+    r"|\b(?:write|add|run|create|viet|chay)\s+(?:\w+\s+){0,2}tests?\b"
+    r"|\btest\s+(?:the\s+|this\s+)?(?:menu|ui|hud|gamepad|controller|gameplay|combat|audio|save|level|boss|build|game|flow|input|navigation)\b"
+)
+_NEW_GAME_RE = re.compile(
+    r"\b(?:tao|khoi tao|lam)\s+(?:mot\s+)?(?:du an\s+)?game\b(?:\s+\w+){0,5}\s+moi\b"
+    r"|\b(?:create|start|init|bootstrap|make)\s+(?:a\s+)?new\b(?:\s+\w+){0,4}\s+game\b"
+)
+_DESIGN_VERB_RE = re.compile(r"\b(?:design|spec|draft|document|thiet ke|len thiet ke)\b")
+_BUILD_VERB_RE = re.compile(r"\b(?:build|implement|code|create|make|add|write|script|wire|program|xay dung|lap trinh|viet|tao|lam|them)\b")
 
 
 def _fold_text(text: str) -> str:
@@ -1670,6 +1791,36 @@ def route_request(
             signals_by_skill[sk].append(f"path:{dom_label}")
             if eff_mode:
                 mode_scores[sk][eff_mode] = mode_scores[sk].get(eff_mode, 0.0) + float(boost)
+
+    # 4b) Bilingual compound patterns, strong bug/QA intent priority, and domain-score fallback
+    if explicit_skill is None:
+        if _NEW_GAME_RE.search(folded) and scores["ags-new-game"] < 6.0:
+            scores["ags-new-game"] = 6.0
+            signals_by_skill["ags-new-game"].append("kw:new-game")
+        has_qa = bool(_QA_INTENT_RE.search(folded)) and "empty room test" not in folded
+        has_bug = bool(_BUG_INTENT_RE.search(folded))
+        if has_qa and not _FIX_BUG_RE.search(folded):
+            scores["ags-qa"] = max(scores["ags-qa"] + 4.0, max(scores.values(), default=0.0) + 2.0, 6.0)
+            signals_by_skill["ags-qa"].append("intent:qa")
+        elif has_bug:
+            scores["ags-bugs"] = max(scores["ags-bugs"] + 4.0, max(scores.values(), default=0.0) + 2.0, 6.0)
+            signals_by_skill["ags-bugs"].append("intent:bug")
+
+    if not any(v > 0 for v in scores.values()):
+        ranked_dom_fb = sorted(((d, s) for d, s in domain_scores.items() if s > 0), key=lambda item: (-item[1], item[0]))
+        if ranked_dom_fb:
+            top_dom, top_dom_sc = ranked_dom_fb[0]
+            if _DESIGN_VERB_RE.search(folded):
+                scores["ags-gdd"] = max(4.0, top_dom_sc + 2.0)
+                mode_scores["ags-gdd"]["design-system"] = scores["ags-gdd"]
+                signals_by_skill["ags-gdd"].append(f"domain:{top_dom}")
+            elif _BUILD_VERB_RE.search(folded):
+                scores["ags-dev"] = max(4.0, top_dom_sc + 2.0)
+                signals_by_skill["ags-dev"].append(f"domain:{top_dom}")
+            else:
+                fb_sk = {"qa": "ags-qa", "release": "ags-release", "audio": "ags-audio"}.get(top_dom, "ags-team")
+                scores[fb_sk] = max(3.0, top_dom_sc) if len(words) >= 3 else top_dom_sc
+                signals_by_skill[fb_sk].append(f"domain:{top_dom}")
 
     # 5) Project & active.md contextual signals (tie-breakers only; never force a match alone)
     has_direct_signal = any(v > 0 for v in scores.values())
@@ -1812,7 +1963,7 @@ def route_request(
                         {
                             "role": name,
                             "kind": kind,
-                            "sandbox_mode": "read-only" if name in ("visual-critic", "code-reviewer", "scout") else "workspace-write",
+                            "sandbox_mode": "read-only" if name in READ_ONLY_CORE_ROLES else "workspace-write",
                             "path": f".ags/roles/{name}.md",
                             "lenses": all_lenses if kind == "primary" else [],
                         }
@@ -1844,19 +1995,22 @@ def route_request(
         "next_command": next_command,
     }
     if include_brief:
+        shared_cfg = cfg if cfg is not None else resolve_config(resolved_root)
         compiled = compile_role_brief(
             resolved_root,
             best_skill,
             lenses=all_lenses,
             target=resolve_target,
             mode=best_mode,
+            _cfg=shared_cfg,
+            _roles_info=roles_info,
         )
         result["brief"] = compiled["brief"]
         result["subagent_briefs"] = _compile_subagent_briefs(
             resolved_root,
             best_skill,
             roles_info,
-            lenses=all_lenses,
+            compiled,
             target=resolve_target,
             mode=best_mode,
         )

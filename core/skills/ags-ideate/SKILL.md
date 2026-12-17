@@ -20,12 +20,12 @@ Guides early concept exploration (`brief` / `brainstorm`), rapid hypothesis test
 Run once at startup and hold the resolved config for the run:
 
 ```bash
-python .ags/cli.py preflight ags-ideate [mode-or-target]
+python .ags/cli.py preflight ags-ideate [mode-or-target] --brief
 ```
 
 - Apply `modes.workflow`, `docs.density` (`terse` / `balanced` / `thorough`), `modes.automation`, `modes.automation_always_ask`, and `modes.review_mode` (`--review [full|lean|solo]` overrides for this run).
 - Read `engine.name`, `engine.language`, and `naming.*` from `project.yaml` (fall back to legacy `technical-preferences.md` if present; treat `[TO BE CONFIGURED]` as unset).
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-ideate --role <role>` when delegating read-only review roles via native harness subagents.
 
 | Mode | Trigger | Reference |
 |---|---|---|

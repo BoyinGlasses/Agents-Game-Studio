@@ -189,13 +189,14 @@ class TestCICheckHelper(unittest.TestCase):
 
     def test_standalone_cli_catches_modules_missing_even_from_the_source_bundle(self) -> None:
         sources = collect_ags_sources()
-        del sources["ags/build.py"]
+        self.assertNotIn("ags/build.py", sources)
+        del sources["ags/mcp.py"]
         with tempfile.TemporaryDirectory() as td, patch("ags.adapters.common.collect_ags_sources", return_value=sources):
             cli = Path(td) / ".ags/cli.py"
             bundle_standalone_cli(cli)
             rc, msg = ci_check.check_standalone_cli(cli)
             self.assertEqual(rc, 1, msg)
-            self.assertIn("ags/build.py", msg)
+            self.assertIn("ags/mcp.py", msg)
 
     def test_standalone_cli_reports_missing_bz2_before_writes_and_at_launch(self) -> None:
         with tempfile.TemporaryDirectory() as td:

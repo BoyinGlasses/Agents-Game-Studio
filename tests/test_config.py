@@ -389,8 +389,11 @@ class TestConfigResolution(unittest.TestCase):
             self.assertTrue(pf["receipt"]["exists"])
             self.assertEqual(pf["receipt"]["verdict"], "PASS")
             self.assertIn("accessibility.target", pf["reserved_keys"])
-            self.assertIn("modes.review_mode", pf["locally_overridable"])
-            self.assertIn("modes.rigor", pf["enums"])
+            for heavy_key in ("enums", "locally_overridable", "genre_choices", "cert_target_choices"):
+                self.assertNotIn(heavy_key, pf)
+            pf_full = preflight("ags-gdd", target="ai", root=root, full=True)
+            self.assertIn("modes.review_mode", pf_full["locally_overridable"])
+            self.assertIn("modes.rigor", pf_full["enums"])
 
     def test_sync_preserves_multiline_genres_and_following_mappings(self) -> None:
         from ags.init_cmd import run_sync
@@ -663,9 +666,11 @@ class TestConfigResolution(unittest.TestCase):
             self.assertFalse(pf["creative"]["style_bible_exists"])
             self.assertEqual(pf["creative"]["media_receipt_status"], "NONE")
             self.assertIn("workshop_tools", pf["creative"])
-            self.assertIn("creative.strict_visual_gate", pf["locally_overridable"])
-            self.assertIn("testing.strict.asset", pf["locally_overridable"])
-            self.assertIn("testing.strict.audio", pf["locally_overridable"])
+            self.assertNotIn("locally_overridable", pf)
+            pf_settings = preflight("ags-settings", root=root)
+            self.assertIn("creative.strict_visual_gate", pf_settings["locally_overridable"])
+            self.assertIn("testing.strict.asset", pf_settings["locally_overridable"])
+            self.assertIn("testing.strict.audio", pf_settings["locally_overridable"])
 
     def test_preflight_exposes_run_id_and_rejects_non_dict_receipts(self) -> None:
         from ags.doctor import run_doctor
@@ -729,6 +734,62 @@ class TestConfigResolution(unittest.TestCase):
             )
             stype, handoff = _preflight_story(root, "ags-verify", "production/stories/story-ui.md")
             self.assertEqual((stype, handoff), ("ui", "player-facing"))
+
+    def test_resolve_code_root_ignores_local_engine_name_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Godot\n", encoding="utf-8")
+            (root / "project.local.yaml").write_text("engine:\n  name: Unity\n", encoding="utf-8")
+            self.assertEqual(resolve_code_root(root), ("src", "engine.name"))
+            self.assertEqual(resolve_config(root)["engine"]["code_root"], "src")
+
+            # Even when project.yaml omits engine.name, project.local.yaml cannot set code_root.
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            (root / "project.local.yaml").write_text("engine:\n  name: Unreal\n", encoding="utf-8")
+            self.assertEqual(resolve_code_root(root), ("", "unset"))
+            self.assertEqual(
+                resolve_code_root(root, base_data={}, local_data={"engine": {"name": "Unity"}}),
+                ("", "unset"),
+            )
+
+    def test_preflight_workshop_probe_skips_media_workshop_import(self) -> None:
+        import sys
+
+        saved = {k: sys.modules.pop(k) for k in ("ags.media_workshop", "ags._media_codecs") if k in sys.modules}
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+                pf = preflight("ags-vfx", root=root)
+                self.assertNotIn("ags.media_workshop", sys.modules)
+                self.assertNotIn("ags._media_codecs", sys.modules)
+                tools = pf["creative"]["workshop_tools"]
+                self.assertEqual(set(tools.keys()), {"pillow", "imagemagick", "ffmpeg", "blender"})
+                for val in tools.values():
+                    self.assertIsInstance(val, bool)
+        finally:
+            sys.modules.update(saved)
+
+    def test_preflight_static_choice_tables_gated_to_settings_or_full(self) -> None:
+        import json
+
+        heavy_keys = ("enums", "locally_overridable", "genre_choices", "cert_target_choices")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Unity\n", encoding="utf-8")
+            pf_slim = preflight("ags-dev", root=root)
+            for k in heavy_keys:
+                self.assertNotIn(k, pf_slim)
+
+            pf_full = preflight("ags-dev", root=root, full=True)
+            for k in heavy_keys:
+                self.assertIn(k, pf_full)
+            self.assertGreater(len(json.dumps(pf_full, indent=2)) - len(json.dumps(pf_slim, indent=2)), 2500)
+
+            for alias in ("ags-settings", "settings"):
+                pf_set = preflight(alias, root=root)
+                for k in heavy_keys:
+                    self.assertIn(k, pf_set, alias)
 
 
 if __name__ == "__main__":

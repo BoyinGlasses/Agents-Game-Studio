@@ -19,7 +19,7 @@ Authors and audits `design/audio/sound-bible.md`, middleware event/bus topologie
 Run once at startup and hold resolved settings:
 
 ```bash
-python .ags/cli.py preflight ags-audio [sub-mode]
+python .ags/cli.py preflight ags-audio [sub-mode] --brief
 ```
 
 - **Sub-modes**:
@@ -28,7 +28,7 @@ python .ags/cli.py preflight ags-audio [sub-mode]
   - `middleware` — specify FMOD, Wwise, Unreal MetaSounds, or native bus/bank/RTPC schemas ([references/sound-bible-and-middleware.md](references/sound-bible-and-middleware.md)).
   - `adaptive-dsp` — design horizontal/vertical adaptive music transitions and hardware DSP clock sync for `rhythm` or beat-synced combat ([references/adaptive-music-and-dsp.md](references/adaptive-music-and-dsp.md)).
   - `audit` — run `ags media check audio` / `all`, silent-action audit across all player/UI verbs, LUFS/peak ceilings, polyphony/voice stealing, naming, Streamer/DMCA mode, and closed captions.
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-audio --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 

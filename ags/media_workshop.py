@@ -15,7 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from ags._media_codecs import clean_sprite_rgba, decode_png_rgba, encode_png_rgba, parse_palette_entries
-from ags._workshop_exports import staged_3d_export
+from ags._workshop_exports import (
+    build_clean_3d_bpy_script, probe_audio_duration_ms, probe_audio_ffmpeg_stats, resolve_palette_hex, staged_3d_export,
+)
 from ags.config import find_project_root
 from ags.media import check_audio, load_style_bible
 
@@ -25,6 +27,8 @@ SFX_PRESETS: tuple[str, ...] = (
     "land", "footstep", "laser", "explosion", "pickup", "whoosh",
 )
 SVG_ICON_KINDS: tuple[str, ...] = ("reticle", "heart", "shield", "sword", "coin", "panel-9slice", "badge")
+AUDIO_MASTER_KINDS: tuple[str, ...] = ("auto", "sfx", "ui", "music", "ambience", "vo")
+CLEAN_3D_CATEGORIES: tuple[str, ...] = ("hero", "prop", "env")
 WORKSHOP_OPERATIONS: tuple[str, ...] = ("tools", "synth-sfx", "svg-icon", "contact-sheet", "clean-sprite", "master-audio", "clean-3d")
 
 
@@ -172,10 +176,10 @@ def generate_svg_icon(kind: str, out_path: str | Path, root: Path | None = None,
     proj_root = find_project_root(root)
     sb, _ = load_style_bible(proj_root)
     pal = sb.get("palette") if isinstance(sb.get("palette"), dict) else {}
-    bg = (pal.get("ui") or pal.get("background") or ["#141622"])[0]
-    fg = (pal.get("foreground") or ["#E8DFD1"])[0]
-    acc = (pal.get("accent") or ["#FF6B35"])[0]
-    dng = (pal.get("danger") or ["#E63946"])[0]
+    bg = resolve_palette_hex(pal, ("ui", "background"), "#141622")
+    fg = resolve_palette_hex(pal, ("foreground",), "#E8DFD1")
+    acc = resolve_palette_hex(pal, ("accent",), "#FF6B35")
+    dng = resolve_palette_hex(pal, ("danger",), "#E63946")
     shapes = {
         "reticle": f'<circle cx="32" cy="32" r="20" fill="none" stroke="{fg}" stroke-width="3"/><circle cx="32" cy="32" r="4" fill="{acc}"/><path d="M32 6v10M32 48v10M6 32h10M48 32h10" stroke="{fg}" stroke-width="3"/>',
         "heart": f'<path d="M32 54L12 34a12 12 0 0 1 17-17l3 3 3-3a12 12 0 0 1 17 17z" fill="{dng}" stroke="{fg}" stroke-width="2.5"/>',
@@ -185,7 +189,8 @@ def generate_svg_icon(kind: str, out_path: str | Path, root: Path | None = None,
         "panel-9slice": f'<path d="M8 2h48l6 6v48l-6 6H8l-6-6V8z" fill="{bg}" stroke="{acc}" stroke-width="3"/><path d="M12 6h40l4 4v44l-4 4H12l-4-4V10z" fill="none" stroke="{fg}" stroke-width="1.5" opacity="0.6"/>',
         "badge": f'<polygon points="32,6 54,18 54,46 32,58 10,46 10,18" fill="{bg}" stroke="{acc}" stroke-width="3"/><polygon points="32,16 37,27 49,28 40,36 42,48 32,42 22,48 24,36 15,28 27,27" fill="{fg}"/>',
     }
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 64 64">{shapes[k]}</svg>\n'
+    sz = max(1, int(size))
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{sz}" height="{sz}" viewBox="0 0 64 64">{shapes[k]}</svg>\n'
     dest = Path(out_path)
     if not dest.is_absolute():
         dest = proj_root / dest
@@ -284,6 +289,9 @@ def master_audio(
     loop_fade_ms: int = 0, root: Path | None = None, force_missing: bool = False,
 ) -> dict[str, Any]:
     """Tier-B duration-aware FFmpeg mastering (<1.5s Peak+HPF+5ms fade vs >=1.5s EBU R128 loudnorm)."""
+    eff_kind = str(kind).strip().lower()
+    if eff_kind not in AUDIO_MASTER_KINDS:
+        raise ValueError(f"Unknown master-audio kind '{kind}' (choices: {', '.join(AUDIO_MASTER_KINDS)})")
     tools = detect_workshop_tools()
     if force_missing or not tools["available"]["ffmpeg"]:
         return {"status": "TOOL_MISSING", "operation": "master-audio", "missing_tool": "ffmpeg", "install_hint": tools["install_hints"].get("master-audio", "Install FFmpeg")}
@@ -292,16 +300,23 @@ def master_audio(
     dst = Path(out_path) if Path(out_path).is_absolute() else (proj_root / out_path)
     if not src.is_file():
         return {"status": "FAIL", "operation": "master-audio", "error": f"Input not found: {input_path}"}
-    qa = check_audio(src, root=proj_root)
-    qmetrics = qa.get("metrics") or {}
-    eff_kind = kind.lower()
+    qmetrics = (check_audio(src, root=proj_root).get("metrics") or {}) if src.suffix.lower() in (".wav", ".ogg") else {}
+    ffmpeg_bin = str(tools["paths"]["ffmpeg"])
+    ffprobe_bin = tools["paths"].get("ffprobe") or shutil.which("ffprobe")
+    probed_pk: float | None = None
+    vol_probed = False
     if eff_kind == "auto":
         dur = float(qmetrics.get("duration_ms") or 0.0)
+        if dur <= 0.0:
+            probed_dur, probed_pk, vol_probed = probe_audio_duration_ms(src, ffmpeg_bin, ffprobe_bin, runner=subprocess.run)
+            dur = float(probed_dur or 0.0)
         eff_kind = "sfx" if (dur > 0 and dur < 1500.0) else "music"
     if eff_kind in ("sfx", "ui"):
         target_pk = -6.0 if eff_kind == "ui" else -3.0
         lim_lin = 0.501 if eff_kind == "ui" else 0.708
         meas_pk = qmetrics.get("peak_dbfs")
+        if not isinstance(meas_pk, (int, float)):
+            meas_pk = probed_pk if vol_probed else probe_audio_ffmpeg_stats(src, ffmpeg_bin, runner=subprocess.run)[1]
         gain_db = max(-18.0, min(24.0, target_pk - float(meas_pk))) if isinstance(meas_pk, (int, float)) and meas_pk > -60.0 else 0.0
         vol_flt = f",volume={gain_db:.2f}dB" if abs(gain_db) >= 0.1 else ""
         af = f"highpass=f=60,silenceremove=start_periods=1:start_threshold=-45dB{vol_flt},alimiter=limit={lim_lin}:level=false,areverse,afade=t=in:d=0.005,areverse"
@@ -321,94 +336,14 @@ def master_audio(
     return {"status": "PASS", "operation": "master-audio", "kind": eff_kind, "path": str(dst).replace("\\", "/")}
 
 
-def build_clean_3d_bpy_script(
-    in_path: Path, out_path: Path, turntable_path: Path, max_tris: int = 3000,
-    pivot_rule: str = "bottom_center", make_lods: bool = True,
-) -> str:
-    """Build Blender 3.6 LTS & 4.x LTS headless `bpy` script preserving UV0 & Armature, plus LODs + turntable."""
-    return (
-        "import bpy, math, mathutils, os, tempfile\n"
-        f"IN_PATH, OUT_PATH, TURNTABLE_PATH = {str(in_path)!r}, {str(out_path)!r}, {str(turntable_path)!r}\n"
-        f"MAX_TRIS, PIVOT_RULE, MAKE_LODS = {int(max_tris)}, {pivot_rule!r}, {bool(make_lods)!r}\n"
-        "bpy.ops.wm.read_factory_settings(use_empty=True)\n"
-        "bpy.ops.import_scene.fbx(filepath=IN_PATH) if IN_PATH.lower().endswith('.fbx') else bpy.ops.import_scene.gltf(filepath=IN_PATH)\n"
-        "meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']\n"
-        "if not meshes: raise RuntimeError('No meshes imported')\n"
-        "has_armature = any(o.type == 'ARMATURE' for o in bpy.context.scene.objects)\n"
-        "for obj in meshes:\n"
-        "    bpy.ops.object.select_all(action='DESELECT')\n"
-        "    bpy.context.view_layer.objects.active = obj; obj.select_set(True)\n"
-        "    has_base_tex = any(getattr(n, 'type', '') == 'TEX_IMAGE' for m in obj.data.materials if m and m.use_nodes for n in m.node_tree.nodes)\n"
-        "    if not has_armature:\n"
-        "        bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')\n"
-        "        bpy.ops.mesh.remove_doubles(threshold=0.0001); bpy.ops.mesh.normals_make_consistent(inside=False)\n"
-        "        bpy.ops.object.mode_set(mode='OBJECT')\n"
-        "        bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)\n"
-        "        tris = sum(max(1, len(p.vertices) - 2) for p in obj.data.polygons)\n"
-        "        if tris > MAX_TRIS:\n"
-        "            mod = obj.modifiers.new('AGS_Decimate', 'DECIMATE')\n"
-        "            mod.ratio = max(0.05, MAX_TRIS / float(tris)); mod.delimit = {'UV', 'MATERIAL', 'SEAM'}\n"
-        "            bpy.ops.object.modifier_apply(modifier=mod.name)\n"
-        "        if not obj.data.uv_layers and not has_base_tex:\n"
-        "            bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.smart_project(angle_limit=1.15); bpy.ops.object.mode_set(mode='OBJECT')\n"
-        "        if len(obj.data.uv_layers) < 2: obj.data.uv_layers.new(name='TEXCOORD_1')\n"
-        "    if bpy.app.version >= (4, 1, 0): bpy.ops.object.shade_smooth_by_angle(angle=0.523599)\n"
-        "    else: obj.data.use_auto_smooth = True; obj.data.auto_smooth_angle = 0.523599\n"
-        "if meshes and not has_armature and PIVOT_RULE == 'bottom_center':\n"
-        "    bpy.context.view_layer.update()\n    all_bb = [o.matrix_world @ mathutils.Vector(c) for o in meshes for c in o.bound_box]\n"
-        "    dx, dy, dz = -0.5 * (min(v.x for v in all_bb) + max(v.x for v in all_bb)), -0.5 * (min(v.y for v in all_bb) + max(v.y for v in all_bb)), -min(v.z for v in all_bb)\n"
-        "    roots = []\n    for o in meshes:\n        r = o\n        while r.parent: r = r.parent\n        if r not in roots: roots.append(r)\n"
-        "    for r in roots:\n        r.matrix_world = mathutils.Matrix.Translation((dx, dy, dz)) @ r.matrix_world\n    bpy.context.view_layer.update()\n    for r in roots:\n        if r.type == 'MESH' and not r.children:\n            bpy.ops.object.select_all(action='DESELECT'); bpy.context.view_layer.objects.active = r; r.select_set(True); bpy.ops.object.transform_apply(location=True, rotation=False, scale=False)\n"
-        "rna_props = {p.identifier for p in bpy.ops.export_scene.gltf.get_rna_type().properties}\n"
-        "def _export_glb(fp):\n"
-        "    kw = {'filepath': fp, 'export_format': 'GLB'}\n"
-        "    if 'export_tangents' in rna_props: kw['export_tangents'] = True\n"
-        "    bpy.ops.export_scene.gltf(**kw)\n"
-        "_export_glb(OUT_PATH)\n"
-        "sc = bpy.context.scene; cam_d = bpy.data.cameras.new('AGS_Cam'); cam_d.type = 'ORTHO'\n"
-        "cam = bpy.data.objects.new('AGS_Cam', cam_d); sc.collection.objects.link(cam); sc.camera = cam\n"
-        "sun = bpy.data.objects.new('AGS_Sun', bpy.data.lights.new('AGS_Sun', type='SUN')); sun.data.energy = 3.0; sun.rotation_euler = (0.7, 0.2, 0.6); sc.collection.objects.link(sun)\n"
-        "pts = [o.matrix_world @ mathutils.Vector(c) for o in meshes for c in o.bound_box] or [mathutils.Vector((0, 0, 0)), mathutils.Vector((1, 1, 1))]\n"
-        "ctr = sum(pts, mathutils.Vector()) / len(pts); span = max(0.5, max((p - ctr).length for p in pts) * 2.4); cam_d.ortho_scale = span\n"
-        "sc.world = sc.world or bpy.data.worlds.new('AGS_W'); sc.world.color = (0.12, 0.13, 0.16); sc.render.image_settings.file_format = 'PNG'; sc.render.resolution_x = sc.render.resolution_y = 256\n"
-        "try:\n    sc.render.engine = 'CYCLES'\n    if hasattr(sc, 'cycles'): sc.cycles.device = 'CPU'; sc.cycles.samples = 16\nexcept Exception: pass\n"
-        "tiles = []\n"
-        "views = [(math.radians(a), math.radians(15)) for a in (0, 90, 180, 270)] + [(0.0, math.radians(89))]\n"
-        "with tempfile.TemporaryDirectory() as td:\n"
-        "    for vi, (yaw, pitch) in enumerate(views):\n"
-        "        cam.location = ctr + mathutils.Vector((math.sin(yaw)*math.cos(pitch), -math.cos(yaw)*math.cos(pitch), math.sin(pitch))) * span\n"
-        "        cam.rotation_euler = (ctr - cam.location).to_track_quat('-Z', 'Y').to_euler()\n"
-        "        fp = os.path.join(td, f'v{vi}.png'); sc.render.filepath = fp; bpy.ops.render.render(write_still=True)\n"
-        "        im = bpy.data.images.load(fp); tiles.append(list(im.pixels[:])); bpy.data.images.remove(im)\n"
-        "out_im = bpy.data.images.new('AGS_TT', width=512, height=512, alpha=True)\n"
-        "px = [0.12, 0.13, 0.16, 1.0] * (512 * 512)\n"
-        "for qi, (qx, qy) in enumerate(((0, 256), (256, 256), (0, 0), (256, 0))):\n"
-        "    t = tiles[qi]\n"
-        "    for y in range(256):\n"
-        "        o0, o1 = y * 256 * 4, ((qy + y) * 512 + qx) * 4; px[o1 : o1 + 1024] = t[o0 : o0 + 1024]\n"
-        "top_t = tiles[4]\n"
-        "for y in range(128):\n"
-        "    for x in range(128):\n"
-        "        s0, d0 = ((y * 2) * 256 + (x * 2)) * 4, ((192 + y) * 512 + (192 + x)) * 4; px[d0 : d0 + 4] = top_t[s0 : s0 + 4]\n"
-        "out_im.pixels.foreach_set(px); out_im.filepath_raw = TURNTABLE_PATH; out_im.file_format = 'PNG'; out_im.save()\n"
-        "bpy.data.objects.remove(cam, do_unlink=True); bpy.data.objects.remove(sun, do_unlink=True)\n"
-        "if MAKE_LODS and not has_armature:\n"
-        "    stem, ext = os.path.splitext(OUT_PATH)\n"
-        "    for tag, ratio in (('_lod1', 0.5), ('_lod2', 0.5)):\n"
-        "        for obj in meshes:\n"
-        "            bpy.ops.object.select_all(action='DESELECT'); bpy.context.view_layer.objects.active = obj; obj.select_set(True)\n"
-        "            m = obj.modifiers.new('AGS_LOD', 'DECIMATE'); m.ratio = ratio; m.delimit = {'UV', 'MATERIAL', 'SEAM'}\n"
-        "            bpy.ops.object.modifier_apply(modifier=m.name)\n"
-        "        _export_glb(f'{stem}{tag}{ext}')\n"
-        "elif MAKE_LODS: open(OUT_PATH + '.armature', 'x').close()\n"
-    )
-
-
 def clean_3d(
     input_path: str | Path, out_path: str | Path | None = None, category: str = "prop",
     make_lods: bool = True, root: Path | None = None, force_missing: bool = False,
 ) -> dict[str, Any]:
     """Tier-B Blender headless 3D mesh cleaner archiving originals to `design/assets/raw/`."""
+    cat = str(category).strip().lower()
+    if cat not in CLEAN_3D_CATEGORIES:
+        raise ValueError(f"Unknown clean-3d category '{category}' (choices: {', '.join(CLEAN_3D_CATEGORIES)})")
     tools = detect_workshop_tools()
     if force_missing or not tools["available"]["blender"]:
         return {"status": "TOOL_MISSING", "operation": "clean-3d", "missing_tool": "blender", "install_hint": tools["install_hints"].get("clean-3d", "Install Blender 3.6+/4.x LTS")}
@@ -420,7 +355,7 @@ def clean_3d(
     tt_path = proj_root / "production" / "qa" / "evidence" / f"{dst.stem}_turntable.png"
     sb, _ = load_style_bible(proj_root)
     a3 = sb.get("assets_3d") if isinstance(sb.get("assets_3d"), dict) else {}
-    max_tris = int(a3.get("env_chunk_max_tris" if category == "env" else f"{category}_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}.get(category, 3000)))
+    max_tris = int(a3.get("env_chunk_max_tris" if cat == "env" else f"{cat}_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}[cat]))
     try:
         with staged_3d_export(src, dst, tt_path, proj_root / "design" / "assets" / "raw", make_lods) as (backup, model, image):
             script = build_clean_3d_bpy_script(src, model, image, max_tris=max_tris, pivot_rule=str(a3.get("pivot_rule", "bottom_center")), make_lods=make_lods)

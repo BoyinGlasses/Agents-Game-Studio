@@ -19,7 +19,7 @@ Executes pure-stdlib, seed-reproducible mathematical simulations (`python .ags/c
 Run once at startup and hold resolved settings:
 
 ```bash
-python .ags/cli.py preflight ags-simulate [engine]
+python .ags/cli.py preflight ags-simulate [engine] --brief
 ```
 
 - **Simulation Engines (`6`)**:
@@ -29,7 +29,7 @@ python .ags/cli.py preflight ags-simulate [engine]
   - `idle-curve` — `BigDouble(mantissa, exp)` exponential cost vs production & prestige wall detector (zero float overflow).
   - `graph-solver` — Metroidvania lock-and-key, crafting/tech DAG, and Ink/Yarn dialogue softlock/dead-end detector.
   - `throughput` — share limited inputs proportionally across recipes and check each item's per-minute balance against external supply plus current production. Targets measure the surplus after all recipe inputs have been consumed.
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-simulate --role <role>` when delegating read-only review roles via native harness subagents.
 
 ## Phases
 

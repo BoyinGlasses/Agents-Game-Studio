@@ -20,12 +20,12 @@ Unifies visual identity authoring (`art-bible`), machine-readable style lock & M
 Run once at startup and hold resolved settings for the run:
 
 ```bash
-python .ags/cli.py preflight ags-art-ux [mode-or-target]
+python .ags/cli.py preflight ags-art-ux [mode-or-target] --brief
 ```
 
 - Resolve `modes.workflow`, `workflow_overrides.art_bible_strict`, `docs.density` (`terse` / `balanced` / `thorough`), `modes.automation`, `modes.review_mode` (`--review [full|lean|solo]` overrides), and `creative.dimension` (`2d` / `2.5d` / `3d`).
 - Read `engine.name`, `performance.*`, `naming.*`, and `platform.*` from `project.yaml` (fall back to legacy `technical-preferences.md` if present).
-- **Persona Load**: Read the primary `.ags/roles/<role>.md` (and task-relevant `lenses`/`engine` roles) returned in `preflight.roles` before Phase 1, emit `Active Persona(s): ...`, and delegate read-only review roles via native harness subagents.
+- **Persona Load**: Read the active `preflight.roles` persona brief (`.ags/roles/<role>.md` plus relevant `lenses`/`engine` roles) before Phase 1, emit `Active Persona(s): ...`, and pass `python .ags/cli.py brief ags-art-ux --role <role>` when delegating read-only review roles via native harness subagents.
 
 | Mode | Trigger | Reference |
 |---|---|---|

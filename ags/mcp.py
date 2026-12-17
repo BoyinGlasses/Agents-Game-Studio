@@ -28,7 +28,7 @@ from ags.config import find_project_root, preflight
 from ags.doctor import run_doctor
 from ags.media import MEDIA_CHECK_KINDS, run_media_check
 from ags.media_workshop import WORKSHOP_OPERATIONS, run_media_process
-from ags.roles import attach_preflight_briefs, route_request
+from ags.roles import attach_preflight_briefs, compile_role_brief, route_request
 from ags.sim import SIM_ENGINES, load_sim_spec, run_simulation
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -64,6 +64,26 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "root": {"type": "string", "description": "Optional project root directory."},
             },
             "required": ["request"],
+        },
+    },
+    {
+        "name": "ags_brief",
+        "description": "Compile a compact role + Creative DNA + Mastercraft checklist brief for a canonical AGS skill.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "skill": {"type": "string", "description": "Canonical skill name (e.g., ags-vfx, ags-audio, ags-dev)."},
+                "role": {"type": "string", "description": "Optional explicit role override (e.g., tech-artist, visual-critic)."},
+                "lenses": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional extra lens role(s) to apply.",
+                },
+                "target": {"type": "string", "description": "Optional target system, domain, or file."},
+                "mode": {"type": "string", "description": "Optional skill sub-mode (e.g., shader-recipe, adaptive-dsp)."},
+                "root": {"type": "string", "description": "Optional project root directory."},
+            },
+            "required": ["skill"],
         },
     },
     {
@@ -184,6 +204,10 @@ MCP_TOOLS: list[dict[str, Any]] = [
 ]
 
 
+class _UnknownToolError(KeyError):
+    """Raised when `tools/call` references an unregistered MCP tool name."""
+
+
 def _resolve_root_arg(args: dict[str, Any], default_root: Path | None) -> Path:
     raw = args.get("root")
     if isinstance(raw, str) and raw.strip():
@@ -208,6 +232,35 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
         path_list = [str(p) for p in raw_paths if isinstance(p, str)] if isinstance(raw_paths, list) else None
         inc_brief = bool(args.get("include_brief", False))
         return False, route_request(req_text, paths=path_list, root=root, include_brief=inc_brief)
+
+    if name == "ags_brief":
+        raw_skill = args.get("skill")
+        if not isinstance(raw_skill, str) or not raw_skill.strip():
+            raise ValueError("ags_brief requires a non-empty 'skill' string")
+        raw_role = args.get("role")
+        if raw_role is not None and not isinstance(raw_role, str):
+            raise TypeError("ags_brief 'role' must be a string")
+        raw_target = args.get("target")
+        if raw_target is not None and not isinstance(raw_target, str):
+            raise TypeError("ags_brief 'target' must be a string")
+        raw_mode = args.get("mode")
+        if raw_mode is not None and not isinstance(raw_mode, str):
+            raise TypeError("ags_brief 'mode' must be a string")
+        raw_lenses = args.get("lenses")
+        if raw_lenses is not None:
+            if not isinstance(raw_lenses, list) or not all(isinstance(x, str) for x in raw_lenses):
+                raise TypeError("ags_brief 'lenses' must be a list of strings")
+            lens_list: list[str] | None = [x.strip() for x in raw_lenses if x.strip()]
+        else:
+            lens_list = None
+        return False, compile_role_brief(
+            root,
+            raw_skill.strip(),
+            role=raw_role.strip() if raw_role and raw_role.strip() else None,
+            lenses=lens_list,
+            target=raw_target.strip() if raw_target and raw_target.strip() else None,
+            mode=raw_mode.strip() if raw_mode and raw_mode.strip() else None,
+        )
 
     if name == "ags_verify":
         eng = str(args["engine"]) if args.get("engine") else None
@@ -313,7 +366,7 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
         res = run_media_process(op, params=params, root=root)
         return res.get("status") == "FAIL", res
 
-    raise KeyError(f"Unknown MCP tool: {name}")
+    raise _UnknownToolError(f"Unknown MCP tool: {name}")
 
 
 def handle_mcp_request(req: dict[str, Any], default_root: Path | None = None) -> dict[str, Any] | None:
@@ -345,7 +398,14 @@ def handle_mcp_request(req: dict[str, Any], default_root: Path | None = None) ->
     if method == "tools/call":
         params = req.get("params") if isinstance(req.get("params"), dict) else {}
         tname = str(params.get("name") or "")
-        targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        raw_args = params.get("arguments")
+        if raw_args is not None and not isinstance(raw_args, dict):
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "tools/call 'arguments' must be a JSON object"},
+            }
+        targs = raw_args if isinstance(raw_args, dict) else {}
         try:
             is_err, payload = _call_tool(tname, targs, default_root=default_root)
             return {
@@ -356,17 +416,23 @@ def handle_mcp_request(req: dict[str, Any], default_root: Path | None = None) ->
                     "isError": is_err,
                 },
             }
-        except KeyError as exc:
+        except _UnknownToolError as exc:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "error": {"code": -32601, "message": str(exc)},
             }
-        except Exception as exc:
+        except (ValueError, TypeError) as exc:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "error": {"code": -32602, "message": str(exc)},
+            }
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32603, "message": str(exc)},
             }
 
     return {

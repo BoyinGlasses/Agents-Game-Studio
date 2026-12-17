@@ -10,12 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from ags.config import get_yaml_key, load_yaml, parse_yaml_with_diagnostics
-
-try:
-    import tomllib  # Python 3.11+
-except ModuleNotFoundError:  # pragma: no cover
-    tomllib = None  # type: ignore[assignment]
+from ags.config import get_yaml_key, load_yaml
 
 _GODOT3_LEGACY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("legacy Godot 3 yield()", re.compile(r"\byield\s*\(")),
@@ -43,10 +38,45 @@ _GODOT_EXT_RESOURCE_RE = re.compile(r'\[ext_resource\b[^\]]*\bpath\s*=\s*"res://
 _GODOT_SHADER_TYPE_RE = re.compile(r"\bshader_type\s+(?:canvas_item|spatial|particles|sky|fog)\s*;")
 _UNREAL_UMACRO_RE = re.compile(r"\bU(?:CLASS|STRUCT|INTERFACE)\s*\(")
 _CPP_INCLUDE_RE = re.compile(r'^\s*#\s*include\s+[<"]([^">]+)[">]')
+_UNITY_VEL_RE = re.compile(r"\b(?:rb|_rb|rigidbody)\.velocity\b", re.I)
+_UNITY_INPUT_RE = re.compile(
+    r"\b(?:UnityEngine\.)?Input\.(?:GetKey(?:Down|Up)?|GetButton(?:Down|Up)?|GetAxis(?:Raw)?|GetMouseButton(?:Down|Up)?)\s*\("
+)
 
 
 def _norm_path(path: Path | str) -> str:
     return str(path).replace("\\", "/")
+
+
+def _run_compiler_check(
+    name: str,
+    cmd: Any,
+    *,
+    tier: str = "compiler",
+    cwd: Path | None = None,
+    timeout: int = 60,
+    shell: bool = False,
+    stdout_first: bool = False,
+) -> dict[str, Any]:
+    try:
+        kw: dict[str, Any] = {
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "timeout": timeout,
+            "check": False,
+        }
+        if cwd is not None:
+            kw["cwd"] = str(cwd)
+        if shell:
+            kw["shell"] = True
+        proc = subprocess.run(cmd, **kw)
+        msg = (proc.stdout or proc.stderr) if stdout_first else (proc.stderr or proc.stdout)
+        errs = [] if proc.returncode == 0 else [(msg or f"exit {proc.returncode}").strip()]
+        return {"name": name, "tier": tier, "status": "PASS" if proc.returncode == 0 else "FAIL", "errors": errs}
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"name": name, "tier": tier, "status": "FAIL", "errors": [str(exc)]}
 
 
 def _find_nearest_godot_root(proj_root: Path, file_rel: str | None = None) -> Path:
@@ -86,29 +116,20 @@ def detect_engine(proj_root: Path, engine_override: str | None = None) -> str:
         return "godot"
     if (proj_root / "Assets").is_dir() and (
         (proj_root / "ProjectSettings").is_dir()
-        or any(proj_root.glob("*.csproj"))
-        or any(proj_root.glob("*.sln"))
-        or any(proj_root.glob("*.slnx"))
+        or any(proj_root.glob(p) for p in ("*.csproj", "*.sln", "*.slnx"))
     ):
         return "unity"
     if any(proj_root.glob("*.uproject")) or (proj_root / "Source").is_dir():
         return "unreal"
-    if (proj_root / "Cargo.toml").is_file():
-        cargo_txt = (proj_root / "Cargo.toml").read_text(encoding="utf-8-sig", errors="replace")
-        if "bevy" in cargo_txt:
-            return "bevy"
+    if (proj_root / "Cargo.toml").is_file() and "bevy" in (proj_root / "Cargo.toml").read_text(encoding="utf-8-sig", errors="replace"):
+        return "bevy"
     if (proj_root / "default.project.json").is_file():
         return "roblox"
     if any(proj_root.glob("*.yyp")):
         return "gamemaker"
-    if (proj_root / "game.project").is_file():
-        return "defold"
-    if (proj_root / "conf.lua").is_file() or (proj_root / "main.lua").is_file():
-        return "love2d"
-    if (proj_root / "package.json").is_file():
-        return "web"
-    if (proj_root / "CMakeLists.txt").is_file():
-        return "custom"
+    for marker, name in (("game.project", "defold"), ("conf.lua", "love2d"), ("main.lua", "love2d"), ("package.json", "web"), ("CMakeLists.txt", "custom")):
+        if (proj_root / marker).is_file():
+            return name
     return "none"
 
 
@@ -146,40 +167,77 @@ def _strip_gdscript_strings_and_comments(text: str) -> str:
     return "".join(out)
 
 
-def _strip_c_comments_and_strings(text: str) -> str:
-    """Strip //, /* */, and quoted strings while preserving newlines for C#/Rust static checks."""
+_C_STRIP_BASE = (
+    r"//[^\n]*|/\*[\s\S]*?(?:\*/|$)|@\"(?:[^\"]|\"\")*\"|\"(?:[^\"\\\n]|\\.)*\"?"
+)
+_C_STRIP_RES: dict[tuple[bool, bool], re.Pattern[str]] = {
+    (False, False): re.compile(_C_STRIP_BASE + r"|'(?:\\.|[^'\\\n])'"),
+    (True, False): re.compile(_C_STRIP_BASE + r"|'(?:[^'\\\n]|\\.)*'?"),
+    (True, True): re.compile(_C_STRIP_BASE + r"|'(?:[^'\\\n]|\\.)*'?|`(?:[^`\\]|\\.)*`?"),
+}
+_LUA_STRIP_RE = re.compile(
+    r"--\[(=*)\[[\s\S]*?(?:\]\1\]|$)|--[^\n]*|\[(=*)\[[\s\S]*?(?:\]\2\]|$)"
+    r'|"(?:[^"\\\n]|\\.)*"?'
+    r"|'(?:[^'\\\n]|\\.)*'?"
+    r"|`(?:[^`\\]|\\.)*`?"
+)
+
+
+def _strip_comments_by_regex(text: str, pat: re.Pattern[str], line_pfx: str, block_pfx: str, keep_strings: bool) -> str:
+    def _repl(m: re.Match[str]) -> str:
+        s = m.group(0)
+        if s.startswith(block_pfx) or s.startswith(line_pfx):
+            return "\n" * s.count("\n")
+        return s if keep_strings else (" " + "\n" * s.count("\n"))
+
+    return pat.sub(_repl, text)
+
+
+def _strip_c_comments_and_strings(
+    text: str,
+    *,
+    single_quotes: bool = False,
+    backticks: bool = False,
+    keep_strings: bool = False,
+) -> str:
+    return _strip_comments_by_regex(text, _C_STRIP_RES[(single_quotes, backticks)], "//", "/*", keep_strings)
+
+
+def _strip_lua_comments_and_strings(text: str, *, keep_strings: bool = False) -> str:
+    return _strip_comments_by_regex(text, _LUA_STRIP_RE, "--", "--[", keep_strings)
+
+
+def _strip_verse_comments_and_strings(text: str) -> str:
+    """Strip Verse `#` comments, nested `<# ... #>` blocks, and strings preserving newlines."""
     out: list[str] = []
-    i = 0
-    n = len(text)
+    i, n = 0, len(text)
     while i < n:
-        ch = text[i]
-        if ch == "/" and i + 1 < n and text[i + 1] == "/":
-            i += 2
-            while i < n and text[i] != "\n":
-                i += 1
-        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
-            i += 2
-            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
-                if text[i] == "\n":
-                    out.append("\n")
-                i += 1
-            i += 2
-        elif ch == '"':
+        if text.startswith("<#", i):
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if text.startswith("<#", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("#>", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    if text[i] == "\n":
+                        out.append("\n")
+                    i += 1
+        elif text[i] == "#":
+            i = n if (nl := text.find("\n", i)) < 0 else nl
+        elif text[i] == '"':
             out.append(" ")
             i += 1
             while i < n and text[i] != "\n":
                 if text[i] == "\\" and i + 1 < n:
-                    out.append("  ")
                     i += 2
-                    continue
-                if text[i] == '"':
-                    out.append(" ")
+                elif text[i] == '"':
                     i += 1
                     break
-                out.append(" ")
-                i += 1
+                else:
+                    i += 1
         else:
-            out.append(ch)
+            out.append(text[i])
             i += 1
     return "".join(out)
 
@@ -284,8 +342,7 @@ def scan_godot_ext_resources(rel: str, text: str, godot_root: Path, prefix: str 
 
 def scan_gdshader(rel: str, text: str, prefix: str = "") -> list[str]:
     errs: list[str] = []
-    stripped = re.sub(r"//[^\n]*", "", text)
-    stripped = re.sub(r"/\*.*?\*/", "", stripped, flags=re.S)
+    stripped = _strip_c_comments_and_strings(text)
     if stripped.strip() and not _GODOT_SHADER_TYPE_RE.search(stripped):
         errs.append(f"{prefix}{rel}: missing valid `shader_type <mode>;` declaration")
     if stripped.count("{") != stripped.count("}"):
@@ -296,51 +353,40 @@ def scan_gdshader(rel: str, text: str, prefix: str = "") -> list[str]:
 def scan_godot_csharp(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
     errs: list[str] = []
     warns: list[str] = []
-    if "using Godot" not in text:
+    clean = _strip_c_comments_and_strings(text)
+    if not re.search(r"\busing\s+Godot\b", clean):
         return errs, warns
-    for lineno, line in enumerate(text.splitlines(), 1):
-        code = line.split("//", 1)[0]
+    pending_signal = False
+    for lineno, code in enumerate(clean.splitlines(), 1):
+        s = code.strip()
+        if not s:
+            continue
         m_cls = re.search(
             r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:Godot\.)?(?:Node|Node2D|Node3D|Control|CharacterBody2D|CharacterBody3D|RigidBody2D|RigidBody3D|Area2D|Area3D|Resource)\b",
             code,
         )
         if m_cls and not re.search(r"\bpartial\s+class\b", code):
             errs.append(f"{prefix}{rel}:{lineno}: Godot 4 C# class '{m_cls.group(1)}' must be declared `partial`")
-        if "[Signal]" in code or (lineno > 1 and "[Signal]" in text.splitlines()[lineno - 2]):
+        if "[Signal]" in code or pending_signal:
             m_del = re.search(r"\bdelegate\s+void\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", code)
             if m_del and not m_del.group(1).endswith("EventHandler"):
                 errs.append(f"{prefix}{rel}:{lineno}: Godot 4 [Signal] delegate '{m_del.group(1)}' must end with `EventHandler`")
+        if "[Signal]" in code and not re.search(r"\bdelegate\b", code):
+            pending_signal = True
+        elif pending_signal and not (s.startswith("[") and s.endswith("]")):
+            pending_signal = False
     return errs, warns
 
 
 def scan_unreal_header(rel: str, text: str, prefix: str = "") -> tuple[bool, list[str], list[str]]:
     """Return `(has_umacro, errors, warnings)` for an Unreal C++ header."""
-    if not _UNREAL_UMACRO_RE.search(text):
+    clean_code = _strip_c_comments_and_strings(text)
+    if not _UNREAL_UMACRO_RE.search(clean_code):
         return False, [], []
     includes: list[tuple[int, str]] = []
     errors: list[str] = []
     warnings: list[str] = []
-    in_block = False
-    clean_lines: list[tuple[int, str]] = []
-
-    for lineno, raw in enumerate(text.splitlines(), 1):
-        line = raw
-        if in_block:
-            if "*/" in line:
-                line = line.split("*/", 1)[1]
-                in_block = False
-            else:
-                continue
-        while "/*" in line:
-            before, after = line.split("/*", 1)
-            if "*/" in after:
-                line = before + " " + after.split("*/", 1)[1]
-            else:
-                line = before
-                in_block = True
-                break
-        no_comment = line.split("//", 1)[0]
-        clean_lines.append((lineno, no_comment))
+    for lineno, no_comment in enumerate(_strip_c_comments_and_strings(text, keep_strings=True).splitlines(), 1):
         m = _CPP_INCLUDE_RE.match(no_comment)
         if m:
             includes.append((lineno, m.group(1)))
@@ -354,8 +400,9 @@ def scan_unreal_header(rel: str, text: str, prefix: str = "") -> tuple[bool, lis
             f"{prefix}{rel}:{last_line}: .generated.h must be the last #include (found '{last_inc}' after it)"
         )
 
+    clean_lines = list(enumerate(clean_code.splitlines(), 1))
     has_replicated_prop = False
-    has_lifetime_decl = "GetLifetimeReplicatedProps" in text
+    has_lifetime_decl = any(re.search(r"\bGetLifetimeReplicatedProps\b", code) for _, code in clean_lines)
     prev_nonempty = ""
     raw_uobj_re = re.compile(r"^\s*(?:class\s+)?([AU][A-Za-z0-9_]+)\s*\*\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|;)")
 
@@ -397,29 +444,26 @@ def validate_godot(
     for fpath in files:
         rel = _norm_path(fpath.relative_to(proj_root))
         ext = fpath.suffix.lower()
-        if ext == ".gd":
-            gd_count += 1
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            gd_errors.extend(scan_gdscript_legacy(rel, text))
-        elif ext in (".tscn", ".tres"):
-            scene_count += 1
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            local_root = _find_nearest_godot_root(proj_root, rel)
-            res_errors.extend(scan_godot_ext_resources(rel, text, local_root))
-        elif ext == ".gdshader":
-            shader_count += 1
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            shader_errors.extend(scan_gdshader(rel, text))
-        elif ext == ".cs":
-            cs_count += 1
-            text = fpath.read_text(encoding="utf-8-sig", errors="replace")
-            e, _ = scan_godot_csharp(rel, text)
-            cs_errors.extend(e)
-        elif ext == ".uid":
-            # Godot 4.4+ .uid sidecar check: `foo.gd.uid` -> `foo.gd` must exist
+        if ext == ".uid":
             companion = fpath.with_name(fpath.name[:-4])
             if not companion.exists():
                 uid_warnings.append(f"{rel}: orphaned Godot .uid sidecar (missing {companion.name})")
+            continue
+        if ext not in (".gd", ".tscn", ".tres", ".gdshader", ".cs"):
+            continue
+        text = fpath.read_text(encoding="utf-8-sig", errors="replace")
+        if ext == ".gd":
+            gd_count += 1
+            gd_errors.extend(scan_gdscript_legacy(rel, text))
+        elif ext in (".tscn", ".tres"):
+            scene_count += 1
+            res_errors.extend(scan_godot_ext_resources(rel, text, _find_nearest_godot_root(proj_root, rel)))
+        elif ext == ".gdshader":
+            shader_count += 1
+            shader_errors.extend(scan_gdshader(rel, text))
+        elif ext == ".cs":
+            cs_count += 1
+            cs_errors.extend(scan_godot_csharp(rel, text)[0])
 
     checks.append(
         {
@@ -441,36 +485,9 @@ def validate_godot(
 
     godot_bin = None if fast else (which_fn("godot") or which_fn("godot4"))
     if godot_bin:
-        try:
-            proc = subprocess.run(
-                [godot_bin, "--headless", "--path", str(godot_root), "--check-only", "--quit"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=30,
-                check=False,
-            )
-            cli_err = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
-            checks.append(
-                {
-                    "name": "godot_headless_check",
-                    "tier": "compiler",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": cli_err,
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "godot_headless_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+        checks.append(_run_compiler_check("godot_headless_check", [godot_bin, "--headless", "--path", str(godot_root), "--check-only", "--quit"], timeout=30))
     else:
-        checks.append(
-            {
-                "name": "godot_headless_check",
-                "tier": "compiler",
-                "status": "SKIPPED",
-                "reason": "--fast" if fast else "godot not in PATH",
-            }
-        )
+        checks.append({"name": "godot_headless_check", "tier": "compiler", "status": "SKIPPED", "reason": "--fast" if fast else "godot not in PATH"})
 
     return checks
 
@@ -573,37 +590,35 @@ def validate_unity(
     for cspath in cs_files:
         rel = _norm_path(cspath.relative_to(proj_root))
         raw_text = cspath.read_text(encoding="utf-8-sig", errors="replace")
-        m_mb = mb_class_re.search(raw_text)
+        clean_text = _strip_c_comments_and_strings(raw_text)
+        m_mb = mb_class_re.search(clean_text)
         if m_mb and m_mb.group(1) != cspath.stem:
             api_warnings.append(
                 f"{rel}: MonoBehaviour class '{m_mb.group(1)}' does not match filename '{cspath.name}'"
             )
-        lines = raw_text.splitlines()
         in_update = False
         pending_update = False
         depth = 0
-        for lineno, raw in enumerate(lines, 1):
-            code = raw.split("//", 1)[0]
-            if re.search(r"\b(?:rb|_rb|rigidbody)\.velocity\b", code, re.I):
+        for lineno, code in enumerate(clean_text.splitlines(), 1):
+            if _UNITY_VEL_RE.search(code):
                 api_warnings.append(f"{rel}:{lineno}: Unity 6 deprecated `Rigidbody.velocity` (use `linearVelocity`)")
-            if re.search(
-                r"\b(?:UnityEngine\.)?Input\.(?:GetKey(?:Down|Up)?|GetButton(?:Down|Up)?|GetAxis(?:Raw)?|GetMouseButton(?:Down|Up)?)\s*\(",
-                code,
-            ):
-                api_warnings.append(
-                    f"{rel}:{lineno}: legacy `UnityEngine.Input` polling detected (prefer Unity Input System `InputAction`)"
-                )
+            if _UNITY_INPUT_RE.search(code):
+                api_warnings.append(f"{rel}:{lineno}: legacy `UnityEngine.Input` polling detected (prefer Unity Input System `InputAction`)")
             if not in_update:
-                if update_sig_re.search(code):
+                m_upd = update_sig_re.search(code)
+                if m_upd:
                     pending_update = True
-                if pending_update and "{" in code:
+                brace_src = code[m_upd.end() :] if m_upd else code
+                if pending_update and "{" in brace_src:
                     in_update = True
                     pending_update = False
-                    depth = code.count("{") - code.count("}")
-                    if hot_call_re.search(code):
+                    depth = brace_src.count("{") - brace_src.count("}")
+                    if hot_call_re.search(brace_src):
                         update_warnings.append(f"{rel}:{lineno}: FindObjectOfType/GetComponent inside Update()")
                     if depth <= 0:
                         in_update = False
+                elif pending_update and ";" in brace_src:
+                    pending_update = False
             else:
                 if hot_call_re.search(code):
                     update_warnings.append(f"{rel}:{lineno}: FindObjectOfType/GetComponent inside Update()")
@@ -633,29 +648,7 @@ def validate_unity(
     csproj_files = sorted(proj_root.glob("*.csproj"))
     dotnet_bin = None if fast else which_fn("dotnet")
     if build_cmd and not fast:
-        try:
-            proc = subprocess.run(
-                build_cmd,
-                cwd=str(proj_root),
-                shell=True,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=90,
-                check=False,
-            )
-            cli_err = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
-            checks.append(
-                {
-                    "name": "unity_dotnet_build",
-                    "tier": "compiler",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": cli_err,
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "unity_dotnet_build", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+        checks.append(_run_compiler_check("unity_dotnet_build", build_cmd, cwd=proj_root, timeout=90, shell=True))
     elif (sln_files or csproj_files) and dotnet_bin:
         target_proj: Path | None = None
         if len(sln_files) == 1:
@@ -667,46 +660,11 @@ def validate_unity(
             target_proj = csproj_files[0]
 
         if target_proj is None:
-            checks.append(
-                {
-                    "name": "unity_dotnet_build",
-                    "tier": "compiler",
-                    "status": "SKIPPED",
-                    "reason": "multiple .sln/.csproj files found; configure commands.build in project.yaml",
-                }
-            )
+            checks.append({"name": "unity_dotnet_build", "tier": "compiler", "status": "SKIPPED", "reason": "multiple .sln/.csproj files found; configure commands.build in project.yaml"})
         else:
-            try:
-                proc = subprocess.run(
-                    [dotnet_bin, "build", target_proj.name, "--nologo"],
-                    cwd=str(proj_root),
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=60,
-                    check=False,
-                )
-                cli_err = [] if proc.returncode == 0 else [(proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()]
-                checks.append(
-                    {
-                        "name": "unity_dotnet_build",
-                        "tier": "compiler",
-                        "status": "PASS" if proc.returncode == 0 else "FAIL",
-                        "errors": cli_err,
-                    }
-                )
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                checks.append({"name": "unity_dotnet_build", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+            checks.append(_run_compiler_check("unity_dotnet_build", [dotnet_bin, "build", target_proj.name, "--nologo"], cwd=proj_root))
     else:
-        checks.append(
-            {
-                "name": "unity_dotnet_build",
-                "tier": "compiler",
-                "status": "SKIPPED",
-                "reason": "--fast" if fast else "no .csproj/.sln/.slnx or dotnet in PATH",
-            }
-        )
+        checks.append({"name": "unity_dotnet_build", "tier": "compiler", "status": "SKIPPED", "reason": "--fast" if fast else "no .csproj/.sln/.slnx or dotnet in PATH"})
 
     return checks
 
@@ -758,8 +716,12 @@ def validate_web(
     ts_files = [p for p in files if p.suffix.lower() in (".ts", ".tsx", ".js", ".mjs")]
     for fpath in ts_files:
         rel = _norm_path(fpath.relative_to(proj_root))
-        txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
-        if "requestAnimationFrame" in txt and "Math.min" not in txt and "clamp" not in txt.lower():
+        txt = _strip_c_comments_and_strings(
+            fpath.read_text(encoding="utf-8-sig", errors="replace"),
+            single_quotes=True,
+            backticks=True,
+        )
+        if re.search(r"\brequestAnimationFrame\b", txt) and not re.search(r"\bMath\.min\b", txt) and "clamp" not in txt.lower():
             warnings.append(f"{rel}: requestAnimationFrame loop without delta clamping risks spiral-of-death on tab resume")
 
     checks: list[dict[str, Any]] = [
@@ -774,27 +736,7 @@ def validate_web(
     local_tsc = proj_root / "node_modules" / ".bin" / ("tsc.cmd" if os.name == "nt" else "tsc")
     tsc_bin = None if fast else (str(local_tsc) if local_tsc.is_file() else which_fn("tsc"))
     if (proj_root / "tsconfig.json").is_file() and tsc_bin:
-        try:
-            proc = subprocess.run(
-                [tsc_bin, "--noEmit"],
-                cwd=str(proj_root),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=45,
-                check=False,
-            )
-            checks.append(
-                {
-                    "name": "web_tsc_check",
-                    "tier": "compiler",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": [] if proc.returncode == 0 else [(proc.stdout or proc.stderr).strip()],
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "web_tsc_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+        checks.append(_run_compiler_check("web_tsc_check", [tsc_bin, "--noEmit"], cwd=proj_root, timeout=45, stdout_first=True))
     else:
         checks.append({"name": "web_tsc_check", "tier": "compiler", "status": "SKIPPED", "reason": "no tsconfig.json or tsc"})
     return checks
@@ -820,47 +762,93 @@ def _iter_rust_fn_params(clean_text: str) -> list[tuple[str, str]]:
     return out
 
 
-def _strip_param_sets(sig: str) -> str:
-    """Remove balanced `ParamSet<...>` generic blocks so inner queries are exempt without hiding outer conflicts."""
-    out: list[str] = []
-    pos = 0
-    n = len(sig)
-    for m in re.finditer(r"\bParamSet\s*<", sig):
+def _scan_generic_spans(sig: str, name: str) -> list[tuple[int, int, int]]:
+    """Return `(match_start, inner_start, block_end)` for top-level `<name><...>` blocks."""
+    spans: list[tuple[int, int, int]] = []
+    pos, n = 0, len(sig)
+    for m in re.finditer(rf"\b{name}\s*<", sig):
         if m.start() < pos:
             continue
-        out.append(sig[pos : m.start()])
-        depth = 1
-        i = m.end()
+        depth, i = 1, m.end()
         while i < n and depth > 0:
-            ch = sig[i]
-            if ch == "<":
+            if sig[i] == "<":
                 depth += 1
-            elif ch == ">" and (i == 0 or sig[i - 1] != "-"):
+            elif sig[i] == ">" and (i == 0 or sig[i - 1] != "-"):
                 depth -= 1
             i += 1
+        spans.append((m.start(), m.end(), i if depth == 0 else -1))
         pos = i
+    return spans
+
+
+def _strip_generic_blocks(sig: str, name: str) -> str:
+    out: list[str] = []
+    pos = 0
+    for start, _, end in _scan_generic_spans(sig, name):
+        out.append(sig[pos:start])
+        pos = len(sig) if end < 0 else end
     out.append(sig[pos:])
     return "".join(out)
 
 
+def _strip_param_sets(sig: str) -> str:
+    return _strip_generic_blocks(sig, "ParamSet")
+
+
+def _extract_generic_blocks(sig: str, name: str) -> list[str]:
+    return [sig[inner : end - 1] for _, inner, end in _scan_generic_spans(sig, name) if end > 0]
+
+
+def _split_top_level_commas(text: str) -> list[str]:
+    parts: list[str] = []
+    start = depth = 0
+    for i, ch in enumerate(text):
+        if ch in "<([":
+            depth += 1
+        elif ch in ")]" or (ch == ">" and (i == 0 or text[i - 1] != "-")):
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            parts.append(text[start:i].strip())
+            start = i + 1
+    if tail := text[start:].strip():
+        parts.append(tail)
+    return parts
+
+
 def scan_bevy_rust(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
     errs: list[str] = []
-    warns: list[str] = []
     clean = _strip_c_comments_and_strings(text)
     if ".spawn_bundle(" in clean:
         errs.append(f"{prefix}{rel}: deprecated Bevy `.spawn_bundle(...)` (use `commands.spawn((...))` / Required Components)")
-    # Detect conflicting outer `Query<&mut T>` + `Query<&T>` without `Without<` (exempting queries inside ParamSet<...>)
+    borrow_re = re.compile(r"&\s*(?:'[A-Za-z_]\w*\s+)?(mut\s+)?([A-Z]\w*)")
+    filt_re = re.compile(r"\b(With|Added|Changed|Without)\s*<\s*([A-Z]\w*)\s*>")
+
     for fn_name, sig in _iter_rust_fn_params(clean):
-        outer_sig = _strip_param_sets(sig)
-        if outer_sig.count("Query<") >= 2 and "&mut " in outer_sig and "Without<" not in outer_sig:
-            mut_types = set(re.findall(r"&\s*mut\s+([A-Z][A-Za-z0-9_]*)", outer_sig))
-            ref_types = set(re.findall(r"&\s*([A-Z][A-Za-z0-9_]*)", outer_sig))
-            overlap = mut_types & ref_types
-            if overlap:
-                errs.append(
-                    f"{prefix}{rel}: Bevy system `{fn_name}` has conflicting Query access on {sorted(overlap)} without `Without<T>`"
-                )
-    return errs, warns
+        queries: list[tuple[set[str], set[str], set[str], set[str]]] = []
+        for q_inner in _extract_generic_blocks(_strip_param_sets(sig), "Query"):
+            args = [a for a in _split_top_level_commas(q_inner) if a and not a.startswith("'")]
+            if not args:
+                continue
+            data_arg, filter_arg = args[0], (args[1] if len(args) > 1 else "")
+            muts = {t for m, t in borrow_re.findall(data_arg) if m}
+            refs = {t for m, t in borrow_re.findall(data_arg) if not m}
+            req = {t for _, t in borrow_re.findall(_strip_generic_blocks(data_arg, "Option"))}
+            wo: set[str] = set()
+            for kind, comp in filt_re.findall(_strip_generic_blocks(filter_arg, "Or")):
+                (wo if kind == "Without" else req).add(comp)
+            queries.append((muts, refs, req, wo))
+
+        conflicts: set[str] = set()
+        for i, (mut_i, ref_i, req_i, wo_i) in enumerate(queries):
+            for mut_j, ref_j, req_j, wo_j in queries[i + 1 :]:
+                overlap = (mut_i & (mut_j | ref_j)) | (mut_j & ref_i)
+                if overlap and not (wo_i & req_j) and not (wo_j & req_i):
+                    conflicts.update(overlap)
+        if conflicts:
+            errs.append(
+                f"{prefix}{rel}: Bevy system `{fn_name}` has conflicting Query access on {sorted(conflicts)} without `Without<T>`"
+            )
+    return errs, []
 
 
 def validate_bevy(
@@ -890,27 +878,7 @@ def validate_bevy(
     ]
     cargo_bin = None if fast else which_fn("cargo")
     if (proj_root / "Cargo.toml").is_file() and cargo_bin:
-        try:
-            proc = subprocess.run(
-                [cargo_bin, "check", "--quiet"],
-                cwd=str(proj_root),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=60,
-                check=False,
-            )
-            checks.append(
-                {
-                    "name": "bevy_cargo_check",
-                    "tier": "compiler",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": [] if proc.returncode == 0 else [(proc.stderr or proc.stdout).strip()],
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "bevy_cargo_check", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+        checks.append(_run_compiler_check("bevy_cargo_check", [cargo_bin, "check", "--quiet"], cwd=proj_root))
     else:
         checks.append({"name": "bevy_cargo_check", "tier": "compiler", "status": "SKIPPED", "reason": "no Cargo.toml or cargo"})
     return checks
@@ -924,18 +892,33 @@ def validate_love2d_defold(
 ) -> list[dict[str, Any]]:
     warnings: list[str] = []
     errors: list[str] = []
+    hot_re = re.compile(r"\bfunction\s+(?:love\.(?:update|draw)|update)\s*\(")
+    lua_block_re = re.compile(r"(?<![.:])\b(function|if|do|repeat|end|until)\b")
     lua_files = [p for p in files if p.suffix.lower() in (".lua", ".script", ".gui_script")]
     for fpath in lua_files:
         rel = _norm_path(fpath.relative_to(proj_root))
-        txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
-        in_hot = False
-        for lineno, line in enumerate(txt.splitlines(), 1):
-            code = line.split("--", 1)[0]
-            if re.search(r"\bfunction\s+(?:love\.(?:update|draw)|update)\s*\(", code):
-                in_hot = True
-            elif re.match(r"^end\b", code.strip()):
-                in_hot = False
-            elif in_hot and "{" in code and "local " in code:
+        txt = _strip_lua_comments_and_strings(fpath.read_text(encoding="utf-8-sig", errors="replace"))
+        hot_depth = 0
+        for lineno, code in enumerate(txt.splitlines(), 1):
+            if not code.strip():
+                continue
+            scan_start, active_start = 0, 0
+            if hot_depth == 0:
+                m_hot = hot_re.search(code)
+                if not m_hot:
+                    continue
+                scan_start, active_start = m_hot.start(), m_hot.end()
+            hot_end = len(code)
+            for tok in lua_block_re.finditer(code, scan_start):
+                if tok.group(1) in ("function", "if", "do", "repeat"):
+                    hot_depth += 1
+                else:
+                    hot_depth = max(0, hot_depth - 1)
+                    if hot_depth == 0:
+                        hot_end = tok.start()
+                        break
+            active = code[active_start:hot_end]
+            if "{" in active and re.search(r"\blocal\b", active):
                 warnings.append(f"{rel}:{lineno}: per-frame Lua table allocation inside update/draw hot loop")
 
     checks: list[dict[str, Any]] = [
@@ -994,11 +977,14 @@ def validate_gamemaker(proj_root: Path, files: list[Path]) -> list[dict[str, Any
         except Exception as exc:
             errors.append(f"{rel}: invalid GameMaker .yyp manifest ({exc})")
 
-    full_gml = "\n".join(p.read_text(encoding="utf-8-sig", errors="replace") for p in gml_files)
+    full_gml = "\n".join(
+        _strip_c_comments_and_strings(p.read_text(encoding="utf-8-sig", errors="replace"), single_quotes=True)
+        for p in gml_files
+    )
     for ds_kind in ("ds_list", "ds_map", "ds_grid", "ds_priority", "ds_queue", "ds_stack"):
-        if f"{ds_kind}_create(" in full_gml and f"{ds_kind}_destroy(" not in full_gml:
+        if re.search(rf"\b{ds_kind}_create\s*\(", full_gml) and not re.search(rf"\b{ds_kind}_destroy\s*\(", full_gml):
             warnings.append(f"GML `{ds_kind}_create` found without matching `{ds_kind}_destroy` in project (memory leak risk)")
-    if "surface_create(" in full_gml and "surface_free(" not in full_gml:
+    if re.search(r"\bsurface_create\s*\(", full_gml) and not re.search(r"\bsurface_free\s*\(", full_gml):
         warnings.append("GML `surface_create` found without matching `surface_free` in project (VRAM leak risk)")
 
     return [
@@ -1023,15 +1009,16 @@ def validate_custom(
     cpp_files = [p for p in files if p.suffix.lower() in (".c", ".cc", ".cpp", ".h", ".hpp")]
     cmake_txt = ""
     if (proj_root / "CMakeLists.txt").is_file():
-        cmake_txt = (proj_root / "CMakeLists.txt").read_text(encoding="utf-8-sig", errors="replace")
-    uses_sdl3 = "SDL3" in cmake_txt
+        raw_cmake = (proj_root / "CMakeLists.txt").read_text(encoding="utf-8-sig", errors="replace")
+        cmake_txt = "\n".join(line.split("#", 1)[0] for line in raw_cmake.splitlines())
+    uses_sdl3 = bool(re.search(r"\bSDL3\b", cmake_txt))
 
     for fpath in cpp_files:
         rel = _norm_path(fpath.relative_to(proj_root))
-        txt = fpath.read_text(encoding="utf-8-sig", errors="replace")
+        txt = _strip_c_comments_and_strings(fpath.read_text(encoding="utf-8-sig", errors="replace"))
         if fpath.suffix.lower() in (".h", ".hpp") and "#pragma once" not in txt and "#ifndef" not in txt:
             warnings.append(f"{rel}: C/C++ header missing `#pragma once` or `#ifndef` guard")
-        if uses_sdl3 and ("SDL_QUIT" in txt or "SDL_WINDOW_SHOWN" in txt):
+        if uses_sdl3 and re.search(r"\b(?:SDL_QUIT|SDL_WINDOW_SHOWN)\b", txt):
             errors.append(f"{rel}: legacy SDL2 constant (`SDL_QUIT`/`SDL_WINDOW_SHOWN`) used in SDL3 project (use `SDL_EVENT_QUIT`)")
 
     checks: list[dict[str, Any]] = [
@@ -1046,43 +1033,21 @@ def validate_custom(
     cmake_bin = None if fast else which_fn("cmake")
     build_dir = proj_root / "build"
     if cmake_bin and (build_dir / "CMakeCache.txt").is_file():
-        try:
-            proc = subprocess.run(
-                [cmake_bin, "--build", str(build_dir)],
-                cwd=str(proj_root),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=60,
-                check=False,
-            )
-            checks.append(
-                {
-                    "name": "custom_cmake_build",
-                    "tier": "compiler",
-                    "status": "PASS" if proc.returncode == 0 else "FAIL",
-                    "errors": [] if proc.returncode == 0 else [(proc.stderr or proc.stdout).strip()],
-                }
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            checks.append({"name": "custom_cmake_build", "tier": "compiler", "status": "FAIL", "errors": [str(exc)]})
+        checks.append(_run_compiler_check("custom_cmake_build", [cmake_bin, "--build", str(build_dir)], cwd=proj_root))
     else:
-        checks.append(
-            {
-                "name": "custom_cmake_build",
-                "tier": "compiler",
-                "status": "SKIPPED",
-                "reason": "--fast" if fast else "no build/CMakeCache.txt or cmake in PATH",
-            }
-        )
+        checks.append({"name": "custom_cmake_build", "tier": "compiler", "status": "SKIPPED", "reason": "--fast" if fast else "no build/CMakeCache.txt or cmake in PATH"})
     return checks
 
 
 def scan_luau_security(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
     errs: list[str] = []
     warns: list[str] = []
-    if ".OnServerEvent:Connect" in text and "typeof(" not in text and "type(" not in text:
+    clean = _strip_lua_comments_and_strings(text)
+    if (
+        re.search(r"\.OnServerEvent\s*:\s*Connect\b", clean)
+        and not re.search(r"\btypeof\s*\(", clean)
+        and not re.search(r"\btype\s*\(", clean)
+    ):
         errs.append(
             f"{prefix}{rel}: Roblox `OnServerEvent` handler accepts client payload without `typeof()`/`type()` validation"
         )
@@ -1092,16 +1057,33 @@ def scan_luau_security(rel: str, text: str, prefix: str = "") -> tuple[list[str]
 
 
 def scan_verse_syntax(rel: str, text: str, prefix: str = "") -> tuple[list[str], list[str]]:
-    errs: list[str] = []
     warns: list[str] = []
-    for lineno, raw in enumerate(text.splitlines(), 1):
-        code = raw.split("#", 1)[0]
-        # Flag direct `Arr[Index]` assignment/call outside `if (...)` when not in `<decides>` signature
-        if re.search(r"\b[A-Za-z_][A-Za-z0-9_]*\[[^\]]+\]", code):
-            s = code.strip()
-            if not (s.startswith("if") or "<decides>" in text[: max(1, text.find(raw))] or "option{" in s or "set " in s):
-                warns.append(f"{prefix}{rel}:{lineno}: Verse array indexing is failable (`<decides>`) — guard inside `if (...)`")
-    return errs, warns
+    dec_ind = dec_brace = if_ind = None
+    bdepth = 0
+    for lineno, code in enumerate(_strip_verse_comments_and_strings(text).splitlines(), 1):
+        if not (s := code.strip()):
+            continue
+        ind = len(code) - len(code.lstrip(" \t"))
+        if dec_ind is not None and ind <= dec_ind:
+            dec_ind = None
+        if if_ind is not None and (ind <= if_ind or re.match(r"^(?:then|else)\b", s)):
+            if_ind = None
+        has_dec = "<decides>" in code
+        failable = has_dec or dec_ind is not None or dec_brace is not None or if_ind is not None
+        if re.search(r"\b[A-Za-z_]\w*\[[^\]]+\]", code) and not (failable or re.match(r"^if\b", s) or "option{" in s or "set " in s):
+            warns.append(f"{prefix}{rel}:{lineno}: Verse array indexing is failable (`<decides>`) — guard inside `if (...)`")
+        ob, cb = code.count("{"), code.count("}")
+        if has_dec:
+            if ob > cb:
+                dec_brace = bdepth
+            elif ob == cb == 0:
+                dec_ind = ind
+        if re.match(r"^if\s*:$", s):
+            if_ind = ind
+        bdepth = max(0, bdepth + ob - cb)
+        if dec_brace is not None and bdepth <= dec_brace:
+            dec_brace = None
+    return [], warns
 
 
 def validate_ugc(proj_root: Path, files: list[Path], engine: str = "roblox") -> list[dict[str, Any]]:
@@ -1151,51 +1133,38 @@ def validate_single_engine_file(
     elif ext in (".tscn", ".tres") and eng in ("godot", "none"):
         g_root = _find_nearest_godot_root(root, norm_rel)
         errors.extend(scan_godot_ext_resources(norm_rel, clean, g_root, prefix="GODOT: "))
-    elif ext == ".gdshader":
-        gd_errs = scan_gdshader(norm_rel, clean, prefix="GODOT: ")
-        errors.extend(gd_errs)
+    elif ext in (".gdshader", ".shader", ".hlsl", ".usf", ".ush", ".wgsl", ".glsl"):
+        if ext == ".gdshader":
+            errors.extend(scan_gdshader(norm_rel, clean, prefix="GODOT: "))
         from ags.media import check_shader_text
 
         sh_res = check_shader_text(norm_rel, clean)
         for se in sh_res.get("errors") or []:
-            if "unbalanced braces" not in se and "shader_type" not in se:
+            if ext != ".gdshader" or ("unbalanced braces" not in se and "shader_type" not in se):
                 errors.append(se)
         warnings.extend(sh_res.get("warnings") or [])
-    elif ext in (".shader", ".hlsl", ".usf", ".ush", ".wgsl", ".glsl"):
-        from ags.media import check_shader_text
-
-        sh_res = check_shader_text(norm_rel, clean)
-        errors.extend(sh_res.get("errors") or [])
-        warnings.extend(sh_res.get("warnings") or [])
-    elif ext == ".cs":
-        if eng == "godot":
-            e, w = scan_godot_csharp(norm_rel, clean, prefix="GODOT: ")
-            errors.extend(e)
-            warnings.extend(w)
-        elif eng == "unity":
-            if re.search(r"\b(?:rb|_rb|rigidbody)\.velocity\b", clean, re.I):
-                warnings.append(f"UNITY: {norm_rel}: deprecated `Rigidbody.velocity` (use `linearVelocity`)")
-            if re.search(
-                r"\b(?:UnityEngine\.)?Input\.(?:GetKey(?:Down|Up)?|GetButton(?:Down|Up)?|GetAxis(?:Raw)?|GetMouseButton(?:Down|Up)?)\s*\(",
-                clean,
-            ):
-                warnings.append(f"UNITY: {norm_rel}: legacy `UnityEngine.Input` polling (prefer `InputAction`)")
+    elif ext == ".cs" and eng == "unity":
+        clean_cs = _strip_c_comments_and_strings(clean)
+        if _UNITY_VEL_RE.search(clean_cs):
+            warnings.append(f"UNITY: {norm_rel}: deprecated `Rigidbody.velocity` (use `linearVelocity`)")
+        if _UNITY_INPUT_RE.search(clean_cs):
+            warnings.append(f"UNITY: {norm_rel}: legacy `UnityEngine.Input` polling (prefer `InputAction`)")
     elif ext in (".h", ".hpp") and eng in ("unreal", "none"):
-        _, hdr_errs, hdr_warns = scan_unreal_header(norm_rel, clean, prefix="UNREAL: ")
-        errors.extend(hdr_errs)
-        warnings.extend(hdr_warns)
-    elif ext == ".rs" and eng in ("bevy", "none"):
-        e, w = scan_bevy_rust(norm_rel, clean, prefix="BEVY: ")
+        _, e, w = scan_unreal_header(norm_rel, clean, prefix="UNREAL: ")
         errors.extend(e)
         warnings.extend(w)
-    elif ext == ".luau" or (ext == ".lua" and eng == "roblox"):
-        e, w = scan_luau_security(norm_rel, clean, prefix="ROBLOX: ")
-        errors.extend(e)
-        warnings.extend(w)
-    elif ext == ".verse":
-        e, w = scan_verse_syntax(norm_rel, clean, prefix="UEFN: ")
-        errors.extend(e)
-        warnings.extend(w)
+    else:
+        for cond, fn, pfx in (
+            (ext == ".cs" and eng == "godot", scan_godot_csharp, "GODOT: "),
+            (ext == ".rs" and eng in ("bevy", "none"), scan_bevy_rust, "BEVY: "),
+            (ext == ".luau" or (ext == ".lua" and eng == "roblox"), scan_luau_security, "ROBLOX: "),
+            (ext == ".verse", scan_verse_syntax, "UEFN: "),
+        ):
+            if cond:
+                e, w = fn(norm_rel, clean, prefix=pfx)
+                errors.extend(e)
+                warnings.extend(w)
+                break
 
     from ags.studio_checks import scan_creativity_content
 
