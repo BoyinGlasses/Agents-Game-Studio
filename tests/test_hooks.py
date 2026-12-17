@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -1990,6 +1991,7 @@ class TestHooksUnified(unittest.TestCase):
             cli = root / ".ags" / "cli.py"
             self.assertLess(cli.stat().st_size, 245760)
             payload = json.dumps({"prompt": "build godot hitstop shader", "cwd": str(root)})
+            cache_env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
 
             # 1) Without .ags/state, runs cleanly via source compile and does NOT create .ags/state
             p0 = subprocess.run(
@@ -1998,6 +2000,7 @@ class TestHooksUnified(unittest.TestCase):
                 text=True,
                 encoding="utf-8",
                 capture_output=True,
+                env=cache_env,
                 timeout=20,
                 check=True,
             )
@@ -2013,6 +2016,7 @@ class TestHooksUnified(unittest.TestCase):
                 text=True,
                 encoding="utf-8",
                 capture_output=True,
+                env=cache_env,
                 timeout=20,
                 check=True,
             )
@@ -2043,6 +2047,7 @@ class TestHooksUnified(unittest.TestCase):
                 text=True,
                 encoding="utf-8",
                 capture_output=True,
+                env=cache_env,
                 timeout=20,
             )
             self.assertEqual(pw.returncode, 0, pw.stderr)
@@ -2057,6 +2062,7 @@ class TestHooksUnified(unittest.TestCase):
                 text=True,
                 encoding="utf-8",
                 capture_output=True,
+                env=cache_env,
                 timeout=20,
                 check=True,
             )
