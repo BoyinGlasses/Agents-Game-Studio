@@ -56,4 +56,4 @@ Technical mesh hygiene alone still produces lifeless "plastic PBR" assets. Apply
 ## 5. Verification & Independent Critique
 1. Run `python .ags/cli.py media check gltf <mesh.glb> --category hero|prop|env` (verifies world-space hierarchy AABB `min_y` + meter height, tri cap, `NORMAL`/`TEXCOORD_0`, material/skin joint caps, and embedded texture pixel caps against 4K VRAM bombs).
 2. Run `python .ags/cli.py media check all` (checks PBR data-map `.import`/`.meta` linear compliance and turntable 4-quadrant silhouette occupancy).
-3. Dispatch read-only `visual-critic` (`VC-VISUAL-QA`) on the turntable PNG + `media_hash[:8]`.
+3. Dispatch read-only `visual-critic` (`VC-VISUAL-QA`) on the turntable PNG + full `media_hash`.

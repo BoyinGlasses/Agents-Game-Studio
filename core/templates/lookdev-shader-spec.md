@@ -4,7 +4,7 @@
 - **Engine & Pipeline**: `[Godot 4 Forward+/Mobile | Unity URP/HDRP | Unreal 5 | Bevy/WebGPU]`
 - **Dimension**: `[2d | 2.5d | 3d]`
 - **Style Lock**: `design/art/style-bible.yaml`
-- **Gate Review (`LF-LOOKDEV-JUICE`)**: `[Pending | APPROVE <media_hash[:8]> | CONCERNS | REJECT]`
+- **Gate Review (`LF-LOOKDEV-JUICE`)**: `[Pending | APPROVE <full media_hash> | CONCERNS | REJECT]`
 
 ---
 
@@ -30,4 +30,4 @@
 ## 4. Verification & Evidence
 - `python .ags/cli.py media check shader` -> `PASS`
 - `python .ags/cli.py media check value production/qa/evidence/<slug>/<viewport>.png` -> `PASS` (`min_fg_bg_luma_delta >= 0.14`, zero clear-color void, zero clipped bloom)
-- Independent `visual-critic` sign-off on `.ags/gates/lf-lookdev-juice.md` citing `media_hash[:8]`.
+- Independent `visual-critic` sign-off on `.ags/gates/lf-lookdev-juice.md` citing the full 64-char `media_hash`.

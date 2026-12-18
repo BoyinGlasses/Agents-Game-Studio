@@ -82,7 +82,7 @@
 
 ### [Story Title] — Audio
 
-**Verification method**: `ags media check audio/all` + `AU-SOUND-BIBLE` citation + `media_hash[:8]`
+**Verification method**: `ags media check audio/all` + `AU-SOUND-BIBLE` citation + full `media_hash`
 **Evidence file**: `production/qa/evidence/[story-slug]-evidence.md`
 
 - [ ] [Peak/LUFS/DC/silence/loop-seam & polyphony `<= 4` pass]

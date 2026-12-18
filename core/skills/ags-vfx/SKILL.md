@@ -50,7 +50,7 @@ python .ags/cli.py preflight ags-vfx [mode] --brief
 
 ### 3. Read-Only Audit & Independent Visual Critique
 - **`audit`** (strictly read-only): Run `python .ags/cli.py media check shader [target]` (single file or project sweep), `python .ags/cli.py media check value <viewport.png>`, `python .ags/cli.py media check all --no-receipt` (run `media check all` without `--no-receipt` to write `media-receipt.json`), and `python .ags/cli.py check creativity`. Never invent measurements for absent shaders or screenshots — report `NOT ASSESSED`.
-- **Independent Gate**: In `full` review mode (or `production`+ polish), dispatch `visual-critic` (strictly `read-only`, never self-graded by `tech-artist` or `art-ux-director`) against `.ags/gates/lf-lookdev-juice.md` (`LF-LOOKDEV-JUICE`) and `.ags/gates/vc-visual-qa.md` (`VC-VISUAL-QA`) with fresh viewport captures and `media-receipt.json` `media_hash[:8]`.
+- **Independent Gate**: In `full` review mode (or `production`+ polish), dispatch `visual-critic` (strictly `read-only`, never self-graded by `tech-artist` or `art-ux-director`) against `.ags/gates/lf-lookdev-juice.md` (`LF-LOOKDEV-JUICE`) and `.ags/gates/vc-visual-qa.md` (`VC-VISUAL-QA`) with fresh viewport captures and `media-receipt.json` full `media_hash`.
 - Update `production/session-state/active.md` and route to `ags-plan` or `ags-dev` ([CONTRACT.md](CONTRACT.md)).
 
 ## Gate & Verdict
