@@ -1968,6 +1968,30 @@ class TestHooksUnified(unittest.TestCase):
             out_patch, _ = evaluate_hook("opencode", "PreToolUse", bad_patch, root=root)
             self.assertTrue(out_patch.blocked, "patchText breaking JSON syntax must be blocked pre-write")
 
+            # workdir="production/stories" + echo "Status: Complete" >> S-01.md must be blocked
+            story_shell = {
+                "tool": "shell",
+                "input": {"command": 'echo "Status: Complete" >> S-01.md', "workdir": "production/stories"},
+            }
+            out_story, _ = evaluate_hook("opencode", "PreToolUse", story_shell, root=root)
+            self.assertTrue(out_story.blocked, "workdir story Status: Complete shell bypass must be blocked")
+
+            # Unknown tool name with `patchText` payload is still classified as an edit tool
+            custom_patch = {
+                "tool": "custom_v2_tool",
+                "input": {"patchText": "*** Begin Patch\n*** Update File: .ags/state/receipt.json\n+{}\n*** End Patch"},
+            }
+            out_custom, _ = evaluate_hook("opencode", "PreToolUse", custom_patch, root=root)
+            self.assertTrue(out_custom.blocked, "patchText payload on non-allowlisted tool must be treated as edit")
+
+            # `ags_brief` is strictly read-only even when passed a path under .ags/state
+            brief_call = {
+                "tool_name": "mcp_ags-studio_ags_brief",
+                "tool_input": {"skill": "ags-vfx", "path": ".ags/state/receipt.json"},
+            }
+            out_brief, _ = evaluate_hook("claude", "PreToolUse", brief_call, root=root)
+            self.assertFalse(out_brief.blocked, out_brief)
+
     def test_cli_and_hooks_lazy_imports_skip_heavy_modules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
