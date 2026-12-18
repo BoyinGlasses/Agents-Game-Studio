@@ -118,7 +118,7 @@ class TestPreflightRoles(unittest.TestCase):
                               ("team", f"qa {path}"), ("qa", str(story))):
             with self.subTest(skill=skill, target=target):
                 roles = preflight(skill, target, self.root)["roles"]
-                self.assertEqual(roles["roster"]["required_review"], ["visual-critic", "tech-artist"])
+                self.assertEqual(roles["roster"]["required_review"], ["visual-critic", "creative-director"])
         self.local.write_text("creative: {strict_visual_gate: false}\n")
         self.project.write_text(self.project.read_text() + "qa: {level: minimal}\n")
         verify = preflight("verify", path, self.root)["roles"]
