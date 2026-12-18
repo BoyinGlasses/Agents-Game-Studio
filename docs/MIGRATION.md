@@ -13,7 +13,7 @@ No schema migration is needed. Upgrade the package (`python -m pip install -e .`
 ags --version                 # Confirm 4.6.0
 ags sync .                    # Refreshes .ags/cli.py, Codex UserPromptSubmit, skills, templates & engine refs
 python .ags/cli.py --version  # Confirm bundled CLI reports 4.6.0
-python .ags/cli.py doctor     # Verify harness configs, 6 hooks, MCP (10 tools incl. ags_brief), and skills
+python .ags/cli.py doctor     # Verify harness configs, 7 unified hooks, MCP (10 tools incl. ags_brief), and skills
 python .ags/cli.py preflight ags-dev --brief   # Smoke-test slim preflight + single-pass brief compilation
 python .ags/cli.py verify     # Refresh schema_version: 2 verification receipt
 ```
@@ -100,7 +100,7 @@ ags check migrate-v3 --dry-run
 # 2. Apply project.yaml upgrade (writes commented creative.dimension so 3D repos are never mis-set to 2d)
 ags check migrate-v3
 
-# 3. Non-destructively sync AGS v4 skills (26), roles (13 core + engine + 38 lenses), gates (38), rules (22), templates (46), and bz2+Base85 .ags/cli.py (< 240 KB)
+# 3. Non-destructively sync AGS v4 skills (26), roles (13 core + engine + 38 lenses), gates (38), rules (22), templates (47), and bz2+Base85 .ags/cli.py (< 240 KB)
 ags sync .
 ```
 
@@ -173,7 +173,7 @@ ags check migrate-v1 --finalize
 
 ## Scenario B: CCGS v1.1 / Codex Port -> AGS v4 Structure
 
-If you already use `project.yaml` with `.claude/`, `.codex/hooks/bridge.py`, and the 74 `.agents/skills/ccgs-*` directories:
+If you already use `project.yaml` with `.claude/`, `.codex/hooks/bridge.py`, and the 75 `.agents/skills/ccgs-*` directories:
 
 ### 1. Check for Local Customizations Before Updating
 
@@ -198,7 +198,7 @@ ags sync . --engine godot --genre roguelike --harness codex,antigravity
 What changes on disk:
 - **Standalone CLI & manifest added**: `.ags/cli.py` + `.ags/manifest.json` replace `.claude/scripts/*.sh`, `.claude/hooks/*.sh`, `yaml-helper.sh`, and `.codex/hooks/bridge.py`.
 - **Single-engine & genre isolation**: Only `docs/engine-reference/<engine>/`, the matching engine specialists (`5` Tier-1 or `3` Tier-2) in `.ags/roles/`, and selected `.ags/genres/*.md` cartridges are installed.
-- **Consolidated skills**: `.agents/skills/` moves from 74 `ccgs-*` directories to the 26 canonical `ags-*` skills (see [PARITY-LEDGER.md](./PARITY-LEDGER.md)).
+- **Consolidated skills**: `.agents/skills/` moves from 75 `ccgs-*` directories to the 26 canonical `ags-*` skills (see [PARITY-LEDGER.md](./PARITY-LEDGER.md)).
 - **Harness configs regenerated**: `.codex/{config.toml,agents/*.toml,hooks.json}`, `.agents/{hooks.json,rules/ags-*.md}`, `opencode.json` + `.opencode/`, and/or `CLAUDE.md` + `.claude/{agents/*.md,rules/ags-*.md,settings.json}` (+ `.mcp.json`).
 - **No eval bloat in game repos**: `tests/eval/` stays in the AGS v4 framework repository and is never copied into your game repo.
 
@@ -228,8 +228,10 @@ If you are adopting an **existing game codebase that has no GDDs, ADRs, or `proj
 | `/brainstorm`, `/prototype`, `/vertical-slice` | `ags-ideate` | Concept, prototype, vertical slice |
 | `/map-systems`, `/design-system`, `/quick-design` | `ags-gdd` | Systems index, full GDD, quick spec |
 | `/art-bible`, `/asset-spec`, `/asset-audit`, `/ux-design`, `/ux-review` | `ags-art-ux` | Art, style lock, 2D/3D pipelines, anti-slop UX, a11y |
+| *New in AGS v3* | `ags-audio` | Sound Bible, procedural `synth-sfx`, split mastering, adaptive music & DSP |
 | *New in AGS v4* | `ags-vfx` | 2D/3D lighting color script, `NaN`-safe shaders, VFX, 3Cs & 6-channel juice |
 | *New in AGS v4* | `ags-world` | Anti-whip cameras, Cutscene Sandbox, spatial metrics, Kishotenketsu/FTUE, voice craft |
+| *New in AGS v3* | `ags-simulate` | 6 deterministic quantitative simulation engines (`economy`, `combat-ttk`, `odds`, `idle-curve`, `graph-solver`, `throughput`) |
 | `/design-review`, `/review-all-gdds`, `/consistency-check`, `/balance-check`, `/content-audit`, `/propagate-design-change` | `ags-design-review` | All GDD & balance reviews |
 | `/create-architecture`, `/architecture-decision`, `/create-control-manifest` | `ags-architect` | Master arch, ADRs, control manifest |
 | `/architecture-review`, `/tech-debt`, `/scope-check` | `ags-arch-review` | Arch review, tech debt, scope check |
@@ -242,9 +244,10 @@ If you are adopting an **existing game codebase that has no GDDs, ADRs, or `proj
 | `/team-*` (all 9 domain teams) | `ags-team` | Multi-role domain playbooks (`team.size` aware) |
 | `/gate-check` | `ags-gate` | Phase transition checks & director panel |
 | `/localize` | `ags-localize` | Localization tables, pseudoloc, RTL/CJK |
+| *New in AGS v3* | `ags-gtm` | Store page, playtest/Next Fest funnel, presskit, platform cert, ratings & compliance |
 | `/release-checklist`, `/launch-checklist`, `/changelog`, `/patch-notes`, `/day-one-patch`, `/hotfix` | `ags-release` | Release checklists, notes, hotfixes |
 | `/skill-test`, `/skill-improve` | `ags-skill-ops` | Skill/role validation & eval rubric |
-| `bash .claude/scripts/<script>.sh` | `python .ags/cli.py check <subcommand>` | `adr-graph`, `gdd`, `artifacts`, `coherence`, `receipts`, `review-scope`, `rotate-state`, `creativity`, `migrate-v1/v2/v3` |
+| `bash .claude/scripts/<script>.sh` | `python .ags/cli.py check <subcommand>` | `adr-graph`, `gdd`, `artifacts`, `coherence`, `receipts`, `review-scope`, `rotate-state`, `lfs`, `save-compat`, `l10n`, `assets`, `creativity`, `compliance`, `migrate-v1/v2/v3` |
 | *New verification receipts* | `python .ags/cli.py verify` / `media check all` | Writes `.ags/state/receipt.json` and `.ags/state/media-receipt.json` checked by `story_gate` |
 
 ---
