@@ -24,6 +24,7 @@ from ags import PACKAGE_NAME, __version__
 from ags.adapters.common import _compact_bundle_source, bundle_standalone_cli
 from ags.build import _snapshot_tree, _tree_drift
 from ags.config import parse_yaml
+from ags.mcp import MCP_TOOLS
 
 try:
     import tomllib  # type: ignore[import-not-found]
@@ -75,6 +76,84 @@ def _read_json_version(path: Path) -> str:
     return version.strip()
 
 
+_NUMBER_WORDS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+}
+_COUNT_TOKEN = r"(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+
+
+def _parse_count(token: str) -> int | None:
+    low = token.strip().lower()
+    if low.isdigit():
+        return int(low)
+    return _NUMBER_WORDS.get(low)
+
+
+def _doc_count_drift(root: Path) -> list[str]:
+    """Verify README.md and docs/PARITY-LEDGER.md do not drift on MCP tool or template counts."""
+    drifts: list[str] = []
+    expected_mcp = len(MCP_TOOLS)
+    templates_dir = root / "core" / "templates"
+    expected_templates = len(list(templates_dir.rglob("*.md"))) if templates_dir.is_dir() else 0
+
+    readme_path = root / "README.md"
+    if readme_path.is_file():
+        text = readme_path.read_text(encoding="utf-8-sig")
+        mcp_patterns = (
+            rf"(?i)\b({_COUNT_TOKEN})\s+MCP(?:\s+stdio)?\s+tools?\b",
+            rf"(?i)\b(?:expose|exposing)\s+({_COUNT_TOKEN})\s+(?:studio\s+)?tools?\b",
+        )
+        mcp_found: list[int] = []
+        for pat in mcp_patterns:
+            for match in re.finditer(pat, text):
+                parsed = _parse_count(match.group(1))
+                if parsed is not None:
+                    mcp_found.append(parsed)
+                    if parsed != expected_mcp:
+                        drifts.append(
+                            f"README.md: MCP tool count drift — expected {expected_mcp}, found {match.group(0)!r}"
+                        )
+        if (expected_templates > 0 or "ags mcp" in text) and not mcp_found:
+            drifts.append(f"README.md: missing MCP tool count (expected {expected_mcp})")
+
+        if expected_templates > 0:
+            tpl_match = re.search(r"(?m)^\|\s*Document templates\s*\|\s*(\d+)\s*\+\s*`project\.yaml`", text)
+            actual_tpl = int(tpl_match.group(1)) if tpl_match else None
+            if actual_tpl != expected_templates:
+                drifts.append(
+                    f"README.md: template count drift — expected {expected_templates}, found {actual_tpl!r}"
+                )
+
+    ledger_path = root / "docs" / "PARITY-LEDGER.md"
+    if ledger_path.is_file():
+        text = ledger_path.read_text(encoding="utf-8-sig")
+        ledger_mcp = [int(m.group(1)) for m in re.finditer(r"(?i)\b(\d+)-tool\s+(?:`ags mcp`|JSON-RPC)", text)]
+        for actual in ledger_mcp:
+            if actual != expected_mcp:
+                drifts.append(
+                    f"docs/PARITY-LEDGER.md: MCP tool count drift — expected {expected_mcp}, found {actual}"
+                )
+        if (expected_templates > 0 or "ags mcp" in text) and not ledger_mcp:
+            drifts.append(f"docs/PARITY-LEDGER.md: missing MCP tool count (expected {expected_mcp})")
+
+        if expected_templates > 0:
+            tpl_checks = (
+                ("summary row", r"(?m)^\|\s*\*\*Templates\*\*\s*\|[^|]*\|\s*(\d+)\s+reconciled\s+`\.md`"),
+                ("section 6 heading", r"(?m)^##\s+6\.\s+Templates\s+\((\d+)\s+`\.md`"),
+                ("section 6A heading", r"(?m)^###\s+6A\.\s+(\d+)\s+Reconciled\s+Templates\b"),
+            )
+            for label, pat in tpl_checks:
+                match = re.search(pat, text)
+                actual_tpl = int(match.group(1)) if match else None
+                if actual_tpl != expected_templates:
+                    drifts.append(
+                        f"docs/PARITY-LEDGER.md ({label}): template count drift — expected {expected_templates}, found {actual_tpl!r}"
+                    )
+
+    return drifts
+
+
 def _current_version_drift(root: Path, version: str) -> list[str]:
     """Check only the current release labels, leaving history and engine pins alone."""
     hero = r"<text\b[^>]*>\s*v([^<\s]+)\s*</text>"
@@ -104,6 +183,21 @@ def _current_version_drift(root: Path, version: str) -> list[str]:
             actual = framework.get("version") if isinstance(framework, dict) else None
         if actual != version:
             drifts.append(f"{name}: expected {version}, found {actual!r}")
+
+    common_path = root / "ags" / "adapters" / "common.py"
+    if common_path.is_file():
+        common_text = common_path.read_text(encoding="utf-8-sig")
+        for match in re.finditer(
+            r'(?m)^\s*version:\s*["\']?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)["\']?\b',
+            common_text,
+        ):
+            found = match.group(1)
+            if found != version:
+                drifts.append(
+                    f"ags/adapters/common.py: hardcoded stale version literal {found!r} (expected dynamic __version__ or {version!r})"
+                )
+
+    drifts.extend(_doc_count_drift(root))
     return drifts
 
 
