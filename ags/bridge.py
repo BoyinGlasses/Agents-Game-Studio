@@ -39,6 +39,7 @@ _PROBE_ACTIONS = {
     "bevy": ("scene_tree",),
 }
 _RUN_FIELDS = ("run_id", "scene", "build", "device")
+MAX_BRIDGE_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MiB HTTP bridge response cap
 
 _GODOT_PLUGIN_CFG = f"""\
 [plugin]
@@ -469,7 +470,10 @@ def bridge_probe(
         req = urllib.request.Request(f"http://{url_host}:{port}/", data=json.dumps(request, allow_nan=False).encode(),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            reply = json.loads(resp.read(), parse_float=_finite_float, parse_constant=_finite_float)
+            raw_body = resp.read(MAX_BRIDGE_RESPONSE_BYTES + 1)
+        if len(raw_body) > MAX_BRIDGE_RESPONSE_BYTES:
+            raise ValueError(f"Bridge response exceeds {MAX_BRIDGE_RESPONSE_BYTES} byte limit")
+        reply = json.loads(raw_body, parse_float=_finite_float, parse_constant=_finite_float)
         data = _probe_data(reply, eng, action)
     except (urllib.error.HTTPError, HTTPException, ValueError, OverflowError) as exc:
         return failed("BRIDGE_ERROR", str(exc))
