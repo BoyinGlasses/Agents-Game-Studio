@@ -835,6 +835,109 @@ class TestMcpStdioAndProtocol(unittest.TestCase):
             self.assertEqual(rec["source_spec"], "economy.json")
             self.assertFalse(rec["sample_input"])
 
+    def test_mcp_b2_path_traversal_state_guard_content_length_and_cli_errors(self) -> None:
+        from ags.mcp import MAX_CONTENT_LENGTH
+
+        with tempfile.TemporaryDirectory() as td_root, tempfile.TemporaryDirectory() as td_outside:
+            root = Path(td_root).resolve()
+            outside = Path(td_outside).resolve()
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            state_dir = root / ".ags" / "state"
+            state_dir.mkdir(parents=True)
+            receipt = state_dir / "receipt.json"
+            receipt.write_text('{"verdict":"PASS"}\n', encoding="utf-8")
+
+            # 1) ags_media_process blocks external escape & .ags/state/receipt.json overwrite
+            escaped_svg = outside / "escaped.svg"
+            for idx, bad_out in enumerate((str(escaped_svg), "../escaped.svg", ".ags/state/receipt.json"), start=101):
+                resp = handle_mcp_request(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": idx,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "ags_media_process",
+                            "arguments": {"operation": "svg-icon", "params": {"kind": "badge", "out": bad_out}},
+                        },
+                    },
+                    default_root=root,
+                )
+                self.assertIn("error", resp, resp)
+                self.assertEqual(resp["error"]["code"], -32602, resp)
+            self.assertFalse(escaped_svg.exists())
+            self.assertEqual(receipt.read_text(encoding="utf-8"), '{"verdict":"PASS"}\n')
+
+            # 2) ags_check(adr-graph) blocks external path escape cleanly with isError: True
+            (outside / "adr-0001-secret.md").write_text("# ADR 1\n", encoding="utf-8")
+            for idx, target in enumerate((str(outside), "../outside"), start=110):
+                resp = handle_mcp_request(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": idx,
+                        "method": "tools/call",
+                        "params": {"name": "ags_check", "arguments": {"subcommand": "adr-graph", "target": target}},
+                    },
+                    default_root=root,
+                )
+                self.assertTrue(resp["result"]["isError"], resp)
+                data = json.loads(resp["result"]["content"][0]["text"])
+                self.assertIn("escapes project root", data["stderr"])
+
+            # 3) ags_simulate(input_file) blocks external path escape cleanly with isError: True
+            ext_spec = outside / "ext_economy.json"
+            ext_spec.write_text(json.dumps({"days": 5, "cohorts": [{"daily_faucet": 10, "daily_sink": 10}]}), encoding="utf-8")
+            for idx, in_file in enumerate((str(ext_spec), "../ext_economy.json"), start=120):
+                resp = handle_mcp_request(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": idx,
+                        "method": "tools/call",
+                        "params": {"name": "ags_simulate", "arguments": {"engine": "economy", "input_file": in_file}},
+                    },
+                    default_root=root,
+                )
+                self.assertTrue(resp["result"]["isError"], resp)
+                data = json.loads(resp["result"]["content"][0]["text"])
+                self.assertIn("escapes project root", data["error"])
+
+            # 4) Oversized Content-Length header is rejected cleanly without OOM
+            oversized_hdr = f"Content-Length: {MAX_CONTENT_LENGTH + 1}\r\n\r\n".encode("ascii")
+            ping = json.dumps({"jsonrpc": "2.0", "id": 130, "method": "ping"}).encode("utf-8")
+            good_msg = f"Content-Length: {len(ping)}\r\n\r\n".encode("ascii") + ping
+            proc = subprocess.run(
+                [sys.executable, "-B", "-m", "ags", "mcp"],
+                cwd=ROOT,
+                input=oversized_hdr + good_msg,
+                capture_output=True,
+                timeout=20,
+                check=True,
+            )
+            self.assertIn(b"-32700", proc.stdout)
+            self.assertIn(b"exceeds", proc.stdout)
+            self.assertIn(b'"id": 130', proc.stdout)
+
+            # 5) CLI `ags media process` missing --out exits 1 cleanly without raw traceback
+            in_png = root / "in.png"
+            in_png.write_bytes(encode_png_rgba(4, 4, bytes([255, 0, 0, 255] * 16)))
+            in_wav = root / "in.wav"
+            in_wav.write_bytes(b"RIFF" + b"\x00" * 40)
+            for op, inp in (("clean-sprite", in_png), ("master-audio", in_wav)):
+                with self.subTest(op=op):
+                    cli = subprocess.run(
+                        [sys.executable, "-B", "-m", "ags", "media", "process", op, "--input", str(inp), "--root", str(root), "--json"],
+                        cwd=ROOT,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        timeout=20,
+                        check=False,
+                    )
+                    self.assertEqual(cli.returncode, 1, cli.stdout + cli.stderr)
+                    self.assertNotIn("Traceback", cli.stderr)
+                    self.assertIn("ags media process error:", cli.stderr)
+                    err_obj = json.loads(cli.stdout)
+                    self.assertEqual((err_obj["status"], err_obj["operation"]), ("FAIL", op))
+
 
 _RUN = {
     "engine": "godot", "source": "runtime", "runtime": True, "run_id": "run-73",
