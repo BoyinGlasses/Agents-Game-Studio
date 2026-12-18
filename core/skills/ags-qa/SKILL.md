@@ -35,6 +35,8 @@ python .ags/cli.py preflight ags-qa [sub-mode] [args] --brief
 
 Select the requested sub-mode (or ask the user to choose if omitted) and follow its dedicated playbook:
 
+### Phase 1: Test Infrastructure & Sprint QA Planning
+
 1. **`test-setup [force]`** -> [references/test-setup.md](references/test-setup.md)
    - Require configured engine (`ags-settings` if missing). Check existing `tests/` and CI; `force` creates missing files only and never overwrites existing test files.
    - Scaffold `tests/{unit,integration,smoke}/`, `tests/README.md` (manual evidence under `production/qa/evidence/`), engine runner, `tests/smoke/critical-paths.md`, and `.github/workflows/tests.yml`.
@@ -44,6 +46,9 @@ Select the requested sub-mode (or ask the user to choose if omitted) and follow 
 3. **`qa-plan [sprint|feature:<sys>|story:<path>|full]`** -> [references/qa-plan.md](references/qa-plan.md)
    - Enforce **N=0 guard**: zero resolved stories stops with `NOT ASSESSED — no stories in scope`.
    - Use targeted section reads per story, preserve authoritative `Type:` headers (flag missing `Type:` when inferred), mine GDD sections per system workflow tier and `qa.level`, apply `.ags/templates/test-plan.md`, write `production/qa/qa-plan-[sprint-slug]-[date].md`, optionally back-fill story `## QA Test Cases`, and record in `production/session-state/active.md`.
+
+### Phase 2: Execution Gates — Smoke, Regression & Soak
+
 4. **`smoke-check [sprint|quick] [--platform pc|console|mobile|all]`** -> [references/smoke-check.md](references/smoke-check.md)
    - Run `python .ags/cli.py check coherence` first. Verify actual game test files exist under `tests/{unit,integration,smoke}/` (placeholder directories alone yield `NOT ASSESSED`).
    - Run engine tests headlessly (Unity requires `com.unity.test-framework` check + `timeout 900`), map story coverage, execute manual smoke batches naming `Checklist source:`, and write `production/qa/smoke-[date].md` with build, platform, environment, run logs, observations, and measurements. Keep staging and production results separate.
@@ -52,6 +57,9 @@ Select the requested sub-mode (or ask the user to choose if omitted) and follow 
    - Map critical paths (GDDs per workflow tier, or latest smoke report at `workflow: minimal`) and closed bugs (`production/qa/bugs/*.md`), detect coverage drift, and update `tests/regression-suite.md` (empty denominator forces `NOT ASSESSED` instead of `0%`/`100%`).
 6. **`soak-test [30m|1h|2h|4h|pcg-soak|net-soak|bot] [memory|stability|balance|all]`** -> [references/soak-test.md](references/soak-test.md)
    - Generate timed observation checkpoints using unit-agnostic deltas against T+0 (plus Godot Orphan Nodes floor), `pcg-soak` (`10,000`-seed headless reachability/crash sweep), `net-soak` (`150ms` RTT / `5%` packet-loss jitter simulation), `save-compat` (`python .ags/cli.py check save-compat`), or chaos/monkey bot input sweeps — never guess unverified monitor units; write `production/qa/soak-test-[date]-[duration].md`.
+
+### Phase 3: Flakiness Triage & Playtest Reporting
+
 7. **`test-flakiness [ci-log-path|scan|registry]`** -> [references/test-flakiness.md](references/test-flakiness.md)
    - Parse JUnit XML or engine logs across runs, classify failure rate (>25% quarantine, 5–25% fix soon, 1–5% monitor) and root cause, append quarantine entries to `tests/regression-suite.md` (never delete test files), and optionally write `production/qa/flakiness-report-[date].md`.
 8. **`playtest-report [new|analyze <path>]`** -> [references/playtest-report.md](references/playtest-report.md)

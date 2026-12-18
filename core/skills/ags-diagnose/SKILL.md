@@ -38,10 +38,15 @@ python .ags/cli.py preflight ags-diagnose [perf|security|both] [args] --brief
 
 Route to `perf`, `security`, or both in sequence:
 
+### Phase 1: Performance Profiling
+
 1. **Performance Profiling (`perf [system|full]`)** -> [references/perf-profile.md](references/perf-profile.md)
    - **Insufficient-Input Gate (run first)**: Inventory all inputs as `FOUND` or `ABSENT`. Missing required inputs make that section **`NOT ASSESSED — NO DATA`**; all inputs `ABSENT` (or unresolved code root) stops the run with **`NOT ASSESSED — NO DATA`**. Never estimate against template placeholders (`[16.67ms]`); any metric lacking a committed budget is **`NOT ASSESSED`**.
    - Resolve `performance.enforce`, load the four `performance.*` config keys (fallback to design docs / `AGENTS.md`), inspect CPU, Memory, Rendering, and I/O hotspots using `test-engineer` with `.ags/roles/performance-analyst.md`.
    - Confirm and write `production/polish/[scope]-report-[date].md` keeping all `NOT ASSESSED` sections intact. If any Fix Effort is M/L, run Phase 5 scope/timeline choices (`ags-arch-review`, `ags-architect`, or `### Deferred to Polish`).
+
+### Phase 2: Security Audit
+
 2. **Security Audit (`security [full|network|save|input|quick]`)** -> [references/security-audit.md](references/security-audit.md)
    - Verify `engine.name`, `engine.language`, code root, and `platform.multiplayer` scope. Delegate to `code-reviewer` with `.ags/roles/security-engineer.md` (or perform directly using `.ags/roles/security-engineer.md` if delegation is unavailable).
    - Consult `docs/engine-reference/<engine>/` before scanning Categories 1–6:
