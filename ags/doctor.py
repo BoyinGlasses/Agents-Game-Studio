@@ -77,7 +77,7 @@ def _check_hook_registration(root: Path, harness: str) -> str | None:
         ptxt = plugin.read_text(encoding="utf-8-sig", errors="replace")
         if "export default" not in ptxt or "setup(" not in ptxt:
             return "opencode/ags-hooks.ts: missing OpenCode v2 default { id, setup } export"
-        events.append("UserPromptSubmit")
+        events.extend(["UserPromptSubmit", "PreCompact"])
         missing = [event for event in events if not re.search(rf"""\brunAgsHook\s*\(\s*(['"]){event}\1\s*,""", ptxt)]
     else:
         rel = {"claude": ".claude/settings.json", "codex": ".codex/hooks.json", "antigravity": ".agents/hooks.json"}[harness]
