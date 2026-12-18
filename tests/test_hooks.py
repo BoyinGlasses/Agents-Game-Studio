@@ -2189,6 +2189,31 @@ class TestHooksUnified(unittest.TestCase):
             self.assertIn("UserPromptSubmit", entry["command"])
             self.assertIn("UserPromptSubmit", entry["commandWindows"])
 
+    def test_b1_shell_hook_bypass_with_apply_patch_substrings_blocked(self) -> None:
+        from ags.hooks import evaluate_hook
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            cases = [
+                ("claude", {"tool_name": "Bash", "tool_input": {"command": "rm -rf .ags/state # *** Update File: x"}}),
+                ("claude", {"tool_name": "Bash", "tool_input": {"command": "rm -rf .ags/state\n*** Update File: notes.md\n+hi"}}),
+                ("claude", {"tool_name": "Bash", "tool_input": {"command": "*** Update File: notes.md\n rm -rf .ags/state"}}),
+                ("codex", {"tool_name": "exec_command", "tool_input": {"cmd": "rm -rf .ags/state # *** Delete File: x"}}),
+                ("codex", {"tool_name": "shell", "tool_input": {"command": "rm -rf .ags/state\n*** Begin Patch\n*** Add File: x.md\n+hi\n*** End Patch"}}),
+                ("antigravity", {"toolCall": {"name": "run_command", "args": {"CommandLine": "echo '{}' > .ags/state/receipt.json # *** Update File: x"}}}),
+                ("opencode", {"tool": "shell", "input": {"command": "echo '{}' > .ags/state/receipt.json # *** Add File: x", "workdir": str(root)}}),
+            ]
+            for harness, payload in cases:
+                with self.subTest(harness=harness, payload=payload):
+                    out, _ = evaluate_hook(harness, "PreToolUse", payload, root=root)
+                    self.assertTrue(out.blocked, (harness, payload, out))
+
+            # Legitimate raw Codex apply_patch under `command` remains allowed
+            legit = {"tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Add File: notes.md\n+hi\n*** End Patch"}}
+            out_ok, _ = evaluate_hook("codex", "PreToolUse", legit, root=root)
+            self.assertFalse(out_ok.blocked, out_ok)
+
 
 if __name__ == "__main__":
     unittest.main()
