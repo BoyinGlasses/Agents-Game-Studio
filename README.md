@@ -72,7 +72,7 @@ ags-ideate -> ags-gdd / ags-art-ux / ags-audio / ags-vfx / ags-world / ags-simul
 ```
 
 > [!TIP]
-> Every initialized game repo gets a self-contained `.ags/cli.py` (`bz2+Base85`, `< 240 KB`) and `.ags/manifest.json`. Hooks, bilingual routing & role briefs, preflight, media QA & workshop, simulations, 9 MCP stdio tools, offline `ags sync`, and static validators all run locally with zero external dependencies.
+> Every initialized game repo gets a self-contained `.ags/cli.py` (`bz2+Base85`, `< 240 KB`) and `.ags/manifest.json`. Hooks, bilingual routing & role briefs, preflight, media QA & workshop, simulations, 10 MCP stdio tools, offline `ags sync`, and static validators all run locally with zero external dependencies.
 
 ## Why AGS v4
 
@@ -94,7 +94,7 @@ flowchart LR
     R["2. Thin router<br/>AGENTS.md (&lt;110L)<br/>+ 22 glob rules"]
     S["3. 26 skills + 12 genres<br/>ags-*/SKILL.md<br/>+ 13 CONTRACT.md"]
     A["4. Studio roles<br/>.ags/roles/<br/>13 core + engine + 38 lenses"]
-    V["5. Dual receipts, Media &amp; MCP<br/>receipt.json + media-receipt.json<br/>+ sim-receipt + 9 MCP tools"]
+    V["5. Dual receipts, Media &amp; MCP<br/>receipt.json + media-receipt.json<br/>+ sim-receipt + 10 MCP tools"]
 
     H --> R --> S --> A --> V
     V -->|"dual-receipt story_gate + checkpoint_sync"| H
@@ -104,7 +104,7 @@ flowchart LR
 2. **Router and rules** keep `AGENTS.md` under 110 lines and attach 22 domain rules by file path and extension (including `lighting-postprocess.md`, `ui-typography-motion.md`, and `NaN`-safe `shader-code.md`).
 3. **Skills and genre cartridges** load only the active sub-mode reference (`references/*.md`) across 26 canonical skills (adding `ags-vfx` and `ags-world`, plus deep upgrades to `ags-art-ux` and `ags-audio`).
 4. **Roles and gates** separate 6 strictly `read-only` reviewers (`scout`, `creative-director`, `technical-director`, `qa-lead`, `code-reviewer`, `visual-critic`) from 7 `workspace-write` executors, backed by 38 zero-escalation domain lenses and 38 director gates that rank `FAIL > NOT ASSESSED > PASS`.
-5. **Proof** closes the loop: `ags verify` + `ags media check all` emit dual tamper-guarded receipts (`receipt.json` + `media-receipt.json`), `ags media` synthesizes/processes assets, `ags simulate` proves quantitative balance, and `ags mcp` / `ags bridge` expose 9 tools directly to the harness.
+5. **Proof** closes the loop: `ags verify` + `ags media check all` emit dual tamper-guarded receipts (`receipt.json` + `media-receipt.json`), `ags media` synthesizes/processes assets, `ags simulate` proves quantitative balance, and `ags mcp` / `ags bridge` expose 10 tools directly to the harness.
 
 ## Engines, genres, and rigor
 
@@ -169,7 +169,7 @@ python .ags/cli.py simulate throughput --input design/balance/factory-recipes.js
 
 ### Zero-dependency MCP server (`ags mcp`) and opt-in engine bridge (`ags bridge`)
 
-`python .ags/cli.py mcp` runs a pure-stdlib JSON-RPC 2.0 stdio server exposing nine tools: `ags_preflight`, `ags_route`, `ags_verify`, `ags_check`, `ags_simulate`, `ags_doctor`, `ags_bridge_call`, `ags_media_check`, and `ags_media_process`. In `indie` and `studio` rigor (or whenever `--mcp` is passed), `ags init` and `ags sync` register `ags-studio` automatically in Codex, Claude Code, and OpenCode configs.
+`python .ags/cli.py mcp` runs a pure-stdlib JSON-RPC 2.0 stdio server exposing 10 tools: `ags_preflight`, `ags_route`, `ags_brief`, `ags_verify`, `ags_check`, `ags_simulate`, `ags_doctor`, `ags_bridge_call`, `ags_media_check`, and `ags_media_process`. In `indie` and `studio` rigor (or whenever `--mcp` is passed), `ags init` and `ags sync` register `ags-studio` automatically in Codex, Claude Code, and OpenCode configs.
 
 For live editor inspection, `ags bridge` connects over localhost without injecting plugins during `ags init`:
 
@@ -220,7 +220,7 @@ Default ports are chosen to avoid editor debugger collisions: `godot` `6077` (av
 | Domain lenses | 38 | [`core/agents/lenses/`](core/agents/lenses/) | `<= 3.0KB` each; `role_kind: lens` (no sandbox escalation), 100% bidirectional parent sync |
 | Director & lead gates | 38 | [`core/gates/`](core/gates/) | `NOT ASSESSED` ranking + `Special Handling`, zero orphaned gates |
 | Path & domain rules | 23 | [`core/rules/`](core/rules/) | `<110`-line `AGENTS.md` + 22 glob rules (`<= 45` lines each) |
-| Document templates | 46 + `project.yaml` | [`core/templates/`](core/templates/) | Zero orphaned templates, `schema_version: 3` (`style_bible_version: 1`) |
+| Document templates | 47 + `project.yaml` | [`core/templates/`](core/templates/) | Zero orphaned templates, `schema_version: 3` (`style_bible_version: 1`) |
 | Engine reference docs | 84 | [`core/engine-reference/`](core/engine-reference/) | 9 engine packs, all `modules/*.md <= 180` lines |
 
 ## CLI reference
