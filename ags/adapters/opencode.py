@@ -348,22 +348,24 @@ def apply_opencode(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = F
         agent_path.write_text(md_text, encoding="utf-8")
         written.append(agent_path)
 
+    shell_perms = {
+        "*": "ask",
+        "git status*": "allow",
+        "git diff*": "allow",
+        "git log*": "allow",
+        "python .ags/cli.py*": "allow",
+        "python3 .ags/cli.py*": "allow",
+        "py .ags/cli.py*": "allow",
+        "rm -rf *": "deny",
+        "git push --force*": "deny",
+        "git reset --hard*": "deny",
+    }
     opencode_cfg = {
         "$schema": "https://opencode.ai/config.json",
         "instructions": ["AGENTS.md"],
         "permission": {
-            "bash": {
-                "*": "ask",
-                "git status*": "allow",
-                "git diff*": "allow",
-                "git log*": "allow",
-                "python .ags/cli.py*": "allow",
-                "python3 .ags/cli.py*": "allow",
-                "py .ags/cli.py*": "allow",
-                "rm -rf *": "deny",
-                "git push --force*": "deny",
-                "git reset --hard*": "deny",
-            },
+            "bash": dict(shell_perms),
+            "shell": dict(shell_perms),
             "edit": "allow",
             "read": {
                 "*": "allow",
