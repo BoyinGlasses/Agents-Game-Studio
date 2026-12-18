@@ -376,6 +376,69 @@ class TestBriefCompilerAndPathLenses(unittest.TestCase):
                 [],
             )
 
+    def test_h2_file_uri_and_absolute_workspace_path_routing(self) -> None:
+        from ags.hooks import evaluate_hook
+        from ags.roles import _normalize_rel_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            proj_dir = base / "proj"
+            proj_dir.mkdir()
+            root = _setup_creative_project(proj_dir, engine="Godot", with_dna=True)
+            outside = base / "outside"
+            outside.mkdir()
+            ext_shader = outside / "water.gdshader"
+            ext_shader.write_text("shader_type spatial;\n", encoding="utf-8")
+
+            # 1) External file:// URI and external absolute path must NEVER match **/*.gdshader
+            for bad in (
+                ext_shader.as_uri(),
+                str(ext_shader),
+                "file:///tmp/external/water.gdshader",
+                "file://remote-host/share/water.gdshader",
+                "https://example.com/shaders/water.gdshader",
+            ):
+                with self.subTest(external=bad):
+                    self.assertIsNone(_normalize_rel_path(bad, root=root))
+                    self.assertIsNone(_normalize_rel_path(bad))
+                    res_ext = route_request("fix this file", paths=[bad], root=root)
+                    self.assertFalse(res_ext["matched"], (bad, res_ext))
+                    out_ext, _ = evaluate_hook(
+                        "opencode",
+                        "UserPromptSubmit",
+                        {"directory": str(root), "prompt": "fix this file", "paths": [bad]},
+                        root=root,
+                    )
+                    self.assertEqual(out_ext.message, "", (bad, out_ext))
+
+            # 2) In-repo file:// URI for design/art/style-bible.yaml routes to ags-art-ux / style-lock
+            style_uri = (root / "design" / "art" / "style-bible.yaml").as_uri()
+            self.assertEqual(_normalize_rel_path(style_uri, root=root), "design/art/style-bible.yaml")
+            res_style = route_request("update this file", paths=[style_uri], root=root)
+            self.assertTrue(res_style["matched"], res_style)
+            self.assertEqual(res_style["skill"], "ags-art-ux")
+            self.assertEqual(res_style["mode"], "style-lock")
+            out_style, _ = evaluate_hook(
+                "opencode",
+                "UserPromptSubmit",
+                {"directory": str(root), "prompt": "update this file", "files": [{"uri": style_uri}]},
+                root=root,
+            )
+            self.assertIn("[AGS Route] ags-art-ux/style-lock", out_style.message)
+
+            # 3) In-repo absolute path for shaders/water.gdshader routes to ags-vfx
+            abs_shader = str(root / "shaders" / "water.gdshader")
+            self.assertEqual(_normalize_rel_path(abs_shader, root=root), "shaders/water.gdshader")
+            res_shader = route_request("fix this file", paths=[abs_shader], root=root)
+            self.assertTrue(res_shader["matched"], res_shader)
+            self.assertEqual(res_shader["skill"], "ags-vfx")
+            self.assertEqual(res_shader["mode"], "shader-recipe")
+
+            # 4) Percent-encoded spaces in in-repo file:// URI decode cleanly; hidden .ags/ paths remain rejected
+            spaced_shader = root / "my shaders" / "water.gdshader"
+            self.assertEqual(_normalize_rel_path(spaced_shader.as_uri(), root=root), "my shaders/water.gdshader")
+            self.assertIsNone(_normalize_rel_path((root / ".ags" / "state" / "receipt.json").as_uri(), root=root))
+
     def test_unmounted_fallback_keeps_all_six_read_only_core_roles(self) -> None:
         expected_ro = {
             "creative-director",
