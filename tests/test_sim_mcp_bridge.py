@@ -1240,6 +1240,44 @@ class TestBridgeEvidence(unittest.TestCase):
             self.assertTrue(wres["ok"])
             self.assertTrue(any("--remote-debugging-port=9333" in n for n in wres["notes"]), wres["notes"])
 
+    def test_bridge_enforces_bounded_response_read_and_blocks_ssrf(self) -> None:
+        from ags.bridge import MAX_BRIDGE_RESPONSE_BYTES
+
+        self.assertEqual(MAX_BRIDGE_RESPONSE_BYTES, 10 * 1024 * 1024)
+        seen_sizes: list[int | None] = []
+
+        class _BoundedResp:
+            def __init__(self, payload: bytes) -> None:
+                self._payload = payload
+
+            def __enter__(self) -> _BoundedResp:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+            def read(self, size: int = -1) -> bytes:
+                seen_sizes.append(size)
+                return self._payload if size < 0 else self._payload[:size]
+
+        # Bounded read argument passed and oversized payload rejected cleanly as BRIDGE_ERROR
+        with patch("ags.bridge.MAX_BRIDGE_RESPONSE_BYTES", 256), patch(
+            "ags.bridge.urllib.request.urlopen", return_value=_BoundedResp(b"{" + b" " * 300 + b"}")
+        ):
+            over = bridge_probe("metrics", root=self.root, engine_override="godot")
+        self.assertEqual(seen_sizes, [257])
+        self.assertFalse(over["ok"])
+        self.assertEqual(over["status"], "BRIDGE_ERROR")
+        self.assertIn("exceeds", over["message"])
+        self.assertFalse(self.receipt.exists())
+
+        # Local override bridge.host=169.254.169.254 blocked before any network call
+        (self.root / "project.local.yaml").write_text("bridge:\n  host: 169.254.169.254\n", encoding="utf-8")
+        with patch("ags.bridge.urllib.request.urlopen", side_effect=AssertionError("SSRF blocked")):
+            blocked = bridge_probe("metrics", root=self.root, engine_override="godot")
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["status"], "BRIDGE_UNSUPPORTED_HOST")
+
 
 if __name__ == "__main__":
     unittest.main()
