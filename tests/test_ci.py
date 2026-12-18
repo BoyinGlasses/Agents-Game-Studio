@@ -16,6 +16,7 @@ from unittest.mock import patch
 from ags import __version__
 from ags.adapters.common import bundle_standalone_cli, collect_ags_sources
 from ags.init_cmd import run_init
+from ags.mcp import MCP_TOOLS
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -236,6 +237,95 @@ class TestCICheckHelper(unittest.TestCase):
             ]
             self.assertEqual(lines, expected)
 
+    def test_parity_catches_common_py_stale_version_and_allows_dynamic_version(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name in ("ags/__init__.py", "pyproject.toml", "plugin.json", ".codex-plugin/plugin.json"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, root / name)
+            _write_version_references(root, __version__)
+            common = root / "ags" / "adapters" / "common.py"
+            common.parent.mkdir(parents=True, exist_ok=True)
+
+            # Hardcoded stale version literal fails parity
+            common.write_text('schema_version: 3\nframework:\n  version: 4.0.0\n', encoding="utf-8")
+            rc_stale, msg_stale = ci_check.check_version_parity(root)
+            self.assertEqual(rc_stale, 1, msg_stale)
+            self.assertIn("ags/adapters/common.py", msg_stale)
+
+            # Dynamic {__version__} interpolation passes parity
+            common.write_text('schema_version: 3\nframework:\n  version: {__version__}\n', encoding="utf-8")
+            rc_dyn, msg_dyn = ci_check.check_version_parity(root)
+            self.assertEqual(rc_dyn, 0, msg_dyn)
+
+    def test_parity_catches_readme_and_parity_ledger_mcp_and_template_count_drift(self) -> None:
+        mcp_n = len(MCP_TOOLS)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name in ("ags/__init__.py", "pyproject.toml", "plugin.json", ".codex-plugin/plugin.json"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, root / name)
+            _write_version_references(root, __version__)
+            (root / "core" / "templates" / "a.md").write_text("# A\n", encoding="utf-8")
+            (root / "core" / "templates" / "b.md").write_text("# B\n", encoding="utf-8")
+
+            good_readme = (
+                f"| `ags build [--check]` | Compile and sync `{__version__}` manifests |\n"
+                f"{mcp_n} MCP stdio tools; `ags mcp` exposing {mcp_n} tools.\n"
+                "| Document templates | 2 + `project.yaml` | [`core/templates/`](core/templates/) | ok |\n"
+            )
+            good_ledger = (
+                f"| **Checks** | 8 | {mcp_n}-tool `ags mcp` | ok |\n"
+                "| **Templates** | 46 `.md` | 2 reconciled `.md` | ok |\n"
+                f"| *New* | `ags/mcp.py` ({mcp_n}-tool JSON-RPC 2.0 stdio server) | `ags mcp` |\n"
+                "## 6. Templates (2 `.md` + `project.yaml`)\n"
+                "### 6A. 2 Reconciled Templates (`core/templates/`)\n"
+                f"- **Config template**: `core/templates/project.yaml` (`schema_version: 3`, `version: {__version__}`).\n"
+            )
+            (root / "README.md").write_text(good_readme, encoding="utf-8")
+            (root / "docs" / "PARITY-LEDGER.md").write_text(good_ledger, encoding="utf-8")
+            rc_ok, msg_ok = ci_check.check_version_parity(root)
+            self.assertEqual(rc_ok, 0, msg_ok)
+
+            # Drift in README numeric MCP count, word MCP count, and template count
+            (root / "README.md").write_text(
+                f"| `ags build [--check]` | Compile and sync `{__version__}` manifests |\n"
+                "9 MCP stdio tools; `ags mcp` exposing nine tools.\n"
+                "| Document templates | 1 + `project.yaml` | [`core/templates/`](core/templates/) | ok |\n",
+                encoding="utf-8",
+            )
+            # Drift in PARITY-LEDGER MCP count and template count
+            (root / "docs" / "PARITY-LEDGER.md").write_text(
+                good_ledger.replace(f"{mcp_n}-tool JSON-RPC", "9-tool JSON-RPC")
+                .replace("2 reconciled `.md`", "1 reconciled `.md`")
+                .replace("## 6. Templates (2", "## 6. Templates (1")
+                .replace("### 6A. 2 Reconciled", "### 6A. 1 Reconciled"),
+                encoding="utf-8",
+            )
+            rc_drift, msg_drift = ci_check.check_version_parity(root)
+            self.assertEqual(rc_drift, 1, msg_drift)
+            self.assertIn("README.md: MCP tool count drift", msg_drift)
+            self.assertIn("exposing nine tools", msg_drift)
+            self.assertIn("README.md: template count drift", msg_drift)
+            self.assertIn("docs/PARITY-LEDGER.md: MCP tool count drift", msg_drift)
+            self.assertIn("docs/PARITY-LEDGER.md (summary row): template count drift", msg_drift)
+            self.assertIn("docs/PARITY-LEDGER.md (section 6 heading): template count drift", msg_drift)
+            self.assertIn("docs/PARITY-LEDGER.md (section 6A heading): template count drift", msg_drift)
+
+    def test_verify_opencode_plugin_node_covers_v2_prompt_dedup_workdir_and_patch_text(self) -> None:
+        if not shutil.which("node"):
+            self.skipTest("node not available")
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "game"
+            run_init(proj, engine="godot", harnesses=["opencode"])
+            rc, msg = ci_check._verify_opencode_plugin_node(
+                proj / ".opencode" / "plugins" / "ags-hooks.ts",
+                proj,
+                require_node=True,
+            )
+            self.assertEqual(rc, 0, msg)
+            self.assertIn("OpenCode v2 Node ESM probe OK", msg)
+
 
 class TestGitHubWorkflows(unittest.TestCase):
     def test_ci_workflow_matrix_and_gates(self) -> None:
@@ -259,9 +349,21 @@ class TestGitHubWorkflows(unittest.TestCase):
             "scripts/ci_check.py sha256 dist",
         ):
             self.assertIn(token, text, f"ci.yml missing required token {token!r}")
+        test_job = text.split("  test:", 1)[1].split("  package-e2e:", 1)[0]
+        self.assertIn("actions/setup-node@v4", test_job)
+        self.assertIn('node-version: "22"', test_job)
         package_job = text.split("  package-e2e:", 1)[1]
         self.assertIn("python -B -m ags.build --check", package_job)
         self.assertIn("python -m build --outdir dist", package_job)
+
+    def test_gitattributes_enforces_lf_and_binary_markers(self) -> None:
+        ga_path = ROOT / ".gitattributes"
+        self.assertTrue(ga_path.is_file(), "Missing .gitattributes")
+        text = ga_path.read_text(encoding="utf-8")
+        self.assertIn("* text=auto eol=lf", text)
+        self.assertIn("*.bat text eol=crlf", text)
+        for ext in ("*.png", "*.wav", "*.ogg", "*.glb", "*.ttf", "*.otf"):
+            self.assertIn(f"{ext} binary", text)
 
     def test_release_workflow_security_and_glob_invariants(self) -> None:
         rel_path = WORKFLOWS_DIR / "release.yml"
