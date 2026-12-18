@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import datetime as _dt
 import hashlib
+import ipaddress
 import json
 import math
 import socket
@@ -236,6 +237,26 @@ REMOTE_CONTROL_ENDPOINT = "http://127.0.0.1:30010/remote/info"
 """
 
 
+def _is_loopback_host(host: str) -> bool:
+    """Allow only loopback bridge hosts (`localhost`, `127.0.0.0/8`, `::1`) to prevent SSRF."""
+    h = host.strip()
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1].strip()
+    if not h:
+        return False
+    if h.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
+def _format_url_host(host: str) -> str:
+    """Bracket IPv6 literals for HTTP URLs (`::1` -> `[::1]`)."""
+    return f"[{host}]" if ":" in host and not (host.startswith("[") and host.endswith("]")) else host
+
+
 def resolve_bridge_endpoint(root: Path | None = None, engine_override: str | None = None) -> dict[str, Any]:
     """Resolve active engine, host, port, and bridge capability mode."""
     proj_root = find_project_root(root)
@@ -246,13 +267,16 @@ def resolve_bridge_endpoint(root: Path | None = None, engine_override: str | Non
     else:
         eng = raw_eng
 
-    host = str((cfg.get("bridge") or {}).get("host") or "127.0.0.1")
+    raw_host = str((cfg.get("bridge") or {}).get("host") or "127.0.0.1").strip()
+    host = raw_host[1:-1].strip() if raw_host.startswith("[") and raw_host.endswith("]") else raw_host
     explicit_port = (cfg.get("bridge") or {}).get("port")
 
     port = explicit_port or DEFAULT_BRIDGE_PORTS.get(eng)
     probe_actions = _PROBE_ACTIONS.get(eng, ())
     if eng in HEADLESS_ONLY_ENGINES:
         mode, level = "BRIDGE_HEADLESS_ONLY", "headless_only"
+    elif not _is_loopback_host(host):
+        mode, level, probe_actions = "BRIDGE_UNSUPPORTED_HOST", "blocked_host", ()
     elif not port:
         mode, level = "BRIDGE_UNCONFIGURED", "unconfigured"
     elif probe_actions:
@@ -260,6 +284,7 @@ def resolve_bridge_endpoint(root: Path | None = None, engine_override: str | Non
     else:
         mode, level = "BRIDGE_STATUS_ONLY", "port_probe_only"
 
+    supported_actions = [] if mode == "BRIDGE_UNSUPPORTED_HOST" else ["status", *probe_actions]
     ep: dict[str, Any] = {
         "project_root": str(proj_root).replace("\\", "/"),
         "engine": eng,
@@ -267,13 +292,15 @@ def resolve_bridge_endpoint(root: Path | None = None, engine_override: str | Non
         "capability_level": level,
         "host": host,
         "port": port,
-        "supported_actions": ["status", *probe_actions],
+        "supported_actions": supported_actions,
         "capabilities": {
             "status": mode in ("BRIDGE_SUPPORTED", "BRIDGE_STATUS_ONLY"),
             **{a: a in probe_actions for a in ("metrics", "scene_tree", "screenshot")},
         },
     }
-    if mode == "BRIDGE_STATUS_ONLY":
+    if mode == "BRIDGE_UNSUPPORTED_HOST":
+        ep["note"] = f"Refusing non-loopback bridge.host '{host}' (only loopback hosts localhost, 127.0.0.1, ::1 are permitted)."
+    elif mode == "BRIDGE_STATUS_ONLY":
         target = "CDP port" if eng == "web" else f"port {port}"
         ep["note"] = f"Port-probe diagnostic only (TCP status on {target}); runtime metrics, scene_tree, and screenshot probes are unsupported via ags bridge."
     return ep
@@ -291,7 +318,7 @@ def bridge_status(root: Path | None = None, engine_override: str | None = None, 
     """Check whether the live engine bridge is reachable on localhost."""
     ep = resolve_bridge_endpoint(root=root, engine_override=engine_override)
     mode = ep["mode"]
-    if mode in ("BRIDGE_HEADLESS_ONLY", "BRIDGE_UNCONFIGURED") or not ep["port"]:
+    if mode in ("BRIDGE_HEADLESS_ONLY", "BRIDGE_UNCONFIGURED", "BRIDGE_UNSUPPORTED_HOST") or not ep["port"]:
         return {**ep, "status": mode, "online": False}
 
     reachable = _tcp_reachable(ep["host"], int(ep["port"]), timeout=timeout)
@@ -423,6 +450,8 @@ def bridge_probe(
     def failed(status: str, message: str) -> dict[str, Any]:
         return {**result, "ok": False, "budget_eligible": False, "status": status, "message": message}
 
+    if ep["mode"] == "BRIDGE_UNSUPPORTED_HOST":
+        return failed(ep["mode"], ep.get("note") or f"Refusing non-loopback bridge host '{host}'.")
     if ep["mode"] == "BRIDGE_HEADLESS_ONLY":
         return failed(ep["mode"], f"Engine '{eng}' uses CLI headless verification only (no live socket bridge).")
     if not port:
@@ -435,8 +464,9 @@ def bridge_probe(
         method = "bevy/query"
         params = {"data": {"option": ["bevy_hierarchy::components::parent::Parent"]}, **(params or {})}
     request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
+    url_host = _format_url_host(host)
     try:
-        req = urllib.request.Request(f"http://{host}:{port}/", data=json.dumps(request, allow_nan=False).encode(),
+        req = urllib.request.Request(f"http://{url_host}:{port}/", data=json.dumps(request, allow_nan=False).encode(),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             reply = json.loads(resp.read(), parse_float=_finite_float, parse_constant=_finite_float)
@@ -444,7 +474,7 @@ def bridge_probe(
     except (urllib.error.HTTPError, HTTPException, ValueError, OverflowError) as exc:
         return failed("BRIDGE_ERROR", str(exc))
     except OSError:
-        return failed("BRIDGE_OFFLINE", f"Bridge offline at {host}:{port} — start Editor/PlayMode or run `ags bridge install`.")
+        return failed("BRIDGE_OFFLINE", f"Bridge offline at {url_host}:{port} — start Editor/PlayMode or run `ags bridge install`.")
 
     # The stock plugins read the editor, even when Unity reports Play Mode.
     source = data.get("source", "editor")
