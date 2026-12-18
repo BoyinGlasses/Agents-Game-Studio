@@ -866,15 +866,60 @@ def resolve_skill_roles(
     return result
 
 
-def _normalize_rel_path(raw: str) -> str | None:
-    """Normalize an in-repo relative path; accept Godot res://, reject hidden/parent-escape/external paths."""
-    p = str(raw or "").strip().replace("\\", "/")
-    if p.lower().startswith("res://"):
-        p = p[6:]
+_URI_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+
+
+def _normalize_rel_path(raw: str, root: Path | None = None) -> str | None:
+    """Normalize an in-repo path; decode file:// & res:// URIs, map in-repo absolutes, reject external/hidden paths."""
+    p = str(raw or "").strip()
+    if not p:
+        return None
+    low = p.lower()
+    is_file_uri = low.startswith("file://")
+    if is_file_uri:
+        from urllib.parse import unquote, urlparse
+
+        parsed = urlparse(p)
+        netloc = unquote(parsed.netloc or "")
+        path_part = unquote(parsed.path or "")
+        if netloc and netloc.lower() != "localhost":
+            if len(netloc) == 2 and netloc[1] == ":" and netloc[0].isalpha():
+                path_part = f"{netloc}{path_part}"
+            else:
+                return None
+        if len(path_part) >= 3 and path_part[0] == "/" and path_part[2] == ":" and path_part[1].isalpha():
+            path_part = path_part[1:]
+        p = path_part.replace("\\", "/")
+        if not p:
+            return None
+    elif low.startswith("res://"):
+        p = p[6:].replace("\\", "/")
+    elif _URI_SCHEME_RE.match(p):
+        return None
+    else:
+        p = p.replace("\\", "/")
+
     while p.startswith("./"):
         p = p[2:]
-    if not p or p.startswith("/") or (len(p) >= 2 and p[1] == ":"):
+    if not p:
         return None
+    is_abs = p.startswith("/") or (len(p) >= 2 and p[1] == ":")
+    if is_abs or is_file_uri:
+        if root is None:
+            return None
+        cand_path = Path(p)
+        if not cand_path.is_absolute():
+            return None
+        try:
+            root_res = Path(root).resolve()
+            cand_res = cand_path.resolve()
+            if not cand_res.is_relative_to(root_res):
+                return None
+            p = cand_res.relative_to(root_res).as_posix()
+        except (OSError, ValueError):
+            return None
+        if not p or p == ".":
+            return None
     parts = p.split("/")
     if any(seg == ".." or seg.startswith(".") for seg in parts):
         return None
@@ -905,7 +950,7 @@ def suggest_lenses_for_paths(
     seen_roles: set[str] = set()
 
     for raw in rel_paths:
-        rel = _normalize_rel_path(raw)
+        rel = _normalize_rel_path(raw, root=root_path)
         if not rel:
             continue
         for domain_label, spec in DOMAIN_PATH_LENSES.items():
@@ -1673,11 +1718,11 @@ def _fold_text(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", ascii_only).strip()
 
 
-def _path_domains_for_paths(paths: list[str]) -> list[tuple[str, str, tuple[str, ...]]]:
+def _path_domains_for_paths(paths: list[str], root: Path | None = None) -> list[tuple[str, str, tuple[str, ...]]]:
     """Return [(rel_low, domain_label, lenses)] for all matching paths without requiring mounted roles."""
     matched: list[tuple[str, str, tuple[str, ...]]] = []
     for raw in paths:
-        rel = _normalize_rel_path(raw)
+        rel = _normalize_rel_path(raw, root=root)
         if not rel:
             continue
         for dom, spec in DOMAIN_PATH_LENSES.items():
@@ -1775,7 +1820,9 @@ def route_request(
             signals_by_skill["ags-team"].append(f"team:{dom}")
 
     # 4) Path-based contextual signals
-    path_matches = _path_domains_for_paths(path_list)
+    resolved_root = find_project_root(root) if root is not None else find_project_root(None)
+    path_root = resolved_root if (resolved_root / "project.yaml").is_file() else (Path(root) if root is not None else None)
+    path_matches = _path_domains_for_paths(path_list, root=path_root)
     path_lenses: list[str] = []
     for rel_low, dom_label, dom_lenses in path_matches:
         path_lenses.extend(dom_lenses)
@@ -1828,7 +1875,6 @@ def route_request(
         return _empty_result()
 
     context_signals: list[str] = []
-    resolved_root = find_project_root(root) if root is not None else find_project_root(None)
     cfg = resolve_config(resolved_root) if (resolved_root / "project.yaml").is_file() else None
     eng_name = cfg["engine"].get("name") if cfg else None
     genres = list(cfg.get("genres") or []) if cfg else []
