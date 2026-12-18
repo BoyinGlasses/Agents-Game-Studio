@@ -161,7 +161,7 @@ class TestRoster(unittest.TestCase):
             ("gtm", "hook-store", []),
             ("simulate", "graph-solver", ["qa-lead"]),
             ("simulate", "odds", ["qa-lead", "game-designer"]),
-            ("audio", "sound-bible", ["tech-artist"]),
+            ("audio", "sound-bible", ["creative-director"]),
             ("plan", "stories sprint-2", ["qa-lead"]),
             ("plan", "status", []),
             ("qa", "playtest-report", ["creative-director"]),
@@ -206,7 +206,7 @@ class TestRoster(unittest.TestCase):
         for kind, handoff, expected in (
             ("Logic", "Technical", []), ("Asset", "Mixed", ["visual-critic"]),
             ("UI", "Technical", ["visual-critic"]), ("Visual/Feel", "Mixed", ["visual-critic"]),
-            ("Audio", "Technical", ["tech-artist"]), ("Audio", "Player-facing", ["visual-critic", "tech-artist"]),
+            ("Audio", "Technical", ["creative-director"]), ("Audio", "Player-facing", ["visual-critic", "creative-director"]),
         ):
             with self.subTest(kind=kind, handoff=handoff):
                 roles = resolve_skill_roles(REPO_ROOT, "verify", "story", review_mode="solo", story_type=kind,
@@ -255,3 +255,16 @@ class TestRoster(unittest.TestCase):
             self.assertEqual(cs["missing"], ["godot-csharp-specialist"])
             self.assertIn("godot-csharp-specialist", cs["protocol"])
             self.assertIn("NOT ASSESSED", cs["protocol"])
+
+    def test_ags_audio_uses_read_only_creative_director_critic_never_self_review(self):
+        from ags.roles import compile_role_brief
+
+        roles = resolve_skill_roles(REPO_ROOT, "ags-audio", "sound-bible", review_mode="full")
+        self.assertEqual(names(roles, "primary"), ["tech-artist"])
+        self.assertEqual(names(roles, "active_review"), ["creative-director"])
+        self.assertEqual(roles["active_review"][0]["sandbox_mode"], "read-only")
+        self.assertIn("audio-director", names(roles, "lenses"))
+        self.assertNotIn("tech-artist", names(roles, "active_review"))
+        brief = compile_role_brief(REPO_ROOT, "ags-audio", mode="sound-bible")
+        self.assertEqual(brief["role"], "tech-artist")
+        self.assertEqual(brief["critic_protocol"]["critics"], ["creative-director"])
