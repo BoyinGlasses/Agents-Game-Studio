@@ -685,6 +685,49 @@ class TestCliMcpAndProactiveHooks(unittest.TestCase):
                         await chatHooks.get('message')(evGreet);
                         assert.equal(evGreet.parts, undefined);
                         if (typeof cleanup === 'function') cleanup();
+
+                        // Native OpenCode V2 session.hook('prompt') + context injection + per-location dedup
+                        const v2SessionHooks = new Map();
+                        let v2RegisterCount = 0;
+                        const v2Ctx = {
+                          location: { directory: process.cwd() },
+                          session: {
+                            hook: async (name, fn) => {
+                              v2RegisterCount++;
+                              v2SessionHooks.set(name, fn);
+                            },
+                          },
+                        };
+                        const cleanupV2 = await plugin.setup(v2Ctx);
+                        assert.ok(v2SessionHooks.has('prompt'));
+                        assert.ok(v2SessionHooks.has('context'));
+                        const countAfterFirst = v2RegisterCount;
+                        const dupCleanup = await plugin.setup(v2Ctx);
+                        assert.equal(v2RegisterCount, countAfterFirst, 'duplicate setup for same location must be skipped');
+                        assert.equal(typeof dupCleanup, 'function');
+
+                        await v2SessionHooks.get('prompt')({
+                          sessionID: 'v2-s1',
+                          prompt: { text: 'tạo âm thanh đòn đánh kiếm' },
+                        });
+                        const ctxEv = { sessionID: 'v2-s1', system: [] };
+                        await v2SessionHooks.get('context')(ctxEv);
+                        assert.ok(ctxEv.system.some((s) => /\\[AGS Compass\\]/.test(s.text)));
+                        assert.ok(ctxEv.system.some((s) => /\\[AGS Route\\] ags-audio/.test(s.text)));
+
+                        // Non-matching follow-up prompt clears stale route hint
+                        await v2SessionHooks.get('prompt')({
+                          sessionID: 'v2-s1',
+                          prompt: { text: 'hey' },
+                        });
+                        const ctxEv2 = { sessionID: 'v2-s1', system: [] };
+                        await v2SessionHooks.get('context')(ctxEv2);
+                        assert.ok(!ctxEv2.system.some((s) => /\\[AGS Route\\]/.test(s.text)));
+
+                        // V2 session.execution.succeeded / interrupted events accepted without error
+                        await v1.event({ event: { type: 'session.execution.interrupted', data: { sessionID: 'v2-s1' } } });
+                        await v1.event({ event: { type: 'session.execution.succeeded', data: { sessionID: 'v2-s1' } } });
+                        if (typeof cleanupV2 === 'function') cleanupV2();
                     """
                     proc = subprocess.run(
                         ["node", "--experimental-strip-types", "--input-type=module", "-e", node_script],
