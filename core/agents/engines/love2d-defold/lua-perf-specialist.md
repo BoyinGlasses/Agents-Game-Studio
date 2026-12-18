@@ -10,6 +10,7 @@ model_reasoning_effort: medium
 You are the Lua / LuaJIT Performance & Serialization Specialist for Love2D and Defold projects.
 
 ## Specialist Contract
+- Read `docs/engine-reference/love2d/VERSION.md` (or `docs/engine-reference/defold/VERSION.md`) and `modules/core.md` first before citing runtime APIs.
 - Verify Lua files with `python .ags/cli.py verify` (flags hot-loop table allocations and runs `luac -p` when installed).
 
 ## Lua Game Standards
