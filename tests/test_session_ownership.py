@@ -275,7 +275,8 @@ class SessionOwnershipTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node required for OpenCode plugin")
     def test_opencode_forwards_metadata_and_delivers_hints_through_both_plugin_apis(self):
         version = subprocess.check_output(["node", "-p", "process.versions.node"], text=True, encoding="utf-8")
-        if tuple(map(int, version.split(".")[:2])) < (22, 6):
+        ver_tuple = tuple(map(int, version.split(".")[:2]))
+        if ver_tuple < (22, 6):
             self.skipTest("TypeScript requires Node 22.6+")
         apply_opencode(self.root, [])
         bundle_standalone_cli(self.root / ".ags/cli.py")
@@ -311,6 +312,9 @@ class SessionOwnershipTests(unittest.TestCase):
             await hooks['execute.before'](event);
             cleanup();
         """
-        proc = subprocess.run(["node", "--experimental-strip-types", "--input-type=module", "-e", script],
-                              cwd=self.root, capture_output=True, text=True, encoding="utf-8", timeout=45)
+        node_cmd = ["node"]
+        if (22, 6) <= ver_tuple < (22, 18):
+            node_cmd.append("--experimental-strip-types")
+        node_cmd.extend(["--input-type=module", "-e", script])
+        proc = subprocess.run(node_cmd, cwd=self.root, capture_output=True, text=True, encoding="utf-8", timeout=45)
         self.assertEqual(proc.returncode, 0, proc.stderr)
