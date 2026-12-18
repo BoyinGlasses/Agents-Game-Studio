@@ -210,10 +210,22 @@ class _UnknownToolError(KeyError):
 
 
 def _resolve_root_arg(args: dict[str, Any], default_root: Path | None) -> Path:
+    base = find_project_root(default_root).resolve()
     raw = args.get("root")
-    if isinstance(raw, str) and raw.strip():
-        return find_project_root(raw.strip())
-    return find_project_root(default_root)
+    if raw is None:
+        return base
+    if not isinstance(raw, str):
+        raise TypeError("MCP 'root' argument must be a string")
+    raw_str = raw.strip()
+    if not raw_str:
+        return base
+    cand = _resolve_within_root(raw_str, base)
+    if cand is None or any(part.lower() == ".ags" for part in cand.relative_to(base).parts):
+        raise ValueError(f"root escapes MCP workspace: {raw}")
+    resolved = find_project_root(cand).resolve()
+    if not resolved.is_relative_to(base):
+        raise ValueError(f"root escapes MCP workspace: {raw}")
+    return resolved
 
 
 def _resolve_within_root(raw_path: str | Path, root: Path) -> Path | None:
