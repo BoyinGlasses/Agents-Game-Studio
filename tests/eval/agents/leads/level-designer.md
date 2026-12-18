@@ -4,8 +4,8 @@
 **Domain owned:** Level layouts, encounter design, pacing and tension arc, environmental storytelling, spatial puzzles.
 `core/agents/lenses/level-designer.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
-`core_parents: [game-designer]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
-Authors approved layout documents under `game-designer`. The `LD-LEVEL-FLOW` definition separately names `creative-director` as read-only gate host.
+`core_parents: [creative-director, game-designer]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
+Authors approved layout documents under `game-designer` and supports read-only `LD-LEVEL-FLOW` gate reviews under `creative-director`.
 
 ---
 
