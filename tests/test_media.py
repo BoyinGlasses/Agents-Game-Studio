@@ -606,9 +606,9 @@ class TestMediaQaAndWorkshop(unittest.TestCase):
             bpy_script = build_clean_3d_bpy_script(root / "in.glb", root / "out.glb", root / "tt.png")
             self.assertIn("delimit = {'UV', 'MATERIAL', 'SEAM'}", bpy_script)
             self.assertIn("bpy.app.version >= (4, 1, 0)", bpy_script)
-            self.assertEqual(clean_sprite(f1, root / "o.png", force_missing=True)["status"], "TOOL_MISSING")
-            self.assertEqual(master_audio(root / "assets" / "audio" / "sfx_ui_hover_01.wav", root / "o.ogg", force_missing=True)["status"], "TOOL_MISSING")
-            self.assertEqual(clean_3d(root / "in.glb", force_missing=True)["status"], "TOOL_MISSING")
+            self.assertEqual(clean_sprite(f1, root / "o.png", root=root, force_missing=True)["status"], "TOOL_MISSING")
+            self.assertEqual(master_audio(root / "assets" / "audio" / "sfx_ui_hover_01.wav", root / "o.ogg", root=root, force_missing=True)["status"], "TOOL_MISSING")
+            self.assertEqual(clean_3d(root / "in.glb", root=root, force_missing=True)["status"], "TOOL_MISSING")
 
             # 5) > 4 MB synthetic binary hashes fast via full-content media_hash
             big_dir = root / "assets" / "models"
