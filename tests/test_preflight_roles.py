@@ -56,7 +56,7 @@ class TestPreflightRoles(unittest.TestCase):
                 self.assertEqual(roles["team_size"], "studio")
                 self.assertIn(member, roles["roster"]["active"])
 
-        other = self.root.parent / "Other"
+        other = self.root / "Other"
         other.mkdir()
         _setup_project(other, engine="Godot", rigor="minimal")
         dev = both("ags-dev", r"src\ui\Menu.cs", other)
@@ -70,6 +70,18 @@ class TestPreflightRoles(unittest.TestCase):
         verify = both("ags-verify", "production/stories/story-02.md")
         self.assertIn("visual-critic", verify["roster"]["required_review"])
         self.assertEqual(both("ags-verify", str(story), other)["roster"]["required_review"], [])
+
+        # External sibling root outside the MCP server workspace is rejected with -32602
+        outside = self.root.parent / "Outside"
+        outside.mkdir()
+        _setup_project(outside, engine="Godot", rigor="minimal")
+        esc_req = {"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                   "params": {"name": "ags_preflight", "arguments": {"skill": "ags-dev", "root": str(outside)}}}
+        esc_resp = json.loads(subprocess.check_output(
+            [sys.executable, "-B", str(bundle), "mcp"], cwd=self.root,
+            input=(json.dumps(esc_req) + "\n").encode(), timeout=20,
+        ))
+        self.assertEqual(esc_resp["error"]["code"], -32602, esc_resp)
 
     def test_positional_project_and_effective_system_workflow(self):
         self.project.write_text("modes: {rigor: minimal}\nworkflow_overrides: {system_overrides: {ai: studio}}\n")

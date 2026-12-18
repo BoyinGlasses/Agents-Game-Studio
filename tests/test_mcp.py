@@ -125,6 +125,65 @@ class TestMcpBriefAndErrorCodes(unittest.TestCase):
                     )
                     self.assertEqual(resp["error"]["code"], -32603, resp)
 
+    def test_mcp_root_argument_cannot_escape_workspace_or_target_ags_internal_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            proj = base / "proj"
+            proj.mkdir()
+            (proj / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Godot\n", encoding="utf-8")
+            (proj / ".ags" / "state").mkdir(parents=True)
+
+            outside = base / "outside"
+            outside.mkdir()
+            (outside / "secret.yaml").write_text("steps: 10\n", encoding="utf-8")
+
+            # Sibling external root (absolute & relative) + internal .ags dir must all fail with -32602
+            bad_calls = [
+                ("media_abs_outside", "ags_media_process", {
+                    "operation": "svg-icon", "root": str(outside), "params": {"kind": "badge", "out": "pwned.svg"},
+                }),
+                ("media_rel_outside", "ags_media_process", {
+                    "operation": "svg-icon", "root": "../outside", "params": {"kind": "badge", "out": "pwned2.svg"},
+                }),
+                ("media_dot_ags_state", "ags_media_process", {
+                    "operation": "svg-icon", "root": ".ags/state", "params": {"kind": "badge", "out": "receipt.json"},
+                }),
+                ("sim_abs_outside", "ags_simulate", {
+                    "engine": "economy", "root": str(outside), "input_file": "secret.yaml", "write_receipt": False,
+                }),
+                ("check_abs_outside", "ags_check", {
+                    "subcommand": "adr-graph", "root": str(outside), "target": ".",
+                }),
+                ("non_string_root", "ags_preflight", {"skill": "ags-dev", "root": 123}),
+            ]
+            for idx, (label, tool_name, arguments) in enumerate(bad_calls, start=100):
+                with self.subTest(case=label):
+                    resp = handle_mcp_request(
+                        {"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tool_name, "arguments": arguments}},
+                        default_root=proj,
+                    )
+                    self.assertIsNotNone(resp)
+                    self.assertIn("error", resp, resp)
+                    self.assertEqual(resp["error"]["code"], -32602, resp)
+            self.assertFalse((outside / "pwned.svg").exists())
+            self.assertFalse((outside / "pwned2.svg").exists())
+            self.assertFalse((proj / ".ags" / "state" / "receipt.json").exists())
+
+            # Nested sub-project inside workspace remains allowed
+            nested = proj / "sub" / "nested_game"
+            nested.mkdir(parents=True)
+            (nested / "project.yaml").write_text("schema_version: 3\nengine:\n  name: Unity\n", encoding="utf-8")
+            ok_resp = handle_mcp_request(
+                {"jsonrpc": "2.0", "id": 200, "method": "tools/call", "params": {
+                    "name": "ags_preflight", "arguments": {"skill": "ags-dev", "root": "sub/nested_game"},
+                }},
+                default_root=proj,
+            )
+            self.assertIsNotNone(ok_resp)
+            self.assertFalse(ok_resp["result"]["isError"], ok_resp)
+            payload = json.loads(ok_resp["result"]["content"][0]["text"])
+            self.assertEqual(payload["project_root"], nested.resolve().as_posix())
+
 
 if __name__ == "__main__":
     unittest.main()
