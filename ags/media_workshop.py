@@ -143,6 +143,36 @@ def _variant_paths(out_path: Path, variations: int) -> list[Path]:
     return [out_path.parent / f"{prefix}{start_num + i:0{width}d}{ext}" for i in range(variations)]
 
 
+def _safe_output_path(out_path: str | Path, proj_root: Path) -> Path:
+    """Resolve an output path strictly within `proj_root` and block protected `.ags/` writes."""
+    if out_path is None or not str(out_path).strip():
+        raise ValueError("Output path must be a non-empty path inside the project root")
+    root_res = proj_root.resolve()
+    raw = Path(out_path)
+    resolved = (raw if raw.is_absolute() else (root_res / raw)).resolve()
+    if not resolved.is_relative_to(root_res):
+        raise ValueError(f"Output path escapes project root: {out_path}")
+    if resolved == root_res:
+        raise ValueError(f"Output path cannot be the project root directory: {out_path}")
+    rel = resolved.relative_to(root_res)
+    parts = tuple(p.lower() for p in rel.parts)
+    if len(parts) >= 2 and parts[0] == ".ags" and parts[1] in ("state", "cli.py"):
+        raise ValueError(f"Refusing to write inside protected AGS path: {rel.as_posix()}")
+    return resolved
+
+
+def _safe_input_path(in_path: str | Path, proj_root: Path) -> Path:
+    """Resolve an input path strictly within `proj_root`."""
+    if in_path is None or not str(in_path).strip():
+        raise ValueError("Input path must be a non-empty path inside the project root")
+    root_res = proj_root.resolve()
+    raw = Path(in_path)
+    resolved = (raw if raw.is_absolute() else (root_res / raw)).resolve()
+    if not resolved.is_relative_to(root_res):
+        raise ValueError(f"Input path escapes project root: {in_path}")
+    return resolved
+
+
 def synth_sfx(
     preset: str, out_path: str | Path, variations: int = 1, seed: int = 42,
     duration: float | None = None, root: Path | None = None,
@@ -152,10 +182,8 @@ def synth_sfx(
     if p not in SFX_PRESETS:
         raise ValueError(f"Unknown synth-sfx preset '{preset}' (choices: {', '.join(SFX_PRESETS)})")
     proj_root = find_project_root(root)
-    base = Path(out_path)
-    if not base.is_absolute():
-        base = proj_root / base
-    paths = _variant_paths(base, max(1, int(variations)))
+    base = _safe_output_path(out_path, proj_root)
+    paths = [_safe_output_path(fp, proj_root) for fp in _variant_paths(base, max(1, int(variations)))]
     peak_target = -6.5 if p == "ui_hover" else -3.5
     emitted: list[dict[str, Any]] = []
     for idx, fp in enumerate(paths):
@@ -174,6 +202,7 @@ def generate_svg_icon(kind: str, out_path: str | Path, root: Path | None = None,
     if k not in SVG_ICON_KINDS:
         raise ValueError(f"Unknown svg-icon kind '{kind}' (choices: {', '.join(SVG_ICON_KINDS)})")
     proj_root = find_project_root(root)
+    dest = _safe_output_path(out_path, proj_root)
     sb, _ = load_style_bible(proj_root)
     pal = sb.get("palette") if isinstance(sb.get("palette"), dict) else {}
     bg = resolve_palette_hex(pal, ("ui", "background"), "#141622")
@@ -191,9 +220,6 @@ def generate_svg_icon(kind: str, out_path: str | Path, root: Path | None = None,
     }
     sz = max(1, int(size))
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{sz}" height="{sz}" viewBox="0 0 64 64">{shapes[k]}</svg>\n'
-    dest = Path(out_path)
-    if not dest.is_absolute():
-        dest = proj_root / dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(svg, encoding="utf-8")
     return {"status": "PASS", "operation": "svg-icon", "kind": k, "path": str(dest).replace("\\", "/"), "palette": {"bg": bg, "fg": fg, "accent": acc}}
@@ -205,11 +231,10 @@ def build_contact_sheet(
 ) -> dict[str, Any]:
     """Pure-Python RGBA PNG compositor stitching input PNGs onto a neutral inspection grid."""
     proj_root = find_project_root(root)
+    dest = _safe_output_path(out_path, proj_root)
     decoded: list[tuple[int, int, bytearray]] = []
     for raw_in in inputs:
-        p = Path(raw_in)
-        if not p.is_absolute() and (root is not None or (proj_root / raw_in).exists() or not p.exists()):
-            p = proj_root / raw_in
+        p = _safe_input_path(raw_in, proj_root)
         if not p.is_file():
             return {"status": "FAIL", "operation": "contact-sheet", "error": f"Input PNG not found: {raw_in}"}
         w, h, rgba, _ = decode_png_rgba(p)
@@ -241,9 +266,6 @@ def build_contact_sheet(
                     canvas[dp + 1] = (rgba[sp + 1] * a + canvas[dp + 1] * inv) // 255
                     canvas[dp + 2] = (rgba[sp + 2] * a + canvas[dp + 2] * inv) // 255
                     canvas[dp + 3] = 255
-    dest = Path(out_path)
-    if not dest.is_absolute():
-        dest = proj_root / dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(encode_png_rgba(out_w, out_h, canvas))
     return {"status": "PASS", "operation": "contact-sheet", "path": str(dest).replace("\\", "/"), "width": out_w, "height": out_h, "count": len(decoded)}
@@ -254,12 +276,12 @@ def clean_sprite(
     gutter: int = 2, force_missing: bool = False,
 ) -> dict[str, Any]:
     """Tier-B sprite cleanup (opaque-corner flood-fill, fringe/pixel_art alpha, CIE Lab quantize, gutter+extrusion)."""
+    proj_root = find_project_root(root)
+    src = _safe_input_path(input_path, proj_root)
+    dst = _safe_output_path(out_path, proj_root)
     tools = detect_workshop_tools()
     if force_missing or (not tools["available"]["pillow"] and not tools["available"]["imagemagick"]):
         return {"status": "TOOL_MISSING", "operation": "clean-sprite", "missing_tool": "pillow|imagemagick", "install_hint": tools["install_hints"].get("clean-sprite", "pip install pillow")}
-    proj_root = find_project_root(root)
-    src = Path(input_path) if Path(input_path).is_absolute() else (proj_root / input_path)
-    dst = Path(out_path) if Path(out_path).is_absolute() else (proj_root / out_path)
     if not src.is_file():
         return {"status": "FAIL", "operation": "clean-sprite", "error": f"Input not found: {input_path}"}
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -292,12 +314,12 @@ def master_audio(
     eff_kind = str(kind).strip().lower()
     if eff_kind not in AUDIO_MASTER_KINDS:
         raise ValueError(f"Unknown master-audio kind '{kind}' (choices: {', '.join(AUDIO_MASTER_KINDS)})")
+    proj_root = find_project_root(root)
+    src = _safe_input_path(input_path, proj_root)
+    dst = _safe_output_path(out_path, proj_root)
     tools = detect_workshop_tools()
     if force_missing or not tools["available"]["ffmpeg"]:
         return {"status": "TOOL_MISSING", "operation": "master-audio", "missing_tool": "ffmpeg", "install_hint": tools["install_hints"].get("master-audio", "Install FFmpeg")}
-    proj_root = find_project_root(root)
-    src = Path(input_path) if Path(input_path).is_absolute() else (proj_root / input_path)
-    dst = Path(out_path) if Path(out_path).is_absolute() else (proj_root / out_path)
     if not src.is_file():
         return {"status": "FAIL", "operation": "master-audio", "error": f"Input not found: {input_path}"}
     qmetrics = (check_audio(src, root=proj_root).get("metrics") or {}) if src.suffix.lower() in (".wav", ".ogg") else {}
@@ -344,15 +366,15 @@ def clean_3d(
     cat = str(category).strip().lower()
     if cat not in CLEAN_3D_CATEGORIES:
         raise ValueError(f"Unknown clean-3d category '{category}' (choices: {', '.join(CLEAN_3D_CATEGORIES)})")
+    proj_root = find_project_root(root)
+    src = _safe_input_path(input_path, proj_root)
+    dst = _safe_output_path(src.with_suffix(".glb") if out_path is None else out_path, proj_root)
     tools = detect_workshop_tools()
     if force_missing or not tools["available"]["blender"]:
         return {"status": "TOOL_MISSING", "operation": "clean-3d", "missing_tool": "blender", "install_hint": tools["install_hints"].get("clean-3d", "Install Blender 3.6+/4.x LTS")}
-    proj_root = find_project_root(root)
-    src = proj_root / input_path
     if not src.is_file():
         return {"status": "FAIL", "operation": "clean-3d", "error": f"Input not found: {input_path}"}
-    dst = proj_root / out_path if out_path else src.with_suffix(".glb")
-    tt_path = proj_root / "production" / "qa" / "evidence" / f"{dst.stem}_turntable.png"
+    tt_path = _safe_output_path(proj_root / "production" / "qa" / "evidence" / f"{dst.stem}_turntable.png", proj_root)
     sb, _ = load_style_bible(proj_root)
     a3 = sb.get("assets_3d") if isinstance(sb.get("assets_3d"), dict) else {}
     max_tris = int(a3.get("env_chunk_max_tris" if cat == "env" else f"{cat}_max_tris", {"hero": 15000, "prop": 3000, "env": 40000}[cat]))
