@@ -5,6 +5,25 @@ Your game design documents (`design/`), architecture (`docs/architecture/`), epi
 
 ---
 
+## Upgrading AGS 4.6.0 (or 4.1.x–4.6.0) to 4.6.1 (`schema_version: 3`, Pre-v5 LTS)
+
+No schema migration is needed. Upgrade the package (`python -m pip install -e .` or wheel), then run `ags sync .` in your game repository to refresh `.ags/cli.py`, the hardened OpenCode V2 plugin/permissions (`.opencode/plugins/ags-hooks.ts`, `opencode.json`), updated skills/gates/roles (`AU-SOUND-BIBLE`, `LD-LEVEL-FLOW`, `ags-vfx`, full 64-char `media_hash`), and security guards without overwriting local edits:
+
+```bash
+ags --version                 # Confirm 4.6.1
+ags sync .                    # Refreshes .ags/cli.py, OpenCode V2 plugin/config, skills, gates & rules
+python .ags/cli.py --version  # Confirm bundled CLI reports 4.6.1
+python .ags/cli.py doctor     # Verify harness configs (incl. OpenCode PreCompact), MCP & skills
+python .ags/cli.py verify     # Refresh schema_version: 2 verification receipt
+```
+
+Key behavioral & security upgrades in `4.6.1`:
+1. **Security hardening (`B1`–`B3`)**: Closes shell `apply_patch` substring hook bypasses, enforces workspace path containment and `.ags/state/` write protection across `ags media process` / MCP `ags_media_process` / `ags_check` / `ags_simulate` with a `10 MiB` JSON-RPC `Content-Length` cap, and blocks shell and file-tool tampering of `.ags/state/__pycache__/*.pyc` and `.ags/cli.py`.
+2. **OpenCode V2 & runtime hardening**: Wires OpenCode V2 `session.hook("prompt"/"context"/"compaction")` and `tool.hook("execute.before"/"execute.after")`, mirrors `bash` permissions under top-level `shell`, handles `patchText` and `workdir` story-gate checks, hardens `bridge.py` to loopback-only hosts with IPv6 bracketing and a `10 MiB` response cap, enforces POSIX `fcntl.flock` timeouts, and decodes `file://` URIs plus in-repo absolute paths safely in routing/hooks. Note: on fresh clones without `.ags/state/`, warm `.pyc` bundle caching under `.ags/state/__pycache__/` activates automatically once `.ags/state/` is created by `ags sync`, `ags verify`, or the first hook write.
+3. **Contract & role alignment**: Binds `AU-SOUND-BIBLE` to read-only `creative-director`, aligns `LD-LEVEL-FLOW` and `ags-vfx` (`combat-feel-designer` under `game-designer`) host-lens rules, standardizes full 64-char `media_hash` across all skills/gates/templates/evals, and verifies OpenCode `PreCompact` registration plus absolute Python executables in `ags doctor`.
+
+---
+
 ## Upgrading AGS 4.5.0 (or 4.1.x–4.5.x) to 4.6.0 (`schema_version: 3`, Pre-v5 LTS)
 
 No schema migration is needed. Upgrade the package (`python -m pip install -e .` or wheel), then run `ags sync .` in your game repository to refresh `.ags/cli.py` (with warm `.pyc` hook caching and lazy imports), Codex `UserPromptSubmit` hook registration (`.codex/hooks.json`), Antigravity rules/deferred `PostToolUse` persona hints, hardened engine validators and studio checks, 26 `--brief`-aligned skills, modular VFX shader packs, deepened engine references, and `asset-manifest.md` without overwriting local edits:
