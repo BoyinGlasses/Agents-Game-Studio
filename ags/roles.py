@@ -96,7 +96,7 @@ SKILL_ROLES: dict[str, dict[str, Any]] = {
         "engine_specialist": True,
     },
     "ags-vfx": {
-        "primary": ("tech-artist", "gameplay-coder"),
+        "primary": ("tech-artist", "game-designer"),
         "review": ("visual-critic",),
         "lenses": ("vfx-specialist", "lighting-artist", "tech-animator", "combat-feel-designer"),
         "engine_specialist": True,
