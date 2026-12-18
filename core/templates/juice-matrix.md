@@ -1,7 +1,7 @@
 # Kinesthetic 3Cs & 6-Channel Juice Matrix: [Game / Combat System]
 
 - **Status**: `Draft | In Review | Approved`
-- **Owner**: `tech-artist` + `gameplay-coder` (`combat-feel-designer`)
+- **Owner**: `tech-artist` + `game-designer` (`combat-feel-designer`)
 - **Review Gate**: `LF-LOOKDEV-JUICE` (`visual-critic`)
 - **Accessibility Settings**: `design/accessibility-requirements.md`
 

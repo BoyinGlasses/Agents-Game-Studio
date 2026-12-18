@@ -35,7 +35,7 @@ Multi-harness workspace rules for Codex, Antigravity, OpenCode, Claude Code, and
 | Map systems, author GDDs or quick specs | `ags-gdd` | `game-designer` | `creative-director`, `technical-director` |
 | Author/audit Art Bible, style lock, asset specs, UX, a11y | `ags-art-ux` | `art-ux-director`, `tech-artist` | `visual-critic`, `creative-director` |
 | Author Sound Bible, synth/master SFX, adaptive music, DSP | `ags-audio` | `tech-artist`, `creative-director` | `qa-lead` |
-| Author lighting/color scripts, NaN-safe shaders, VFX, juice | `ags-vfx` | `tech-artist`, `gameplay-coder` | `visual-critic` |
+| Author lighting/color scripts, NaN-safe shaders, VFX, juice | `ags-vfx` | `tech-artist`, `game-designer` | `visual-critic` |
 | Design cameras, cutscenes, level metrics, FTUE, voice craft | `ags-world` | `game-designer`, `art-ux-director` | `creative-director`, `visual-critic` |
 | Run Monte Carlo economy, TTK, odds, curve, graph sims | `ags-simulate` | `game-designer`, `test-engineer` | `technical-director` |
 | Review GDDs, consistency, balance, change impact | `ags-design-review` | `game-designer`, `creative-director` | `technical-director` |
