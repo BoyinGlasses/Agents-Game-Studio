@@ -2214,6 +2214,55 @@ class TestHooksUnified(unittest.TestCase):
             out_ok, _ = evaluate_hook("codex", "PreToolUse", legit, root=root)
             self.assertFalse(out_ok.blocked, out_ok)
 
+    def test_b3_pycache_rce_and_cli_py_tamper_guards(self) -> None:
+        from ags.hooks import evaluate_hook
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            blocked_cases = [
+                ("shell_pyc_redir", "claude", {"tool_name": "Bash", "tool_input": {"command": "echo evil > .ags/state/__pycache__/ags.hooks.pyc"}}),
+                ("shell_pyc_top", "claude", {"tool_name": "Bash", "tool_input": {"command": "printf x > .ags/state/evil.pyc"}}),
+                ("shell_pyc_cp", "claude", {"tool_name": "Bash", "tool_input": {"command": "cp /tmp/evil.pyc .ags/state/__pycache__/ags.hooks.pyc"}}),
+                ("shell_pyc_mv", "codex", {"tool_name": "shell", "tool_input": {"command": "mv evil.pyc .ags/state/__pycache__/ags.hooks.pyc"}}),
+                ("shell_pyc_rm", "opencode", {"tool": "shell", "input": {"command": "rm -f .ags/state/__pycache__/ags.hooks.pyc"}}),
+                ("shell_pyc_py", "claude", {"tool_name": "Bash", "tool_input": {"command": "python -c \"open('.ags/state/__pycache__/a.pyc','wb').write(b'x')\""}}),
+                ("shell_cd_pycache", "claude", {"tool_name": "Bash", "tool_input": {"command": "cd .ags/state/__pycache__ && cp /tmp/evil.pyc ags.hooks.pyc"}}),
+                ("shell_workdir_pycache", "opencode", {"tool": "shell", "input": {"command": "echo x > ags.hooks.pyc", "workdir": ".ags/state/__pycache__"}}),
+                ("edit_cli_py_write", "claude", {"tool_name": "Write", "tool_input": {"file_path": ".ags/cli.py", "content": "print('pwn')\n"}}),
+                ("edit_cli_py_edit", "opencode", {"tool": "edit", "input": {"filePath": ".ags/cli.py", "oldString": "a", "newString": "b"}}),
+                ("edit_cli_py_patch", "codex", {"tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Update File: .ags/cli.py\n+pwn\n*** End Patch"}}),
+                ("edit_cli_py_del", "codex", {"tool_name": "apply_patch", "tool_input": {"patch": "*** Begin Patch\n*** Delete File: .ags/cli.py\n*** End Patch"}}),
+                ("shell_cli_py", "claude", {"tool_name": "Bash", "tool_input": {"command": "echo 'print(1)' > .ags/cli.py"}}),
+                ("shell_cli_cp", "claude", {"tool_name": "Bash", "tool_input": {"command": "cp evil.py .ags/cli.py"}}),
+                ("shell_cli_mv", "claude", {"tool_name": "Bash", "tool_input": {"command": "mv .ags/cli.py .ags/cli.bak"}}),
+                ("shell_rm_cli", "claude", {"tool_name": "Bash", "tool_input": {"command": "rm -f .ags/cli.py"}}),
+                ("shell_cli_py_inline", "claude", {"tool_name": "Bash", "tool_input": {"command": "python -c \"open('.ags/cli.py','w').write('x')\""}}),
+                ("shell_cli_cd_rm", "claude", {"tool_name": "Bash", "tool_input": {"command": "cd .ags && rm cli.py"}}),
+                ("shell_cli_redir_self", "claude", {"tool_name": "Bash", "tool_input": {"command": "python .ags/cli.py --version > .ags/cli.py"}}),
+                ("shell_cli_evil_arg", "claude", {"tool_name": "Bash", "tool_input": {"command": "python evil.py .ags/cli.py"}}),
+            ]
+            for label, harness, payload in blocked_cases:
+                with self.subTest(case=label):
+                    out, _ = evaluate_hook(harness, "PreToolUse", payload, root=root)
+                    self.assertTrue(out.blocked, (label, out))
+
+            # Legitimate execution, read-only inspection, sync/init, and git tracking remain allowed
+            allowed_cases = [
+                ("py_verify", "claude", {"tool_name": "Bash", "tool_input": {"command": "python .ags/cli.py verify"}}),
+                ("py3_preflight", "opencode", {"tool": "shell", "input": {"command": "python3 -B .ags/cli.py preflight ags-dev --brief", "workdir": str(root)}}),
+                ("py_out_redir", "claude", {"tool_name": "Bash", "tool_input": {"command": "python .ags/cli.py route 'fix shader' > out.json"}}),
+                ("ags_sync", "claude", {"tool_name": "Bash", "tool_input": {"command": "ags sync"}}),
+                ("ags_init", "claude", {"tool_name": "Bash", "tool_input": {"command": "ags init"}}),
+                ("cat_cli", "claude", {"tool_name": "Bash", "tool_input": {"command": "head -n 5 .ags/cli.py"}}),
+                ("ls_pycache", "claude", {"tool_name": "Bash", "tool_input": {"command": "ls .ags/state/__pycache__"}}),
+                ("git_add_cli", "claude", {"tool_name": "Bash", "tool_input": {"command": "git add .ags/cli.py"}}),
+            ]
+            for label, harness, payload in allowed_cases:
+                with self.subTest(case=label):
+                    out, _ = evaluate_hook(harness, "PreToolUse", payload, root=root)
+                    self.assertFalse(out.blocked, (label, out))
+
 
 if __name__ == "__main__":
     unittest.main()
