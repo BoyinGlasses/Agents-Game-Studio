@@ -1,0 +1,13 @@
+# Enforce deterministic LF line endings across OSes for source, docs, and config
+* text=auto eol=lf
+
+# Windows batch scripts require CRLF
+*.bat text eol=crlf
+
+# Binary game and documentation assets
+*.png binary
+*.wav binary
+*.ogg binary
+*.glb binary
+*.ttf binary
+*.otf binary
