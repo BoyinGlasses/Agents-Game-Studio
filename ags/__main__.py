@@ -596,14 +596,20 @@ def main(argv: list[str] | None = None) -> int:
             from ags.media_workshop import synth_sfx
 
             root = Path(args.root) if args.root else None
-            res = synth_sfx(
-                args.preset,
-                args.out,
-                variations=args.variations,
-                seed=args.seed,
-                duration=args.duration,
-                root=root,
-            )
+            try:
+                res = synth_sfx(
+                    args.preset,
+                    args.out,
+                    variations=args.variations,
+                    seed=args.seed,
+                    duration=args.duration,
+                    root=root,
+                )
+            except (ValueError, FileNotFoundError, IsADirectoryError, PermissionError) as exc:
+                if args.json:
+                    sys.stdout.write(json.dumps({"status": "FAIL", "operation": "synth-sfx", "error": str(exc)}, indent=2) + "\n")
+                sys.stderr.write(f"ags media synth-sfx error: {exc}\n")
+                return 1
             sys.stdout.write(json.dumps(res, indent=2) + "\n")
             return 0 if res.get("status") != "FAIL" else 1
         if mcmd == "process":
@@ -626,9 +632,11 @@ def main(argv: list[str] | None = None) -> int:
             }
             try:
                 res = run_media_process(args.operation, params=params, root=root)
-            except (ValueError, FileNotFoundError) as exc:
+            except (ValueError, FileNotFoundError, IsADirectoryError, PermissionError) as exc:
+                if args.json:
+                    sys.stdout.write(json.dumps({"status": "FAIL", "operation": args.operation, "error": str(exc)}, indent=2) + "\n")
                 sys.stderr.write(f"ags media process error: {exc}\n")
-                return 2
+                return 1
             sys.stdout.write(json.dumps(res, indent=2) + "\n")
             return 0 if res.get("status") not in ("FAIL",) else 1
 
