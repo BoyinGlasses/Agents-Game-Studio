@@ -10,12 +10,16 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
+from ags._media_codecs import encode_png_rgba
 from ags.media_workshop import (
     AUDIO_MASTER_KINDS,
     CLEAN_3D_CATEGORIES,
+    build_contact_sheet,
     clean_3d,
+    clean_sprite,
     generate_svg_icon,
     master_audio,
+    synth_sfx,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -215,6 +219,66 @@ class TestMediaWorkshopHardening(unittest.TestCase):
             with self.subTest(category=good):
                 res = clean_3d("mesh.glb", category=good, force_missing=True)
                 self.assertEqual(res["status"], "TOOL_MISSING")
+
+    def test_all_workshop_ops_block_path_traversal_empty_out_and_ags_state_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as td_root, tempfile.TemporaryDirectory() as td_outside:
+            root = Path(td_root).resolve()
+            outside = Path(td_outside).resolve()
+            (root / "project.yaml").write_text("schema_version: 3\n", encoding="utf-8")
+            state_dir = root / ".ags" / "state"
+            state_dir.mkdir(parents=True)
+            receipt = state_dir / "receipt.json"
+            receipt.write_text('{"verdict":"PASS"}\n', encoding="utf-8")
+            cli_file = root / ".ags" / "cli.py"
+            cli_file.write_text("# bundled\n", encoding="utf-8")
+
+            in_png = root / "in.png"
+            in_png.write_bytes(encode_png_rgba(4, 4, bytes([255, 0, 0, 255] * 16)))
+            in_wav = root / "in.wav"
+            in_wav.write_bytes(b"RIFF" + b"\x00" * 40)
+            in_glb = root / "in.glb"
+            in_glb.write_bytes(b"glTF")
+            ext_in = outside / "secret.png"
+            ext_in.write_bytes(in_png.read_bytes())
+
+            bad_outputs = (
+                "",
+                "   ",
+                ".",
+                str(outside / "escaped.svg"),
+                "../escaped.out",
+                ".ags/state/receipt.json",
+                ".ags/state/__pycache__/evil.pyc",
+                ".ags/cli.py",
+                "assets/../../.ags/state/receipt.json",
+            )
+            ops = (
+                ("synth-sfx", lambda out: synth_sfx("ui_confirm", out, root=root)),
+                ("svg-icon", lambda out: generate_svg_icon("badge", out, root=root)),
+                ("contact-sheet", lambda out: build_contact_sheet([in_png], out, root=root)),
+                ("clean-sprite", lambda out: clean_sprite(in_png, out, root=root, force_missing=True)),
+                ("master-audio", lambda out: master_audio(in_wav, out, root=root, force_missing=True)),
+                ("clean-3d", lambda out: clean_3d(in_glb, out, root=root, force_missing=True)),
+            )
+            for op_name, fn in ops:
+                for bad_out in bad_outputs:
+                    with self.subTest(op=op_name, out=bad_out), self.assertRaises(ValueError):
+                        fn(bad_out)
+
+            # Input traversal is also blocked across all input-consuming ops
+            for label, fn in (
+                ("contact-sheet-in", lambda: build_contact_sheet([ext_in], root / "ok.png", root=root)),
+                ("clean-sprite-in", lambda: clean_sprite(ext_in, root / "ok.png", root=root, force_missing=True)),
+                ("master-audio-in", lambda: master_audio(outside / "s.wav", root / "ok.wav", root=root, force_missing=True)),
+                ("clean-3d-in", lambda: clean_3d(outside / "s.glb", root / "ok.glb", root=root, force_missing=True)),
+                ("clean-3d-implicit-state", lambda: clean_3d(".ags/state/trap.fbx", None, root=root, force_missing=True)),
+            ):
+                with self.subTest(case=label), self.assertRaises(ValueError):
+                    fn()
+
+            self.assertFalse((outside / "escaped.svg").exists())
+            self.assertEqual(receipt.read_text(encoding="utf-8"), '{"verdict":"PASS"}\n')
+            self.assertEqual(cli_file.read_text(encoding="utf-8"), "# bundled\n")
 
 
 if __name__ == "__main__":
