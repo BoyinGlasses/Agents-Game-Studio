@@ -1,21 +1,21 @@
 # Agents Game Studio v5.0.0 — Architectural Blueprint & Readiness Gates
 
-**Status**: Pre-v5 LTS Baseline (`v4.6.0` is the long-term support release of AGS v4, `schema_version: 3`)  
+**Status**: Pre-v5 LTS Baseline (`v4.6.1` is the long-term support release of AGS v4, `schema_version: 3`)  
 **Target**: AGS `v5.0.0` (breaking architectural modernization — no further feature growth crammed into the v4 single-file bundle)
 
 ---
 
-## 1. Why `v4.6.0` Freezes the v4 Architecture
+## 1. Why `v4.6.1` Freezes the v4 Architecture
 
-AGS `v4.6.0` completes the v4 hardening cycle: deterministic bilingual routing (`ags route`), compact Role + Creative DNA briefs (`ags brief`, slim `preflight --brief`), 10-tool stdio MCP, 7 unified hooks with warm `.pyc` caching (`< 150 ms` warm Windows `UserPromptSubmit`), 9 hardened engine validators, pure-stdlib media QA + hybrid workshop, 6 quantitative simulation engines, and 47 templates across 26 canonical skills.
+AGS `v4.6.1` completes the v4 hardening cycle: deterministic bilingual routing (`ags route`), compact Role + Creative DNA briefs (`ags brief`, slim `preflight --brief`), 10-tool stdio MCP, 7 unified hooks with warm `.pyc` caching (`< 150 ms` warm Windows `UserPromptSubmit`), 9 hardened engine validators, pure-stdlib media QA + hybrid workshop, 6 quantitative simulation engines, and 47 templates across 26 canonical skills.
 
 Further capability growth inside v4 now collides with structural constraints inherited from the single-file standalone bundler:
 
-1. **Bundle ceiling exhaustion**: Even after excluding `ags/build.py`, framing the payload, and compacting comments/docstrings at bundle time, `.ags/cli.py` sits above `230 KiB` against the `240 KiB` (`245,760 B`) cap. Adding real PlayMode bridges, structured contract schemas, or richer engine diagnostics cannot live inside a single base85-encoded file without trading away clarity or features.
-2. **Oversized runtime monoliths (`15 / 24` modules `> 450` lines)**: `ags/checks.py` (`2,851 L`), `ags/hooks.py` (`2,735 L`), `ags/roles.py` (`2,017 L`), `ags/config.py` (`1,624 L`), `ags/_media_codecs.py` (`1,526 L`), `ags/sim.py` (`1,307 L`), `ags/adapters/common.py` (`1,206 L`), `ags/validators.py` (`1,175 L`), `ags/studio_checks.py` (`951 L`), and `ags/init_cmd.py` (`944 L`) (plus five `500–710 L` modules) couple unrelated responsibilities such as YAML/TOML fallbacks, hook schema adapters, receipt locks, codec decoders, and validator scanners.
+1. **Bundle ceiling exhaustion**: Even after excluding `ags/build.py`, framing the payload, and compacting comments/docstrings at bundle time, `.ags/cli.py` sits at ~`233.8 KiB` (`239,403 B`, above `230 KiB`) against the `240 KiB` (`245,760 B`) cap. Adding real PlayMode bridges, structured contract schemas, or richer engine diagnostics cannot live inside a single base85-encoded file without trading away clarity or features.
+2. **Oversized runtime monoliths (`15 / 24` modules `> 450` lines)**: `ags/hooks.py` (`2,853 L`), `ags/checks.py` (`2,851 L`), `ags/roles.py` (`2,063 L`), `ags/config.py` (`1,624 L`), `ags/_media_codecs.py` (`1,526 L`), `ags/sim.py` (`1,323 L`), `ags/adapters/common.py` (`1,206 L`), `ags/validators.py` (`1,175 L`), `ags/studio_checks.py` (`951 L`), and `ags/init_cmd.py` (`944 L`) (plus five `535–716 L` modules) couple unrelated responsibilities such as YAML/TOML fallbacks, hook schema adapters, receipt locks, codec decoders, and validator scanners.
 3. **Prose-coupled contracts & manual evals**: Skill contracts (`CONTRACT.md`) and behavioral eval specs (`tests/eval/`) are still human-readable Markdown rather than machine-validated schemas and executable regression harnesses.
 
-`v4.6.0` therefore locks in a clean, stable **pre-v5 LTS** surface while `v5.0.0` executes the six architectural shifts below.
+`v4.6.1` therefore locks in a clean, stable **pre-v5 LTS** surface while `v5.0.0` executes the six architectural shifts below.
 
 ---
 
@@ -39,22 +39,22 @@ Once single-file bundling pressure is removed, decompose all oversized modules (
 
 | v4 Monolith | Current Size & Responsibility Burden | v5 Target Package Layout |
 |---|---|---|
+| `ags/hooks.py` (`2,853 L`, ~124 KB) | 4 harness payload adapters, session SQLite lock/dedupe, tamper guard, story gate, pre/post edit buffers, prompt routing | `ags/hooks/` (`dispatch.py`, `session.py`, `story_gate.py`, `tamper.py`, `edit_guard.py`, `schemas/{claude,codex,antigravity,opencode}.py`) |
 | `ags/checks.py` (`2,851 L`, ~126 KB) | Verification orchestration, 11-engine runner, coherence, GDD, ADR graph, review-scope, TOML fallback, migrations | `ags/verify/` (`runner.py`, `receipt.py`, `coherence.py`, `gdd.py`, `adr.py`, `migrations.py`) |
-| `ags/hooks.py` (`2,735 L`, ~117 KB) | 4 harness payload adapters, session SQLite lock/dedupe, tamper guard, story gate, pre/post edit buffers, prompt routing | `ags/hooks/` (`dispatch.py`, `session.py`, `story_gate.py`, `tamper.py`, `edit_guard.py`, `schemas/{claude,codex,antigravity,opencode}.py`) |
-| `ags/roles.py` (`2,017 L`, ~95 KB) | Role resolution, roster graph, bilingual EN/VI router, Creative DNA extraction, brief compiler | `ags/roles/` (`registry.py`, `router.py`, `brief.py`, `dna.py`) |
+| `ags/roles.py` (`2,063 L`, ~97 KB) | Role resolution, roster graph, bilingual EN/VI router, Creative DNA extraction, brief compiler | `ags/roles/` (`registry.py`, `router.py`, `brief.py`, `dna.py`) |
 | `ags/config.py` (`1,624 L`, ~59 KB) | Pure-Python YAML parser, `schema_version: 1–3` migration/normalization, genre/cert resolvers, preflight assembly | `ags/config/` (`yaml_parser.py`, `schema.py`, `resolve.py`, `preflight.py`) |
-| `ags/_media_codecs.py` (`1,526 L`, ~66 KB) | PNG/WAV/TTF/GLB binary decoders, continuity metrics, 1024-pt FFT, sprite classifiers | `ags/media/` (`png.py`, `wav.py`, `fft.py`, `sprite.py`, `gltf.py`, `font.py`, `receipt.py`) |
-| `ags/sim.py` (`1,307 L`, ~56 KB) | 6 simulation engines, spec loader, receipt persistence, cross-platform file locks | `ags/sim/` (`economy.py`, `combat.py`, `odds.py`, `idle.py`, `graph.py`, `throughput.py`, `receipt.py`) |
-| `ags/adapters/common.py` (`1,206 L`, ~43 KB) | Standalone bundler, manifest sync, core archive inventory, hook command builders, default templates | `ags/adapters/` (`shim.py`, `manifest.py`, `inventory.py`, `templates.py`, `roles.py`) |
+| `ags/_media_codecs.py` (`1,526 L`, ~67 KB) | PNG/WAV/TTF/GLB binary decoders, continuity metrics, 1024-pt FFT, sprite classifiers | `ags/media/` (`png.py`, `wav.py`, `fft.py`, `sprite.py`, `gltf.py`, `font.py`, `receipt.py`) |
+| `ags/sim.py` (`1,323 L`, ~58 KB) | 6 simulation engines, spec loader, receipt persistence, cross-platform file locks | `ags/sim/` (`economy.py`, `combat.py`, `odds.py`, `idle.py`, `graph.py`, `throughput.py`, `receipt.py`) |
+| `ags/adapters/common.py` (`1,206 L`, ~44 KB) | Standalone bundler, manifest sync, core archive inventory, hook command builders, default templates | `ags/adapters/` (`shim.py`, `manifest.py`, `inventory.py`, `templates.py`, `roles.py`) |
 | `ags/validators.py` (`1,175 L`, ~49 KB) | Comment/string-stripped static scanners and compiler runners across 9 engine packs | `ags/validators/` (`common.py`, `tier1_{godot,unity,unreal}.py`, `tier2.py`) |
 | `ags/studio_checks.py` (`951 L`, ~43 KB) | LFS, save-compat, l10n, assets, creativity, compliance, and schema v2/v3 checks | `ags/studio_checks/` (`creativity.py`, `assets_l10n.py`, `compliance_lfs.py`, `migrations.py`) |
 | `ags/init_cmd.py` (`944 L`, ~37 KB) | Interactive/non-interactive scaffolding, off-target staged sync, rollback, offline sync | `ags/workspace/` (`init.py`, `sync.py`, `stage.py`) |
 
-Remaining modules above `450` lines (`ags/__main__.py` `708 L`, `ags/doctor.py` `652 L`, `ags/media.py` `639 L`, `ags/bridge.py` `557 L`, `ags/mcp.py` `514 L`) will likewise be trimmed or split under the same `<= 450`-line budget.
+Remaining modules above `450` lines (`ags/__main__.py` `716 L`, `ags/doctor.py` `671 L`, `ags/media.py` `639 L`, `ags/bridge.py` `591 L`, `ags/mcp.py` `535 L`) will likewise be trimmed or split under the same `<= 450`-line budget.
 
 ### 2.3 Remove Legacy CCGS v1 Compatibility & Adopt Python `>= 3.11`
 
-- **Retire CCGS v1 migration & mirror paths**: Remove `ags check migrate-v1`, legacy `.claude/docs/` / `production/stage.txt` fallback mirrors, and `schema_version: 1` compat branches. Projects still on CCGS v1.x upgrade through `v4.6.0` LTS first (`v1 -> v4.6.0 -> v5.0.0`).
+- **Retire CCGS v1 migration & mirror paths**: Remove `ags check migrate-v1`, legacy `.claude/docs/` / `production/stage.txt` fallback mirrors, and `schema_version: 1` compat branches. Projects still on CCGS v1.x upgrade through `v4.6.1` LTS first (`v1 -> v4.6.1 -> v5.0.0`).
 - **Python `>= 3.11` baseline (recommended)**: Python 3.10 reaches upstream EOL in October 2026. Moving `requires-python = ">=3.11"` deletes four bespoke fallback TOML parsers across `ags/checks.py`, `ags/doctor.py`, `ags/init_cmd.py`, `scripts/ci_check.py`, and `tests/test_adapters.py` in favor of stdlib `tomllib`, and enables native `enum.StrEnum`, `datetime.UTC`, and faster CPython 3.11+ adaptive bytecode for hooks.
 
 ### 2.4 Machine-Readable Skill Contracts (`contract.yaml`)
@@ -88,7 +88,7 @@ No `v5.0.0` tag is cut until every gate below is objectively green:
 
 - [ ] **Shim & Packaging**: `.ags/cli.py` thin shim is `< 4 KiB` (dropping the `runpy` wrapper and isolating `dataclasses`/`inspect`/`subprocess`/eager regex from `ags/hooks/` hot path to break past the `~101 ms` baseline), zero binary `.pyz` artifacts in user repos, and warm hook median latency is `< 80 ms` on Windows and `< 40 ms` on Linux/macOS.
 - [ ] **Modular Runtime**: All oversized v4 modules (`15 / 24` currently `> 450` lines, led by `checks`, `hooks`, `roles`, `config`, `_media_codecs`, `sim`, `adapters/common`, `validators`, `studio_checks`, and `init_cmd`) are split into subpackages with every module `<= 450` lines and zero circular imports.
-- [ ] **Clean Compatibility Floor**: CCGS v1 migration/mirror code removed, `v4.6.0 -> v5.0.0` migration guide published, and Python `>= 3.11` stdlib `tomllib` adopted (zero custom TOML fallback code).
+- [ ] **Clean Compatibility Floor**: CCGS v1 migration/mirror code removed, `v4.6.1 -> v5.0.0` migration guide published, and Python `>= 3.11` stdlib `tomllib` adopted (zero custom TOML fallback code).
 - [ ] **Typed Contracts**: All stateful skills ship validated `contract.yaml` files consumed directly by `preflight`, `story_gate`, and `ags check artifacts` with 100% schema validation in CI.
 - [ ] **PlayMode Bridge v2**: Real PlayMode metrics + screenshot capture verified on Godot, Unity, Unreal, and Web CDP with runtime provenance enforced in `perf-receipt.json`.
 - [ ] **Behavioral Eval & Vertical-Slice Gate**: Automated `tests/eval/` runner passes `>= 95%` across all 26 skills and 4 harnesses, and live vertical-slice gate passes end-to-end on `>= 2` Tier-1 engines.
