@@ -2483,10 +2483,22 @@ def _extract_prompt_and_paths(payload: dict[str, Any]) -> tuple[str, list[str]]:
         ).strip()
 
     paths: list[str] = []
-    for pkey in ("paths", "files", "mentioned_paths", "mentionedPaths"):
-        pval = payload.get(pkey)
-        if isinstance(pval, list):
-            paths.extend(str(p).strip() for p in pval if isinstance(p, str) and p.strip())
+    path_sources: list[dict[str, Any]] = [payload]
+    if isinstance(payload.get("prompt"), dict):
+        path_sources.append(payload["prompt"])
+    for src in path_sources:
+        for pkey in ("paths", "files", "mentioned_paths", "mentionedPaths"):
+            pval = src.get(pkey)
+            if isinstance(pval, list):
+                for item in pval:
+                    if isinstance(item, str) and item.strip():
+                        paths.append(item.strip())
+                    elif isinstance(item, dict):
+                        for ik in ("uri", "path", "filePath", "file_path"):
+                            iv = item.get(ik)
+                            if isinstance(iv, str) and iv.strip():
+                                paths.append(iv.strip())
+                                break
     return prompt, paths
 
 
