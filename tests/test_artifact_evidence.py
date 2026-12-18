@@ -511,8 +511,7 @@ class TestArtifactEvidence(unittest.TestCase):
         self.write("src/game.js", "save()")
         self.assertIn("status=STALE", self.row("production", "smoke-check"))
 
-    def test_smoke_report_commit_must_match_head(self) -> None:
-        # A detached HEAD lets git rev-parse read a candidate without creating a commit.
+    def test_smoke_report_commit_unverified_without_git(self) -> None:
         (self.root / ".git/objects").mkdir(parents=True)
         (self.root / ".git/refs").mkdir()
         self.write(".git/HEAD", "abc1234" + "0" * 33 + "\n")
@@ -526,11 +525,19 @@ class TestArtifactEvidence(unittest.TestCase):
             self.write(SMOKE, report)
             self.assertIn("status=PRESENT", self.row("polish", "smoke-check"))
 
-        if shutil.which("git"):
-            self.write(SMOKE, commit_only)
-            self.assertIn("status=PRESENT", self.row("polish", "smoke-check"))
-            self.write(".git/HEAD", "1" * 40 + "\n")
-            self.assertIn("status=STALE", self.row("polish", "smoke-check"))
+    def test_smoke_report_commit_must_match_head(self) -> None:
+        if not shutil.which("git"):
+            self.skipTest("git not available")
+        # A detached HEAD lets git rev-parse read a candidate without creating a commit.
+        (self.root / ".git/objects").mkdir(parents=True)
+        (self.root / ".git/refs").mkdir()
+        self.write(".git/HEAD", "abc1234" + "0" * 33 + "\n")
+        report = self.smoke_report()
+        commit_only = report.replace(f"Tree hash: {compute_tree_hash(self.root)}\n", "")
+        self.write(SMOKE, commit_only)
+        self.assertIn("status=PRESENT", self.row("polish", "smoke-check"))
+        self.write(".git/HEAD", "1" * 40 + "\n")
+        self.assertIn("status=STALE", self.row("polish", "smoke-check"))
 
     def test_cli_observes_all_seven_phases_without_writing(self) -> None:
         catalog = load_yaml(CATALOG)
