@@ -3,6 +3,7 @@ paths:
   - "export_presets.cfg"
   - "**/*.Build.cs"
   - "**/*.Target.cs"
+  - "ProjectSettings/**"
   - "src/mods/**"
   - "**/*modding*/**"
 ---

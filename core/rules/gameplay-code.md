@@ -3,6 +3,7 @@ paths:
   - "src/gameplay/**"
   - "Assets/Scripts/Gameplay/**"
   - "Source/*/Gameplay/**"
+  - "**/Features/**"
   - "**/*combat*/**"
   - "**/*gameplay*/**"
 ---
