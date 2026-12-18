@@ -75,6 +75,7 @@ _READONLY_TOOL_NAMES = frozenset(
         "ags_check",
         "ags_preflight",
         "ags_route",
+        "ags_brief",
         "read_slices",
         "quick_outline",
     }
@@ -103,6 +104,7 @@ _EDIT_PAYLOAD_KEYS = frozenset(
         "Edits",
         "edits",
         "patch",
+        "patchText",
     }
 )
 
@@ -226,8 +228,8 @@ _INLINE_EVAL_RE = re.compile(
 )
 _SEGMENT_UNSAFE_RE = re.compile(r"(?:>>?|\|>|[<$]\(|`|\b(?:out-file|set-content|add-content|clear-content|tee)\b)", re.I)
 _STORY_SHELL_COMPLETE_RE = re.compile(
-    r"Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?.*(?:story-[^\s'\"/]*\.md|production/stories/)"
-    r"|(?:story-[^\s'\"/]*\.md|production/stories/).*Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?",
+    r"Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?.*(?:story-[^\s'\"/]*\.md|production/stories(?:/|\b))"
+    r"|(?:story-[^\s'\"/]*\.md|production/stories(?:/|\b)).*Status(?:\*\*)?\s*:\s*(?:`|\*\*)?Complete\b(?:`|\*\*)?",
     re.I | re.S,
 )
 _FORCE_GENERATED_ADD_RE = re.compile(
