@@ -1,6 +1,6 @@
 # Attribution and Notice
 
-**Agents Game Studio (AGS v2.0)** is distributed under the [MIT License](LICENSE).
+**Agents Game Studio (AGS v4)** is distributed under the [MIT License](LICENSE).
 
 ## Upstream Attribution
 
@@ -11,7 +11,7 @@
 2. **[Codex-Game-Studio](https://github.com/BoyinGlasses/Codex-Game-Studio)**
    - Community Codex adaptation (`ccgs-codex` / `codex-game-studio` v0.1.0) bridging upstream `.claude/` workflows, role definitions, and hook semantics to OpenAI Codex (`$ccgs-*`, `.codex/agents/*.toml`, `.codex/hooks/bridge.py`).
 
-3. **Agents Game Studio v2.0 (`agents-game-studio`)**
+3. **Agents Game Studio v4 (`agents-game-studio`)**
    - Multi-harness re-architecture unifying one canonical `core/` specification and a pure-Python 3.10+ stdlib CLI/hook runtime across Codex, Antigravity, OpenCode, Claude Code, and universal `AGENTS.md` tools while preserving full parity with upstream capabilities.
 
 This project is an independent community continuation and is not affiliated with or endorsed by Donchitos, OpenAI, Anthropic, or Google.
