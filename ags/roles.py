@@ -736,7 +736,7 @@ def resolve_skill_roles(
             primary = ["test-engineer"]
         lenses = []
     elif skill == "ags-audio":
-        primary, review, consult = ["tech-artist"], ["tech-artist"], ["creative-director"]
+        primary, review, consult = ["tech-artist"], ["creative-director"], []
     elif skill == "ags-art-ux":
         review = [] if sub in ("ux-design", "asset-audit") else ["visual-critic"]
         if sub.startswith("ux-"):
@@ -815,7 +815,7 @@ def resolve_skill_roles(
         if kind in ("visual/feel", "visual", "ui", "asset") or (handoff_class or "").lower() == "player-facing":
             signoff.append("visual-critic")
         if kind == "audio":
-            signoff.append("tech-artist")
+            signoff.append("creative-director")
             lenses.append("audio-director")
     if kind != "config/data" and skill in (
         "ags-dev", "ags-verify", "ags-bugs", "ags-gdd", "ags-architect", "ags-qa", "ags-diagnose", "ags-design-review"
