@@ -55,7 +55,7 @@ _ENGINE_CODE_ROOT = {
     "uefn": "Content",
 }
 
-_DEFAULT_PROJECT_YAML = """\
+_DEFAULT_PROJECT_YAML = f"""\
 # Agents Game Studio (AGS v4) project configuration — single source of truth.
 # Local personal overrides belong in `project.local.yaml` (gitignored).
 # Run `python .ags/cli.py preflight ags-start` or `ags-settings` to inspect resolved config.
@@ -63,7 +63,7 @@ _DEFAULT_PROJECT_YAML = """\
 schema_version: 3
 
 framework:
-  version: 4.6.0
+  version: {__version__}
 """
 
 _DEFAULT_GITIGNORE = """\
