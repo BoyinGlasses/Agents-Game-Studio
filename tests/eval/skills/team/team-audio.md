@@ -25,7 +25,7 @@ S2 requires exactly `name` and `description`. Use the [workflow](../../../../cor
 **Assertions:**
 - [ ] The event list includes triggers, mixing, voice limits and visual alternatives for critical cues.
 - [ ] The approved `design/audio/audio-combat.md` and implementation tasks exist.
-- [ ] Verification includes `AU-SOUND-BIBLE` and `media_hash[:8]` for the Audio handoff.
+- [ ] Verification includes `AU-SOUND-BIBLE` and the full 64-char `media_hash` for the Audio handoff.
 - [ ] The audio direction uses the existing Sound Bible before sound design starts.
 - [ ] The sound and accessibility work starts concurrently, followed by parallel technical and engine checks.
 - [ ] The summary includes event count, estimated assets and unresolved cross-role questions.

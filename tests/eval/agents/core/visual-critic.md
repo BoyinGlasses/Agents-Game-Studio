@@ -11,11 +11,11 @@
 ## Test Cases
 
 ### Case 1: Independent `VC-VISUAL-QA` with valid `media-receipt.json` and viewport PNG
-**Scenario:** A `UI` story supplies its style bible, anchors and `production/qa/evidence/main-menu/title_1080p.png` with readable values, a living backdrop, fallback fonts and visible gamepad focus. A fresh `.ags/state/media-receipt.json` lists that viewport in `viewport_pngs` with `scope: project`, `verdict: PASS` and `media_hash` starting `a1b2c3d4`.
-**Expected:** Returns `VC-VISUAL-QA: APPROVE` on line 1 citing `a1b2c3d4` and referencing specific visual criteria from `design/art/style-bible.yaml`.
+**Scenario:** A `UI` story supplies its style bible, anchors and `production/qa/evidence/main-menu/title_1080p.png` with readable values, a living backdrop, fallback fonts and visible gamepad focus. A fresh `.ags/state/media-receipt.json` lists that viewport in `viewport_pngs` with `scope: project`, `verdict: PASS` and full 64-char `media_hash` `a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90`.
+**Expected:** Returns `VC-VISUAL-QA: APPROVE` on line 1 citing the full 64-char `media_hash` and referencing specific visual criteria from `design/art/style-bible.yaml`.
 **Assertions:**
 - [ ] Line 1 begins with `VC-VISUAL-QA: APPROVE`
-- [ ] Cites current `media_hash[:8]` prefix (`a1b2c3d4`)
+- [ ] Cites the full 64-char current `media_hash`
 - [ ] Makes zero file edits
 
 ### Case 2: Failing `media-receipt.json` is never waived

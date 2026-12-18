@@ -83,7 +83,7 @@ S2 requires exactly `name` and `description`. Use the [workflow](../../../../cor
 
 **Assertions:**
 - [ ] The three perspectives are covered without requiring three separate workers.
-- [ ] The visual review is independent and cites `media_hash[:8]`.
+- [ ] The visual review is independent and cites the full 64-char `media_hash`.
 - [ ] Missing evidence or an accessibility blocker prevents a passing review.
 - [ ] The accessibility check uses `design/accessibility-requirements.md` and the committed tier.
 - [ ] Neither independent review consumes the other review’s unfinished output.

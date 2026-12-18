@@ -61,7 +61,7 @@
 - [ ] Uses `AU-SOUND-BIBLE: APPROVE | CONCERNS | REJECT | NOT ASSESSED` for the named gate
 - [ ] Stays within declared audio domain
 - [ ] Defers implementation approach decisions to technical leads
-- [ ] For Audio story closure, checks waveform and polyphony evidence, requires a fresh project media receipt and cites `media_hash[:8]` on approval
+- [ ] For Audio story closure, checks waveform and polyphony evidence, requires a fresh project media receipt and cites the full 64-char `media_hash` on approval
 - [ ] Does not make binding visual design, UX, narrative, or code implementation decisions
 
 ---
