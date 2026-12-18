@@ -79,6 +79,62 @@ class TestBridgeHonestyM9(unittest.TestCase):
             self.assertEqual((uc["mode"], uc["capability_level"], uc["status"]), ("BRIDGE_UNCONFIGURED", "unconfigured", "BRIDGE_UNCONFIGURED"))
             self.assertEqual(uc["capabilities"], {"status": False, "metrics": False, "scene_tree": False, "screenshot": False})
 
+    def test_bridge_blocks_non_loopback_hosts_and_brackets_ipv6_urls(self) -> None:
+        import io
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for bad_host in ("169.254.169.254", "10.0.0.1", "0.0.0.0", "::", "evil.example.com"):
+                with self.subTest(bad_host=bad_host):
+                    (root / "project.yaml").write_text(
+                        f"schema_version: 3\nengine:\n  name: Godot\nbridge:\n  host: '{bad_host}'\n",
+                        encoding="utf-8",
+                    )
+                    ep = resolve_bridge_endpoint(root=root)
+                    self.assertEqual(ep["mode"], "BRIDGE_UNSUPPORTED_HOST")
+                    self.assertEqual(ep["supported_actions"], [])
+                    self.assertEqual(
+                        ep["capabilities"],
+                        {"status": False, "metrics": False, "scene_tree": False, "screenshot": False},
+                    )
+                    with patch("ags.bridge._tcp_reachable", side_effect=AssertionError("SSRF TCP connect")) as tcp_mock:
+                        st = bridge_status(root=root)
+                    self.assertEqual(st["status"], "BRIDGE_UNSUPPORTED_HOST")
+                    self.assertFalse(st["online"])
+                    tcp_mock.assert_not_called()
+
+                    with patch("ags.bridge.urllib.request.urlopen", side_effect=AssertionError("SSRF HTTP request")) as http_mock:
+                        pr = bridge_probe(action="metrics", root=root)
+                    self.assertFalse(pr["ok"])
+                    self.assertEqual(pr["status"], "BRIDGE_UNSUPPORTED_HOST")
+                    http_mock.assert_not_called()
+
+            for good_host, expected_url in (
+                ("localhost", "http://localhost:6077/"),
+                ("127.0.0.1", "http://127.0.0.1:6077/"),
+                ("127.0.0.2", "http://127.0.0.2:6077/"),
+                ("::1", "http://[::1]:6077/"),
+                ("[::1]", "http://[::1]:6077/"),
+            ):
+                with self.subTest(good_host=good_host):
+                    (root / "project.yaml").write_text(
+                        f"schema_version: 3\nengine:\n  name: Godot\nbridge:\n  host: '{good_host}'\n",
+                        encoding="utf-8",
+                    )
+                    ep = resolve_bridge_endpoint(root=root)
+                    self.assertEqual(ep["mode"], "BRIDGE_SUPPORTED")
+                    seen_urls: list[str] = []
+
+                    def _fake_open(req, timeout=1.5):
+                        seen_urls.append(req.full_url)
+                        return io.BytesIO(json.dumps({"ok": True, "engine": "godot", "fps": 60}).encode("utf-8"))
+
+                    with patch("ags.bridge.urllib.request.urlopen", side_effect=_fake_open):
+                        pr = bridge_probe(action="metrics", root=root)
+                    self.assertTrue(pr["ok"], pr)
+                    self.assertEqual(seen_urls, [expected_url])
+
 
 if __name__ == "__main__":
     unittest.main()
