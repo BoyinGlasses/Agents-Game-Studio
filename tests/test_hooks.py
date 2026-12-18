@@ -1934,6 +1934,40 @@ class TestHooksUnified(unittest.TestCase):
             post, _ = evaluate_hook("opencode", "PostToolUse", payload, root=root)
             self.assertIn("AGS Rule Reminder: consult `.ags/rules/engine-code.md`", post.message)
 
+    def test_opencode_v2_shell_workdir_and_patch_text(self) -> None:
+        from ags.hooks import evaluate_hook
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _setup_game_project(root)
+            # OpenCode V2 shell tool uses `workdir` instead of `cwd`
+            shell_tamper = {
+                "tool": "shell",
+                "input": {"command": "rm -rf *", "workdir": ".ags/state"},
+            }
+            out_shell, _ = evaluate_hook("opencode", "PreToolUse", shell_tamper, root=root)
+            self.assertTrue(out_shell.blocked, "shell workdir=.ags/state wildcard delete must be blocked")
+
+            # OpenCode V2 patch tool uses `patchText`
+            data_file = root / "assets" / "data" / "items.json"
+            data_file.parent.mkdir(parents=True, exist_ok=True)
+            data_file.write_text('{"ok": true}\n', encoding="utf-8")
+            bad_patch = {
+                "tool": "patch",
+                "input": {
+                    "patchText": (
+                        "*** Begin Patch\n"
+                        "*** Update File: assets/data/items.json\n"
+                        "@@\n"
+                        '-{"ok": true}\n'
+                        '+{"ok": true,\n'
+                        "*** End Patch\n"
+                    )
+                },
+            }
+            out_patch, _ = evaluate_hook("opencode", "PreToolUse", bad_patch, root=root)
+            self.assertTrue(out_patch.blocked, "patchText breaking JSON syntax must be blocked pre-write")
+
     def test_cli_and_hooks_lazy_imports_skip_heavy_modules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
