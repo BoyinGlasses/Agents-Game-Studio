@@ -356,7 +356,7 @@ def _extract_commands(tool_input: dict[str, Any], tool_name: str = "") -> list[s
     cmds: list[str] = []
     top_cwd = tool_input.get("cwd") or tool_input.get("workdir")
     t_low = tool_name.lower()
-    allow_patch_skip = not t_low or t_low in _EDIT_TOOL_NAMES or t_low.endswith("_apply_patch")
+    allow_patch_skip = t_low in _EDIT_TOOL_NAMES or t_low.endswith("_apply_patch")
     for key in ("command", "cmd", "commandLine", "CommandLine"):
         val = tool_input.get(key)
         if isinstance(val, str) and val.strip():
