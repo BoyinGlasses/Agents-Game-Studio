@@ -186,7 +186,7 @@ class TestResolveSkillRoles(unittest.TestCase):
             (root / ".ags" / "roles" / "visual-critic.md").unlink()
             partial = resolve_skill_roles(root, "ags-vfx", engine="Unity", review_mode="full")
             self.assertEqual(partial["missing"], ["visual-critic"])
-            self.assertEqual([r["name"] for r in partial["primary"]], ["tech-artist", "gameplay-coder"])
+            self.assertEqual([r["name"] for r in partial["primary"]], ["tech-artist", "game-designer"])
             for group in ("primary", "review", "engine", "lenses"):
                 for entry in partial[group]:
                     self.assertEqual(set(entry.keys()), {"name", "path", "category", "sandbox_mode", "charter"})
@@ -204,7 +204,7 @@ class TestResolveSkillRoles(unittest.TestCase):
             self.assertIn("roles", pf_vfx)
             self.assertIn("creative", pf_vfx)
             self.assertIn("session_state", pf_vfx)
-            self.assertEqual([r["name"] for r in pf_vfx["roles"]["primary"]], ["tech-artist", "gameplay-coder"])
+            self.assertEqual([r["name"] for r in pf_vfx["roles"]["primary"]], ["tech-artist", "game-designer"])
             self.assertEqual([r["name"] for r in pf_vfx["roles"]["active_review"]], ["visual-critic"])
             eng_names = [r["name"] for r in pf_vfx["roles"]["engine"]]
             self.assertIn("unity-specialist", eng_names)
@@ -436,6 +436,19 @@ class TestPathLensesAndPostToolUseAdvisory(unittest.TestCase):
             self.assertFalse(out.blocked)
             self.assertEqual(out.message, "")
             self.assertFalse((root / ".ags" / "state" / "session-rules-seen.json").exists())
+
+    def test_ags_vfx_lenses_have_declared_core_parents_in_primary_hosts(self) -> None:
+        from ags.config import parse_frontmatter
+
+        prim = set(SKILL_ROLES["ags-vfx"]["primary"])
+        self.assertEqual(SKILL_ROLES["ags-vfx"]["primary"], ("tech-artist", "game-designer"))
+        for lens in SKILL_ROLES["ags-vfx"]["lenses"]:
+            fm, _ = parse_frontmatter((REPO_ROOT / "core" / "agents" / "lenses" / f"{lens}.md").read_text(encoding="utf-8"))
+            parents = set(fm.get("core_parents") or ())
+            self.assertTrue(
+                prim & parents,
+                f"ags-vfx lens '{lens}' requires core_parents {sorted(parents)}, none in primary {sorted(prim)}",
+            )
 
 
 if __name__ == "__main__":
