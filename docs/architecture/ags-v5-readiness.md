@@ -11,8 +11,8 @@ AGS `v4.6.1` completes the v4 hardening cycle: deterministic bilingual routing (
 
 Further capability growth inside v4 now collides with structural constraints inherited from the single-file standalone bundler:
 
-1. **Bundle ceiling exhaustion**: Even after excluding `ags/build.py`, framing the payload, and compacting comments/docstrings at bundle time, `.ags/cli.py` sits at ~`233.8 KiB` (`239,403 B`, above `230 KiB`) against the `240 KiB` (`245,760 B`) cap. Adding real PlayMode bridges, structured contract schemas, or richer engine diagnostics cannot live inside a single base85-encoded file without trading away clarity or features.
-2. **Oversized runtime monoliths (`15 / 24` modules `> 450` lines)**: `ags/hooks.py` (`2,853 L`), `ags/checks.py` (`2,851 L`), `ags/roles.py` (`2,063 L`), `ags/config.py` (`1,624 L`), `ags/_media_codecs.py` (`1,526 L`), `ags/sim.py` (`1,323 L`), `ags/adapters/common.py` (`1,206 L`), `ags/validators.py` (`1,175 L`), `ags/studio_checks.py` (`951 L`), and `ags/init_cmd.py` (`944 L`) (plus five `535–716 L` modules) couple unrelated responsibilities such as YAML/TOML fallbacks, hook schema adapters, receipt locks, codec decoders, and validator scanners.
+1. **Bundle ceiling exhaustion**: Even after excluding `ags/build.py`, framing the payload, and compacting comments/docstrings at bundle time, `.ags/cli.py` sits at ~`233.8 KiB` (`239,432 B`, above `230 KiB`) against the `240 KiB` (`245,760 B`) cap. Adding real PlayMode bridges, structured contract schemas, or richer engine diagnostics cannot live inside a single base85-encoded file without trading away clarity or features.
+2. **Oversized runtime monoliths (`15 / 24` modules `> 450` lines)**: `ags/hooks.py` (`2,853 L`), `ags/checks.py` (`2,851 L`), `ags/roles.py` (`2,063 L`), `ags/config.py` (`1,624 L`), `ags/_media_codecs.py` (`1,526 L`), `ags/sim.py` (`1,323 L`), `ags/adapters/common.py` (`1,206 L`), `ags/validators.py` (`1,175 L`), `ags/studio_checks.py` (`951 L`), and `ags/init_cmd.py` (`944 L`) (plus five `547–716 L` modules) couple unrelated responsibilities such as YAML/TOML fallbacks, hook schema adapters, receipt locks, codec decoders, and validator scanners.
 3. **Prose-coupled contracts & manual evals**: Skill contracts (`CONTRACT.md`) and behavioral eval specs (`tests/eval/`) are still human-readable Markdown rather than machine-validated schemas and executable regression harnesses.
 
 `v4.6.1` therefore locks in a clean, stable **pre-v5 LTS** surface while `v5.0.0` executes the six architectural shifts below.
@@ -50,7 +50,7 @@ Once single-file bundling pressure is removed, decompose all oversized modules (
 | `ags/studio_checks.py` (`951 L`, ~43 KB) | LFS, save-compat, l10n, assets, creativity, compliance, and schema v2/v3 checks | `ags/studio_checks/` (`creativity.py`, `assets_l10n.py`, `compliance_lfs.py`, `migrations.py`) |
 | `ags/init_cmd.py` (`944 L`, ~37 KB) | Interactive/non-interactive scaffolding, off-target staged sync, rollback, offline sync | `ags/workspace/` (`init.py`, `sync.py`, `stage.py`) |
 
-Remaining modules above `450` lines (`ags/__main__.py` `716 L`, `ags/doctor.py` `671 L`, `ags/media.py` `639 L`, `ags/bridge.py` `591 L`, `ags/mcp.py` `535 L`) will likewise be trimmed or split under the same `<= 450`-line budget.
+Remaining modules above `450` lines (`ags/__main__.py` `716 L`, `ags/doctor.py` `671 L`, `ags/media.py` `639 L`, `ags/bridge.py` `591 L`, `ags/mcp.py` `547 L`) will likewise be trimmed or split under the same `<= 450`-line budget.
 
 ### 2.3 Remove Legacy CCGS v1 Compatibility & Adopt Python `>= 3.11`
 
