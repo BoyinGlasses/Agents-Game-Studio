@@ -32,6 +32,7 @@ from ags.roles import attach_preflight_briefs, compile_role_brief, route_request
 from ags.sim import SIM_ENGINES, load_sim_spec, run_simulation
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
+MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10 MiB stdio frame cap
 
 MCP_TOOLS: list[dict[str, Any]] = [
     {
@@ -489,10 +490,13 @@ def serve_mcp_stdio(default_root: Path | None = None) -> int:
                 try:
                     length = int(headers[b"content-length"].strip())
                     if length < 0:
-                        raise ValueError("negative Content-Length")
-                except ValueError:
+                        raise ValueError("Invalid Content-Length header")
+                    if length > MAX_CONTENT_LENGTH:
+                        raise ValueError(f"Content-Length exceeds {MAX_CONTENT_LENGTH} byte limit")
+                except ValueError as exc:
+                    msg = str(exc) if "exceeds" in str(exc) else "Invalid Content-Length header"
                     encoded = json.dumps(
-                        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid Content-Length header"}}
+                        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": msg}}
                     ).encode("utf-8")
                     stdout.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
                     stdout.flush()
@@ -500,7 +504,7 @@ def serve_mcp_stdio(default_root: Path | None = None) -> int:
                 chunks: list[bytes] = []
                 rem = length
                 while rem > 0:
-                    piece = stdin.read(rem)
+                    piece = stdin.read(min(rem, 65536))
                     if not piece:
                         break
                     chunks.append(piece)
