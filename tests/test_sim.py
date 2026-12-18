@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import concurrent.futures
+import errno
+import io
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ags.sim import _has_sim_placeholder, _lock_sim_receipts, run_simulation, simulation_preflight
 
@@ -81,31 +85,30 @@ class TestSimulationHardening(unittest.TestCase):
             with lock_path.open("rb") as r1, lock_path.open("rb") as r2:
                 _lock_sim_receipts(r1, timeout=0.5)
                 _lock_sim_receipts(r2, timeout=0.5)
-                if sys.platform == "win32":
-                    # Exclusive writer must observe real contention while readers hold shared locks
-                    with lock_path.open("a+b") as w_blocked:
-                        with self.assertRaises(OSError):
-                            _lock_sim_receipts(w_blocked, timeout=0.05)
+                # Exclusive writer must observe real contention while readers hold shared locks
+                expected_exc = OSError if sys.platform == "win32" else TimeoutError
+                with lock_path.open("a+b") as w_blocked:
+                    with self.assertRaises(expected_exc):
+                        _lock_sim_receipts(w_blocked, timeout=0.05)
 
             # 2) Reader retries cleanly while a writer briefly holds an exclusive lock
-            if sys.platform == "win32":
-                writer_locked = threading.Event()
+            writer_locked = threading.Event()
 
-                def _brief_writer() -> None:
-                    with lock_path.open("a+b") as w:
-                        _lock_sim_receipts(w, timeout=1.0)
-                        writer_locked.set()
-                        time.sleep(0.06)
+            def _brief_writer() -> None:
+                with lock_path.open("a+b") as w:
+                    _lock_sim_receipts(w, timeout=1.0)
+                    writer_locked.set()
+                    time.sleep(0.06)
 
-                t = threading.Thread(target=_brief_writer)
-                t.start()
-                self.assertTrue(writer_locked.wait(timeout=2.0))
-                try:
-                    latest, summary = simulation_preflight(root, ["fighting"])
-                    self.assertEqual(latest["verdict"], "PASS")
-                    self.assertEqual(summary["verdict"], "PASS")
-                finally:
-                    t.join(timeout=5.0)
+            t = threading.Thread(target=_brief_writer)
+            t.start()
+            self.assertTrue(writer_locked.wait(timeout=2.0))
+            try:
+                latest, summary = simulation_preflight(root, ["fighting"])
+                self.assertEqual(latest["verdict"], "PASS")
+                self.assertEqual(summary["verdict"], "PASS")
+            finally:
+                t.join(timeout=5.0)
 
             # 3) Concurrent simulation_preflight calls succeed cleanly across threads
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
@@ -113,6 +116,56 @@ class TestSimulationHardening(unittest.TestCase):
                 for fut in futs:
                     latest, summary = fut.result(timeout=5.0)
                     self.assertEqual((latest["verdict"], summary["verdict"]), ("PASS", "PASS"))
+
+    def test_posix_flock_uses_lock_nb_backoff_and_raises_timeout_error(self) -> None:
+        class _FakeLock(io.BytesIO):
+            def __init__(self, writable_flag: bool) -> None:
+                super().__init__()
+                self._w = writable_flag
+
+            def writable(self) -> bool:
+                return self._w
+
+        fake_fcntl = types.ModuleType("fcntl")
+        fake_fcntl.LOCK_SH = 1
+        fake_fcntl.LOCK_EX = 2
+        fake_fcntl.LOCK_NB = 4
+
+        # 1) Retries on transient EAGAIN and uses LOCK_EX|LOCK_NB vs LOCK_SH|LOCK_NB
+        calls: list[int] = []
+
+        def _transient_flock(_fd, op: int) -> None:
+            calls.append(op)
+            if len(calls) < 3:
+                raise BlockingIOError(errno.EAGAIN, "temporarily unavailable")
+
+        fake_fcntl.flock = _transient_flock
+        with mock.patch("ags.sim.sys.platform", "linux"), mock.patch.dict(sys.modules, {"fcntl": fake_fcntl}):
+            _lock_sim_receipts(_FakeLock(True), timeout=0.5)
+            self.assertEqual(calls, [fake_fcntl.LOCK_EX | fake_fcntl.LOCK_NB] * 3)
+            calls.clear()
+            fake_fcntl.flock = lambda _fd, op: calls.append(op)
+            _lock_sim_receipts(_FakeLock(False), timeout=0.5)
+            self.assertEqual(calls, [fake_fcntl.LOCK_SH | fake_fcntl.LOCK_NB])
+
+            # 2) Persistent EAGAIN raises TimeoutError when deadline expires
+            def _always_busy(_fd, _op: int) -> None:
+                raise BlockingIOError(errno.EAGAIN, "busy")
+
+            fake_fcntl.flock = _always_busy
+            t0 = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                _lock_sim_receipts(_FakeLock(True), timeout=0.04)
+            self.assertLess(time.monotonic() - t0, 1.0)
+
+            # 3) Non-contention OSError re-raises immediately without waiting for timeout
+            def _bad_fd(_fd, _op: int) -> None:
+                raise OSError(errno.EBADF, "bad file descriptor")
+
+            fake_fcntl.flock = _bad_fd
+            with self.assertRaises(OSError) as ctx:
+                _lock_sim_receipts(_FakeLock(True), timeout=5.0)
+            self.assertEqual(ctx.exception.errno, errno.EBADF)
 
 
 if __name__ == "__main__":
