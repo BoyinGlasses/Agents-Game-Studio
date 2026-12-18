@@ -155,8 +155,18 @@ export default {
   id: "ags-hooks",
   server: AgsHooksPlugin,
   async setup(ctx: any) {
-    const locDir = typeof ctx?.location?.directory === "string" ? ctx.location.directory.trim() : "";
-    const locKey = locDir ? `${locDir}\\0${ctx?.location?.workspaceID || ""}` : "";
+    const rawLocDir =
+      typeof ctx?.location?.directory === "string" && ctx.location.directory.trim()
+        ? ctx.location.directory.trim()
+        : typeof ctx?.directory === "string" && ctx.directory.trim()
+          ? ctx.directory.trim()
+          : "";
+    const normLocDir = rawLocDir
+      ? process.platform === "win32"
+        ? resolve(rawLocDir).toLowerCase()
+        : resolve(rawLocDir)
+      : "";
+    const locKey = normLocDir ? `${normLocDir}\\0${ctx?.location?.workspaceID ?? ctx?.workspaceID ?? ""}` : "";
     if (locKey && activeHookLocations.has(locKey)) return () => {};
     if (locKey) activeHookLocations.add(locKey);
     let released = false;
@@ -166,29 +176,33 @@ export default {
       if (locKey) activeHookLocations.delete(locKey);
     };
 
-    const directory = locDir || ctx?.directory || process.cwd();
+    const directory = rawLocDir || process.cwd();
     const hooks = await AgsHooksPlugin({ directory });
     const controller = new AbortController();
     const v2Children = new Set<string>();
     const pendingRouteHints = new Map<string, string>();
+    const getSid = (ev: any) => String(ev?.sessionID ?? ev?.sessionId ?? ev?.session_id ?? "");
     const setRouteHint = (sid: string, hint: string | null) => {
-      if (!sid) return;
+      const key = sid || "__default__";
       if (!hint) {
-        pendingRouteHints.delete(sid);
+        pendingRouteHints.delete(key);
         return;
       }
-      if (pendingRouteHints.size >= 256 && !pendingRouteHints.has(sid)) {
+      if (pendingRouteHints.size >= 256 && !pendingRouteHints.has(key)) {
         const oldest = pendingRouteHints.keys().next().value;
         if (oldest !== undefined) pendingRouteHints.delete(oldest);
       }
-      pendingRouteHints.set(sid, hint);
+      pendingRouteHints.set(key, hint);
     };
     try {
     if (ctx?.event?.subscribe) {
       (async () => {
         for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
-          if (event?.type === "session.created" && event?.data?.parentID && event?.data?.sessionID) {
-            v2Children.add(String(event.data.sessionID));
+          if (event?.type === "session.created") {
+            const parentId = event?.data?.parentID ?? event?.properties?.info?.parentID;
+            const childId =
+              event?.data?.sessionID ?? event?.data?.sessionId ?? event?.data?.session_id ?? event?.properties?.info?.id;
+            if (parentId && childId) v2Children.add(String(childId));
           }
           await hooks.event({ event });
         }
@@ -196,18 +210,20 @@ export default {
     }
     if (ctx?.session?.hook) {
       await ctx.session.hook("prompt", async (event: any) => {
-        const sid = String(event?.sessionID ?? "");
+        const sid = getSid(event);
         if (sid && v2Children.has(sid)) return;
         const promptText = typeof event?.prompt?.text === "string" ? event.prompt.text.trim() : "";
-        if (!promptText) {
+        const files = Array.isArray(event?.prompt?.files)
+          ? event.prompt.files
+              .map((f: any) =>
+                typeof f === "string" ? f : typeof f?.uri === "string" ? f.uri : typeof f?.path === "string" ? f.path : "",
+              )
+              .filter(Boolean)
+          : undefined;
+        if (!promptText && !files?.length) {
           setRouteHint(sid, null);
           return;
         }
-        const files = Array.isArray(event?.prompt?.files)
-          ? event.prompt.files
-              .map((f: any) => (typeof f === "string" ? f : typeof f?.uri === "string" ? f.uri : ""))
-              .filter(Boolean)
-          : undefined;
         const res = runAgsHook("UserPromptSubmit", {
           directory,
           sessionID: sid || undefined,
@@ -223,8 +239,8 @@ export default {
           await hooks["experimental.chat.system.transform"](event, { system });
           for (const text of system) event.system.push({ type: "text", text });
         }
-        const sid = String(event?.sessionID ?? "");
-        const hint = sid ? pendingRouteHints.get(sid) : undefined;
+        const sid = getSid(event);
+        const hint = pendingRouteHints.get(sid || "__default__");
         if (hint && !event.system.some((s: any) => String(s?.text ?? s).includes("[AGS Route]"))) {
           event.system.push({ type: "text", text: hint });
         }
@@ -240,8 +256,7 @@ export default {
           }
         }
       });
-    }
-    if (ctx?.chat?.hook) {
+    } else if (ctx?.chat?.hook) {
       await ctx.chat.hook("message", async (event: any) => {
         const hadParts = Array.isArray(event?.parts);
         const parts = hadParts ? event.parts : [];
