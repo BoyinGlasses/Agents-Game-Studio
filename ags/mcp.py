@@ -215,6 +215,14 @@ def _resolve_root_arg(args: dict[str, Any], default_root: Path | None) -> Path:
     return find_project_root(default_root)
 
 
+def _resolve_within_root(raw_path: str | Path, root: Path) -> Path | None:
+    """Resolve `raw_path` relative to `root` and return it only if contained within `root`."""
+    root_res = root.resolve()
+    p = Path(raw_path)
+    resolved = (p if p.is_absolute() else (root_res / p)).resolve()
+    return resolved if resolved.is_relative_to(root_res) else None
+
+
 def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None) -> tuple[bool, Any]:
     root = _resolve_root_arg(args, default_root)
 
@@ -273,14 +281,23 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
         sub = str(args.get("subcommand") or "")
         tgt = args.get("target")
         if sub == "adr-graph":
-            adr_target = (
-                (Path(tgt) if Path(tgt).is_absolute() else (root / str(tgt)))
-                if tgt
-                else (root / "docs" / "architecture")
-            )
+            if tgt:
+                adr_target = _resolve_within_root(str(tgt), root)
+                if adr_target is None:
+                    msg = f"Target path escapes project root: {tgt}"
+                    return True, {"subcommand": sub, "returncode": 1, "stdout": "", "stderr": msg, "error": msg}
+            else:
+                adr_target = root / "docs" / "architecture"
             res = adr_dep_graph(adr_dir=adr_target)
         elif sub == "gdd":
-            res = gdd_structure_check(target=tgt, root=root)
+            if tgt:
+                gdd_target = _resolve_within_root(str(tgt), root)
+                if gdd_target is None:
+                    msg = f"Target path escapes project root: {tgt}"
+                    return True, {"subcommand": sub, "returncode": 1, "stdout": "", "stderr": msg, "error": msg}
+                res = gdd_structure_check(target=gdd_target, root=root)
+            else:
+                res = gdd_structure_check(target=None, root=root)
         elif sub == "artifacts":
             res = artifact_check(phase=args.get("phase"), root=root)
         elif sub == "coherence":
@@ -315,9 +332,9 @@ def _call_tool(name: str, args: dict[str, Any], default_root: Path | None = None
         wr = bool(args.get("write_receipt", True))
         raw_in = args.get("input_file")
         if isinstance(raw_in, str) and raw_in.strip():
-            in_path = Path(raw_in.strip())
-            if not in_path.is_absolute():
-                in_path = root / in_path
+            in_path = _resolve_within_root(raw_in.strip(), root)
+            if in_path is None:
+                return True, {"engine": eng, "verdict": "FAIL", "error": f"input_file escapes project root: {raw_in}"}
             base_spec = load_sim_spec(input_path=in_path)
             rec = run_simulation(
                 eng, spec=base_spec, seed=seed, root=root, write_receipt=wr,
