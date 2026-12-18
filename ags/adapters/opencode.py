@@ -91,7 +91,13 @@ export const AgsHooksPlugin = async ({ directory }: { directory: string }) => {
       if (etype === "session.created") {
         if (parentId && sid) childSessions.add(String(sid));
         if (!parentId) runAgsHook("SessionStart", meta);
-      } else if (etype === "session.idle") {
+      } else if (
+        etype === "session.idle" ||
+        etype === "session.execution.succeeded" ||
+        etype === "session.execution.failed" ||
+        etype === "session.execution.interrupted"
+      ) {
+        if (etype === "session.execution.interrupted") meta.interrupted = true;
         if (!sid || !childSessions.has(String(sid)) || meta.taskID || meta.storyID) runAgsHook("Stop", meta);
       }
     },
@@ -139,27 +145,89 @@ export const AgsHooksPlugin = async ({ directory }: { directory: string }) => {
   };
 };
 
+const AGS_ACTIVE_HOOKS_KEY = Symbol.for("ags.opencode.hooks.active");
+const activeHookLocations: Set<string> =
+  (globalThis as any)[AGS_ACTIVE_HOOKS_KEY] instanceof Set
+    ? (globalThis as any)[AGS_ACTIVE_HOOKS_KEY]
+    : ((globalThis as any)[AGS_ACTIVE_HOOKS_KEY] = new Set<string>());
+
 export default {
   id: "ags-hooks",
   server: AgsHooksPlugin,
   async setup(ctx: any) {
-    const directory = ctx?.location?.directory ?? ctx?.directory ?? process.cwd();
+    const locDir = typeof ctx?.location?.directory === "string" ? ctx.location.directory.trim() : "";
+    const locKey = locDir ? `${locDir}\\0${ctx?.location?.workspaceID || ""}` : "";
+    if (locKey && activeHookLocations.has(locKey)) return () => {};
+    if (locKey) activeHookLocations.add(locKey);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (locKey) activeHookLocations.delete(locKey);
+    };
+
+    const directory = locDir || ctx?.directory || process.cwd();
     const hooks = await AgsHooksPlugin({ directory });
     const controller = new AbortController();
+    const v2Children = new Set<string>();
+    const pendingRouteHints = new Map<string, string>();
+    const setRouteHint = (sid: string, hint: string | null) => {
+      if (!sid) return;
+      if (!hint) {
+        pendingRouteHints.delete(sid);
+        return;
+      }
+      if (pendingRouteHints.size >= 256 && !pendingRouteHints.has(sid)) {
+        const oldest = pendingRouteHints.keys().next().value;
+        if (oldest !== undefined) pendingRouteHints.delete(oldest);
+      }
+      pendingRouteHints.set(sid, hint);
+    };
+    try {
     if (ctx?.event?.subscribe) {
       (async () => {
         for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+          if (event?.type === "session.created" && event?.data?.parentID && event?.data?.sessionID) {
+            v2Children.add(String(event.data.sessionID));
+          }
           await hooks.event({ event });
         }
       })().catch(() => {});
     }
     if (ctx?.session?.hook) {
+      await ctx.session.hook("prompt", async (event: any) => {
+        const sid = String(event?.sessionID ?? "");
+        if (sid && v2Children.has(sid)) return;
+        const promptText = typeof event?.prompt?.text === "string" ? event.prompt.text.trim() : "";
+        if (!promptText) {
+          setRouteHint(sid, null);
+          return;
+        }
+        const files = Array.isArray(event?.prompt?.files)
+          ? event.prompt.files
+              .map((f: any) => (typeof f === "string" ? f : typeof f?.uri === "string" ? f.uri : ""))
+              .filter(Boolean)
+          : undefined;
+        const res = runAgsHook("UserPromptSubmit", {
+          directory,
+          sessionID: sid || undefined,
+          prompt: promptText,
+          ...(files?.length ? { paths: files } : {}),
+        });
+        setRouteHint(sid, res.additionalContext ? String(res.additionalContext) : null);
+      });
       await ctx.session.hook("context", async (event: any) => {
         if (!Array.isArray(event?.system)) return;
-        if (event.system.some((s: any) => String(s?.text ?? s).includes("[AGS Compass]"))) return;
-        const system: string[] = [];
-        await hooks["experimental.chat.system.transform"](event, { system });
-        for (const text of system) event.system.push({ type: "text", text });
+        if (!event.system.some((s: any) => String(s?.text ?? s).includes("[AGS Compass]"))) {
+          const system: string[] = [];
+          await hooks["experimental.chat.system.transform"](event, { system });
+          for (const text of system) event.system.push({ type: "text", text });
+        }
+        const sid = String(event?.sessionID ?? "");
+        const hint = sid ? pendingRouteHints.get(sid) : undefined;
+        if (hint && !event.system.some((s: any) => String(s?.text ?? s).includes("[AGS Route]"))) {
+          event.system.push({ type: "text", text: hint });
+        }
       });
       await ctx.session.hook("compaction", async (event: any) => {
         const context: string[] = [];
@@ -224,7 +292,15 @@ export default {
         }
       });
     }
-    return () => controller.abort();
+    } catch (err) {
+      controller.abort();
+      release();
+      throw err;
+    }
+    return () => {
+      controller.abort();
+      release();
+    };
   },
 };
 """
@@ -302,6 +378,7 @@ def apply_opencode(target_dir: Path, roles: list[RoleSpec], enable_mcp: bool = F
             "ags-studio": {
                 "type": "local",
                 "command": [py_cmd, ".ags/cli.py", "mcp"],
+                "protocol": "legacy",
                 "enabled": True,
             }
         }
