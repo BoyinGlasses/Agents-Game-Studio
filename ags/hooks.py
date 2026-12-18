@@ -330,7 +330,7 @@ def _prepend_cwd(cmd: str, cwd_val: Any) -> str:
 
 def _extract_commands(tool_input: dict[str, Any]) -> list[str]:
     cmds: list[str] = []
-    top_cwd = tool_input.get("cwd")
+    top_cwd = tool_input.get("cwd") or tool_input.get("workdir")
     for key in ("command", "cmd", "commandLine", "CommandLine"):
         val = tool_input.get(key)
         if isinstance(val, str) and val.strip():
@@ -489,7 +489,7 @@ def _resolve_edit_base_dir(root: Path | None, tool_cwd: str | None) -> Path | No
 
 def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list[tuple[str, str]]:
     """Extract [(normalized_path, proposed_or_reconstructed_text)] from any harness tool payload."""
-    raw_cwd = tool_input.get("cwd")
+    raw_cwd = tool_input.get("cwd") or tool_input.get("workdir")
     tool_cwd = raw_cwd.strip() if isinstance(raw_cwd, str) and raw_cwd.strip() else None
     base_dir = _resolve_edit_base_dir(root, tool_cwd)
 
@@ -1322,7 +1322,7 @@ def _simulate_patched_text(disk_text: str, proposed_text: str, tool_input: dict[
     """Reconstruct post-edit file content when target/old_string/multi-hunks are available in tool_input."""
     if not tool_input:
         return None
-    for k in ("command", "patch", "input"):
+    for k in ("command", "patch", "patchText", "input"):
         v = tool_input.get(k)
         if isinstance(v, str) and ("*** Update File:" in v or "*** Add File:" in v):
             return proposed_text
