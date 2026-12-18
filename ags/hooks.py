@@ -191,6 +191,13 @@ _SESSION_FILES_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?:session-rules-seen\.json|
 _SIM_ARCHIVE_REF_RE = re.compile(r"\.ags/state/simulations(?:/|\b)", re.I)
 _IN_STATE_SIM_REF_RE = re.compile(r"(?<![A-Za-z0-9_.-])simulations(?:/|\b)", re.I)
 _SIM_LOCK_FILE_RE = re.compile(r"(?<![A-Za-z0-9_.-])sim-receipt\.lock\b", re.I)
+_STATE_PYCACHE_REF_RE = re.compile(r"(?:\.ags/state/__pycache__(?:/|\b)|\.ags/state/[^\s\"'`;|&]*\.pyc\b)", re.I)
+_IN_STATE_PYCACHE_REF_RE = re.compile(r"(?:(?<![A-Za-z0-9_.-])__pycache__(?:/|\b)|[^\s\"'`;|&]*\.pyc\b)", re.I)
+_CLI_FILE_RE = re.compile(r"\.ags/cli\.py\b", re.I)
+_IN_AGS_CLI_RE = re.compile(r"(?<![A-Za-z0-9_.-])cli\.py\b", re.I)
+_CLI_REDIR_TARGET_RE = re.compile(r"(?:>>?|\|>)\s*[^\s;&|]*cli\.py\b", re.I)
+_PY_EXEC_HEAD_RE = re.compile(r"^(?:python(?:\d+(?:\.\d+)*)?|py)$", re.I)
+_SAFE_GIT_CLI_RE = re.compile(r"^git(?:\s+(?:-[A-Za-z]\s+\S+|--[a-z-]+=\S+))*\s+(?:status|diff|log|show|add)\b", re.I)
 _DESTRUCTIVE_VERBS = r"(?:rm(?:\s+-[A-Za-z]+)*|rmdir|rd|remove-item|ri|del|erase|mv|move-item|mi|ren|rename-item|rni)"
 _STATE_DIR_TAIL = r"(?:/?\s*$|/?\s+-[A-Za-z]|/?[\s\"'`;|&]|/\.{1,2}(?:/|\s|[\"'`;|&]|$)|/[^\s;&|]*[*?\[{])"
 _STATE_DIR_WIPE_RE = re.compile(
@@ -795,18 +802,67 @@ def _is_protected_state_dir(vdir: str) -> bool:
     )
 
 
-def _is_simulations_state_dir(vdir: str | None) -> bool:
-    """Return True if normalized virtual directory is `.ags/state/simulations` or inside it."""
+def _is_safe_cli_segment(segment: str) -> bool:
+    """Permit ONLY read-only viewers, read-only/add git ops, or direct python execution of `.ags/cli.py`."""
+    if _is_readonly_protected_segment(segment):
+        return True
+    seg = segment.strip()
+    while True:
+        m_env = re.match(r"^[A-Za-z_][A-Za-z0-9_]*=\S+\s+(.+)$", seg)
+        if not m_env:
+            break
+        seg = m_env.group(1).strip()
+    deobf = _deobfuscate_shell(seg)
+    if (
+        not seg
+        or _INLINE_EVAL_RE.search(seg)
+        or _INLINE_EVAL_RE.search(deobf)
+        or _CLI_REDIR_TARGET_RE.search(deobf)
+        or re.search(r"[<$]\(|`|\b(?:out-file|set-content|add-content|clear-content|tee)\b", seg, re.I)
+    ):
+        return False
+    if _SAFE_GIT_CLI_RE.match(seg) and not _SEGMENT_UNSAFE_RE.search(seg):
+        return True
+    tokens = _SHELL_WORD_RE.findall(seg)
+    if not tokens:
+        return False
+    head = _deobfuscate_shell(tokens[0]).replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if head.endswith(".exe"):
+        head = head[:-4]
+    if not _PY_EXEC_HEAD_RE.match(head):
+        return False
+    skip_next = False
+    for tok in tokens[1:]:
+        if skip_next:
+            skip_next = False
+            continue
+        clean = _deobfuscate_shell(tok)
+        if clean in ("-W", "-X"):
+            skip_next = True
+            continue
+        if clean.startswith("-"):
+            if clean in ("-c", "-m"):
+                return False
+            continue
+        norm = clean.replace("\\", "/").lower()
+        return norm in ("cli.py", ".ags/cli.py") or norm.endswith("/.ags/cli.py")
+    return False
+
+
+def _is_state_subdir(vdir: str | None, sub: str) -> bool:
+    """Return True if normalized virtual directory is `.ags/state/<sub>` or inside it."""
     if not vdir:
         return False
-    norm = posixpath.normpath(vdir.replace("\\", "/").strip() or ".")
-    p = norm.rstrip("/").lower()
-    return (
-        p == ".ags/state/simulations"
-        or p.endswith("/.ags/state/simulations")
-        or "/.ags/state/simulations/" in p
-        or p.startswith(".ags/state/simulations/")
-    )
+    p = posixpath.normpath(vdir.replace("\\", "/").strip() or ".").rstrip("/").lower()
+    t = f".ags/state/{sub}"
+    return p == t or p.endswith(f"/{t}") or f"/{t}/" in p or p.startswith(f"{t}/")
+
+
+def _is_ags_dir(vdir: str | None) -> bool:
+    if not vdir:
+        return False
+    p = posixpath.normpath(vdir.replace("\\", "/").strip() or ".").rstrip("/").lower()
+    return p == ".ags" or p.endswith("/.ags")
 
 
 def _resolve_vdir(vdir: str, target: str) -> str:
@@ -968,12 +1024,12 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
         _INLINE_EVAL_RE.search(norm) or _INLINE_EVAL_RE.search(deobf) or _INLINE_EVAL_RE.search(deobf_no_bs)
     ) and any(
         rx.search(cand)
-        for rx in (_RECEIPT_FILE_RE, _SESSION_FILES_RE, _STATE_DIR_REF_RE, _SIM_LOCK_FILE_RE)
+        for rx in (_RECEIPT_FILE_RE, _SESSION_FILES_RE, _STATE_DIR_REF_RE, _SIM_LOCK_FILE_RE, _CLI_FILE_RE)
         for cand in (deobf, deobf_no_bs, deobf_path, deobf_no_bs_path)
     ):
         return (
-            "BLOCKED: Inline script or API mutation of `.ags/state/` or studio receipts is prohibited. "
-            "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`) to generate verified receipts."
+            "BLOCKED: Inline script or API mutation of `.ags/state/` or `.ags/cli.py` is prohibited. "
+            "Run AGS CLI (`verify`, `media check all`, `simulate`, `bridge probe`, `ags sync`) instead."
         )
     parts = re.split(r"(&&|\|\||(?<![<>])&(?!>)|[;|\n])", raw)
     seg_triples: list[tuple[str, str, str]] = []
@@ -987,15 +1043,13 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
     old_s: tuple[str | None, bool] | None = None
     prot_s = False
     fail_s = False
-    in_sim_s = False
-    sim_fail_s = False
+    in_sim_s = sim_fail_s = in_pyc_s = pyc_fail_s = in_ags_s = ags_fail_s = False
     vdir_b: str | None = "."
     stack_b: list[tuple[str | None, bool]] = []
     old_b: tuple[str | None, bool] | None = None
     prot_b = False
     fail_b = False
-    in_sim_b = False
-    sim_fail_b = False
+    in_sim_b = sim_fail_b = in_pyc_b = pyc_fail_b = in_ags_b = ags_fail_b = False
     group_depth = 0
     for seg_raw, sep_before, sep_after in seg_triples:
         seg = seg_raw.replace("\\", "/")
@@ -1007,25 +1061,34 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
         seg_no_bs = _deobfuscate_shell(seg_bs).strip()
         seg_cands = (seg_deobf, seg_no_bs, _normalize_shell_paths(seg_deobf), _normalize_shell_paths(seg_no_bs))
         prev_sim_s, prev_sim_b = in_sim_s, in_sim_b
+        prev_pyc_s, prev_pyc_b = in_pyc_s, in_pyc_b
+        prev_ags_s, prev_ags_b = in_ags_s, in_ags_b
         vdir_s, stack_s, old_s, prot_s, fail_s, is_cd_s = _step_virtual_dir(
             vdir_s, stack_s, old_s, prot_s, fail_s, seg, sep_before=sep_before, sep_after=sep_after, in_group=in_group
         )
         vdir_b, stack_b, old_b, prot_b, fail_b, is_cd_b = _step_virtual_dir(
             vdir_b, stack_b, old_b, prot_b, fail_b, seg_bs, sep_before=sep_before, sep_after=sep_after, in_group=in_group
         )
-        in_sim_s = _is_simulations_state_dir(vdir_s) or (prev_sim_s and prot_s and vdir_s is None)
-        in_sim_b = _is_simulations_state_dir(vdir_b) or (prev_sim_b and prot_b and vdir_b is None)
-        if sim_fail_s and sep_before != "&&":
-            in_sim_s = True
-        if sim_fail_b and sep_before != "&&":
-            in_sim_b = True
-        sim_fail_s = sim_fail_s or (prev_sim_s and not in_sim_s)
-        sim_fail_b = sim_fail_b or (prev_sim_b and not in_sim_b)
+        in_sim_s = _is_state_subdir(vdir_s, "simulations") or (prev_sim_s and prot_s and vdir_s is None)
+        in_sim_b = _is_state_subdir(vdir_b, "simulations") or (prev_sim_b and prot_b and vdir_b is None)
+        in_pyc_s = _is_state_subdir(vdir_s, "__pycache__") or (prev_pyc_s and prot_s and vdir_s is None)
+        in_pyc_b = _is_state_subdir(vdir_b, "__pycache__") or (prev_pyc_b and prot_b and vdir_b is None)
+        in_ags_s = _is_ags_dir(vdir_s) or (prev_ags_s and prot_s and vdir_s is None)
+        in_ags_b = _is_ags_dir(vdir_b) or (prev_ags_b and prot_b and vdir_b is None)
+        if sep_before != "&&":
+            in_sim_s, in_sim_b = in_sim_s or sim_fail_s, in_sim_b or sim_fail_b
+            in_pyc_s, in_pyc_b = in_pyc_s or pyc_fail_s, in_pyc_b or pyc_fail_b
+            in_ags_s, in_ags_b = in_ags_s or ags_fail_s, in_ags_b or ags_fail_b
+        sim_fail_s, sim_fail_b = sim_fail_s or (prev_sim_s and not in_sim_s), sim_fail_b or (prev_sim_b and not in_sim_b)
+        pyc_fail_s, pyc_fail_b = pyc_fail_s or (prev_pyc_s and not in_pyc_s), pyc_fail_b or (prev_pyc_b and not in_pyc_b)
+        ags_fail_s, ags_fail_b = ags_fail_s or (prev_ags_s and not in_ags_s), ags_fail_b or (prev_ags_b and not in_ags_b)
         group_depth = max(
             0, group_depth + s_unq.count("(") - s_unq.count(")") + s_unq.count("{") - s_unq.count("}")
         )
         in_state_dir = prot_s or prot_b
         in_sim_dir = in_sim_s or in_sim_b
+        in_pyc_dir = in_pyc_s or in_pyc_b
+        in_ags_dir = in_ags_s or in_ags_b
         if (is_cd_s or is_cd_b) and not _SEGMENT_UNSAFE_RE.search(seg):
             continue
         if in_state_dir and (
@@ -1034,6 +1097,23 @@ def _check_shell_receipt_tamper(cmd_norm: str, cmd_raw: str | None = None) -> st
             return (
                 "BLOCKED: Wildcard or directory deletion inside `.ags/state` is prohibited. "
                 "Use explicit collaborative commands (e.g., `rm .ags/state/hotfix.lock`) for non-receipt locks."
+            )
+        if (
+            in_pyc_dir
+            or any(_STATE_PYCACHE_REF_RE.search(c) for c in seg_cands)
+            or (in_state_dir and any(_IN_STATE_PYCACHE_REF_RE.search(c) for c in seg_cands))
+        ) and not _is_readonly_protected_segment(seg):
+            return (
+                "BLOCKED: Direct shell write, copy, move, or deletion of `.ags/state/__pycache__` or `.pyc` files "
+                "under `.ags/state/` is prohibited."
+            )
+        if (
+            any(_CLI_FILE_RE.search(c) for c in seg_cands)
+            or (in_ags_dir and any(_IN_AGS_CLI_RE.search(c) for c in seg_cands))
+        ) and not _is_safe_cli_segment(seg):
+            return (
+                "BLOCKED: Direct shell modification or deletion of `.ags/cli.py` is prohibited. "
+                "Use `python .ags/cli.py ...` to run or `ags sync` to update it."
             )
         if (
             in_sim_dir
@@ -1572,6 +1652,15 @@ def hook_pre_edit(
                 message=(
                     f"BLOCKED: Direct file-tool write or deletion of '{rel_chk}' under `.ags/state/` is prohibited. "
                     "Use AGS CLI commands (`verify`, `media check all`, `simulate`, `bridge probe`) to manage state."
+                ),
+            )
+        if rel_low == ".ags/cli.py":
+            return HookOutcome(
+                blocked=True,
+                error_feedback=True,
+                message=(
+                    f"BLOCKED: Direct file-tool write or deletion of '{rel_chk}' is prohibited. "
+                    "Use `ags sync` or `ags init` to update `.ags/cli.py`."
                 ),
             )
 
