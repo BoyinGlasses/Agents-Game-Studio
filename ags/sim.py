@@ -1054,9 +1054,25 @@ def _lock_sim_receipts(lock: BinaryIO, timeout: float = 10.0) -> None:
             time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
             delay = min(0.05, delay * 1.5)
     else:
+        import errno
         import fcntl
+        import time
 
-        fcntl.flock(lock, fcntl.LOCK_EX if lock.writable() else fcntl.LOCK_SH)
+        op = (fcntl.LOCK_EX if lock.writable() else fcntl.LOCK_SH) | fcntl.LOCK_NB
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        delay = 0.005
+        while True:
+            try:
+                fcntl.flock(lock, op)
+                return
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"Timed out waiting for sim-receipt lock after {timeout}s") from exc
+                time.sleep(min(delay, remaining))
+                delay = min(0.05, delay * 1.5)
 
 
 def _save_sim_receipt(root: Path, receipt: dict[str, Any]) -> None:
