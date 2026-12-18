@@ -2227,6 +2227,7 @@ class TestHooksUnified(unittest.TestCase):
                 ("codex", {"tool_name": "shell", "tool_input": {"command": "rm -rf .ags/state\n*** Begin Patch\n*** Add File: x.md\n+hi\n*** End Patch"}}),
                 ("antigravity", {"toolCall": {"name": "run_command", "args": {"CommandLine": "echo '{}' > .ags/state/receipt.json # *** Update File: x"}}}),
                 ("opencode", {"tool": "shell", "input": {"command": "echo '{}' > .ags/state/receipt.json # *** Add File: x", "workdir": str(root)}}),
+                ("claude", {"tool_name": "", "tool_input": {"command": "*** Begin Patch\n*** Update File: ok.md\n+x\n; rm -rf .ags/state"}}),
             ]
             for harness, payload in cases:
                 with self.subTest(harness=harness, payload=payload):
