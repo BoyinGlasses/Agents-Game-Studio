@@ -4,7 +4,7 @@
 `core/agents/lenses/audio-director.md` · `role_kind: lens` · `model_reasoning_effort: medium`
 
 `core_parents: [creative-director, tech-artist]`. Inherits the invoking parent's access and declares no `sandbox_mode`.
-`creative-director` reviews read-only. `tech-artist` may author approved sonic direction and hosts read-only `AU-SOUND-BIBLE`. Neither role creates raw audio binaries through this lens.
+`creative-director` reviews read-only and hosts `AU-SOUND-BIBLE`. `tech-artist` may author approved sonic direction. Neither role creates raw audio binaries through this lens.
 
 ---
 

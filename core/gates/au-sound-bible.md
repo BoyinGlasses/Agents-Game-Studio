@@ -2,7 +2,7 @@
 
 # AU-SOUND-BIBLE — Sonic Identity, Orchestration, Soundscape & Audio Mix Sign-Off
 
-Core role: `tech-artist` | Lens role: `audio-director` | Model effort: `medium` | Domain: Sonic identity, 5-layer adaptive music, 3-layer living ambience, 4-zone combat SFX, DICE HDR Audio mix, DSP clock
+Core role: `creative-director` | Lens role: `audio-director` | Model effort: `medium` | Domain: Sonic identity, 5-layer adaptive music, 3-layer living ambience, 4-zone combat SFX, DICE HDR Audio mix, DSP clock
 
 **Trigger**: After `design/audio/sound-bible.md` is authored or updated (`ags-audio` `sound-bible` mode) before production SFX/music asset creation, OR when closing `Type: Audio` stories (`ags-audio` `produce-sfx`/`audit`, `ags-dev`, `ags-verify`)
 

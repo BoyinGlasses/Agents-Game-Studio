@@ -33,7 +33,7 @@ Role dispatch by prefix (`.ags/roles/`):
 | `LP-` | `technical-director` (`LP-FEASIBILITY`) / `code-reviewer` (`LP-CODE-REVIEW`) | `lead-programmer` | `high` |
 | `QL-` | `qa-lead` | — | `high` |
 | `ND-` | `game-designer` | `narrative-director` | `high` |
-| `AU-` | `tech-artist` | `audio-director` | `medium` |
+| `AU-` | `creative-director` | `audio-director` | `medium` |
 | `UX-` | `visual-critic` | `ux-designer` | `high` |
 | `VC-` | `visual-critic` | `art-director`, `asset-pipeline-artist` | `high` |
 | `LF-` | `visual-critic` | `lighting-artist`, `vfx-specialist` | `high` |

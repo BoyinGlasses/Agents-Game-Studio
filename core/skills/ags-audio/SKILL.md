@@ -9,7 +9,7 @@ Authors and audits `design/audio/sound-bible.md`, middleware event/bus topologie
 
 ## Contract
 - **Inputs**: `project.yaml` (`engine`, `genres`, `modes.workflow`, `modes.automation`), `design/art/style-bible.yaml` (`audio.*`), `design/gdd/game-concept.md`, `design/gdd/systems-index.md`, `.ags/templates/sound-bible.md`, `.ags/rules/audio-code.md`, `docs/engine-reference/<engine>/modules/audio.md`
-- **Roles**: `tech-artist` (with `audio-director`, `sound-designer`, `audio-tech-designer` lenses), `creative-director` (review)
+- **Roles**: `tech-artist` (authoring with `audio-director`, `sound-designer`, `audio-tech-designer` lenses), `creative-director` (strictly read-only `AU-SOUND-BIBLE` review with `audio-director` lens)
 - **Outputs**: `design/audio/sound-bible.md`, studio-named procedural/mastered SFX (`assets/audio/sfx_<context>_<name>_<variant>.wav|.ogg`), optional `design/audio/audio-event-sheet-[system].md` or `production/qa/audio-audit-[date].md`
 - **Verification**: `python .ags/cli.py check assets`, `python .ags/cli.py media check audio [target]` (single file or project sweep), `python .ags/cli.py media check all` (writes `.ags/state/media-receipt.json`), `.ags/gates/au-sound-bible.md` (`AU-SOUND-BIBLE`), `python .ags/cli.py verify`
 - **Next Skill**: `ags-architect` (audio middleware ADR), `ags-plan` (`Audio` implementation stories), `ags-verify` (`media-receipt.json` + `AU-SOUND-BIBLE`), `ags-gate`
@@ -45,7 +45,7 @@ python .ags/cli.py preflight ags-audio [sub-mode] --brief
 - **If `audit`**: Run `python .ags/cli.py check assets`, `python .ags/cli.py media check all`, and the Silent-Action Audit across all gameplay/UI verbs; inspect audio buses/scripts against `.ags/rules/audio-code.md`, flagging missing closed-caption hooks, unstreamed large music files, polyphony clipping risks, or raw clip paths in gameplay code.
 
 ### Phase 3: Director Gate & Handoff
-1. Apply `review_mode` (`solo`/`lean` skips; `full` dispatches `tech-artist` with `.ags/roles/audio-director.md` in a read-only check against `.ags/gates/au-sound-bible.md` without pre-reading the gate in parent context).
+1. Apply `review_mode` (`solo`/`lean` skips; `full` dispatches strictly read-only `creative-director` with `.ags/roles/audio-director.md` against `.ags/gates/au-sound-bible.md` without pre-reading the gate in parent context).
 2. Summarize outputs and route to `ags-architect` (if middleware requires an ADR) or `ags-plan` ([CONTRACT.md](CONTRACT.md)).
 
 ## Gate & Verdict
