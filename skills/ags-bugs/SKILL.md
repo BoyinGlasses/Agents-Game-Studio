@@ -31,11 +31,16 @@ python .ags/cli.py preflight ags-bugs [sub-mode] [args] --brief
 
 Route to the requested sub-mode (defaulting to `report` when a description is given, or `triage` when triaging open bugs):
 
+### Phase 1: Bug Report, Analysis, Verification & Closure
+
 1. **Bug Report Lifecycle** -> [references/bug-report.md](references/bug-report.md)
    - **`report [description]`**: Parse symptoms (prompt if blank), search resolved code root for affected files, draft `BUG-[NNNN]` using the shared `S1`–`S4` / `P1`–`P4` ladder (`P4-Won't fix`, never `P4-Wishlist`), and write to `production/qa/bugs/BUG-[NNNN].md`.
    - **`analyze [path]`**: Inspect target file(s) for null references, off-by-one errors, race conditions, unhandled edge cases, resource leaks, and invalid state transitions; draft structured bug reports with trigger scenario and recommended fix.
    - **`verify [BUG-ID]`**: Read `production/qa/bugs/[BUG-ID].md`, check whether root-cause code path remains, run system tests in `tests/`, scan for pattern recurrence, and assign `VERIFIED FIXED`, `STILL PRESENT` (reopen `Open`, route to `ags-release hotfix`), or `CANNOT VERIFY`.
    - **`close [BUG-ID]`**: Enforce **`Status: Verified Fixed`** precondition (stop and route to `ags-bugs verify` if unmet), append `## Closure Record` (`Verified by: test-engineer`), set top-level `**Status**: Closed`, and check `production/qa/bug-triage-*.md` for refresh needs.
+
+### Phase 2: Backlog Triage & Systemic Trends
+
 2. **Backlog Triage & Trends (`triage [sprint|full|trend]`)** -> [references/bug-triage.md](references/bug-triage.md)
    - Default to `sprint` when an active sprint exists, else `full`.
    - Discover backlog (`production/qa/bugs/*.md` -> `production/qa/bugs.md` -> `production/qa/qa-plan-*.md`); stop with `NOT ASSESSED` if zero bug records exist.

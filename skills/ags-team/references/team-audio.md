@@ -80,7 +80,7 @@ Check `production/` for an approved `Status: In Progress` audio story (`**Story 
 - **Execution Mode (approved `In Progress` story present)**: Delegate to `gameplay-coder` within story scope to:
   - Implement or review the audio manager system and middleware bus routing.
   - Wire audio events to gameplay triggers and adaptive music transitions.
-  - Set up audio occlusion and reverb zones, verify waveforms with `python .ags/cli.py media check all`, write unit/integration tests in `tests/`, run `python .ags/cli.py verify`, and hand off `Type: Audio` story closure (`AU-SOUND-BIBLE` + `media_hash[:8]`) to `ags-verify` Checkpoint #2 (never mark `Status: Complete` directly in `ags-team`).
+  - Set up audio occlusion and reverb zones, verify waveforms with `python .ags/cli.py media check all`, write unit/integration tests in `tests/`, run `python .ags/cli.py verify`, and hand off `Type: Audio` story closure (`AU-SOUND-BIBLE` + full `media_hash`) to `ags-verify` Checkpoint #2 (never mark `Status: Complete` directly in `ags-team`).
 
 ### Step 5: Compile, Confirm, and Summarize
 

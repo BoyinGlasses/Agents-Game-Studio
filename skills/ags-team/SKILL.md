@@ -29,6 +29,8 @@ Keep `--review <mode>` or `--review=<mode>` inside the same argument. It overrid
 
 For story-specific QA, pass the existing project story path, e.g. `"qa production/epics/menu/story-01.md --review=solo"`. Only the named story supplies type and handoff metadata. A sprint name alone cannot establish per-story sign-offs.
 
+- **Persona Load**: Read the returned `preflight --brief` persona briefs (`roles.primary`, `roles.lenses`, `roles.engine`) before Phase 1, emit `Active Persona(s): <primary> [+ <lens/engine>]`, and pass `python .ags/cli.py brief ags-team --role <role>` to delegated workers. Neither disclosure proves a call occurred.
+
 ## Phases
 
 ### Phase 0: Sub-Mode Routing & Active-Set Announcement
@@ -57,17 +59,20 @@ Skipped checks / engine status: <review-mode and feature exclusions with reasons
 ```
 
    - List `roles.roster.required_review` and `roles.phase_panel` separately. Keep every required name even when its file is missing. Report each `roles.missing` entry as `NOT ASSESSED`, recommend `ags sync` and rerun preflight after repair. Never substitute another vote.
-   - Read the returned `preflight --brief` persona briefs (`roles.primary`, `roles.lenses`, `roles.engine`) before Phase 1, emit `Active Persona(s): <primary> [+ <lens/engine>]`, and pass `python .ags/cli.py brief ags-team --role <role>` to delegated workers. Neither disclosure proves a call occurred.
 
 4. **Respect each `.ags/roles/<role>.md` charter and `sandbox_mode`.** Apply a lens through one of its declared `core_parents`, including for a required lens vote. Lenses never run as standalone workers or grant extra permissions. Workers never delegate further.
-   - `game-designer` lenses: `systems-designer`, `economy-designer`, `balance-simulator`, `combat-feel-designer`, `camera-designer`, `narrative-director`, `level-designer`, `world-builder`, `pcg-world-specialist`, `writer`
-   - `art-ux-director` lenses: `art-director`, `ux-designer`, `accessibility-specialist`, `cinematic-director`, `lighting-artist`, `asset-pipeline-artist`, `xr-specialist`
-   - `visual-critic` (strictly read-only independent review) lenses: `art-director`, `ux-designer`, `lighting-artist`, `asset-pipeline-artist`, `vfx-specialist`, `camera-designer`, `cinematic-director`
-   - `tech-artist` lenses: `audio-director`, `sound-designer`, `audio-tech-designer`, `tech-animator`, `vfx-specialist`, `lighting-artist`, `asset-pipeline-artist`
-   - `gameplay-coder` lenses: `ai-programmer`, `network-programmer`, `engine-programmer`, `tools-programmer`, `ui-programmer`, `analytics-engineer`, `camera-designer`, `tech-animator`, `audio-tech-designer`, `pcg-world-specialist`, `modding-ugc-architect`, `xr-specialist`
-   - `code-reviewer` and `technical-director` share `lead-programmer` and `security-engineer`. Only `technical-director` of these two carries `platform-cert-engineer` or `modding-ugc-architect`.
-   - `test-engineer` and `qa-lead` share `performance-analyst`. `qa-lead` also carries `balance-simulator` and `accessibility-specialist`.
-   - `producer` lenses: `live-ops-designer`, `community-manager`, `localization-lead`, `release-manager`, `devops-engineer`, `platform-cert-engineer`, `analytics-engineer`
+   - `creative-director` (read-only) lenses: `art-director`, `audio-director`, `cinematic-director`, `level-designer`, `narrative-director`
+   - `game-designer` lenses: `balance-simulator`, `camera-designer`, `combat-feel-designer`, `economy-designer`, `level-designer`, `narrative-director`, `pcg-world-specialist`, `systems-designer`, `world-builder`, `writer`
+   - `prototyper` lenses: `combat-feel-designer`
+   - `art-ux-director` lenses: `accessibility-specialist`, `art-director`, `asset-pipeline-artist`, `cinematic-director`, `lighting-artist`, `ux-designer`, `xr-specialist`
+   - `visual-critic` (strictly read-only independent review) lenses: `art-director`, `asset-pipeline-artist`, `camera-designer`, `cinematic-director`, `lighting-artist`, `ux-designer`, `vfx-specialist`
+   - `tech-artist` lenses: `asset-pipeline-artist`, `audio-director`, `audio-tech-designer`, `lighting-artist`, `sound-designer`, `tech-animator`, `vfx-specialist`
+   - `gameplay-coder` lenses: `ai-programmer`, `analytics-engineer`, `audio-tech-designer`, `camera-designer`, `engine-programmer`, `modding-ugc-architect`, `network-programmer`, `pcg-world-specialist`, `tech-animator`, `tools-programmer`, `ui-programmer`, `xr-specialist`
+   - `technical-director` (read-only) lenses: `devops-engineer`, `engine-programmer`, `lead-programmer`, `modding-ugc-architect`, `network-programmer`, `performance-analyst`, `platform-cert-engineer`, `security-engineer`, `xr-specialist`
+   - `code-reviewer` (read-only) lenses: `lead-programmer`, `security-engineer`
+   - `qa-lead` (read-only) lenses: `accessibility-specialist`, `balance-simulator`, `performance-analyst`, `platform-cert-engineer`
+   - `test-engineer` lenses: `performance-analyst`
+   - `producer` lenses: `analytics-engineer`, `community-manager`, `devops-engineer`, `live-ops-designer`, `localization-lead`, `platform-cert-engineer`, `release-manager`
 
 ### Phase 1-N: Execute Domain Playbook
 

@@ -93,7 +93,7 @@ production/qa/
 | Visual/Feel | `ags media check all` + viewport PNG + `visual-critic` sign-off | `production/qa/evidence/` |
 | UI | `ags media check font/value/all` + viewport PNG + `visual-critic` sign-off | `production/qa/evidence/` |
 | Asset | `ags media check sprite/gltf/all` + `_contact`/`_turntable` PNG + `visual-critic` | `production/qa/evidence/` |
-| Audio | `ags media check audio/all` + `AU-SOUND-BIBLE` + `media_hash[:8]` | `.ags/state/media-receipt.json` |
+| Audio | `ags media check audio/all` + `AU-SOUND-BIBLE` + full `media_hash` | `.ags/state/media-receipt.json` |
 | Config/Data | Smoke check pass | `production/qa/smoke-*.md` |
 
 ## CI

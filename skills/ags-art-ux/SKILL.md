@@ -58,7 +58,7 @@ python .ags/cli.py preflight ags-art-ux [mode-or-target] --brief
 
 ### 4. Asset Production & Workshop Post-Processing (`asset-produce`)
 - Follow [references/asset-2d-pipeline.md](references/asset-2d-pipeline.md) (2D multi-pass, animation craft & `ags-world` `parallax-and-depth.md` layering) or [references/asset-3d-pipeline.md](references/asset-3d-pipeline.md) (3D silhouette/planar/vertex-normal craft), staging raw inputs exclusively in `design/assets/raw/` (never inside runtime `assets/`/`Assets/`/`Content/`).
-- Run `python .ags/cli.py media process clean-sprite|clean-3d|contact-sheet|svg-icon` (honoring honest `TOOL_MISSING` when optional local binaries are absent), verify with `python .ags/cli.py media check sprite|gltf|all`, and dispatch strictly read-only `visual-critic` (`VC-VISUAL-QA` / `AD-VISUAL`) on contact/turntable PNGs citing `media_hash[:8]`.
+- Run `python .ags/cli.py media process clean-sprite|clean-3d|contact-sheet|svg-icon` (honoring honest `TOOL_MISSING` when optional local binaries are absent), verify with `python .ags/cli.py media check sprite|gltf|all`, and dispatch strictly read-only `visual-critic` (`VC-VISUAL-QA` / `AD-VISUAL`) on contact/turntable PNGs citing full `media_hash`.
 
 ### 5. Asset Audit (`asset-audit`) — Read-Only
 - Follow [references/asset-audit.md](references/asset-audit.md).

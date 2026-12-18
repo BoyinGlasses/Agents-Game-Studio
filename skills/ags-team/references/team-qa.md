@@ -60,7 +60,7 @@ Walk through approved manual stories in batches of 3-4, recording per-story outc
 - `BLOCKED` — cannot test yet (record reason).
 
 **Visual/Feel, UI, Asset & Audio Evidence Requirement**:
-- After any `PASS` or `PASS WITH NOTES` on a `Visual/Feel`, `UI`, `Asset`, or `Audio` story, run `python .ags/cli.py media check all`, write the evidence record to `production/qa/evidence/[story-slug]-evidence.md` using `.ags/templates/test-evidence.md` with the sign-off table (`visual-critic` for `Visual/Feel`/`UI`/`Asset`, `AU-SOUND-BIBLE` for `Audio`, citing `media_hash[:8]`), and save captured viewport or `_contact`/`_turntable` PNGs in `production/qa/evidence/[story-slug]/`.
+- After any `PASS` or `PASS WITH NOTES` on a `Visual/Feel`, `UI`, `Asset`, or `Audio` story, run `python .ags/cli.py media check all`, write the evidence record to `production/qa/evidence/[story-slug]-evidence.md` using `.ags/templates/test-evidence.md` with the sign-off table (`visual-critic` for `Visual/Feel`/`UI`/`Asset`, `AU-SOUND-BIBLE` for `Audio`, citing full `media_hash`), and save captured viewport or `_contact`/`_turntable` PNGs in `production/qa/evidence/[story-slug]/`.
 - Leave sign-off rows **unchecked** unless sign-off genuinely occurred during this session. (`ags-verify` and `ags-gate` gate on `production/qa/evidence/`.)
 
 Summarize counts: `PASS`, `PASS WITH NOTES`, `FAIL` (with `BUG-NNN` IDs), `BLOCKED`.

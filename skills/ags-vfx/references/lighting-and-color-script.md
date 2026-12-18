@@ -73,4 +73,4 @@ Never apply 3D HDR post-processing defaults blindly to 2D pixel art or vice vers
 ## 5. Verification Checklist
 - Run `python .ags/cli.py media check value production/qa/evidence/<slug>/<viewport>.png`.
 - Confirm zero default clear-color backgrounds, zero whitewash bloom, clear Notan value hierarchy, grounded contact shadows, and silhouette readability at 25% thumbnail scale.
-- Dispatch `visual-critic` (`LF-LOOKDEV-JUICE` / `VC-VISUAL-QA`) with viewport evidence and `media_hash[:8]`.
+- Dispatch `visual-critic` (`LF-LOOKDEV-JUICE` / `VC-VISUAL-QA`) with viewport evidence and full `media_hash`.

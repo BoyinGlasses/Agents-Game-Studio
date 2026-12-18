@@ -69,4 +69,4 @@ Evaluate every gameplay animation in strict priority order:
 1. Run `python .ags/cli.py media process clean-sprite --input <raw.png> --out assets/art/spr_<ctx>_<name>_<var>.png` (when Pillow/ImageMagick available).
 2. Run `python .ags/cli.py media check sprite <sheet.png> --anchor design/art/anchors/anchor_<entity>_turnaround.png` — checks 3-band (top/mid/bottom) color-histogram drift (`<= max_band_color_drift`), CIE Lab Delta-E76 palette adherence (`<= max_delta_e`), opaque height/mass stability (`<= max_scale_drift_pct`), foot-pivot jitter (`<= max_pivot_jitter_px`), and `render_mode` mixel/halo rules.
 3. Stitch inspection sheet: `python .ags/cli.py media process contact-sheet --input <sheet.png> --out production/qa/evidence/<story-slug>/<name>_contact.png`.
-4. Run `python .ags/cli.py media check all` and dispatch read-only `visual-critic` (`VC-VISUAL-QA`) with the contact sheet, anchor, and `media_hash[:8]`.
+4. Run `python .ags/cli.py media check all` and dispatch read-only `visual-critic` (`VC-VISUAL-QA`) with the contact sheet, anchor, and full `media_hash`.

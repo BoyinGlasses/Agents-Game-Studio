@@ -27,4 +27,4 @@ Authors and audits `design/audio/sound-bible.md`, procedural/split-mastered stud
 
 ## Downstream
 - `ags-architect`: consumes `sound-bible.md` middleware/bus decisions for audio ADRs.
-- `ags-plan` / `ags-dev` / `ags-verify`: consumes event sheets, `Type: Audio` story taxonomy, `.ags/rules/audio-code.md`, and `.ags/state/media-receipt.json` + `AU-SOUND-BIBLE` (`media_hash[:8]`).
+- `ags-plan` / `ags-dev` / `ags-verify`: consumes event sheets, `Type: Audio` story taxonomy, `.ags/rules/audio-code.md`, and `.ags/state/media-receipt.json` + `AU-SOUND-BIBLE` (full `media_hash`).

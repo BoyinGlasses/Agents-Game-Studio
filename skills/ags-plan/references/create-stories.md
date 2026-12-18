@@ -55,7 +55,7 @@ Report actual loaded counts and manifest/ADR status accurately (never claim "all
    - `Visual/Feel`: Animation, VFX, lighting, shaders, camera, timing, screen shake -> `ags media check all` + viewport PNG (`>=320x180`) + evidence doc (`production/qa/evidence/<slug>-evidence.md`) + `visual-critic` (`VC-VISUAL-QA` / `LF-LOOKDEV-JUICE`).
    - `UI`: Menus, HUD, buttons, screens, dialogue, tooltips -> `ags media check font/value/all` + viewport PNG + evidence doc + `visual-critic` (`VC-VISUAL-QA` / `UX-FLOW`).
    - `Asset`: Standalone 2D sprite sheets, 3D models/rigs, textures, fonts -> `ags media check sprite/gltf/all` + `_contact`/`_turntable` PNG + `visual-critic` (`VC-VISUAL-QA`).
-   - `Audio`: SFX synthesis/mastering, music/ambience loops, audio buses/polyphony -> `ags media check audio/all` + `AU-SOUND-BIBLE` + `media_hash[:8]`.
+   - `Audio`: SFX synthesis/mastering, music/ambience loops, audio buses/polyphony -> `ags media check audio/all` + `AU-SOUND-BIBLE` + full `media_hash`.
    - `Config/Data`: Tuning values / data files only -> smoke check pass.
 2. **Sizing & Density**:
    - `story_granularity` sets scope. Aim for a feature at `coarse` (`5–10` ACs), a task at `balanced` (`2–4` ACs), or one small objective at `fine`. One objective can have several independently testable conditions.
