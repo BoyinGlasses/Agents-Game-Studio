@@ -887,6 +887,137 @@ class TestCohesion(unittest.TestCase):
         self.assertIn("<GATE-ID>: APPROVE | CONCERNS | REJECT | NOT ASSESSED", visual_critic)
         self.assertIn("VC-VISUAL-QA: REJECT", visual_critic)
 
+    def test_host_lens_pairings_and_readonly_critics_across_gates_and_skills(self) -> None:
+        core_lenses: dict[str, set[str]] = {}
+        core_sandbox: dict[str, str] = {}
+        for cmd in sorted((AGENTS_DIR / "core").glob("*.md")):
+            meta, _ = _shared_parse_frontmatter(cmd.read_text(encoding="utf-8"))
+            core_lenses[cmd.stem] = set(meta.get("lenses") or [])
+            core_sandbox[cmd.stem] = str(meta.get("sandbox_mode") or "")
+
+        lens_parents: dict[str, set[str]] = {}
+        for lmd in sorted((AGENTS_DIR / "lenses").glob("*.md")):
+            meta, _ = _shared_parse_frontmatter(lmd.read_text(encoding="utf-8"))
+            lens_parents[lmd.stem] = set(meta.get("core_parents") or [])
+
+        violations: list[str] = []
+
+        # 1) Every gate file must bind a valid Core role, valid bidirectional (host, lens) pairs,
+        #    and a read-only host whenever Generator != Critic or AU-SOUND-BIBLE / LD-LEVEL-FLOW applies.
+        for gpath in sorted(p for p in GATES_DIR.glob("*.md") if p.name != "INDEX.md"):
+            gtext = gpath.read_text(encoding="utf-8")
+            m = re.search(r"Core role:\s*`([a-z0-9-]+)`(?:\s*\|\s*Lens role:\s*([^|\n]+))?", gtext)
+            if not m:
+                violations.append(f"core/gates/{gpath.name}: missing Core role header")
+                continue
+            host = m.group(1)
+            if host not in core_lenses:
+                violations.append(f"core/gates/{gpath.name}: unknown core role {host!r}")
+                continue
+            if (
+                "Generator != Critic" in gtext
+                or gpath.stem in {"au-sound-bible", "ld-level-flow"}
+            ) and core_sandbox.get(host) != "read-only":
+                violations.append(
+                    f"core/gates/{gpath.name}: requires read-only host, got {host!r} ({core_sandbox.get(host)!r})"
+                )
+            if m.group(2):
+                for lens in re.findall(r"`([a-z0-9-]+)`", m.group(2)):
+                    if lens not in lens_parents:
+                        violations.append(f"core/gates/{gpath.name}: unknown lens {lens!r}")
+                    elif lens not in core_lenses[host] or host not in lens_parents[lens]:
+                        violations.append(f"core/gates/{gpath.name}: illegal ({host}, {lens}) pairing")
+
+        # 2) core/gates/INDEX.md prefix dispatch table
+        index_text = (GATES_DIR / "INDEX.md").read_text(encoding="utf-8")
+        for lineno, line in enumerate(index_text.splitlines(), 1):
+            if not re.match(r"^\|\s*`[A-Z]+-`\s*\|", line):
+                continue
+            cols = [c.strip() for c in line.strip().strip("|").split("|")]
+            hosts = [t for t in re.findall(r"`([a-z0-9-]+)`", cols[1]) if t in core_lenses]
+            lenses = [t for t in re.findall(r"`([a-z0-9-]+)`", cols[2]) if t in lens_parents]
+            for host in hosts:
+                for lens in lenses:
+                    if lens not in core_lenses[host] or host not in lens_parents[lens]:
+                        violations.append(f"core/gates/INDEX.md:{lineno}: illegal ({host}, {lens}) pairing")
+
+        # 3) Every core/skills/*/SKILL.md and core/templates/*.md parenthetical/dispatch (host, lens) pairing
+        scan_paths = list(sorted(SKILLS_DIR.glob("*/SKILL.md"))) + list(sorted(TEMPLATES_DIR.rglob("*.md")))
+        for md_path in scan_paths:
+            rel = md_path.relative_to(ROOT).as_posix()
+            text = md_path.read_text(encoding="utf-8")
+            for hm in re.finditer(r"`([a-z0-9-]+)`\s*\(([^)\n]+)\)", text):
+                host, paren = hm.group(1), hm.group(2)
+                if host not in core_lenses:
+                    continue
+                for tok in re.findall(r"`([a-z0-9-]+)`", paren):
+                    if tok in lens_parents and (tok not in core_lenses[host] or host not in lens_parents[tok]):
+                        violations.append(f"{rel}: illegal ({host}, {tok}) in {hm.group(0)!r}")
+            for dm in re.finditer(r"`([a-z0-9-]+)`\s+with\s+`\.ags/roles/([a-z0-9-]+)\.md`", text):
+                host, lens = dm.group(1), dm.group(2)
+                if host in core_lenses and lens in lens_parents:
+                    if lens not in core_lenses[host] or host not in lens_parents[lens]:
+                        violations.append(f"{rel}: illegal dispatch ({host}, {lens})")
+
+        self.assertEqual(violations, [], "Illegal (core_role, lens) pairings found:\n" + "\n".join(violations))
+
+        # 4) ags-team inline lens roster must match all lens-bearing core roles 100%
+        team_text = (SKILLS_DIR / "ags-team" / "SKILL.md").read_text(encoding="utf-8")
+        parsed_roster: dict[str, set[str]] = {}
+        for line in team_text.splitlines():
+            m = re.match(r"^\s+-\s+`([a-z0-9-]+)`(?:\s+\([^)]+\))?\s+lenses:\s+(.+)$", line)
+            if m:
+                parsed_roster[m.group(1)] = set(re.findall(r"`([a-z0-9-]+)`", m.group(2)))
+        expected_roster = {c: ls for c, ls in core_lenses.items() if ls}
+        self.assertEqual(parsed_roster, expected_roster, "ags-team inline lens roster drifted from core/agents/core/")
+
+    def test_no_truncated_media_hash_prefixes_in_core_and_eval(self) -> None:
+        offenders: list[str] = []
+        for base in (CORE, ROOT / "tests" / "eval"):
+            for md_path in sorted(base.rglob("*.md")):
+                rel = md_path.relative_to(ROOT).as_posix()
+                for lineno, line in enumerate(md_path.read_text(encoding="utf-8").splitlines(), 1):
+                    if "media_hash[:8]" in line:
+                        offenders.append(f"{rel}:{lineno}: {line.strip()}")
+        self.assertEqual(
+            offenders,
+            [],
+            "Truncated media_hash[:8] is banned; cite full 64-char media_hash:\n" + "\n".join(offenders),
+        )
+
+    def test_skill_structure_rule_globs_and_engine_specialist_refs(self) -> None:
+        # 1) All 26 skills declare Persona Load in ## Preflight and >= 2 ### sub-phases in ## Phases
+        for skill_name in EXPECTED_SKILLS:
+            text = (SKILLS_DIR / skill_name / "SKILL.md").read_text(encoding="utf-8")
+            preflight = text.partition("## Preflight")[2].partition("## Phases")[0]
+            self.assertIn("Persona Load", preflight, f"{skill_name}/SKILL.md missing Persona Load in ## Preflight")
+            phases = text.partition("## Phases")[2].partition("## Gate & Verdict")[0]
+            h3s = re.findall(r"(?m)^###\s+.+$", phases)
+            self.assertGreaterEqual(len(h3s), 2, f"{skill_name}/SKILL.md has {len(h3s)} ### phase headings (<2)")
+
+        # 2) Every glob advertised in core/rules/AGENTS.md exists in the matching rule YAML paths: frontmatter
+        agents_text = (RULES_DIR / "AGENTS.md").read_text(encoding="utf-8")
+        for line in agents_text.splitlines():
+            m = re.match(r"^- `\.ags/rules/([a-z0-9-]+\.md)` -> (.+)$", line)
+            if not m:
+                continue
+            rname, globs_str = m.group(1), m.group(2)
+            rmeta, _ = _shared_parse_frontmatter((RULES_DIR / rname).read_text(encoding="utf-8"))
+            yaml_globs = set(rmeta.get("paths") or [])
+            for glob_pat in re.findall(r"`([^`]+)`", globs_str):
+                self.assertIn(
+                    glob_pat,
+                    yaml_globs,
+                    f"core/rules/{rname} YAML paths: missing AGENTS.md glob {glob_pat!r}",
+                )
+
+        # 3) All 33 engine specialists reference docs/engine-reference/ (and lua-perf-specialist pins VERSION.md)
+        for ef in sorted((AGENTS_DIR / "engines").rglob("*.md")):
+            etext = ef.read_text(encoding="utf-8")
+            self.assertIn("docs/engine-reference/", etext, f"{ef.relative_to(ROOT)} missing docs/engine-reference/")
+        lua_perf = (AGENTS_DIR / "engines" / "love2d-defold" / "lua-perf-specialist.md").read_text(encoding="utf-8")
+        self.assertIn("VERSION.md", lua_perf)
+
     def test_build_check_passes(self) -> None:
         result = subprocess.run(
             [sys.executable, "-B", "-m", "ags.build", "--check"],
