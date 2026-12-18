@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -222,11 +223,29 @@ def _mcp_command(root: Path, harness: str) -> tuple[tuple[str, ...], str] | None
     return None
 
 
+_PYTHON_BIN_RE = re.compile(r"^(?:python(?:\d+(?:\.\d+)*)?|py)(?:\.exe)?$", re.IGNORECASE)
+
+
+def _is_python_executable(exe: str) -> bool:
+    """Allow standard Python commands or valid existing absolute Python executables."""
+    if not isinstance(exe, str) or not exe:
+        return False
+    if exe in ("python", "python3", "py", sys.executable):
+        return True
+    p = Path(exe)
+    return (
+        p.is_absolute()
+        and p.is_file()
+        and bool(_PYTHON_BIN_RE.match(p.name))
+        and (sys.platform == "win32" or os.access(p, os.X_OK))
+    )
+
+
 def _probe_mcp(root: Path, command: tuple[str, ...], cwd: str) -> tuple[bool, bool]:
     """Distinguish a JSON-RPC reply from a usable AGS stdio server."""
     from ags.mcp import MCP_PROTOCOL_VERSION
 
-    if command[0] not in ("python", "python3", "py", sys.executable) or not (root / ".ags/cli.py").is_file():
+    if not _is_python_executable(command[0]) or not (root / ".ags/cli.py").is_file():
         return False, False
     init = {"protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {},
             "clientInfo": {"name": "ags-doctor", "version": __version__}}
