@@ -5,6 +5,36 @@ See [docs/MIGRATION.md](docs/MIGRATION.md) for upgrading existing CCGS v1.x, AGS
 
 ---
 
+## [4.6.1] - 2026-12-19
+
+**Agents Game Studio v4.6.1** is the **pre-v5 LTS security, OpenCode V2, and contract hardening patch** for AGS v4 (`schema_version: 3`), closing shell/MCP/bytecode security findings (`B1`–`B3`), finalizing OpenCode V2 hook and permission parity, aligning host-lens and full 64-character `media_hash` contracts across `core/` and `ags/`, tightening bridge/lock/doctor safety, and reconciling CI, line endings, and documentation accuracy.
+
+### Security Fixes
+
+- **Shell Hook `apply_patch` Substring Bypass (`B1` — `ags/hooks.py`, `tests/test_hooks.py`)**: Prevents crafted shell commands containing `apply_patch` substrings from bypassing shell command extraction and tamper/story-gate enforcement across all harnesses.
+- **Media Workshop & MCP Workspace Containment + Frame Cap (`B2` — `ags/media_workshop.py`, `ags/mcp.py`, `ags/__main__.py`, `tests/test_{media_workshop,sim_mcp_bridge}.py`)**: Enforces strict workspace path containment and `.ags/state/` write protection across `ags media process` and MCP `ags_media_process`, enforces workspace containment on MCP `ags_check` and `ags_simulate` paths, caps MCP JSON-RPC `Content-Length` frame reads at `10 MiB`, and catches path/permission errors cleanly in CLI media processing.
+- **Bytecode Cache RCE & Standalone CLI Tamper Guard (`B3` — `ags/hooks.py`, `tests/test_hooks.py`)**: Blocks both shell commands and file tools from writing to or tampering with `.ags/state/__pycache__/*.pyc` and `.ags/cli.py`.
+
+### Fixed, Hardened & Synced
+
+- **OpenCode V2 Plugin & Hook Parity (`7c302d7..be8254d` + follow-ups — `ags/adapters/opencode.py`, `ags/hooks.py`, `tests/test_{hooks,route_brief,session_ownership}.py`)**:
+  - Wires OpenCode V2 `session.hook("prompt" / "context" / "compaction")` and `tool.hook("execute.before" / "execute.after")`, preserves legacy MCP protocol compatibility, deduplicates `setup()` by location key (`locKey`), and hardens prompt dedup, session IDs, and child session tracking.
+  - Mirrors `bash` permissions under the top-level `shell` key in `opencode.json`, supports OpenCode V2 `workdir` and `patchText` simulation/classification, classifies `ags_brief` as read-only, and blocks shell `workdir` story-completion bypasses.
+- **Routing, Contracts, Host-Lens Alignment & Full `media_hash` (`ags/roles.py`, `ags/hooks.py`, `core/`, `skills/`, `tests/eval/`, `tests/test_{route_brief,roles,roster,cohesion}.py`)**:
+  - Decodes `file://` URIs (including prompt payload URI objects) and resolves in-repo absolute paths safely during routing and hook extraction without leaking outside the workspace.
+  - Binds `AU-SOUND-BIBLE` and audio signoffs to read-only `creative-director`, adds bidirectional `creative-director` <-> `level-designer` host-lens links for `LD-LEVEL-FLOW`, and aligns `ags-vfx` (`combat-feel-designer` lens under `game-designer` primary host in both `core/rules/AGENTS.md` and `SKILL_ROLES`).
+  - Requires full 64-character `media_hash` (replacing `media_hash[:8]`) across all `core/` skills, gates, templates, and `tests/eval/` specs, adds `###` phase headings to `ags-bugs`/`ags-diagnose`/`ags-qa`, syncs `ags-team` inline lens roster and Preflight Persona Load, aligns YAML `paths` frontmatter with `AGENTS.md` globs, and pins `docs/engine-reference` + `VERSION.md` in `lua-perf-specialist`.
+- **Bridge, Simulation Locks, Doctor & Dynamic Version Defaults (`ags/{bridge,sim,doctor}.py`, `ags/adapters/common.py`, `tests/test_{bridge,sim,doctor,media}.py`)**:
+  - Restricts `bridge.host` to loopback addresses (blocking SSRF), brackets IPv6 bridge URLs, and caps HTTP bridge response reads at `10 MiB`.
+  - Enforces bounded timeout backoff on POSIX `fcntl.flock` lock acquisition in `ags/sim.py` with cross-platform lock contention tests.
+  - Requires `PreCompact` hook registration for OpenCode in `ags doctor`, allows valid absolute Python executables in MCP probes, derives `_DEFAULT_PROJECT_YAML` `framework.version` dynamically from `__version__`, and replaces silent optional `ffmpeg`/`ffprobe` checks with explicit skips.
+- **CI, Cross-Platform Hygiene, Docs & Bundle Budget (`.gitattributes`, `.github/workflows/ci.yml`, `scripts/ci_check.py`, `README.md`, `docs/`, `NOTICE.md`, `tests/test_{ci,artifact_evidence}.py`)**:
+  - Adds `.gitattributes` for consistent cross-platform line endings, installs Node 22 in the CI matrix job, expands `scripts/ci_check.py` with a live OpenCode V2 ESM probe (prompt routing, `setup()` dedup, `workdir`, `patchText`) plus `common.py` version-literal and `README.md`/`PARITY-LEDGER.md` count drift checks, and splits optional git-HEAD smoke tests with explicit `skipTest`.
+  - Synchronizes `README.md`, `docs/PARITY-LEDGER.md`, `docs/MIGRATION.md`, `docs/architecture/ags-v2-architecture.md`, `docs/architecture/ags-v5-readiness.md`, `NOTICE.md`, `core/templates/project.yaml`, `core/skills/ags-start/references/onboard-flow.md`, hero SVGs, plugin manifests, and compiled `skills/` to `4.6.1`.
+  - **Operational & Bundle Honesty Notes**: On fresh clones where gitignored `.ags/state/` does not yet exist, warm `.pyc` bytecode caching under `.ags/state/__pycache__/` activates automatically once `.ags/state/` is created by `ags sync`, `ags verify`, or the first hook/session DB write (unless `PYTHONDONTWRITEBYTECODE=1` / `-B` is set). Standalone `.ags/cli.py` bundles at **`239,403 B` (`233.79 KiB`)**, maintaining `6,357 B` headroom strictly under the `240 KiB` (`245,760 B`) cap.
+
+---
+
 ## [4.6.0] - 2026-12-17
 
 **Agents Game Studio v4.6.0** is the **pre-v5 LTS hardening release** of AGS v4 (`schema_version: 3`), delivering multi-fold hook latency reductions via lazy imports and warm `.pyc` bundle caching, 54%+ slimmer `preflight --brief` payloads, native Codex `UserPromptSubmit` parity and the 10th MCP tool (`ags_brief`), hardened multi-engine static validators, studio checks, media QA/workshop, and Win32 simulation locks, modularized VFX shader packs, deepened engine references across Tier-1 and Tier-2 packs, and the AGS v5.0.0 architectural readiness blueprint.
