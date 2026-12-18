@@ -328,14 +328,31 @@ def _prepend_cwd(cmd: str, cwd_val: Any) -> str:
     return cmd
 
 
-def _extract_commands(tool_input: dict[str, Any]) -> list[str]:
+_APPLY_PATCH_BEGIN_RE = re.compile(r"^\*\*\* Begin Patch[ \t]*$")
+_APPLY_PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: .+$")
+
+
+def _is_raw_apply_patch_payload(val: str) -> bool:
+    """Return True only when `val` starts as a raw apply_patch payload, never a shell command."""
+    lines = _norm_eol(val).splitlines()
+    first = next((ln for ln in lines if ln.strip()), "")
+    if not first:
+        return False
+    if _APPLY_PATCH_BEGIN_RE.match(first):
+        return any(_APPLY_PATCH_FILE_RE.match(ln) for ln in lines[1:])
+    return bool(_APPLY_PATCH_FILE_RE.match(first))
+
+
+def _extract_commands(tool_input: dict[str, Any], tool_name: str = "") -> list[str]:
     cmds: list[str] = []
     top_cwd = tool_input.get("cwd") or tool_input.get("workdir")
+    t_low = tool_name.lower()
+    allow_patch_skip = not t_low or t_low in _EDIT_TOOL_NAMES or t_low.endswith("_apply_patch")
     for key in ("command", "cmd", "commandLine", "CommandLine"):
         val = tool_input.get(key)
         if isinstance(val, str) and val.strip():
-            # Skip raw apply_patch payloads passed under `command`
-            if "*** " in val and ("Add File:" in val or "Update File:" in val or "Delete File:" in val):
+            # Skip raw apply_patch payloads passed under `command` (never shell commands containing patch text)
+            if allow_patch_skip and _is_raw_apply_patch_payload(val):
                 continue
             cmds.append(_prepend_cwd(val, top_cwd))
             break
@@ -496,9 +513,7 @@ def _extract_edits(tool_input: dict[str, Any], root: Path | None = None) -> list
     patch_str = ""
     for k in ("command", "patch", "patchText", "input"):
         v = tool_input.get(k)
-        if isinstance(v, str) and "*** " in v and (
-            "Add File:" in v or "Update File:" in v or "Delete File:" in v
-        ):
+        if isinstance(v, str) and _is_raw_apply_patch_payload(v):
             patch_str = v
             break
     if patch_str:
@@ -2535,7 +2550,7 @@ def evaluate_hook(harness: str, event: str, payload: dict[str, Any], root: Path 
                 if isinstance(src.get(key), list) for p in src[key] if isinstance(p, str) and p.strip()]
     if canon_event in ("PreToolUse", "PostToolUse", "story_gate"):
         edits = _extract_edits(tool_input, root=proj_root if canon_event != "PostToolUse" else None)
-        cmds = _extract_commands(tool_input)
+        cmds = _extract_commands(tool_input, tool_name=t_low)
         has_edits = canon_event == "story_gate" or _is_edit_tool_call(t_low, edits, cmds, tool_input, bool(declared))
         if not has_edits:
             edits = []
