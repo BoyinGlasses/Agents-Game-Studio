@@ -712,95 +712,172 @@ class TestCliMcpAndProactiveHooks(unittest.TestCase):
             self.assertIn("UserPromptSubmit", cl_settings["hooks"])
             self.assertIn("UserPromptSubmit", cl_settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"])
 
-            # OpenCode adapter registers chat.message -> UserPromptSubmit and passes Node ESM execution
+            # OpenCode adapter registers chat.message -> UserPromptSubmit and mirrors top-level shell permissions
             apply_opencode(root, [])
-            bundle_standalone_cli(root / ".ags" / "cli.py")
+            oc_cfg = json.loads((root / "opencode.json").read_text(encoding="utf-8"))
+            self.assertEqual(oc_cfg["permission"]["shell"], oc_cfg["permission"]["bash"])
             ts_text = (root / ".opencode" / "plugins" / "ags-hooks.ts").read_text(encoding="utf-8")
             self.assertIn("UserPromptSubmit", ts_text)
             self.assertIn('"chat.message"', ts_text)
 
-            if shutil.which("node"):
-                ver = subprocess.check_output(["node", "-p", "process.versions.node"], text=True, encoding="utf-8")
-                if tuple(map(int, ver.split(".")[:2])) >= (22, 6):
-                    node_script = """
-                        import plugin from './.opencode/plugins/ags-hooks.ts';
-                        import assert from 'node:assert/strict';
-                        const v1 = await plugin.server({ directory: process.cwd() });
-                        const out1 = { parts: [{ type: 'text', text: 'tạo âm thanh đòn đánh kiếm' }] };
-                        await v1['chat.message']({ sessionID: 'rt1' }, out1);
-                        assert.equal(out1.parts.length, 2);
-                        assert.match(out1.parts[1].text, /\\[AGS Route\\] ags-audio/);
-                        const out2 = { parts: [{ type: 'text', text: 'hey' }] };
-                        await v1['chat.message']({ sessionID: 'rt1' }, out2);
-                        assert.equal(out2.parts.length, 1);
+    def test_opencode_v2_plugin_node_esm_hooks_and_guards(self) -> None:
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("Node.js required for OpenCode V2 ESM plugin verification")
+        ver = subprocess.check_output([node_bin, "-p", "process.versions.node"], text=True, encoding="utf-8").strip()
+        ver_tuple = tuple(map(int, ver.split(".")[:2]))
+        if ver_tuple < (22, 6):
+            self.skipTest(f"TypeScript stripping requires Node 22.6+ (found {ver})")
 
-                        const chatHooks = new Map();
-                        const cleanup = await plugin.setup({
-                          location: { directory: process.cwd() },
-                          chat: { hook: async (name, fn) => chatHooks.set(name, fn) },
-                        });
-                        assert.ok(chatHooks.has('message'));
-                        const evPrompt = { sessionID: 'rt2', prompt: 'tạo âm thanh đòn đánh kiếm' };
-                        await chatHooks.get('message')(evPrompt);
-                        assert.ok(Array.isArray(evPrompt.parts) && evPrompt.parts.length === 1);
-                        assert.match(evPrompt.parts[0].text, /\\[AGS Route\\] ags-audio/);
-                        const evGreet = { sessionID: 'rt2', prompt: 'hey' };
-                        await chatHooks.get('message')(evGreet);
-                        assert.equal(evGreet.parts, undefined);
-                        if (typeof cleanup === 'function') cleanup();
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _setup_creative_project(Path(tmp), engine="Unity")
+            apply_opencode(root, [])
+            bundle_standalone_cli(root / ".ags" / "cli.py")
+            data_file = root / "assets" / "data" / "items.json"
+            data_file.parent.mkdir(parents=True, exist_ok=True)
+            data_file.write_text('{"ok": true}\n', encoding="utf-8")
 
-                        // Native OpenCode V2 session.hook('prompt') + context injection + per-location dedup
-                        const v2SessionHooks = new Map();
-                        let v2RegisterCount = 0;
-                        const v2Ctx = {
-                          location: { directory: process.cwd() },
-                          session: {
-                            hook: async (name, fn) => {
-                              v2RegisterCount++;
-                              v2SessionHooks.set(name, fn);
-                            },
-                          },
-                        };
-                        const cleanupV2 = await plugin.setup(v2Ctx);
-                        assert.ok(v2SessionHooks.has('prompt'));
-                        assert.ok(v2SessionHooks.has('context'));
-                        const countAfterFirst = v2RegisterCount;
-                        const dupCleanup = await plugin.setup(v2Ctx);
-                        assert.equal(v2RegisterCount, countAfterFirst, 'duplicate setup for same location must be skipped');
-                        assert.equal(typeof dupCleanup, 'function');
+            node_script = """
+                import plugin from './.opencode/plugins/ags-hooks.ts';
+                import assert from 'node:assert/strict';
 
-                        await v2SessionHooks.get('prompt')({
-                          sessionID: 'v2-s1',
-                          prompt: { text: 'tạo âm thanh đòn đánh kiếm' },
-                        });
-                        const ctxEv = { sessionID: 'v2-s1', system: [] };
-                        await v2SessionHooks.get('context')(ctxEv);
-                        assert.ok(ctxEv.system.some((s) => /\\[AGS Compass\\]/.test(s.text)));
-                        assert.ok(ctxEv.system.some((s) => /\\[AGS Route\\] ags-audio/.test(s.text)));
+                const v1 = await plugin.server({ directory: process.cwd() });
+                const out1 = { parts: [{ type: 'text', text: 'tạo âm thanh đòn đánh kiếm' }] };
+                await v1['chat.message']({ sessionID: 'rt1' }, out1);
+                assert.equal(out1.parts.length, 2);
+                assert.match(out1.parts[1].text, /\\[AGS Route\\] ags-audio/);
+                const out2 = { parts: [{ type: 'text', text: 'hey' }] };
+                await v1['chat.message']({ sessionID: 'rt1' }, out2);
+                assert.equal(out2.parts.length, 1);
 
-                        // Non-matching follow-up prompt clears stale route hint
-                        await v2SessionHooks.get('prompt')({
-                          sessionID: 'v2-s1',
-                          prompt: { text: 'hey' },
-                        });
-                        const ctxEv2 = { sessionID: 'v2-s1', system: [] };
-                        await v2SessionHooks.get('context')(ctxEv2);
-                        assert.ok(!ctxEv2.system.some((s) => /\\[AGS Route\\]/.test(s.text)));
+                // Fallback to chat.hook('message') when ctx.session.hook is absent
+                const chatHooks = new Map();
+                const cleanup = await plugin.setup({
+                  location: { directory: process.cwd() },
+                  chat: { hook: async (name, fn) => chatHooks.set(name, fn) },
+                });
+                assert.ok(chatHooks.has('message'));
+                const evPrompt = { sessionID: 'rt2', prompt: 'tạo âm thanh đòn đánh kiếm' };
+                await chatHooks.get('message')(evPrompt);
+                assert.ok(Array.isArray(evPrompt.parts) && evPrompt.parts.length === 1);
+                assert.match(evPrompt.parts[0].text, /\\[AGS Route\\] ags-audio/);
+                const evGreet = { sessionID: 'rt2', prompt: 'hey' };
+                await chatHooks.get('message')(evGreet);
+                assert.equal(evGreet.parts, undefined);
+                if (typeof cleanup === 'function') cleanup();
 
-                        // V2 session.execution.succeeded / interrupted events accepted without error
-                        await v1.event({ event: { type: 'session.execution.interrupted', data: { sessionID: 'v2-s1' } } });
-                        await v1.event({ event: { type: 'session.execution.succeeded', data: { sessionID: 'v2-s1' } } });
-                        if (typeof cleanupV2 === 'function') cleanupV2();
-                    """
-                    proc = subprocess.run(
-                        ["node", "--experimental-strip-types", "--input-type=module", "-e", node_script],
-                        cwd=root,
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        timeout=30,
-                    )
-                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                // Dual-API host (session + chat + tool + event): prefer session.hook('prompt'), no duplicate chat.hook('message')
+                const v2SessionHooks = new Map();
+                const dualChatHooks = new Map();
+                const v2ToolHooks = new Map();
+                let v2RegisterCount = 0;
+                const v2Events = [
+                  { type: 'session.created', properties: { info: { id: 'child-1', parentID: 'parent-1' } } },
+                ];
+                const v2Ctx = {
+                  location: { directory: process.cwd() },
+                  event: {
+                    subscribe: async function* () {
+                      for (const ev of v2Events) yield ev;
+                    },
+                  },
+                  session: {
+                    hook: async (name, fn) => {
+                      v2RegisterCount++;
+                      v2SessionHooks.set(name, fn);
+                    },
+                  },
+                  chat: {
+                    hook: async (name, fn) => dualChatHooks.set(name, fn),
+                  },
+                  tool: {
+                    hook: async (name, fn) => v2ToolHooks.set(name, fn),
+                  },
+                };
+                const cleanupV2 = await plugin.setup(v2Ctx);
+                await new Promise((r) => setTimeout(r, 25));
+                assert.ok(v2SessionHooks.has('prompt'));
+                assert.ok(v2SessionHooks.has('context'));
+                assert.equal(dualChatHooks.size, 0, 'must not double-register chat.hook when session.hook exists');
+                const countAfterFirst = v2RegisterCount;
+                const dupCleanup = await plugin.setup({ ...v2Ctx, location: { directory: '.' } });
+                assert.equal(v2RegisterCount, countAfterFirst, 'normalized locKey must dedup duplicate setup');
+                assert.equal(typeof dupCleanup, 'function');
+
+                // sessionId / session_id variants work end-to-end
+                await v2SessionHooks.get('prompt')({
+                  sessionId: 'v2-s1',
+                  prompt: { text: 'tạo âm thanh đòn đánh kiếm' },
+                });
+                const ctxEv = { session_id: 'v2-s1', system: [] };
+                await v2SessionHooks.get('context')(ctxEv);
+                assert.ok(ctxEv.system.some((s) => /\\[AGS Compass\\]/.test(s.text)));
+                assert.ok(ctxEv.system.some((s) => /\\[AGS Route\\] ags-audio/.test(s.text)));
+
+                // Child session tracked via event.properties.info is skipped for route hints
+                await v2SessionHooks.get('prompt')({
+                  sessionID: 'child-1',
+                  prompt: { text: 'tạo âm thanh đòn đánh kiếm' },
+                });
+                const childCtx = { sessionID: 'child-1', system: [] };
+                await v2SessionHooks.get('context')(childCtx);
+                assert.ok(!childCtx.system.some((s) => /\\[AGS Route\\]/.test(s.text)));
+
+                // Non-matching follow-up prompt clears stale route hint
+                await v2SessionHooks.get('prompt')({
+                  sessionID: 'v2-s1',
+                  prompt: { text: 'hey' },
+                });
+                const ctxEv2 = { sessionID: 'v2-s1', system: [] };
+                await v2SessionHooks.get('context')(ctxEv2);
+                assert.ok(!ctxEv2.system.some((s) => /\\[AGS Route\\]/.test(s.text)));
+
+                // V2 tool.execute.before enforces workdir and patchText guards through ags-hooks.ts
+                await assert.rejects(
+                  v2ToolHooks.get('execute.before')({
+                    sessionID: 'v2-s1',
+                    tool: 'shell',
+                    input: { command: 'rm -rf *', workdir: '.ags/state' },
+                  }),
+                  /BLOCKED/,
+                );
+                await assert.rejects(
+                  v2ToolHooks.get('execute.before')({
+                    sessionID: 'v2-s1',
+                    tool: 'shell',
+                    input: { command: 'echo "Status: Complete" >> S-01.md', workdir: 'production/stories' },
+                  }),
+                  /BLOCKED/,
+                );
+                await assert.rejects(
+                  v2ToolHooks.get('execute.before')({
+                    sessionID: 'v2-s1',
+                    tool: 'patch',
+                    input: {
+                      patchText: '*** Begin Patch\\n*** Update File: assets/data/items.json\\n@@\\n-{"ok": true}\\n+{"ok": true,\\n*** End Patch',
+                    },
+                  }),
+                  /not valid JSON/i,
+                );
+
+                // V2 session.execution.succeeded / interrupted events accepted without error
+                await v1.event({ event: { type: 'session.execution.interrupted', data: { sessionID: 'v2-s1' } } });
+                await v1.event({ event: { type: 'session.execution.succeeded', data: { sessionID: 'v2-s1' } } });
+                if (typeof cleanupV2 === 'function') cleanupV2();
+            """
+            node_cmd = [node_bin]
+            if (22, 6) <= ver_tuple < (22, 18):
+                node_cmd.append("--experimental-strip-types")
+            node_cmd.extend(["--input-type=module", "-e", node_script])
+            proc = subprocess.run(
+                node_cmd,
+                cwd=root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=45,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 if __name__ == "__main__":
