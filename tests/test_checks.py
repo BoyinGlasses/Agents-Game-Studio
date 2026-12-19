@@ -791,7 +791,11 @@ class TestSmokeArtifactTruth(unittest.TestCase):
             cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, encoding="utf-8", check=False,
         )
         self.assertEqual(cli.returncode, 0, cli.stderr)
-        failed, mcp_result = _call_tool("ags_check", {"subcommand": "artifacts", "phase": "qa", "root": str(self.root)})
+        failed, mcp_result = _call_tool(
+            "ags_check",
+            {"subcommand": "artifacts", "phase": "qa", "root": str(self.root)},
+            default_root=self.root,
+        )
         self.assertFalse(failed)
         self.assertEqual(mcp_result["stdout"], cli.stdout)
         with tempfile.TemporaryDirectory() as tmp:
